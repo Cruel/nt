@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json_fwd.hpp>
+#include <jsoncons/json.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -26,10 +26,10 @@ using RetainedTestProgress = std::function<void(std::size_t, std::size_t, std::s
 
 // Only the retained artifact owner may supply this immutable resource tree.
 // Keep the public standalone runner request contract unchanged.
-[[nodiscard]] nlohmann::json run_retained_artifact_test(const std::filesystem::path& artifact_root,
-                                                        const nlohmann::json& shader_variants,
-                                                        const nlohmann::json& catalog,
-                                                        const nlohmann::json& test_id,
+[[nodiscard]] jsoncons::json run_retained_artifact_test(const std::filesystem::path& artifact_root,
+                                                        const jsoncons::json& shader_variants,
+                                                        const jsoncons::json& catalog,
+                                                        const jsoncons::json& test_id,
                                                         const std::function<bool()>& cancelled,
                                                         const RetainedTestProgress& progress = {});
 [[nodiscard]] NativeOperationResult export_package(std::string_view request_json);
@@ -89,7 +89,7 @@ struct FontCoverageProjection {
 
 [[nodiscard]] std::string
 compute_font_coverage_locale_fingerprint(const FontCoverageLocaleInput& locale);
-[[nodiscard]] nlohmann::json validate_font_coverage_structured(
+[[nodiscard]] jsoncons::json validate_font_coverage_structured(
     const std::filesystem::path& project_root, const FontCoverageProjection& projection,
     const std::map<std::string, std::string>* observed_project_revisions,
     FontCoverageSourceProofs& proofs,
@@ -100,15 +100,15 @@ validate_font_coverage(std::string_view request_json,
                        FontCoverageSourceProofs& proofs);
 // Optional same-build ledger data; imported entries must establish fresh physical authority.
 std::string font_coverage_ledger();
-nlohmann::json font_coverage_ledger_json();
+jsoncons::json font_coverage_ledger_json();
 bool restore_font_coverage_ledger(std::string_view snapshot);
-bool restore_font_coverage_ledger_json(const nlohmann::json& value);
+bool restore_font_coverage_ledger_json(const jsoncons::json& value);
 // Fast fail-closed fence for already-certified system font bytes; Linux's
 // inode+parent watches must still match current file metadata.
 std::uint64_t retained_font_system_sources_generation();
 // In-process typed entrypoint for the native CLI. External callers continue
 // to use the bounded, single-dispatch C JSON ABI.
-[[nodiscard]] nlohmann::json execute_native_project_command(const nlohmann::json& request);
+[[nodiscard]] jsoncons::json execute_native_project_command(const jsoncons::json& request);
 // Release the short-lived CLI's native Project resident before process-local
 // validation statics begin their C++ teardown.
 void release_native_disk_validation_owner() noexcept;

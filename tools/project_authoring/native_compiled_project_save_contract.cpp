@@ -1,5 +1,6 @@
 #include "native_compiled_project_save_contract.hpp"
 #include "source_authority.hpp"
+#include "noveltea/core/json_access.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,24 +15,46 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
+
+// Required fields belong to the admitted compiled wire. This host-only codec
+// reports a malformed shape via its existing exception boundary.
+template<class T> T field_or(const Json& object, std::string_view key, T fallback)
+{
+    const auto* value = json_access::member(object, key);
+    if (!value)
+        return fallback;
+    if (const auto parsed = json_access::get<T>(*value))
+        return *parsed;
+    throw std::runtime_error("Invalid Save Contract field: " + std::string(key));
+}
+
+std::string field_or(const Json& object, std::string_view key, const char* fallback)
+{
+    return field_or(object, key, std::string(fallback));
+}
 
 // JSON object keys have code-point ordering in the original compiler.
-// nlohmann's default ordered map compares UTF-8 byte values; valid UTF-8
+// The sorted DOM compares UTF-8 byte values; valid UTF-8
 // preserves Unicode scalar ordering.
 Json canonical(Json value)
 {
-    if (value.is_number_float()) {
-        const auto number = value.get<double>();
+    if (value.is_double()) {
+        const auto number = value.as<double>();
         if (number == 0)
             return 0;
         if (std::isfinite(number) && std::trunc(number) == number &&
             std::abs(number) <= 9007199254740991.0)
             return static_cast<std::int64_t>(number);
     }
-    if (value.is_array() || value.is_object())
-        for (auto& item : value)
+    if (value.is_array()) {
+        for (auto& item : value.array_range())
             item = canonical(std::move(item));
+    } else if (value.is_object()) {
+        for (auto& entry : value.object_range())
+            entry.value() = canonical(std::move(entry.value()));
+    }
     return value;
 }
 
@@ -76,39 +99,40 @@ Json resource_contract(const Json& compiled)
     Json result = Json::object();
     if (!resources.at("animations").empty()) {
         Json animations = Json::array();
-        for (const auto& animation : resources.at("animations")) {
+        for (const auto& animation : resources.at("animations").array_range()) {
             Json motions = Json::array();
-            for (const auto& motion : animation.at("motions")) {
+            for (const auto& motion : animation.at("motions").array_range()) {
                 Json markers = Json::array();
-                for (const auto& marker : motion.at("markers"))
+                for (const auto& marker : motion.at("markers").array_range())
                     markers.push_back(marker.at("id"));
-                motions.push_back({{"id", motion.at("id")}, {"markers", std::move(markers)}});
+                motions.push_back(
+                    Json::object({{"id", motion.at("id")}, {"markers", std::move(markers)}}));
             }
-            animations.push_back({{"id", animation.at("id")},
-                                  {"defaultMotionId", animation.at("defaultMotionId")},
-                                  {"motions", std::move(motions)}});
+            animations.push_back(Json::object({{"id", animation.at("id")},
+                                               {"defaultMotionId", animation.at("defaultMotionId")},
+                                               {"motions", std::move(motions)}}));
         }
         result["animations"] = std::move(animations);
     }
     result["assets"] = Json::array();
-    for (const auto& item : resources.at("assets")) {
+    for (const auto& item : resources.at("assets").array_range()) {
         if (item.contains("audioLoop"))
             result["assets"].push_back(
-                {{"id", item.at("id")}, {"audioLoop", item.at("audioLoop")}});
+                Json::object({{"id", item.at("id")}, {"audioLoop", item.at("audioLoop")}}));
         else if (item.contains("modelSpawn") && !item.at("modelSpawn").at("scenes").empty())
-            result["assets"].push_back(
+            result["assets"].push_back(Json::object(
                 {{"id", item.at("id")},
                  {"modelStructure",
-                  item.at("modelSpawn").at("scenes").front().at("model").at("structureHash")}});
+                  item.at("modelSpawn").at("scenes").at(0).at("model").at("structureHash")}}));
         else
             result["assets"].push_back(item.at("id"));
     }
     result["layouts"] = Json::array();
-    for (const auto& item : resources.at("layouts")) {
-        if (item.contains("contract") && item["contract"].is_object() &&
-            item["contract"].contains("state") && !item["contract"]["state"].is_null())
+    for (const auto& item : resources.at("layouts").array_range()) {
+        if (item.contains("contract") && item.at("contract").is_object() &&
+            item.at("contract").contains("state") && !item.at("contract").at("state").is_null())
             result["layouts"].push_back(
-                {{"id", item.at("id")}, {"state", item.at("contract").at("state")}});
+                Json::object({{"id", item.at("id")}, {"state", item.at("contract").at("state")}}));
         else
             result["layouts"].push_back(item.at("id"));
     }
@@ -121,13 +145,13 @@ std::map<std::string, const Json*> drop_mask_assets(const Json& compiled)
 {
     std::set<std::string> masks;
     const auto visit = [&](const auto& self, const Json& nodes) -> void {
-        for (const auto& node : nodes) {
+        for (const auto& node : nodes.array_range()) {
             if (node.contains("dropSurface")) {
                 const auto& surface = node.at("dropSurface");
                 if (surface.contains("mask"))
-                    masks.insert(surface.at("mask").at("id").get<std::string>());
+                    masks.insert(surface.at("mask").at("id").as<std::string>());
                 if (surface.contains("depthMask"))
-                    masks.insert(surface.at("depthMask").at("image").at("id").get<std::string>());
+                    masks.insert(surface.at("depthMask").at("image").at("id").as<std::string>());
             }
             if (node.contains("children"))
                 self(self, node.at("children"));
@@ -135,7 +159,7 @@ std::map<std::string, const Json*> drop_mask_assets(const Json& compiled)
     };
     for (const auto* field : {"stages", "compositions"})
         if (compiled.contains(field))
-            for (const auto& record : compiled.at(field))
+            for (const auto& record : compiled.at(field).array_range())
                 visit(visit, record.at("nodes"));
 
     std::map<std::string, const Json*> result;
@@ -147,15 +171,16 @@ std::map<std::string, const Json*> drop_mask_assets(const Json& compiled)
         masks.erase(masks.begin());
         if (result.contains(id))
             continue;
+        const auto items = assets.array_range();
         const auto asset =
-            std::ranges::find_if(assets, [&](const auto& value) { return value.at("id") == id; });
-        if (asset == assets.end() || asset->at("kind") != "image")
+            std::ranges::find_if(items, [&](const auto& value) { return value.at("id") == id; });
+        if (asset == items.end() || asset->at("kind") != "image")
             throw std::runtime_error("Drop Surface mask is not an Image Asset: " + id);
         result.emplace(id, &*asset);
         if (asset->contains("localized")) {
-            for (const auto& realization : asset->at("localized"))
+            for (const auto& realization : asset->at("localized").array_range())
                 if (realization.contains("asset"))
-                    masks.insert(realization.at("asset").at("id").get<std::string>());
+                    masks.insert(realization.at("asset").at("id").as<std::string>());
         }
     }
     return result;
@@ -165,12 +190,12 @@ Json drop_mask_revisions(const Json& compiled, const Json& revisions)
 {
     Json result = Json::object();
     for (const auto& [id, asset] : drop_mask_assets(compiled)) {
-        const auto path = asset->at("path").get<std::string>();
+        const auto path = asset->at("path").as<std::string>();
         if (!revisions.contains(path) || !revisions.at(path).is_string() ||
-            authoring::source_revision_algorithm(revisions.at(path).get<std::string>()) !=
+            authoring::source_revision_algorithm(revisions.at(path).as<std::string>()) !=
                 authoring::SourceRevisionAlgorithm::Xxh3_128)
             throw std::runtime_error("Drop Surface mask has no pinned source revision: " + path);
-        Json entry{{"revision", revisions.at(path)}};
+        Json entry = Json::object({{"revision", revisions.at(path)}});
         if (asset->contains("localized"))
             entry["localized"] = asset->at("localized");
         result[id] = std::move(entry);
@@ -183,21 +208,22 @@ std::set<std::string> compiled_project_drop_mask_sources(const Json& compiled)
 {
     std::set<std::string> paths;
     for (const auto& [_, asset] : drop_mask_assets(compiled))
-        paths.insert(asset->at("path").get<std::string>());
+        paths.insert(asset->at("path").as<std::string>());
     return paths;
 }
 
-std::string compiled_project_save_contract(const nlohmann::json& compiled_project,
-                                           const nlohmann::json* source_revisions)
+std::string compiled_project_save_contract(const jsoncons::json& compiled_project,
+                                           const jsoncons::json* source_revisions)
 {
-    Json projection{{"bootstrapModule", compiled_project.at("bootstrapModule")},
-                    {"archetypes", compiled_project.at("archetypes")},
-                    {"definitions", compiled_project.at("definitions")},
-                    {"inventories", compiled_project.at("inventories")},
-                    {"interactableInstances", compiled_project.at("interactableInstances")},
-                    {"properties", compiled_project.at("properties")},
-                    {"resources", resource_contract(compiled_project)},
-                    {"traits", compiled_project.at("traits")}};
+    Json projection =
+        Json::object({{"bootstrapModule", compiled_project.at("bootstrapModule")},
+                      {"archetypes", compiled_project.at("archetypes")},
+                      {"definitions", compiled_project.at("definitions")},
+                      {"inventories", compiled_project.at("inventories")},
+                      {"interactableInstances", compiled_project.at("interactableInstances")},
+                      {"properties", compiled_project.at("properties")},
+                      {"resources", resource_contract(compiled_project)},
+                      {"traits", compiled_project.at("traits")}});
     if (compiled_project.contains("settings")) {
         const auto& ducking = compiled_project.at("settings").at("audio").at("voiceDucking");
         Json timings = Json::object();
@@ -222,13 +248,13 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
     if (compiled_project.contains("sessionStages") && !compiled_project.at("sessionStages").empty())
         projection["sessionStages"] = compiled_project.at("sessionStages");
     const auto normalize_nodes = [](const auto& self, Json& nodes) -> void {
-        for (auto& node : nodes) {
+        for (auto& node : nodes.array_range()) {
             if (node.contains("light") && node.at("light").empty())
                 node.erase("light");
             for (const auto* kind : {"mesh", "model"})
                 if (node.contains(kind))
                     for (const auto* key : {"castShadows", "receiveShadows"})
-                        if (node.at(kind).value(key, false))
+                        if (field_or(node.at(kind), key, false))
                             node.at(kind).erase(key);
             if (node.contains("model")) {
                 auto& model = node.at("model");
@@ -239,43 +265,44 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                 if (model.contains("gaze"))
                     model.at("gaze").erase("smoothMs");
                 if (model.contains("ik"))
-                    for (auto& chain : model.at("ik")) {
+                    for (auto& chain : model.at("ik").array_range()) {
                         chain.erase("smoothMs");
-                        if (chain.value("weight", 1.0) == 1.0)
+                        if (field_or(chain, "weight", 1.0) == 1.0)
                             chain.erase("weight");
-                        if (chain.value("twistAngleDeg", 0.0) == 0.0)
+                        if (field_or(chain, "twistAngleDeg", 0.0) == 0.0)
                             chain.erase("twistAngleDeg");
-                        if (chain.value("soften", 1.0) == 1.0)
+                        if (field_or(chain, "soften", 1.0) == 1.0)
                             chain.erase("soften");
                     }
                 if (model.contains("nodeVisibility"))
                     std::sort(
-                        model.at("nodeVisibility").begin(), model.at("nodeVisibility").end(),
+                        model.at("nodeVisibility").array_range().begin(),
+                        model.at("nodeVisibility").array_range().end(),
                         [](const auto& a, const auto& b) { return a.at("node") < b.at("node"); });
                 if (model.contains("playbackCatalog")) {
                     auto& catalog = model.at("playbackCatalog");
                     for (const auto* key : {"morphChannels", "morphKeys", "externalClips"})
                         if (catalog.contains(key) && catalog.at(key).empty())
                             catalog.erase(key);
-                    for (auto& clip : catalog.at("clips"))
+                    for (auto& clip : catalog.at("clips").array_range())
                         if (clip.contains("morphChannels") && clip.at("morphChannels").empty())
                             clip.erase("morphChannels");
                     if (catalog.contains("externalClips"))
-                        for (auto& clips : catalog.at("externalClips"))
-                            for (auto& clip : clips)
+                        for (auto& clips : catalog.at("externalClips").object_range())
+                            for (auto& clip : clips.value().array_range())
                                 if (clip.contains("morphChannels") &&
                                     clip.at("morphChannels").empty())
                                     clip.erase("morphChannels");
                 }
                 if (model.contains("clips")) {
                     std::set<unsigned> layer_policies;
-                    for (auto& clip : model.at("clips")) {
-                        const auto layer = clip.value("layer", 0u);
+                    for (auto& clip : model.at("clips").array_range()) {
+                        const auto layer = field_or(clip, "layer", 0u);
                         const bool has_policy = clip.contains("mode") || clip.contains("weight") ||
                                                 clip.contains("mask");
                         const bool non_default =
-                            clip.value("mode", "override") == "additive" ||
-                            clip.value("weight", 1.0) != 1.0 ||
+                            field_or(clip, "mode", "override") == "additive" ||
+                            field_or(clip, "weight", 1.0) != 1.0 ||
                             (clip.contains("mask") && !clip.at("mask").empty());
                         const bool reset =
                             has_policy && !non_default && layer_policies.contains(layer);
@@ -289,15 +316,16 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                             clip.erase("layer");
                         if (reset)
                             clip["mode"] = "override";
-                        else if (clip.value("mode", "override") == "override")
+                        else if (field_or(clip, "mode", "override") == "override")
                             clip.erase("mode");
-                        if (clip.value("weight", 1.0) == 1.0)
+                        if (field_or(clip, "weight", 1.0) == 1.0)
                             clip.erase("weight");
                         if (clip.contains("mask")) {
                             if (clip.at("mask").empty())
                                 clip.erase("mask");
                             else
-                                std::sort(clip.at("mask").begin(), clip.at("mask").end());
+                                std::sort(clip.at("mask").array_range().begin(),
+                                          clip.at("mask").array_range().end());
                         }
                     }
                 }
@@ -308,8 +336,8 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
     };
     for (const auto* field : {"stages", "compositions"})
         if (projection.contains(field))
-            for (auto& record : projection[field]) {
-                if (record.value("toneMapping", "") == "aces")
+            for (auto& record : projection[field].array_range()) {
+                if (field_or(record, "toneMapping", "") == "aces")
                     record.erase("toneMapping");
                 normalize_nodes(normalize_nodes, record.at("nodes"));
                 if (record.contains("motionTracks") && record.at("motionTracks").empty())
@@ -319,68 +347,68 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                         if (record.contains(key) && record.at(key).empty())
                             record.erase(key);
                     const auto canonicalize_styles = [](Json& declaration) {
-                        if (declaration.value("type", "") == "text-style" &&
+                        if (field_or(declaration, "type", "") == "text-style" &&
                             declaration.contains("allowedStyles")) {
                             auto& styles = declaration.at("allowedStyles");
-                            std::sort(styles.begin(), styles.end());
+                            std::sort(styles.array_range().begin(), styles.array_range().end());
                         }
                     };
                     if (record.contains("inputs"))
-                        for (auto& input : record.at("inputs"))
-                            canonicalize_styles(input);
+                        for (auto& input : record.at("inputs").object_range())
+                            canonicalize_styles(input.value());
                     if (record.contains("signals"))
-                        for (auto& signal : record.at("signals"))
-                            for (auto& type : signal)
-                                canonicalize_styles(type);
+                        for (auto& signal : record.at("signals").object_range())
+                            for (auto& type : signal.value().object_range())
+                                canonicalize_styles(type.value());
                 }
             }
     const auto normalize_character_presentation = [](Json& character) {
         if (!character.contains("profiles"))
             return;
         if (character.contains("expressions"))
-            for (auto& expression : character.at("expressions"))
-                for (auto& mapping : expression.at("profiles"))
-                    if (!mapping.contains("layers") && mapping.value("fadeMs", 0u) == 0)
+            for (auto& expression : character.at("expressions").array_range())
+                for (auto& mapping : expression.at("profiles").array_range())
+                    if (!mapping.contains("layers") && field_or(mapping, "fadeMs", 0u) == 0)
                         mapping.erase("fadeMs");
         if (character.contains("gestures"))
-            for (auto& gesture : character.at("gestures"))
-                for (auto& mapping : gesture.at("profiles")) {
+            for (auto& gesture : character.at("gestures").array_range())
+                for (auto& mapping : gesture.at("profiles").array_range()) {
                     if (!mapping.contains("clip"))
                         continue;
-                    if (mapping.value("fadeInMs", 0u) == 0)
+                    if (field_or(mapping, "fadeInMs", 0u) == 0)
                         mapping.erase("fadeInMs");
-                    if (mapping.value("fadeOutMs", 0u) == 0)
+                    if (field_or(mapping, "fadeOutMs", 0u) == 0)
                         mapping.erase("fadeOutMs");
                 }
         if (character.contains("idles"))
-            for (auto& idle : character.at("idles"))
+            for (auto& idle : character.at("idles").array_range())
                 if (idle.contains("profiles"))
-                    for (auto& mapping : idle.at("profiles")) {
-                        if (mapping.value("mode", "override") == "override")
+                    for (auto& mapping : idle.at("profiles").array_range()) {
+                        if (field_or(mapping, "mode", "override") == "override")
                             mapping.erase("mode");
-                        if (mapping.value("weight", 1.0) == 1.0)
+                        if (field_or(mapping, "weight", 1.0) == 1.0)
                             mapping.erase("weight");
                     }
-        for (auto& profile : character.at("profiles")) {
-            const bool model = profile.value("kind", "layered-2d") == "model-3d";
+        for (auto& profile : character.at("profiles").array_range()) {
+            const bool model = field_or(profile, "kind", "layered-2d") == "model-3d";
             if (!model)
                 profile.erase("kind");
             else {
-                if (profile.value("castShadows", true))
+                if (field_or(profile, "castShadows", true))
                     profile.erase("castShadows");
-                if (profile.value("receiveShadows", true))
+                if (field_or(profile, "receiveShadows", true))
                     profile.erase("receiveShadows");
-                for (auto& pose : profile.at("poses")) {
-                    if (pose.value("loopMode", "loop") == "loop")
+                for (auto& pose : profile.at("poses").array_range()) {
+                    if (field_or(pose, "loopMode", "loop") == "loop")
                         pose.erase("loopMode");
-                    if (pose.value("rate", 1.0) == 1.0)
+                    if (field_or(pose, "rate", 1.0) == 1.0)
                         pose.erase("rate");
-                    if (pose.value("fadeMs", 0u) == 0)
+                    if (field_or(pose, "fadeMs", 0u) == 0)
                         pose.erase("fadeMs");
                     if (pose.contains("nodeOverrides"))
-                        for (auto& node : pose.at("nodeOverrides"))
-                            if (node.value("mode", "replace") == "replace")
-                                node.erase("mode");
+                        for (auto& node : pose.at("nodeOverrides").object_range())
+                            if (field_or(node.value(), "mode", "replace") == "replace")
+                                node.value().erase("mode");
                 }
             }
             if (!profile.contains("automaticAnimations"))
@@ -388,66 +416,67 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
             auto& automatic = profile.at("automaticAnimations");
             if (automatic.contains("blink") && automatic.at("blink").is_object()) {
                 auto& blink = automatic.at("blink");
-                if (blink.value("mode", "interval") == "interval")
+                if (field_or(blink, "mode", "interval") == "interval")
                     blink.erase("mode");
-                if (blink.value("doubleBlinkChance", 0.0) == 0.0)
+                if (field_or(blink, "doubleBlinkChance", 0.0) == 0.0)
                     blink.erase("doubleBlinkChance");
                 if (model) {
-                    if (blink.value("closeMs", 70u) == 70)
+                    if (field_or(blink, "closeMs", 70u) == 70)
                         blink.erase("closeMs");
-                    if (blink.value("holdMs", 50u) == 50)
+                    if (field_or(blink, "holdMs", 50u) == 50)
                         blink.erase("holdMs");
-                    if (blink.value("openMs", 90u) == 90)
+                    if (field_or(blink, "openMs", 90u) == 90)
                         blink.erase("openMs");
                 }
             }
             if (!automatic.contains("speaking") || !automatic.at("speaking").is_object())
                 continue;
             auto& speaking = automatic.at("speaking");
-            if (speaking.value("syncMode", "auto") == "auto")
+            if (field_or(speaking, "syncMode", "auto") == "auto")
                 speaking.erase("syncMode");
-            if (speaking.value("voiceThreshold", .04) == .04)
+            if (field_or(speaking, "voiceThreshold", .04) == .04)
                 speaking.erase("voiceThreshold");
             if (model) {
-                if (speaking.value("attackMs", 35.0) == 35.0)
+                if (field_or(speaking, "attackMs", 35.0) == 35.0)
                     speaking.erase("attackMs");
-                if (speaking.value("releaseMs", 120.0) == 120.0)
+                if (field_or(speaking, "releaseMs", 120.0) == 120.0)
                     speaking.erase("releaseMs");
-                if (speaking.value("gain", 1.0) == 1.0)
+                if (field_or(speaking, "gain", 1.0) == 1.0)
                     speaking.erase("gain");
             }
         }
     };
-    for (auto& character : projection["definitions"]["characters"])
+    for (auto& character : projection["definitions"]["characters"].array_range())
         normalize_character_presentation(character);
     // Default submission fields have no durable meaning. An explicit layer 0
     // on stop is different from stopping every layer; policy reset fields
     // likewise cannot be stripped from a command.
     const auto normalize_model_command = [](Json& command) {
-        if (command.value("kind", "") != "model-playback")
+        if (field_or(command, "kind", "") != "model-playback")
             return;
-        if (command.value("fadeMs", 0u) == 0)
+        if (field_or(command, "fadeMs", 0u) == 0)
             command.erase("fadeMs");
-        const auto action = command.value("action", "");
-        if (command.value("layer", 0u) == 0 &&
+        const auto action = field_or(command, "action", "");
+        if (field_or(command, "layer", 0u) == 0 &&
             (action == "play" || action == "pause" || action == "resume" || action == "seek"))
             command.erase("layer");
     };
-    for (auto& scene : projection["definitions"]["scenes"])
-        for (auto& event : scene.at("program").at("events"))
+    for (auto& scene : projection["definitions"]["scenes"].array_range())
+        for (auto& event : scene.at("program").at("events").array_range())
             normalize_model_command(event.at("instruction"));
-    for (auto& dialogue : projection["definitions"]["dialogues"])
-        for (auto& block : dialogue.at("program").at("blocks"))
-            if (block.value("kind", "") == "sequence")
-                for (auto& segment : block.at("segments"))
+    for (auto& dialogue : projection["definitions"]["dialogues"].array_range())
+        for (auto& block : dialogue.at("program").at("blocks").array_range())
+            if (field_or(block, "kind", "") == "sequence")
+                for (auto& segment : block.at("segments").array_range())
                     if (segment.contains("cues"))
-                        for (auto& cue : segment.at("cues"))
+                        for (auto& cue : segment.at("cues").array_range())
                             normalize_model_command(cue);
-    for (auto& archetype : projection["archetypes"])
-        if (archetype.value("instanceKind", "") == "character")
+    for (auto& archetype : projection["archetypes"].array_range())
+        if (field_or(archetype, "instanceKind", "") == "character")
             normalize_character_presentation(archetype.at("configuration"));
-    const auto serialized =
-        canonical(std::move(projection)).dump(-1, ' ', false, Json::error_handler_t::strict);
+    std::string serialized;
+    if (!json_access::dump_strict(canonical(std::move(projection)), serialized))
+        throw std::runtime_error("Invalid Save Contract JSON.");
     std::array<std::uint32_t, 4> hash{2166136261u, 2246822507u, 3266489909u, 668265263u};
     fold_utf16(serialized, hash);
     std::ostringstream output;

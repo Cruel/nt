@@ -11,17 +11,11 @@ else()
     add_executable(noveltea-sandbox ${NOVELTEA_SANDBOX_SOURCES})
 endif()
 
-if(NOT TARGET nlohmann_json::nlohmann_json)
-    find_package(nlohmann_json CONFIG REQUIRED)
-endif()
 target_link_libraries(noveltea-sandbox PRIVATE
     noveltea_engine
     SDL3::SDL3
     bgfx::bgfx
-    nlohmann_json::nlohmann_json
-)
-target_compile_definitions(noveltea-sandbox PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
+    noveltea_jsoncons
 )
 target_include_directories(noveltea-sandbox PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src"

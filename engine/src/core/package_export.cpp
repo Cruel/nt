@@ -1,5 +1,6 @@
 #include <noveltea/core/package_export.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/shader_binary_integrity.hpp>
 
@@ -131,22 +132,24 @@ std::vector<std::byte> string_bytes(std::string_view value)
     return std::vector<std::byte>(first, first + value.size());
 }
 
-void strip_shader_stage_sources(nlohmann::json& metadata)
+void strip_shader_stage_sources(jsoncons::json& metadata)
 {
-    auto shaders = metadata.find("shaders");
-    if (shaders == metadata.end() || !shaders->is_object()) {
+    auto* shaders = json_access::member(metadata, "shaders");
+    if (!shaders || !shaders->is_object()) {
         return;
     }
 
-    for (auto& [_shader_id, shader] : shaders->items()) {
+    for (auto& shader_entry : shaders->object_range()) {
+        auto& shader = shader_entry.value();
         if (!shader.is_object()) {
             continue;
         }
-        auto stages = shader.find("stages");
-        if (stages == shader.end() || !stages->is_object()) {
+        auto* stages = json_access::member(shader, "stages");
+        if (!stages || !stages->is_object()) {
             continue;
         }
-        for (auto& [_stage_name, stage] : stages->items()) {
+        for (auto& stage_entry : stages->object_range()) {
+            auto& stage = stage_entry.value();
             if (!stage.is_object()) {
                 continue;
             }
@@ -440,7 +443,7 @@ void collect_shader_material_metadata(const PackageExportOptions& options,
         return;
     }
 
-    nlohmann::json metadata = *options.shader_material_metadata;
+    jsoncons::json metadata = *options.shader_material_metadata;
     if (!metadata.is_object()) {
         add_diagnostic(result, PackageExportSeverity::Error, "shader",
                        std::string(shader_materials_entry),
@@ -450,8 +453,8 @@ void collect_shader_material_metadata(const PackageExportOptions& options,
     if (options.strip_shader_sources) {
         strip_shader_stage_sources(metadata);
     }
-    add_entry(entries, result, std::string(shader_materials_entry), string_bytes(metadata.dump(2)),
-              options.include_checksums);
+    add_entry(entries, result, std::string(shader_materials_entry),
+              string_bytes(json_access::dump_pretty(metadata, 2)), options.include_checksums);
 }
 
 void verify_required_shader_binaries(const PackageExportOptions& options,
@@ -463,7 +466,7 @@ void verify_required_shader_binaries(const PackageExportOptions& options,
     }
 
     const auto revisions =
-        shader_binary_revisions(options.shader_material_metadata.value_or(nlohmann::json(nullptr)),
+        shader_binary_revisions(options.shader_material_metadata.value_or(jsoncons::json::null()),
                                 options.required_shader_binary_paths);
     if (!revisions) {
         add_diagnostic(
@@ -531,16 +534,16 @@ void verify_required_seekable_entries(const PackageExportOptions& options,
     }
 }
 
-nlohmann::json build_manifest(const PackageExportOptions& options,
+jsoncons::json build_manifest(const PackageExportOptions& options,
                               const std::vector<PendingEntry>& entries,
                               const PackageExportResult& result)
 {
-    auto manifest = nlohmann::json::object();
+    jsoncons::json manifest = jsoncons::json::object();
     manifest["format"] = "noveltea.runtime-package";
     manifest["runtime_api_version"] = player_runtime_api_version;
     manifest["kind"] = options.kind == PackageExportKind::Runtime ? "runtime" : "editable";
     manifest["created_by"] = options.created_by;
-    manifest["project"] = nlohmann::json::object({
+    manifest["project"] = jsoncons::json::object({
         {"name", options.project_name},
         {"version", options.project_version},
     });
@@ -553,26 +556,30 @@ nlohmann::json build_manifest(const PackageExportOptions& options,
     if (options.platform) {
         manifest["platform"] = *options.platform;
     }
-    manifest["shader_variants"] = options.shader_variants;
+    manifest["shader_variants"] = jsoncons::json(
+        jsoncons::json_array_arg, options.shader_variants.begin(), options.shader_variants.end());
     if (options.shader_material_metadata) {
-        manifest["shader_materials"] = nlohmann::json::object({
+        manifest["shader_materials"] = jsoncons::json::object({
             {"entry", shader_materials_entry},
             {"schema", "noveltea.shader-materials"},
             {"sources_stripped", options.strip_shader_sources},
         });
     }
-    manifest["entries"] = nlohmann::json::array();
+    manifest["entries"] = jsoncons::json::array();
     for (const auto& entry : entries) {
         if (entry.path == manifest_entry) {
             continue;
         }
-        manifest["entries"].push_back(nlohmann::json::object({
+        manifest["entries"].push_back(jsoncons::json::object({
             {"path", entry.path},
             {"size", entry.bytes.size()},
         }));
     }
     if (options.include_checksums) {
-        manifest["checksums"] = result.checksums;
+        jsoncons::json checksums = jsoncons::json::object();
+        for (const auto& [path, digest] : result.checksums)
+            checksums[path] = digest;
+        manifest["checksums"] = std::move(checksums);
     }
     return manifest;
 }
@@ -600,7 +607,7 @@ bool add_zip_entry(mz_zip_archive& archive, const PendingEntry& entry, PackageEx
     return true;
 }
 
-PackageExportResult write_zip(const nlohmann::json& project, const PackageExportOptions& options,
+PackageExportResult write_zip(const jsoncons::json& project, const PackageExportOptions& options,
                               std::vector<std::byte>& bytes)
 {
     PackageExportResult result;
@@ -617,7 +624,8 @@ PackageExportResult write_zip(const nlohmann::json& project, const PackageExport
         required_features = compiled.value_if()->required_features();
     }
     std::vector<PendingEntry> entries;
-    add_entry(entries, result, "game", string_bytes(project.dump()), options.include_checksums);
+    add_entry(entries, result, "game", string_bytes(json_access::dump(project)),
+              options.include_checksums);
 
     for (const auto& root : options.asset_roots) {
         collect_asset_root(root, entries, result, options.include_checksums);
@@ -672,11 +680,14 @@ PackageExportResult write_zip(const nlohmann::json& project, const PackageExport
     }
 
     result.manifest = build_manifest(options, entries, result);
-    if (!required_features.empty())
-        result.manifest["required_features"] = required_features;
-    entries.push_back(PendingEntry{.path = std::string(manifest_entry),
-                                   .bytes = string_bytes(result.manifest.dump(2)),
-                                   .compression = static_cast<mz_uint>(MZ_DEFAULT_COMPRESSION)});
+    if (!required_features.empty()) {
+        result.manifest["required_features"] = jsoncons::json(
+            jsoncons::json_array_arg, required_features.begin(), required_features.end());
+    }
+    entries.push_back(
+        PendingEntry{.path = std::string(manifest_entry),
+                     .bytes = string_bytes(json_access::dump_pretty(result.manifest, 2)),
+                     .compression = static_cast<mz_uint>(MZ_DEFAULT_COMPRESSION)});
 
     if (result.has_errors()) {
         result.success = false;
@@ -728,7 +739,7 @@ bool PackageExportResult::has_errors() const noexcept
     });
 }
 
-PackageExportResult ProjectPackageWriter::write_to_file(const nlohmann::json& project,
+PackageExportResult ProjectPackageWriter::write_to_file(const jsoncons::json& project,
                                                         const std::filesystem::path& path,
                                                         const PackageExportOptions& options)
 {
@@ -768,7 +779,7 @@ PackageExportResult ProjectPackageWriter::write_to_file(const nlohmann::json& pr
     return result;
 }
 
-PackageExportResult ProjectPackageWriter::write_to_memory(const nlohmann::json& project,
+PackageExportResult ProjectPackageWriter::write_to_memory(const jsoncons::json& project,
                                                           const PackageExportOptions& options,
                                                           std::vector<std::byte>& bytes)
 {

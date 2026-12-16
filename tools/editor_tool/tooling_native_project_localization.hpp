@@ -2,7 +2,7 @@
 
 #include "../project_authoring/localization_semantics.hpp"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <filesystem>
 #include <map>
@@ -18,9 +18,9 @@ class ProjectSession;
 struct WorkingFontLocalizationCache {
     struct RecordProjection {
         std::string identity;
-        std::map<std::string, nlohmann::json> messages;
+        std::map<std::string, jsoncons::json> messages;
         std::map<std::string, std::set<std::string>> usages;
-        nlohmann::json usage_formats = nlohmann::json::object();
+        jsoncons::json usage_formats = jsoncons::json::object();
         std::vector<noveltea::authoring::NativeLocalizationTrackingSource> inline_sources;
     };
     std::string dependencies_hash;
@@ -38,18 +38,19 @@ struct WorkingFontLocalizationCache {
 // Certification-only native workflow for named Message targets. Structured,
 // free-form and ambiguous Message identity stays a separately certified source
 // reconciliation responsibility.
-nlohmann::json native_project_localization(const nlohmann::json& request,
+jsoncons::json native_project_localization(const jsoncons::json& request,
                                            noveltea::authoring::ProjectSession& session,
                                            const std::filesystem::path& root);
-nlohmann::json native_project_localization_view(const nlohmann::json& request,
+jsoncons::json native_project_localization_view(const jsoncons::json& request,
                                                 noveltea::authoring::ProjectSession& session,
                                                 bool validated_preparation = false);
-nlohmann::json native_working_localization_view(const nlohmann::json& project);
-nlohmann::json native_working_font_localization_view(
-    const nlohmann::json& project, const std::map<std::string, std::string>* fragment_identities,
-    WorkingFontLocalizationCache* cache);
+jsoncons::json native_working_localization_view(const jsoncons::json& project);
+jsoncons::json
+native_working_font_localization_view(const jsoncons::json& project,
+                                      const std::map<std::string, std::string>* fragment_identities,
+                                      WorkingFontLocalizationCache* cache);
 
 // Pure authoring Message freshness contract shared by native localization
 // editing and cold runtime export diagnostics.
-std::string native_authoring_message_semantic_fingerprint(const nlohmann::json& message);
+std::string native_authoring_message_semantic_fingerprint(const jsoncons::json& message);
 std::string native_authoring_rml_semantic_fingerprint(std::string_view text);

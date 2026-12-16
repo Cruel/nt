@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/feature_view.hpp>
 #include <noveltea/core/flow_executor.hpp>
@@ -7,7 +8,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <fstream>
 #include <iterator>
@@ -57,8 +58,8 @@ CompiledProject load_fixture(std::string_view filename)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     auto decoded = decode_compiled_project(document, std::string(filename));
     REQUIRE(decoded);
     return std::move(decoded).value();
@@ -644,17 +645,19 @@ TEST_CASE("audio Room Anchor Pan Source resolves from effective Room geometry")
         std::string(NOVELTEA_SOURCE_DIR) +
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
-    auto document = nlohmann::json::parse(input, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(input).value();
+
     auto& start = document["definitions"]["rooms"][1];
     REQUIRE(start["id"] == "start");
-    auto stage = std::ranges::find_if(
-        document["stages"], [](const auto& value) { return value["id"] == "room:start:default"; });
-    REQUIRE(stage != document["stages"].end());
-    (*stage)["nodes"].push_back(nlohmann::json::parse(R"({
+    auto stage = std::find_if(
+        (document["stages"]).array_range().begin(), (document["stages"]).array_range().end(),
+        [](const auto& value) { return value["id"] == "room:start:default"; });
+    REQUIRE(stage != (document["stages"]).array_range().end());
+    (*stage)["nodes"].push_back(noveltea::core::json_access::parse(R"({
         "id":"door","anchor":true,"bounds":{"x":0,"y":0,"width":384,"height":432},
         "transform":{"position":[1344,216,0]}
-    })"));
+    })")
+                                    .value());
     auto decoded = decode_compiled_project(document, "audio-room-anchor.json");
     REQUIRE(decoded);
     auto project = std::move(decoded).value();

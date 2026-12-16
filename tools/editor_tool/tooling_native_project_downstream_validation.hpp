@@ -8,7 +8,7 @@
 #include "../project_authoring/validation_work_instrumentation.hpp"
 #include "../project_authoring/native_authoring_messages.hpp"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -24,7 +24,7 @@
 
 namespace noveltea::tooling {
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 using SourceRevisions = std::map<std::string, std::string>;
 
 // The admitting host owns source authority and projection preparation.
@@ -227,8 +227,8 @@ struct NativeDownstreamValidationCache {
         semantic_candidate.reset();
         failed_semantic_identity.clear();
         failed_semantic_sources.clear();
-        failed_semantic_material_inputs = Json();
-        failed_semantic_shader_evidence = Json();
+        failed_semantic_material_inputs = Json::null();
+        failed_semantic_shader_evidence = Json::null();
         failed_semantic_diagnostics.reset();
         semantic_compilation_current = false;
         spatial_mask_inputs.reset();
@@ -285,15 +285,15 @@ public:
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
         try {
             const auto after = sample();
-            stages_[name_] = {
-                {"fileByteReads", after[0] - before_[0]},
-                {"fileBytesRead", after[1] - before_[1]},
-                {"contentHashes", after[2] - before_[2]},
-                {"contentBytesHashed", after[3] - before_[3]},
-                {"parsedYaml", after[4] - before_[4]},
-                {"elapsedMicros",
-                 std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started_)
-                     .count()}};
+            stages_[name_] = Json::object(
+                {{"fileByteReads", after[0] - before_[0]},
+                 {"fileBytesRead", after[1] - before_[1]},
+                 {"contentHashes", after[2] - before_[2]},
+                 {"contentBytesHashed", after[3] - before_[3]},
+                 {"parsedYaml", after[4] - before_[4]},
+                 {"elapsedMicros",
+                  std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started_)
+                      .count()}});
         } catch (...) {
             // Work instrumentation cannot make validation fail.
         }

@@ -2,7 +2,7 @@
 
 #include <filesystem>
 #include <functional>
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 #include <optional>
 #include <string>
 #include <vector>
@@ -10,14 +10,14 @@
 namespace noveltea::cli {
 
 struct PlatformCliResult {
-    nlohmann::ordered_json envelope;
+    jsoncons::ojson envelope;
     std::string human;
 };
 
 // Host-only adapters into the existing native compiler, package writer, image
 // codec and archive writer. Platform staging must not create a second compiler
 // or depend on the legacy ScriptC/TypeScript CLI.
-using PlatformJson = nlohmann::ordered_json;
+using PlatformJson = jsoncons::ojson;
 struct PlatformExportTools {
     std::function<PlatformJson(const PlatformJson&, const PlatformJson&,
                                const std::filesystem::path&)>
@@ -51,7 +51,7 @@ struct PlatformExportTools {
 PlatformCliResult run_native_platform_cli(
     const std::vector<std::string>& command, const std::filesystem::path& project_root,
     bool explicit_project,
-    const std::function<nlohmann::ordered_json(const nlohmann::ordered_json&)>& project_request,
+    const std::function<jsoncons::ojson(const jsoncons::ojson&)>& project_request,
     const PlatformExportTools& export_tools);
 
 } // namespace noveltea::cli

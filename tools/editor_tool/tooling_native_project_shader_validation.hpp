@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <cstddef>
 #include <filesystem>
@@ -36,8 +36,8 @@ public:
     MaterialShaderValidationCache& operator=(const MaterialShaderValidationCache&) = delete;
 
     struct Stage {
-        nlohmann::json compiled;
-        nlohmann::json reflections;
+        jsoncons::json compiled;
+        jsoncons::json reflections;
     };
 
     struct Work {
@@ -48,48 +48,47 @@ public:
         std::size_t interface_reuses = 0;
     };
 
-    nlohmann::json validate(const std::filesystem::path& project_root,
-                            const nlohmann::json& material_programs,
+    jsoncons::json validate(const std::filesystem::path& project_root,
+                            const jsoncons::json& material_programs,
                             const std::map<std::string, std::string>& source_revisions, Work& work,
                             const WorkingShaderSources* working = nullptr,
                             const std::function<void()>& checkpoint = {},
                             const std::vector<std::string>* variants = nullptr);
-    nlohmann::json reflected_materials(const nlohmann::json& compiled,
-                                       const nlohmann::json& effective_materials, Work& work,
+    jsoncons::json reflected_materials(const jsoncons::json& compiled,
+                                       const jsoncons::json& effective_materials, Work& work,
                                        const std::function<void()>& checkpoint = {});
     // Resident-only fast path. A persisted ledger never imports this evidence.
     std::optional<Stage> reuse_certified_stage(
-        const std::filesystem::path& root, const nlohmann::json& material_programs,
-        const nlohmann::json& effective_materials,
+        const std::filesystem::path& root, const jsoncons::json& material_programs,
+        const jsoncons::json& effective_materials,
         const std::map<std::string, std::string>& source_revisions, bool working = false);
-    void certify_stage(const std::filesystem::path& root,
-                       const nlohmann::json& material_programs,
-                       const nlohmann::json& effective_materials,
+    void certify_stage(const std::filesystem::path& root, const jsoncons::json& material_programs,
+                       const jsoncons::json& effective_materials,
                        const std::map<std::string, std::string>& source_revisions,
                        const Stage& stage, Work& work, bool working = false);
-    nlohmann::json ledger() const;
-    bool restore_ledger(const std::filesystem::path& root, const nlohmann::json& snapshot);
+    jsoncons::json ledger() const;
+    bool restore_ledger(const std::filesystem::path& root, const jsoncons::json& snapshot);
     void discard_certified_stage();
     void clear();
 
 private:
     struct Entry {
-        nlohmann::json response;
+        jsoncons::json response;
         std::map<std::string, std::string> source_revisions;
         std::map<std::filesystem::path, std::string> engine_revisions;
         bool failed = false;
     };
     struct ReflectionEntry {
         std::string identity;
-        nlohmann::json diagnostics;
+        jsoncons::json diagnostics;
     };
 
     std::map<std::string, Entry> entries_;
     std::map<std::string, ReflectionEntry> reflection_entries_;
     struct ArtifactProof;
     struct CertifiedStage {
-        nlohmann::json programs;
-        nlohmann::json effective;
+        jsoncons::json programs;
+        jsoncons::json effective;
         std::map<std::string, std::string> dependencies;
         Stage result;
         bool working;
@@ -100,8 +99,8 @@ private:
 
 // One shared projection for both explicit shader commands and resident
 // validation; the latter caches individual Material contributions.
-nlohmann::json material_reflection_diagnostics(const nlohmann::json& compiled,
-                                               const nlohmann::json& effective_materials);
+jsoncons::json material_reflection_diagnostics(const jsoncons::json& compiled,
+                                               const jsoncons::json& effective_materials);
 
 // The saved runtime path uses the same semantic Model channel evidence as
 // working validation. Preset-only Projects need no additional shader work.
@@ -109,13 +108,13 @@ nlohmann::json material_reflection_diagnostics(const nlohmann::json& compiled,
 class RuntimeSemanticShaderFailure : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
-    [[nodiscard]] nlohmann::json diagnostics() const;
+    [[nodiscard]] jsoncons::json diagnostics() const;
 };
 
-[[nodiscard]] nlohmann::json
-compile_pinned_runtime_semantics(const nlohmann::json& project, const nlohmann::json& revisions,
-                                 const nlohmann::json& effective_materials,
-                                 const nlohmann::json& profile, const std::filesystem::path& root,
+[[nodiscard]] jsoncons::json
+compile_pinned_runtime_semantics(const jsoncons::json& project, const jsoncons::json& revisions,
+                                 const jsoncons::json& effective_materials,
+                                 const jsoncons::json& profile, const std::filesystem::path& root,
                                  const std::function<void()>& checkpoint = {});
 
 } // namespace noveltea::tooling

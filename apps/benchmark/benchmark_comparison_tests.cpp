@@ -1,14 +1,35 @@
 #include "benchmark_comparison.hpp"
 #include "benchmark_report.hpp"
-
-#include <nlohmann/json.hpp>
+#include "noveltea/core/json_access.hpp"
 
 #include <cstdio>
 #include <string>
 
 namespace {
 using namespace noveltea::benchmark;
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+
+Json parse_json(std::string_view text)
+{
+    auto parsed = noveltea::core::json_access::parse(text);
+    return parsed ? std::move(*parsed) : Json::null();
+}
+
+std::string dump_json(const Json& value) { return noveltea::core::json_access::dump(value); }
+
+const Json& at_index(const Json& arr, std::size_t index)
+{
+    static const Json null_val = Json::null();
+    const auto* item = noveltea::core::json_access::element(arr, index);
+    return item ? *item : null_val;
+}
+
+const Json& at_key(const Json& obj, std::string_view key)
+{
+    static const Json null_val = Json::null();
+    const auto* item = noveltea::core::json_access::member(obj, key);
+    return item ? *item : null_val;
+}
 
 bool check(bool value, const char* message)
 {
@@ -134,30 +155,30 @@ int main()
                    compare_reports(cpu_baseline, cpu_candidate).controlled,
                "CPU-only workloads ignore irrelevant window dimensions during comparison"))
         return 1;
-    auto cpu_fps = Json::parse(cpu_json);
+    auto cpu_fps = parse_json(cpu_json);
     cpu_fps["scenarios"][0]["aggregate"]["frame_loop_cadence_hz"] = 100;
     ImportedReport rejected_cpu;
-    if (!check(!parse(cpu_fps.dump(), rejected_cpu),
+    if (!check(!parse(dump_json(cpu_fps), rejected_cpu),
                "reject CPU reports that claim a presented-frame cadence"))
         return 1;
-    cpu_fps = Json::parse(cpu_json);
+    cpu_fps = parse_json(cpu_json);
     cpu_fps["scenarios"][0]["graphics"]["renderer"] = "OpenGL";
-    if (!check(!parse(cpu_fps.dump(), rejected_cpu),
+    if (!check(!parse(dump_json(cpu_fps), rejected_cpu),
                "reject CPU reports that invent a renderer identity"))
         return 1;
-    cpu_fps = Json::parse(cpu_json);
+    cpu_fps = parse_json(cpu_json);
     cpu_fps["scenarios"][0]["trials"][0]["cpu_work_batches_per_second"] = "unknown";
-    if (!check(!parse(cpu_fps.dump(), rejected_cpu),
+    if (!check(!parse(dump_json(cpu_fps), rejected_cpu),
                "reject CPU reports with invalid batch throughput metadata"))
         return 1;
 
     // Current report evidence is mandatory even when a backend is unavailable.
-    Json missing_backend = Json::parse(json);
+    const Json missing_backend = parse_json(json);
     for (const char* key : {"asset_workload", "video_decode_backend", "video_decode_fallback",
                             "video_upload_pipeline", "video_hardware_decode_confirmed"}) {
         Json missing = missing_backend;
         missing["scenarios"][0]["graphics"].erase(key);
-        if (!check(!parse(missing.dump(), candidate),
+        if (!check(!parse(dump_json(missing), candidate),
                    "reject reports missing canonical backend evidence"))
             return 1;
     }
@@ -168,26 +189,26 @@ int main()
     Environment asset_host;
     asset_host.platform = "Linux";
     asset_host.frame_path = "asset-source-and-compiled-project-cpu-only";
-    const Json asset_json = Json::parse(example_report(asset_options, asset_host, 0.5));
+    const Json asset_json = parse_json(example_report(asset_options, asset_host, 0.5));
     ImportedReport asset_base, asset_other;
-    if (!check(parse(asset_json.dump(), asset_base) &&
+    if (!check(parse(dump_json(asset_json), asset_base) &&
                    parse(example_report(asset_options, asset_host, 0.4), asset_other) &&
                    compare_reports(asset_base, asset_other).controlled,
                "identical headless asset reports have controlled comparison"))
         return 1;
     Json invalid_asset = asset_json;
     invalid_asset["scenarios"][0]["graphics"]["asset_workload"]["manager_cache"] = "warm";
-    if (!check(!parse(invalid_asset.dump(), candidate),
+    if (!check(!parse(dump_json(invalid_asset), candidate),
                "reject asset workload cache evidence conflicting with configuration"))
         return 1;
     invalid_asset = asset_json;
     invalid_asset["scenarios"][0]["graphics"]["asset_workload"]["source_backend"] = "Web MEMFS";
-    if (!check(!parse(invalid_asset.dump(), candidate),
+    if (!check(!parse(dump_json(invalid_asset), candidate),
                "reject impossible asset source backend for the reported platform"))
         return 1;
     invalid_asset = asset_json;
-    invalid_asset["scenarios"][0]["graphics"]["asset_workload"] = nullptr;
-    if (!check(!parse(invalid_asset.dump(), candidate),
+    invalid_asset["scenarios"][0]["graphics"]["asset_workload"] = Json::null();
+    if (!check(!parse(dump_json(invalid_asset), candidate),
                "reject missing headless asset workload metadata"))
         return 1;
 
@@ -197,11 +218,11 @@ int main()
     decoder_host.platform = "Linux";
     decoder_host.frame_path = "native-vp9-decoder-no-presentation";
     decoder_host.video_codec_backend = "libvpx-vp9";
-    const Json decode_json = Json::parse(example_report(decode_options, decoder_host, 0.3));
+    const Json decode_json = parse_json(example_report(decode_options, decoder_host, 0.3));
     ImportedReport decode_base, decode_other;
     std::string decoder_error;
     const bool decoder_import_a =
-        decode_imported_report(decode_json.dump(), "decoder A", decode_base, decoder_error);
+        decode_imported_report(dump_json(decode_json), "decoder A", decode_base, decoder_error);
     if (!decoder_import_a)
         std::fprintf(stderr, "decoder A import: %s\n", decoder_error.c_str());
     const bool decoder_import_b =
@@ -220,18 +241,18 @@ int main()
     Json switched_backend = decode_json;
     switched_backend["scenarios"][0]["graphics"]["video_decode_backend"] = "nvdec-vp9";
     switched_backend["scenarios"][0]["graphics"]["video_hardware_decode_confirmed"] = true;
-    if (!check(parse(switched_backend.dump(), decode_other) &&
+    if (!check(parse(dump_json(switched_backend), decode_other) &&
                    !compare_reports(decode_base, decode_other).controlled,
                "hardware decoder changes invalidate a controlled comparison"))
         return 1;
     Json incomplete_decode = decode_json;
-    incomplete_decode["scenarios"][0]["graphics"] = nullptr;
-    if (!check(!parse(incomplete_decode.dump(), candidate),
+    incomplete_decode["scenarios"][0]["graphics"] = Json::null();
+    if (!check(!parse(dump_json(incomplete_decode), candidate),
                "completed video report cannot omit all scenario backend evidence"))
         return 1;
     incomplete_decode = decode_json;
-    incomplete_decode["scenarios"][0]["graphics"]["video_decode_backend"] = nullptr;
-    if (!check(!parse(incomplete_decode.dump(), candidate),
+    incomplete_decode["scenarios"][0]["graphics"]["video_decode_backend"] = Json::null();
+    if (!check(!parse(dump_json(incomplete_decode), candidate),
                "completed video decode requires backend identity"))
         return 1;
 
@@ -277,11 +298,11 @@ int main()
     suite_a.quick_suite = true;
     suite_b.quick_suite = true;
     suite_b.scenario = "raw-bgfx-clear";
-    Json suite_b_report = Json::parse(example_report(suite_b, machine, 11));
+    Json suite_b_report = parse_json(example_report(suite_b, machine, 11));
     suite_b_report["scenarios"][0]["id"] = options.scenario;
     if (!check(
             parse(example_report(suite_a, machine, 10), baseline) &&
-                parse(suite_b_report.dump(), candidate) &&
+                parse(dump_json(suite_b_report), candidate) &&
                 compare_reports(baseline, candidate).controlled,
             "Quick Suites compare normalized per-scenario references, not the initial selection"))
         return 1;
@@ -299,15 +320,22 @@ int main()
     paired_options.alternate = std::make_shared<Options>(paired_options);
     paired_options.alternate->rect_count = 5;
     const auto paired_report = example_report(paired_options, machine, 10);
-    if (!check(
-            parse(paired_report, candidate) &&
-                candidate.document["scenarios"][0]["trials"].size() == 3 &&
-                candidate.document["scenarios"][0]["trials"][1]["arm"] == "B" &&
-                candidate.document["scenarios"][0]["alternating"]["baseline"]["completed_trials"] ==
-                    2 &&
-                candidate.document["scenarios"][0]["alternating"]["candidate"]
-                                  ["completed_trials"] == 1,
-            "A/B/A reports retain per-arm trials, summaries and embedded workload B"))
+    if (!check(parse(paired_report, candidate), "import A/B/A report"))
+        return 1;
+    const auto& doc_sc0 = at_index(at_key(candidate.document, "scenarios"), 0);
+    const auto& doc_trials = at_key(doc_sc0, "trials");
+    const auto& doc_alt = at_key(doc_sc0, "alternating");
+    if (!check(doc_trials.size() == 3 &&
+                   noveltea::core::json_access::member_as<std::string_view>(
+                       at_index(at_key(doc_sc0, "trials"), 1), "arm") ==
+                       std::optional<std::string_view>{"B"} &&
+                   noveltea::core::json_access::member_as<std::uint64_t>(
+                       at_key(doc_alt, "baseline"), "completed_trials") ==
+                       std::optional<std::uint64_t>{2} &&
+                   noveltea::core::json_access::member_as<std::uint64_t>(
+                       at_key(doc_alt, "candidate"), "completed_trials") ==
+                       std::optional<std::uint64_t>{1},
+               "A/B/A reports retain per-arm trials, summaries and embedded workload B"))
         return 1;
     ImportedReport paired_a, paired_b;
     if (!check(parse(paired_report, paired_a) && parse(paired_report, paired_b),
@@ -322,10 +350,10 @@ int main()
                                }),
                "A/B/A comparisons only use matching arms, never pooled aggregate"))
         return 1;
-    Json drifted_pair = Json::parse(paired_report);
+    Json drifted_pair = parse_json(paired_report);
     drifted_pair["scenarios"][0]["alternating"]["warnings"].push_back("High A-arm drift");
     drifted_pair["scenarios"][0]["alternating"]["wall_drift_percent"] = 25.0;
-    if (!check(parse(drifted_pair.dump(), paired_b), "import drifted A/B/A report"))
+    if (!check(parse(dump_json(drifted_pair), paired_b), "import drifted A/B/A report"))
         return 1;
     const auto drift_comparison = compare_reports(paired_a, paired_b);
     if (!check(!drift_comparison.controlled &&
@@ -336,171 +364,175 @@ int main()
                "imported A/B/A reliability flags never disappear from comparison"))
         return 1;
 
-    Json broken_pair = Json::parse(paired_report);
+    Json broken_pair = parse_json(paired_report);
     broken_pair["scenarios"][0]["trials"][1]["arm"] = "A";
-    if (!check(!parse(broken_pair.dump(), candidate),
+    if (!check(!parse(dump_json(broken_pair), candidate),
                "report reader rejects incorrect A/B/A order"))
         return 1;
-    broken_pair = Json::parse(paired_report);
+    broken_pair = parse_json(paired_report);
     broken_pair["scenarios"][0]["alternating"]["baseline"]["trial_wall_medians_ms"]["mean_ms"] =
         999.0;
-    if (!check(!parse(broken_pair.dump(), candidate),
+    if (!check(!parse(dump_json(broken_pair), candidate),
                "reject A/B/A summary whose statistics contradict the completed A trials"))
         return 1;
-    broken_pair = Json::parse(paired_report);
+    broken_pair = parse_json(paired_report);
     broken_pair["scenarios"][0].erase("alternating");
-    if (!check(!parse(broken_pair.dump(), candidate), "report reader requires A/B/A summary"))
+    if (!check(!parse(dump_json(broken_pair), candidate), "report reader requires A/B/A summary"))
         return 1;
     Options detailed = options;
     detailed.profile = "diagnostic";
-    const Json detailed_report = Json::parse(example_report(detailed, machine, 11));
-    if (!check(parse(detailed_report.dump(), candidate),
+    const Json detailed_report = parse_json(example_report(detailed, machine, 11));
+    if (!check(parse(dump_json(detailed_report), candidate),
                "accept current owner-scoped diagnostic distributions"))
         return 1;
-    auto broken_diagnostic = detailed_report;
+    Json broken_diagnostic = detailed_report;
     broken_diagnostic["scenarios"][0]["trials"][0]["diagnostic"]["engine_layout_ms"]["p95_ms"] = -1;
-    if (!check(!parse(broken_diagnostic.dump(), candidate),
+    if (!check(!parse(dump_json(broken_diagnostic), candidate),
                "reject negative owner-stage sample quantile"))
         return 1;
     broken_diagnostic = detailed_report;
     broken_diagnostic["scenarios"][0]["trials"][0]["diagnostic"].erase("engine_scope");
-    if (!check(!parse(broken_diagnostic.dump(), candidate),
+    if (!check(!parse(dump_json(broken_diagnostic), candidate),
                "reject obsolete diagnostic schema without owner scope"))
         return 1;
     broken_diagnostic = detailed_report;
     broken_diagnostic["scenarios"][0]["trials"][0]["diagnostic"]["draw_calls"] = "bad";
-    if (!check(!parse(broken_diagnostic.dump(), candidate),
+    if (!check(!parse(dump_json(broken_diagnostic), candidate),
                "reject malformed async bgfx counter summary"))
         return 1;
 
     Options repeated_options = options;
     repeated_options.repeats = 3;
-    const Json repeated_report = Json::parse(example_report(repeated_options, machine, 10));
-    if (!check(parse(repeated_report.dump(), candidate) &&
-                   repeated_report["scenarios"][0]["repeated"]["trials"]["completed_trials"] == 3,
-               "ordinary repeated reports contain a per-trial reliability summary"))
+    const Json repeated_report = parse_json(example_report(repeated_options, machine, 10));
+    if (!check(parse(dump_json(repeated_report), candidate) &&
+                   noveltea::core::json_access::member_as<std::uint64_t>(
+                       at_key(at_key(at_index(at_key(repeated_report, "scenarios"), 0), "repeated"),
+                              "trials"),
+                       "completed_trials") == std::optional<std::uint64_t>{3},
+               "repeated reports retain completed trial counts"))
         return 1;
     Json broken_repeat = repeated_report;
     broken_repeat["scenarios"][0]["repeated"]["trials"]["completed_trials"] = 1;
-    if (!check(!parse(broken_repeat.dump(), candidate),
+    if (!check(!parse(dump_json(broken_repeat), candidate),
                "reject repeated-trial completed count inconsistent with trials"))
         return 1;
     broken_repeat = repeated_report;
     broken_repeat["scenarios"][0]["repeated"]["trials"]["trial_cpu_p95_ms"]["mean_ms"] = 99;
-    if (!check(!parse(broken_repeat.dump(), candidate),
+    if (!check(!parse(dump_json(broken_repeat), candidate),
                "reject fabricated repeated-trial tail statistics"))
         return 1;
 
-    Json malformed = Json::parse(json);
+    Json malformed = parse_json(json);
     ImportedReport untouched = baseline;
     std::string reason;
     malformed["version"] = 2;
-    if (!check(!decode_imported_report(malformed.dump(), "bad", untouched, reason) &&
+    if (!check(!decode_imported_report(dump_json(malformed), "bad", untouched, reason) &&
                    untouched.document == baseline.document,
                "reject obsolete/unknown report version without replacing existing import"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["trials"] = Json::array();
-    if (!check(!parse(malformed.dump(), candidate), "reject complete result with no trials"))
+    if (!check(!parse(dump_json(malformed), candidate), "reject complete result with no trials"))
         return 1;
     // Required completed-trial distributions may not be null, even though
     // unavailable optional diagnostic distributions legitimately may be.
     for (const auto* metric : {"frame_wall_ms", "cpu_operation_ms"}) {
-        malformed = Json::parse(json);
-        malformed["scenarios"][0]["trials"][0][metric] = nullptr;
-        if (!check(!decode_imported_report(malformed.dump(), "missing trial distribution",
+        malformed = parse_json(json);
+        malformed["scenarios"][0]["trials"][0][metric] = Json::null();
+        if (!check(!decode_imported_report(dump_json(malformed), "missing trial distribution",
                                            untouched, reason) &&
                        !reason.empty() && untouched.document == baseline.document,
                    "reject null required trial distribution without aborting or replacing import"))
             return 1;
-        malformed = Json::parse(json);
-        malformed["scenarios"][0]["aggregate"][metric] = nullptr;
+        malformed = parse_json(json);
+        malformed["scenarios"][0]["aggregate"][metric] = Json::null();
         if (!check(
-                !decode_imported_report(malformed.dump(), "missing aggregate distribution",
+                !decode_imported_report(dump_json(malformed), "missing aggregate distribution",
                                         untouched, reason) &&
                     !reason.empty() && untouched.document == baseline.document,
                 "reject null required aggregate distribution without aborting or replacing import"))
             return 1;
     }
-    malformed = Json::parse(paired_report);
-    malformed["scenarios"][0]["alternating"]["baseline"]["trial_wall_medians_ms"] = nullptr;
-    if (!check(!decode_imported_report(malformed.dump(), "missing A/B/A distribution", untouched,
-                                       reason) &&
+    malformed = parse_json(paired_report);
+    malformed["scenarios"][0]["alternating"]["baseline"]["trial_wall_medians_ms"] = Json::null();
+    if (!check(!decode_imported_report(dump_json(malformed), "missing A/B/A distribution",
+                                       untouched, reason) &&
                    !reason.empty() && untouched.document == baseline.document,
                "reject null required A/B/A trial-group distribution without aborting"))
         return 1;
     malformed = repeated_report;
-    malformed["scenarios"][0]["repeated"]["trials"]["trial_cpu_p95_ms"] = nullptr;
-    if (!check(!decode_imported_report(malformed.dump(), "missing repeated distribution", untouched,
-                                       reason) &&
+    malformed["scenarios"][0]["repeated"]["trials"]["trial_cpu_p95_ms"] = Json::null();
+    if (!check(!decode_imported_report(dump_json(malformed), "missing repeated distribution",
+                                       untouched, reason) &&
                    !reason.empty() && untouched.document == baseline.document,
                "reject null repeated-trial distribution without aborting"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["trials"][0].erase("measured_wall_seconds");
-    if (!check(
-            !decode_imported_report(malformed.dump(), "missing elapsed time", untouched, reason) &&
-                !reason.empty() && untouched.document == baseline.document,
-            "reject missing completed-trial elapsed time without aborting"))
-        return 1;
-    malformed = Json::parse(json);
-    malformed["scenarios"][0]["trials"][0]["measured_wall_seconds"] = nullptr;
-    if (!check(!decode_imported_report(malformed.dump(), "null elapsed time", untouched, reason) &&
+    if (!check(!decode_imported_report(dump_json(malformed), "missing elapsed time", untouched,
+                                       reason) &&
                    !reason.empty() && untouched.document == baseline.document,
-               "reject null completed-trial elapsed time without aborting"))
+               "reject missing completed-trial elapsed time without aborting"))
+        return 1;
+    malformed = parse_json(json);
+    malformed["scenarios"][0]["trials"][0]["measured_wall_seconds"] = Json::null();
+    if (!check(
+            !decode_imported_report(dump_json(malformed), "null elapsed time", untouched, reason) &&
+                !reason.empty() && untouched.document == baseline.document,
+            "reject null completed-trial elapsed time without aborting"))
         return 1;
 
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["trials"][0]["frame_wall_ms"]["samples"] = 99;
-    if (!check(!parse(malformed.dump(), candidate),
+    if (!check(!parse(dump_json(malformed), candidate),
                "reject trial distribution count inconsistent with frames"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["aggregate"]["cpu_operation_ms"]["samples"] = 99;
-    if (!check(!parse(malformed.dump(), candidate),
+    if (!check(!parse(dump_json(malformed), candidate),
                "reject aggregate distribution count inconsistent with complete trials"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["trials"][0]["outcome"] = "failed";
-    if (!check(!parse(malformed.dump(), candidate),
+    if (!check(!parse(dump_json(malformed), candidate),
                "reject successful suite with failed trial and retained aggregate"))
         return 1;
-    malformed = Json::parse(paired_report);
+    malformed = parse_json(paired_report);
     malformed["scenarios"][0]["alternating"]["baseline"]["completed_trials"] = 1;
-    if (!check(!parse(malformed.dump(), candidate), "reject incorrect A/B/A arm count"))
+    if (!check(!parse(dump_json(malformed), candidate), "reject incorrect A/B/A arm count"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["aggregate"]["frame_wall_ms"]["p95_ms"] = -1;
-    if (!check(!parse(malformed.dump(), untouched), "reject malformed timing distributions"))
+    if (!check(!parse(dump_json(malformed), untouched), "reject malformed timing distributions"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["configuration"]["settings"]["warmup_seconds"] = "invalid";
-    if (!check(!parse(malformed.dump(), untouched), "reject malformed nested configuration"))
+    if (!check(!parse(dump_json(malformed), untouched), "reject malformed nested configuration"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["graphics"]["browser"] = 15;
-    if (!check(!parse(malformed.dump(), untouched), "reject malformed browser metadata"))
+    if (!check(!parse(dump_json(malformed), untouched), "reject malformed browser metadata"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["id"] = "raw-bgfx-composition";
-    if (!check(!parse(malformed.dump(), untouched),
+    if (!check(!parse(dump_json(malformed), untouched),
                "reject scenario that contradicts the recorded run configuration"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["trials"][0]["interruption_retries"] = -1;
-    if (!check(!parse(malformed.dump(), untouched), "reject invalid interruption count"))
+    if (!check(!parse(dump_json(malformed), untouched), "reject invalid interruption count"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["trials"][0]["raw_samples"] = Json::array({"bad"});
-    if (!check(!parse(malformed.dump(), untouched), "reject malformed raw samples"))
+    if (!check(!parse(dump_json(malformed), untouched), "reject malformed raw samples"))
         return 1;
-    malformed = Json::parse(json);
+    malformed = parse_json(json);
     malformed["scenarios"][0]["trials"][0]["interruption_retries"] = 1;
-    if (!check(!parse(malformed.dump(), candidate), "recovery attempt metadata required"))
+    if (!check(!parse(dump_json(malformed), candidate), "recovery attempt metadata required"))
         return 1;
-    malformed["scenarios"][0]["trials"][0]["interrupted_attempts"] =
-        Json::array({{{"reason", "surface lost"}, {"warmup_frames", 4}, {"measured_frames", 2}}});
-    if (!check(parse(malformed.dump(), candidate), "accept recovered trial") ||
+    malformed["scenarios"][0]["trials"][0]["interrupted_attempts"] = Json::array(
+        {Json::object({{"reason", "surface lost"}, {"warmup_frames", 4}, {"measured_frames", 2}})});
+    if (!check(parse(dump_json(malformed), candidate), "accept recovered trial") ||
         !check(!compare_reports(baseline, candidate).warnings.empty(),
                "comparison surfaces recovery/interruption warnings"))
         return 1;
@@ -521,20 +553,20 @@ int main()
                    restored.presets[1].configuration.duration_seconds == 3.0,
                "last-used run settings and named canonical presets roundtrip"))
         return 1;
-    Json state = Json::parse(encode_dashboard_preferences(settings));
+    Json state = parse_json(encode_dashboard_preferences(settings));
     state["version"] = 2;
-    if (!check(!decode_dashboard_preferences(state.dump(), restored, reason) &&
+    if (!check(!decode_dashboard_preferences(dump_json(state), restored, reason) &&
                    restored.presets.size() == 2,
                "unsupported settings versions are rejected without replacing previous state"))
         return 1;
-    state = Json::parse(encode_dashboard_preferences(settings));
+    state = parse_json(encode_dashboard_preferences(settings));
     state["presets"][1]["name"] = "small";
-    if (!check(!decode_dashboard_preferences(state.dump(), restored, reason),
+    if (!check(!decode_dashboard_preferences(dump_json(state), restored, reason),
                "duplicate preset identities rejected"))
         return 1;
-    state = Json::parse(encode_dashboard_preferences(settings));
+    state = parse_json(encode_dashboard_preferences(settings));
     state["presets"][0]["configuration"]["scenario_version"] = 2;
-    if (!check(!decode_dashboard_preferences(state.dump(), restored, reason),
+    if (!check(!decode_dashboard_preferences(dump_json(state), restored, reason),
                "named presets use current-only canonical run config"))
         return 1;
     std::puts("benchmark comparison and preset contract passed");

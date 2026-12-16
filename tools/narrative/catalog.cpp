@@ -229,7 +229,7 @@ bool admit(Json& value, const Json& schema, Catalog& catalog, const Record& reco
         return false;
     };
     if (schema.contains("oneOf")) {
-        for (const auto& variant : schema["oneOf"]) {
+        for (const auto& variant : schema["oneOf"].array_range()) {
             for (const auto& key : {"type", "kind"}) {
                 if (value.is_object() && value.contains(key) && variant.contains("properties") &&
                     variant["properties"].contains(key) &&
@@ -240,59 +240,63 @@ bool admit(Json& value, const Json& schema, Catalog& catalog, const Record& reco
         }
         return error("Use a declared type/kind discriminator.");
     }
-    const auto type = schema.value("type", "");
+    const auto type = json_access::value_or(schema, "type", std::string(""));
     if ((type == "object" && !value.is_object()) || (type == "array" && !value.is_array()) ||
-        (type == "string" && !value.is_string()) || (type == "boolean" && !value.is_boolean()) ||
+        (type == "string" && !value.is_string()) || (type == "boolean" && !value.is_bool()) ||
         (type == "number" && !value.is_number()) ||
-        (type == "integer" && !(value.is_number_integer() ||
-                                (value.is_number_float() && std::isfinite(value.get<double>()) &&
-                                 std::trunc(value.get<double>()) == value.get<double>()))))
+        (type == "integer" &&
+         !(value.is_int64() || (value.is_double() && std::isfinite(value.as<double>()) &&
+                                std::trunc(value.as<double>()) == value.as<double>()))))
         return error("Expected " + type + ".");
     bool valid = true;
     if (value.is_object()) {
-        if (value.size() < schema.value("x-minProperties", std::size_t{0}))
+        if (value.size() < json_access::value_or(schema, "x-minProperties", std::size_t{0}))
             valid = error("Specify at least one field.");
         if (schema.contains("x-anyFields")) {
             bool present = false;
-            for (const auto& name : schema["x-anyFields"])
-                present = present || value.contains(name.get<std::string>());
+            for (const auto& name : schema["x-anyFields"].array_range())
+                present = present || value.contains(name.as<std::string>());
             if (!present)
                 valid = error("Specify at least one of the declared alternative fields.");
         }
-        for (const auto& required : schema.value("required", Json::array()))
-            if (!value.contains(required.get<std::string>())) {
-                catalog.report(record, "schema", "Required field: " + required.get<std::string>(),
-                               path + "/" + required.get<std::string>());
+        const Json required_fields =
+            schema.contains("required") ? schema.at("required") : Json(Json::array());
+        for (const auto& required : required_fields.array_range())
+            if (!value.contains(required.as<std::string>())) {
+                catalog.report(record, "schema", "Required field: " + required.as<std::string>(),
+                               path + "/" + required.as<std::string>());
                 valid = false;
             }
-        for (auto it = value.begin(); it != value.end(); ++it) {
-            const auto child = path + "/" + token(it.key());
-            if (!schema["properties"].contains(it.key())) {
+        for (auto it = value.object_range().begin(); it != value.object_range().end(); ++it) {
+            const auto child = path + "/" + token(it->key());
+            if (!schema["properties"].contains(it->key())) {
                 catalog.report(record, "schema", "Unknown field " + child + "; remove it.", child);
                 valid = false;
             } else {
-                valid = admit(it.value(), schema["properties"][it.key()], catalog, record, child,
+                valid = admit(it->value(), schema["properties"][it->key()], catalog, record, child,
                               complete) &&
                         valid;
             }
         }
     } else if (value.is_array()) {
-        if (value.size() < schema.value("minItems", std::size_t{0}) ||
-            (schema.contains("maxItems") && value.size() > schema["maxItems"].get<std::size_t>()))
+        if (value.size() < json_access::value_or(schema, "minItems", std::size_t{0}) ||
+            (schema.contains("maxItems") && value.size() > schema["maxItems"].as<std::size_t>()))
             valid = error("Array length is outside the declared bounds.");
         for (std::size_t i = 0; i < value.size(); ++i)
             valid = admit(value[i], schema["items"], catalog, record,
                           path + "/" + std::to_string(i), complete) &&
                     valid;
-        if (complete && value.size() < schema.value("x-completeMinItems", std::size_t{0}))
+        if (complete &&
+            value.size() < json_access::value_or(schema, "x-completeMinItems", std::size_t{0}))
             valid = error("Complete record requires additional entries.");
-        if (schema.value("x-unique", false) || schema.contains("x-uniqueBy")) {
+        if (json_access::value_or(schema, "x-unique", false) || schema.contains("x-uniqueBy")) {
             std::set<std::string> seen;
-            for (const auto& item : value) {
-                const auto field = schema.value("x-uniqueBy", "");
+            for (const auto& item : value.array_range()) {
+                const auto field = json_access::value_or(schema, "x-uniqueBy", std::string(""));
                 if (!field.empty() && (!item.is_object() || !item.contains(field)))
                     continue;
-                const auto key = field.empty() ? item.dump() : item[field].dump();
+                const auto key =
+                    field.empty() ? json_access::dump(item) : json_access::dump(item[field]);
                 if (!seen.insert(key).second) {
                     valid = error("Values/IDs must be unique in this list.");
                     break;
@@ -300,40 +304,39 @@ bool admit(Json& value, const Json& schema, Catalog& catalog, const Record& reco
             }
         }
         if (schema.contains("x-excludedItems"))
-            for (const auto& excluded : schema["x-excludedItems"])
-                if (std::find(value.begin(), value.end(), excluded) != value.end())
-                    valid = error("This list contains a reserved value: " + excluded.dump());
+            for (const auto& excluded : schema["x-excludedItems"].array_range())
+                if (std::find(value.array_range().begin(), value.array_range().end(), excluded) !=
+                    value.array_range().end())
+                    valid = error("This list contains a reserved value: " +
+                                  json_access::dump(excluded));
     } else if (value.is_string()) {
-        auto string = value.get<std::string>();
-        if (schema.value("x-trim", false)) {
+        auto string = value.as<std::string>();
+        if (json_access::value_or(schema, "x-trim", false)) {
             string = authoring::trim_ecmascript(string);
             value = string;
             if (string.empty())
                 valid = error("Text must be nonempty.");
         }
         if (schema.contains("pattern") &&
-            !std::regex_search(string,
-                               cached_regex(schema["pattern"].get_ref<const std::string&>())))
-            valid =
-                error("Expected an identifier matching " + schema["pattern"].get<std::string>());
+            !std::regex_search(string, cached_regex(schema["pattern"].as<std::string>())))
+            valid = error("Expected an identifier matching " + schema["pattern"].as<std::string>());
     }
     if (valid && schema.contains("x-range")) {
         const auto& names = schema["x-range"];
-        const auto minimum = names[0].get<std::string>();
-        const auto maximum = names[1].get<std::string>();
-        if (value.contains(minimum) &&
-            value[minimum].get<double>() > value[maximum].get<double>()) {
+        const auto minimum = names[0].as<std::string>();
+        const auto maximum = names[1].as<std::string>();
+        if (value.contains(minimum) && value[minimum].as<double>() > value[maximum].as<double>()) {
             catalog.report(record, "schema", "Maximum must be at least the minimum.",
                            path + "/" + maximum);
             valid = false;
         }
     }
-    if (valid && schema.value("x-planningRules", false)) {
+    if (valid && json_access::value_or(schema, "x-planningRules", false)) {
         const auto check_count = [&](const char* dimension, const char* counts) {
             if (!value.contains(dimension) || !value.contains(counts))
                 return;
             const auto none = value[dimension] == "none";
-            const auto max = value[counts]["max"].get<std::uint64_t>();
+            const auto max = value[counts]["max"].as<std::uint64_t>();
             if ((none && max > 0) || (!none && max == 0)) {
                 catalog.report(record, "schema", "Count conflicts with declared emphasis.",
                                path + "/" + counts);
@@ -344,8 +347,9 @@ bool admit(Json& value, const Json& schema, Catalog& catalog, const Record& reco
         check_count("puzzle_emphasis", "puzzle_count");
         if (value.contains("branching")) {
             const auto& branching = value["branching"];
-            if (branching.value("depth", "") == "linear" &&
-                branching.value("route_exclusivity", "none") != "none") {
+            if (json_access::value_or(branching, "depth", std::string("")) == "linear" &&
+                json_access::value_or(branching, "route_exclusivity", std::string("none")) !=
+                    "none") {
                 catalog.report(record, "schema", "A linear route cannot have exclusive content.",
                                path + "/branching/route_exclusivity");
                 valid = false;
@@ -359,11 +363,13 @@ bool admit(Json& value, const Json& schema, Catalog& catalog, const Record& reco
                     return false;
                 const auto& budget = production[key];
                 return budget["firmness"] == "hard" &&
-                       used > budget["count"]["max"].get<std::uint64_t>();
+                       used > budget["count"]["max"].as<std::uint64_t>();
             };
             std::size_t variants = 0;
-            for (const auto& illustration : concepts)
-                variants += illustration.value("variants", Json::array()).size();
+            for (const auto& illustration : concepts.array_range())
+                variants += (illustration.contains("variants") ? illustration.at("variants")
+                                                               : Json(Json::array()))
+                                .size();
             if (exceeds("illustrated_backgrounds", concepts.size()) ||
                 exceeds("background_variants", variants)) {
                 catalog.report(record, "schema", "Illustration concepts exceed a hard artwork cap.",
@@ -372,14 +378,15 @@ bool admit(Json& value, const Json& schema, Catalog& catalog, const Record& reco
             }
         }
     }
-    if (valid && schema.value("x-routeFulfillment", false) && value.contains("route_estimates")) {
+    if (valid && json_access::value_or(schema, "x-routeFulfillment", false) &&
+        value.contains("route_estimates")) {
         const auto key = [](const Json& ids) {
-            std::vector<std::string> sorted = ids.get<std::vector<std::string>>();
+            std::vector<std::string> sorted = ids.as<std::vector<std::string>>();
             std::sort(sorted.begin(), sorted.end());
-            return Json(sorted).dump();
+            return json_access::dump(Json(sorted));
         };
         std::set<std::string> declared;
-        for (const auto& route : value["fulfillment"]["any_of"])
+        for (const auto& route : value["fulfillment"]["any_of"].array_range())
             declared.insert(key(route));
         std::set<std::string> seen;
         for (std::size_t i = 0; i < value["route_estimates"].size(); ++i) {
@@ -393,36 +400,37 @@ bool admit(Json& value, const Json& schema, Catalog& catalog, const Record& reco
         }
     }
     if (schema.contains("minimum") && value.is_number() &&
-        value.get<double>() < schema["minimum"].get<double>())
+        value.as<double>() < schema["minimum"].as<double>())
         valid = error("Number is below the declared minimum.");
     if (schema.contains("maximum") && value.is_number() &&
-        value.get<double>() > schema["maximum"].get<double>())
+        value.as<double>() > schema["maximum"].as<double>())
         valid = error("Number exceeds the declared maximum.");
     if (schema.contains("x-implies") && value.is_object()) {
         const auto& rule = schema["x-implies"];
-        const auto when = rule["when"]["field"].get<std::string>();
-        const auto then = rule["then"]["field"].get<std::string>();
+        const auto when = rule["when"]["field"].as<std::string>();
+        const auto then = rule["then"]["field"].as<std::string>();
         if (value.contains(when) && value[when] == rule["when"]["value"] && value.contains(then) &&
             value[then] != rule["then"]["value"]) {
             catalog.report(record, "schema",
-                           "Expected " + then + " = " + rule["then"]["value"].dump() + " when " +
-                               when + " = " + rule["when"]["value"].dump(),
+                           "Expected " + then + " = " + json_access::dump(rule["then"]["value"]) +
+                               " when " + when + " = " + json_access::dump(rule["when"]["value"]),
                            path + "/" + then);
             valid = false;
         }
     }
     if (schema.contains("const") && value != schema["const"])
-        valid = error("Expected " + schema["const"].dump() + ".");
+        valid = error("Expected " + json_access::dump(schema["const"]) + ".");
     if (schema.contains("enum") &&
-        std::find(schema["enum"].begin(), schema["enum"].end(), value) == schema["enum"].end())
-        valid = error("Expected one of " + schema["enum"].dump() + ".");
+        std::find(schema["enum"].array_range().begin(), schema["enum"].array_range().end(),
+                  value) == schema["enum"].array_range().end())
+        valid = error("Expected one of " + json_access::dump(schema["enum"]) + ".");
     return valid;
 }
 void references(const Json& value, const Json& schema, Catalog& catalog, const Record& record,
                 const std::string& path)
 {
     if (schema.contains("oneOf")) {
-        for (const auto& variant : schema["oneOf"])
+        for (const auto& variant : schema["oneOf"].array_range())
             for (const auto& key : {"type", "kind"})
                 if (value.contains(key) && variant["properties"].contains(key) &&
                     value[key] == variant["properties"][key]["const"]) {
@@ -430,15 +438,17 @@ void references(const Json& value, const Json& schema, Catalog& catalog, const R
                     return;
                 }
     } else if (value.is_object()) {
-        for (auto it = value.begin(); it != value.end(); ++it)
-            references(it.value(), schema["properties"][it.key()], catalog, record,
-                       path + "/" + token(it.key()));
+        for (auto it = value.object_range().begin(); it != value.object_range().end(); ++it)
+            references(it->value(), schema["properties"][it->key()], catalog, record,
+                       path + "/" + token(it->key()));
     } else if (value.is_array()) {
         for (std::size_t i = 0; i < value.size(); ++i)
             references(value[i], schema["items"], catalog, record, path + "/" + std::to_string(i));
-    } else if (path != "/id" && schema.value("pattern", "").find("\\.") != std::string::npos) {
-        catalog.references.push_back(
-            catalog.located(record, path, {{"source", record.metadata["id"]}, {"target", value}}));
+    } else if (path != "/id" &&
+               json_access::value_or(schema, "pattern", std::string("")).find("\\.") !=
+                   std::string::npos) {
+        catalog.references.push_back(catalog.located(
+            record, path, Json::object({{"source", record.metadata["id"]}, {"target", value}})));
     }
 }
 } // namespace
@@ -456,7 +466,8 @@ void Catalog::report(const Record& record, const std::string& code, const std::s
                      const std::string& pointer)
 {
     diagnostics.push_back(
-        located(record, pointer, {{"code", code}, {"severity", "error"}, {"message", message}}));
+        located(record, pointer,
+                Json::object({{"code", code}, {"severity", "error"}, {"message", message}})));
 }
 const Record* Catalog::find(const std::string& id) const
 {
@@ -466,7 +477,7 @@ const Record* Catalog::find(const std::string& id) const
 }
 const Json& parsed_contract()
 {
-    static const Json contract = Json::parse(contract_source);
+    static const Json contract = json_access::parse_ordered(contract_source).value();
     return contract;
 }
 Catalog read_catalog(const std::filesystem::path& root,
@@ -475,7 +486,7 @@ Catalog read_catalog(const std::filesystem::path& root,
     Catalog catalog;
     const auto& contract = parsed_contract();
     const auto& schema = contract["record"];
-    Record root_record{".", {}, {}, {}, {{"", {1, 1}}}};
+    Record root_record{".", Json::null(), {}, {}, {{"", {1, 1}}}};
     std::vector<std::filesystem::path> paths;
     bool root_readable = true;
     try {
@@ -571,8 +582,10 @@ Catalog read_catalog(const std::filesystem::path& root,
             catalog.rejected_records.push_back(std::move(record));
             continue;
         }
-        const bool complete = !record.metadata.is_object() ||
-                              record.metadata.value("completeness", Json()) != "partial";
+        const bool complete =
+            !record.metadata.is_object() ||
+            (record.metadata.contains("completeness") ? record.metadata.at("completeness")
+                                                      : Json::null()) != "partial";
         if (!admit(record.metadata, schema, catalog, record, "", complete)) {
             catalog.rejected_records.push_back(std::move(record));
             continue;
@@ -587,10 +600,10 @@ Catalog read_catalog(const std::filesystem::path& root,
     unsigned directions = 0;
     for (const auto& record : catalog.records) {
         const auto& m = record.metadata;
-        auto& previous = identities[m["id"].get<std::string>()];
+        auto& previous = identities[m["id"].as<std::string>()];
         if (!previous.empty())
             catalog.report(record, "duplicate-id",
-                           m["id"].get<std::string>() + " already declared in " +
+                           m["id"].as<std::string>() + " already declared in " +
                                previous.front()->path + "; assign a unique ID.",
                            "/id");
         previous.push_back(&record);
@@ -601,8 +614,8 @@ Catalog read_catalog(const std::filesystem::path& root,
         catalog.report(root_record, "creative-direction-count",
                        "Expected one non-superseded Creative Direction, found " +
                            std::to_string(directions));
-    for (const auto& ref : catalog.references) {
-        const auto target = ref["target"].get<std::string>();
+    for (const auto& ref : catalog.references.array_range()) {
+        const auto target = ref["target"].as<std::string>();
         if (identities[target].size() != 1) {
             auto diagnostic = ref;
             diagnostic["code"] = "broken-reference";
@@ -629,10 +642,12 @@ Json validate(const std::filesystem::path& root, const std::string& base,
     const auto& contract = parsed_contract();
     Json records = Json::array();
     for (const auto& r : catalog.records)
-        records.push_back({{"path", r.path}, {"metadata", r.metadata}, {"body", r.body}});
-    Json authorization = {{"status", "not-assessed"},
-                          {"reason", "Structural validation alone does not establish human "
-                                     "authorization."}};
+        records.push_back(
+            Json::object({{"path", r.path}, {"metadata", r.metadata}, {"body", r.body}}));
+    Json authorization =
+        Json::object({{"status", "not-assessed"},
+                      {"reason", "Structural validation alone does not establish human "
+                                 "authorization."}});
     Json protection = nullptr;
     if (!base.empty()) {
         try {
@@ -640,32 +655,33 @@ Json validate(const std::filesystem::path& root, const std::string& base,
             const bool approval_required = !protection.at("findings").empty();
             const bool complete = catalog.diagnostics.empty();
             protection["complete"] = complete;
-            authorization = {{"status", !complete           ? "indeterminate"
-                                        : approval_required ? "approval-required"
-                                                            : "unchanged"},
-                             {"verified", false},
-                             {"reason", "Git metadata comparison detects changes but cannot "
-                                        "verify human authorization."}};
+            authorization =
+                Json::object({{"status", !complete           ? "indeterminate"
+                                         : approval_required ? "approval-required"
+                                                             : "unchanged"},
+                              {"verified", false},
+                              {"reason", "Git metadata comparison detects changes but cannot "
+                                         "verify human authorization."}});
         } catch (const std::exception& error) {
-            catalog.diagnostics.push_back(
+            catalog.diagnostics.push_back(Json::object(
                 {{"code", "baseline-invalid"},
                  {"severity", "error"},
                  {"path", "."},
                  {"pointer", ""},
                  {"line", 1},
                  {"column", 1},
-                 {"message", std::string("Cannot verify Git baseline: ") + error.what()}});
-            protection = {{"status", "unavailable"},
-                          {"findings", Json::array()},
-                          {"reason", "Baseline inspection failed closed."}};
+                 {"message", std::string("Cannot verify Git baseline: ") + error.what()}}));
+            protection = Json::object({{"status", "unavailable"},
+                                       {"findings", Json::array()},
+                                       {"reason", "Baseline inspection failed closed."}});
         }
     }
-    Json result = {{"contractRevision", contract["revision"]},
-                   {"records", records},
-                   {"diagnostics", catalog.diagnostics},
-                   {"reverseReferences", catalog.references},
-                   {"coverage", coverage},
-                   {"authorization", authorization}};
+    Json result = Json::object({{"contractRevision", contract["revision"]},
+                                {"records", records},
+                                {"diagnostics", catalog.diagnostics},
+                                {"reverseReferences", catalog.references},
+                                {"coverage", coverage},
+                                {"authorization", authorization}});
     if (!base.empty())
         result["protection"] = protection;
     if (readiness)

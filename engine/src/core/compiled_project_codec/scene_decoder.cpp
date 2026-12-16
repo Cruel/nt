@@ -9,7 +9,7 @@ namespace noveltea::core::compiled::wire::detail {
 namespace {
 
 std::optional<ScenePresentationOwner> decode_scene_presentation_owner(Decoder& decoder,
-                                                                      const nlohmann::json& value,
+                                                                      const jsoncons::json& value,
                                                                       std::string_view pointer)
 {
     return decoder.enumeration<ScenePresentationOwner>(
@@ -20,7 +20,7 @@ std::optional<ScenePresentationOwner> decode_scene_presentation_owner(Decoder& d
 }
 
 std::optional<MaterialParameterValue> decode_material_parameter_value(Decoder& decoder,
-                                                                      const nlohmann::json& value,
+                                                                      const jsoncons::json& value,
                                                                       std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"type", "value"}))
@@ -45,8 +45,10 @@ std::optional<MaterialParameterValue> decode_material_parameter_value(Decoder& d
         std::vector<double> result;
         result.reserve(size);
         for (std::size_t index = 0; index < size; ++index) {
-            auto component = decoder.finite_number((*payload)[index],
-                                                   payload_pointer + "/" + std::to_string(index));
+            const auto* elem = json_access::element(*payload, index);
+            auto component =
+                elem ? decoder.finite_number(*elem, payload_pointer + "/" + std::to_string(index))
+                     : std::nullopt;
             if (!component)
                 return std::nullopt;
             result.push_back(*component);
@@ -88,12 +90,13 @@ std::optional<MaterialParameterValue> decode_material_parameter_value(Decoder& d
                    : std::nullopt;
     }
     if (*type == "int") {
-        if (!payload->is_number_integer()) {
+        const auto integer = json_access::get<std::int64_t>(*payload);
+        if (!integer) {
             decoder.error(k_code_number, "Material integer value must be an integer.",
                           payload_pointer);
             return std::nullopt;
         }
-        return MaterialParameterValue{payload->get<std::int64_t>()};
+        return MaterialParameterValue{*integer};
     }
     if (*type == "bool") {
         auto flag = decoder.boolean(*payload, payload_pointer);
@@ -104,7 +107,7 @@ std::optional<MaterialParameterValue> decode_material_parameter_value(Decoder& d
     return std::nullopt;
 }
 
-bool decode_layout_scale_overrides(Decoder& decoder, const nlohmann::json& owner,
+bool decode_layout_scale_overrides(Decoder& decoder, const jsoncons::json& owner,
                                    std::string_view pointer, LayoutScaleOverrides& overrides)
 {
     const auto* value = json_access::member(owner, "scaleOverrides");
@@ -136,11 +139,11 @@ bool decode_layout_scale_overrides(Decoder& decoder, const nlohmann::json& owner
 }
 
 std::optional<std::vector<SceneInputBinding>>
-decode_scene_input_bindings(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_scene_input_bindings(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     return decoder.array<SceneInputBinding>(
         value, pointer,
-        [&](const nlohmann::json& binding,
+        [&](const jsoncons::json& binding,
             const std::string& binding_pointer) -> std::optional<SceneInputBinding> {
             if (!decoder.object(binding, binding_pointer, {"inputId", "value"}))
                 return std::nullopt;
@@ -160,7 +163,7 @@ decode_scene_input_bindings(Decoder& decoder, const nlohmann::json& value, std::
 }
 
 std::optional<CharacterInitialWorldLocation>
-decode_character_world_location(Decoder& decoder, const nlohmann::json& value,
+decode_character_world_location(Decoder& decoder, const jsoncons::json& value,
                                 std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -192,7 +195,7 @@ decode_character_world_location(Decoder& decoder, const nlohmann::json& value,
 }
 
 std::optional<SceneGameplayInstanceRef>
-decode_scene_instance_ref(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_scene_instance_ref(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected Scene Gameplay Instance reference object.",
@@ -235,7 +238,7 @@ decode_scene_instance_ref(Decoder& decoder, const nlohmann::json& value, std::st
 }
 
 std::optional<SceneInstanceConfigurationSource>
-decode_scene_configuration_source(Decoder& decoder, const nlohmann::json& value,
+decode_scene_configuration_source(Decoder& decoder, const jsoncons::json& value,
                                   std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -280,7 +283,7 @@ decode_scene_configuration_source(Decoder& decoder, const nlohmann::json& value,
 namespace {
 
 std::optional<SceneRuntimeWorldOperation> decode_scene_world_operation(Decoder& decoder,
-                                                                       const nlohmann::json& value,
+                                                                       const jsoncons::json& value,
                                                                        std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -430,7 +433,7 @@ std::optional<SceneRuntimeWorldOperation> decode_scene_world_operation(Decoder& 
 } // namespace
 
 std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decoder,
-                                                                  const nlohmann::json& value,
+                                                                  const jsoncons::json& value,
                                                                   std::string_view pointer)
 {
     const auto* owner_value = decoder.member(value, "owner", pointer);
@@ -501,8 +504,8 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
 
     const auto decode_selector = [&](const char* key,
                                      std::uint32_t max_index) -> std::optional<ModelSelectorValue> {
-        const auto it = value.find(key);
-        if (it == value.end() || it->is_null())
+        const auto* it = json_access::member(value, key);
+        if (!it || it->is_null())
             return std::nullopt;
         const auto p = pointer_child(pointer, key);
         if (it->is_string()) {
@@ -524,7 +527,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
     ModelPlaybackCommand cmd{.owner = *owner, .target = std::move(*target), .action = *action};
     cmd.clip = decode_selector("clip", model_limits::clips);
     cmd.node = decode_selector("node", model_limits::asset_nodes);
-    if (const auto it = value.find("fadeMs"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "fadeMs")) {
         const auto duration =
             decoder.unsigned_integer<std::uint32_t>(*it, pointer_child(pointer, "fadeMs"));
         if (!duration || *duration > 10000 ||
@@ -535,7 +538,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         }
         cmd.fade_ms = *duration;
     }
-    if (const auto it = value.find("layer"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "layer")) {
         const auto layer =
             decoder.unsigned_integer<std::uint8_t>(*it, pointer_child(pointer, "layer"));
         if (!layer || *layer >= model_layer_count) {
@@ -545,14 +548,14 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         }
         cmd.layer = *layer;
     }
-    if (const auto it = value.find("mode"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "mode")) {
         cmd.mode = decoder.enumeration<ModelLayerMode>(
             *it, pointer_child(pointer, "mode"),
             {{"override", ModelLayerMode::Override}, {"additive", ModelLayerMode::Additive}});
         if (!cmd.mode)
             return std::nullopt;
     }
-    if (const auto it = value.find("weight"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "weight")) {
         cmd.weight = decoder.finite_number(*it, pointer_child(pointer, "weight"));
         if (!cmd.weight || *cmd.weight < 0 || *cmd.weight > 1) {
             decoder.error(k_code_number, "Model layer weight must be in [0, 1].",
@@ -560,7 +563,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
             return std::nullopt;
         }
     }
-    if (const auto it = value.find("mask"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "mask")) {
         const auto path = pointer_child(pointer, "mask");
         if (!it->is_array() || it->size() > model_limits::scene_nodes) {
             decoder.error(k_code_type, "Invalid Model layer mask.", path);
@@ -568,7 +571,8 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         }
         cmd.mask.emplace();
         for (std::size_t i = 0; i < it->size(); ++i) {
-            auto name = decoder.string((*it)[i], pointer_index(path, i));
+            const auto* elem = json_access::element(*it, i);
+            auto name = elem ? decoder.string(*elem, pointer_index(path, i)) : std::nullopt;
             if (!name || name->empty()) {
                 decoder.error(k_code_type, "Expected nonempty Model mask selector.",
                               pointer_index(path, i));
@@ -577,7 +581,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
             cmd.mask->emplace_back(std::move(*name));
         }
     }
-    if (const auto it = value.find("morphTarget"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "morphTarget")) {
         cmd.morph_target = decoder.string(*it, pointer_child(pointer, "morphTarget"));
         if (!cmd.morph_target || cmd.morph_target->empty()) {
             decoder.error(k_code_type, "Expected nonempty Model morph selector.",
@@ -585,7 +589,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
             return std::nullopt;
         }
     }
-    if (const auto it = value.find("morphWeight"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "morphWeight")) {
         cmd.morph_weight = decoder.finite_number(*it, pointer_child(pointer, "morphWeight"));
         if (!cmd.morph_weight || *cmd.morph_weight < -4 || *cmd.morph_weight > 4) {
             decoder.error(k_code_number, "Model morph weight must be in [-4, 4].",
@@ -593,13 +597,13 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
             return std::nullopt;
         }
     }
-    if (const auto it = value.find("visible"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "visible")) {
         cmd.visible = decoder.boolean(*it, pointer_child(pointer, "visible"));
         if (!cmd.visible)
             return std::nullopt;
     }
 
-    if (const auto it = value.find("loopMode"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "loopMode"); it && !it->is_null()) {
         auto loop =
             decoder.enumeration<MotionTrackLoop>(*it, pointer_child(pointer, "loopMode"),
                                                  {{"once", MotionTrackLoop::Once},
@@ -609,7 +613,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
             return std::nullopt;
         cmd.loop = *loop;
     }
-    if (const auto it = value.find("clock"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "clock"); it && !it->is_null()) {
         auto clock = decoder.enumeration<ModelClock>(
             *it, pointer_child(pointer, "clock"),
             {{"gameplay", ModelClock::Gameplay}, {"ambient", ModelClock::Ambient}});
@@ -617,7 +621,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
             return std::nullopt;
         cmd.clock = *clock;
     }
-    if (const auto it = value.find("rate"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "rate"); it && !it->is_null()) {
         auto rate = decoder.finite_number(*it, pointer_child(pointer, "rate"));
         if (!rate || !std::isfinite(*rate) || *rate <= 0.0 || *rate > 64.0) {
             decoder.error(k_code_number, "Model playback rate must be in (0, 64].",
@@ -626,19 +630,19 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         }
         cmd.rate = *rate;
     }
-    if (const auto it = value.find("paused"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "paused"); it && !it->is_null()) {
         auto b = decoder.boolean(*it, pointer_child(pointer, "paused"));
         if (!b)
             return std::nullopt;
         cmd.paused = *b;
     }
-    if (const auto it = value.find("replace"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "replace"); it && !it->is_null()) {
         auto b = decoder.boolean(*it, pointer_child(pointer, "replace"));
         if (!b)
             return std::nullopt;
         cmd.replace = *b;
     }
-    if (const auto it = value.find("seconds"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "seconds"); it && !it->is_null()) {
         auto s = decoder.finite_number(*it, pointer_child(pointer, "seconds"));
         if (!s || !std::isfinite(*s)) {
             decoder.error(k_code_number, "Model seek seconds must be finite.",
@@ -647,39 +651,42 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         }
         cmd.seconds = *s;
     }
-    if (const auto it = value.find("additive"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "additive"); it && !it->is_null()) {
         auto b = decoder.boolean(*it, pointer_child(pointer, "additive"));
         if (!b)
             return std::nullopt;
         cmd.additive = *b;
     }
-    if (const auto it = value.find("transform"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "transform"); it && !it->is_null()) {
         const auto tp = pointer_child(pointer, "transform");
         if (!decoder.object(*it, tp, {"position", "rotationDeg", "scale"}))
             return std::nullopt;
         TransformOverride tr;
         const auto decode_vec3 = [&](const char* key) -> std::optional<Vec3> {
-            const auto f = it->find(key);
-            if (f == it->end() || f->is_null())
+            const auto* f = json_access::member(*it, key);
+            if (!f || f->is_null())
                 return std::nullopt;
             const auto fp = pointer_child(tp, key);
             if (!f->is_array() || f->size() != 3) {
                 decoder.error(k_code_type, "Expected 3-component vector.", fp);
                 return std::nullopt;
             }
-            auto x = decoder.finite_number((*f)[0], pointer_index(fp, 0));
-            auto y = decoder.finite_number((*f)[1], pointer_index(fp, 1));
-            auto z = decoder.finite_number((*f)[2], pointer_index(fp, 2));
+            const auto* x_val = json_access::element(*f, 0);
+            const auto* y_val = json_access::element(*f, 1);
+            const auto* z_val = json_access::element(*f, 2);
+            auto x = x_val ? decoder.finite_number(*x_val, pointer_index(fp, 0)) : std::nullopt;
+            auto y = y_val ? decoder.finite_number(*y_val, pointer_index(fp, 1)) : std::nullopt;
+            auto z = z_val ? decoder.finite_number(*z_val, pointer_index(fp, 2)) : std::nullopt;
             if (!x || !y || !z)
                 return std::nullopt;
             return Vec3{static_cast<float>(*x), static_cast<float>(*y), static_cast<float>(*z)};
         };
-        if (it->contains("position"))
+        if (json_access::member(*it, "position"))
             tr.position = decode_vec3("position");
-        if (it->contains("rotationDeg"))
+        if (json_access::member(*it, "rotationDeg"))
             if (auto deg = decode_vec3("rotationDeg"))
                 tr.rotation = euler_yxz_degrees(*deg);
-        if (it->contains("scale"))
+        if (json_access::member(*it, "scale"))
             tr.scale = decode_vec3("scale");
         if (!valid_stage_transform_override(tr) || tr == TransformOverride{}) {
             decoder.error(k_code_type, "Invalid Model Node transform override.", tp);
@@ -765,7 +772,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
 }
 
 std::optional<SceneInstruction>
-decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected a Scene instruction object.", std::string(pointer));
@@ -815,7 +822,9 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                           std::string(pointer));
             return std::nullopt;
         }
-        for (const auto& [name, source] : inputs->items()) {
+        for (const auto& entry : inputs->object_range()) {
+            const auto name = std::string(entry.key());
+            const auto& source = entry.value();
             const auto path = pointer_child(pointer_child(pointer, "inputs"), name);
             if (!source.is_object() || source.size() != 1) {
                 decoder.error(k_code_type, "Expected one Activity input source.", path);
@@ -843,7 +852,9 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                 return std::nullopt;
             }
         }
-        for (const auto& [name, branch] : outcomes->items()) {
+        for (const auto& entry : outcomes->object_range()) {
+            const auto name = std::string(entry.key());
+            const auto& branch = entry.value();
             const auto path = pointer_child(pointer_child(pointer, "outcomes"), name);
             if (!decoder.object(branch, path, {"targetInstructionId", "payloadProperty"}))
                 return std::nullopt;
@@ -941,13 +952,13 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         std::vector<MaterialApplicationTextureOverride> material_textures;
         bool material_ok = material_value != nullptr;
         if (material_value && !material_value->is_null()) {
-            nlohmann::json application{
+            auto application = jsoncons::json::object({
                 {"material", *material_value},
                 {"parameters",
-                 material_parameters_value ? *material_parameters_value : nlohmann::json::array()},
+                 material_parameters_value ? *material_parameters_value : jsoncons::json::array()},
                 {"textures",
-                 material_textures_value ? *material_textures_value : nlohmann::json::array()},
-            };
+                 material_textures_value ? *material_textures_value : jsoncons::json::array()},
+            });
             auto decoded = decode_material_application(decoder, application, pointer);
             material_ok = decoded.has_value();
             if (decoded) {
@@ -1534,7 +1545,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             operations_value
                 ? decoder.array<SceneRuntimeWorldOperation>(
                       *operations_value, pointer_child(pointer, "operations"),
-                      [&](const nlohmann::json& operation, const std::string& operation_pointer) {
+                      [&](const jsoncons::json& operation, const std::string& operation_pointer) {
                           return decode_scene_world_operation(decoder, operation,
                                                               operation_pointer);
                       })
@@ -1585,7 +1596,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             bindings_value
                 ? decoder.array<SceneInteractionBinding>(
                       *bindings_value, pointer_child(pointer, "bindings"),
-                      [&](const nlohmann::json& binding, const std::string& binding_pointer)
+                      [&](const jsoncons::json& binding, const std::string& binding_pointer)
                           -> std::optional<SceneInteractionBinding> {
                           if (!decoder.object(binding, binding_pointer, {"slotId", "subject"}))
                               return std::nullopt;
@@ -1814,7 +1825,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             branches_value
                 ? decoder.array<SceneBranch>(
                       *branches_value, pointer_child(pointer, "branches"),
-                      [&](const nlohmann::json& branch,
+                      [&](const jsoncons::json& branch,
                           const std::string& branch_pointer) -> std::optional<SceneBranch> {
                           if (!decoder.object(branch, branch_pointer,
                                               {"condition", "id", "targetInstructionId"}))
@@ -1874,7 +1885,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             options_value
                 ? decoder.array<SceneChoiceOption>(
                       *options_value, pointer_child(pointer, "options"),
-                      [&](const nlohmann::json& option,
+                      [&](const jsoncons::json& option,
                           const std::string& option_pointer) -> std::optional<SceneChoiceOption> {
                           if (!decoder.object(option, option_pointer,
                                               {"condition", "effects", "id", "label",
@@ -2192,13 +2203,13 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         std::vector<MaterialApplicationTextureOverride> material_textures;
         bool material_ok = material_value != nullptr;
         if (material_value && !material_value->is_null()) {
-            nlohmann::json application{
+            auto application = jsoncons::json::object({
                 {"material", *material_value},
                 {"parameters",
-                 material_parameters_value ? *material_parameters_value : nlohmann::json::array()},
+                 material_parameters_value ? *material_parameters_value : jsoncons::json::array()},
                 {"textures",
-                 material_textures_value ? *material_textures_value : nlohmann::json::array()},
-            };
+                 material_textures_value ? *material_textures_value : jsoncons::json::array()},
+            });
             auto decoded = decode_material_application(decoder, application, pointer);
             material_ok = decoded.has_value();
             if (decoded) {
@@ -2221,17 +2232,20 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                          : std::nullopt;
         std::optional<std::int32_t> order;
         if (order_value) {
-            if (!order_value->is_number_integer())
-                decoder.error(k_code_number, "Postprocess order must be an integer.",
-                              pointer_child(pointer, "order"));
-            else {
-                const auto wide = order_value->get<std::int64_t>();
-                if (wide < std::numeric_limits<std::int32_t>::min() ||
-                    wide > std::numeric_limits<std::int32_t>::max())
+            const auto wide = json_access::get<std::int64_t>(*order_value);
+            if (!wide) {
+                if (order_value->is_int64() || order_value->is_uint64())
                     decoder.error(k_code_number, "Postprocess order exceeds the supported range.",
                                   pointer_child(pointer, "order"));
                 else
-                    order = static_cast<std::int32_t>(wide);
+                    decoder.error(k_code_number, "Postprocess order must be an integer.",
+                                  pointer_child(pointer, "order"));
+            } else if (*wide < std::numeric_limits<std::int32_t>::min() ||
+                       *wide > std::numeric_limits<std::int32_t>::max()) {
+                decoder.error(k_code_number, "Postprocess order exceeds the supported range.",
+                              pointer_child(pointer, "order"));
+            } else {
+                order = static_cast<std::int32_t>(*wide);
             }
         }
         auto clock = clock_value
@@ -2300,7 +2314,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         if (!slot || !address_value ||
             !decoder.object(*address_value, address_path, {"compositionInstances", "terminal"}))
             return std::nullopt;
-        const auto path = [&](const nlohmann::json& item, const std::string& p) {
+        const auto path = [&](const jsoncons::json& item, const std::string& p) {
             return decoder.array<StageNodeId>(item, p, [&](const auto& segment, const auto& sp) {
                 return decoder.id<StageNodeId>(segment, sp);
             });
@@ -2322,8 +2336,8 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         }
         LightOverride fields;
         const auto color = [&](const char* name, std::optional<Color>& output) {
-            const auto it = patch->find(name);
-            if (it == patch->end())
+            const auto* it = json_access::member(*patch, name);
+            if (!it)
                 return true;
             const auto p = pointer_child(patch_path, name);
             const auto text = decoder.string(*it, p);
@@ -2334,8 +2348,8 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             return output.has_value();
         };
         const auto number = [&](const char* name, std::optional<float>& output) {
-            const auto it = patch->find(name);
-            if (it == patch->end())
+            const auto* it = json_access::member(*patch, name);
+            if (!it)
                 return true;
             const auto p = pointer_child(patch_path, name);
             auto n = decoder.finite_number(*it, p);
@@ -2346,7 +2360,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             output = static_cast<float>(*n);
             return true;
         };
-        if (const auto it = patch->find("enabled"); it != patch->end()) {
+        if (const auto* it = json_access::member(*patch, "enabled")) {
             fields.enabled = decoder.boolean(*it, pointer_child(patch_path, "enabled"));
             if (!fields.enabled)
                 return std::nullopt;
@@ -2414,7 +2428,9 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             return std::nullopt;
         }
         CompositionInputs set;
-        for (const auto& [name, input] : set_value->items()) {
+        for (const auto& entry : set_value->object_range()) {
+            const auto name = std::string(entry.key());
+            const auto& input = entry.value();
             auto decoded = decode_composition_value(
                 decoder, input, pointer_child(pointer_child(pointer, "set"), name));
             if (!decoded)
@@ -2454,14 +2470,14 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
                                                                    pointer_child(pointer, "owner"))
                                  : std::nullopt;
-        const auto decode_node_path = [&](const nlohmann::json& item,
+        const auto decode_node_path = [&](const jsoncons::json& item,
                                           const std::string& path) -> std::optional<StageNodePath> {
             if (!item.is_array() || item.empty() || item.size() > max_stage_node_depth) {
                 decoder.error(k_code_type, "Expected a nonempty bounded Stage Node path.", path);
                 return std::nullopt;
             }
             return decoder.array<StageNodeId>(
-                item, path, [&](const nlohmann::json& entry, const std::string& entry_path) {
+                item, path, [&](const jsoncons::json& entry, const std::string& entry_path) {
                     return decoder.id<StageNodeId>(entry, entry_path);
                 });
         };
@@ -2513,7 +2529,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                           pointer_child(pointer, "target"));
         }
         const auto decode_track_ref =
-            [&](const nlohmann::json& item,
+            [&](const jsoncons::json& item,
                 const std::string& path) -> std::optional<MotionTrackRef> {
             if (!item.is_object()) {
                 decoder.error(k_code_type, "Expected a Motion Track reference object.", path);
@@ -2630,7 +2646,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             children_value
                 ? decoder.array<TransitionGroupMutation>(
                       *children_value, pointer_child(pointer, "children"),
-                      [&](const nlohmann::json& child, const std::string& child_pointer)
+                      [&](const jsoncons::json& child, const std::string& child_pointer)
                           -> std::optional<TransitionGroupMutation> {
                           if (!child.is_object()) {
                               decoder.error(k_code_type, "Expected a TransitionGroup child object.",
@@ -2701,15 +2717,15 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                               std::vector<MaterialApplicationTextureOverride> material_textures;
                               bool material_ok = material_value != nullptr;
                               if (material_value && !material_value->is_null()) {
-                                  nlohmann::json application{
+                                  auto application = jsoncons::json::object({
                                       {"material", *material_value},
                                       {"parameters", material_parameters_value
                                                          ? *material_parameters_value
-                                                         : nlohmann::json::array()},
+                                                         : jsoncons::json::array()},
                                       {"textures", material_textures_value
                                                        ? *material_textures_value
-                                                       : nlohmann::json::array()},
-                                  };
+                                                       : jsoncons::json::array()},
+                                  });
                                   auto decoded = decode_material_application(decoder, application,
                                                                              child_pointer);
                                   material_ok = decoded.has_value();
@@ -2997,7 +3013,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     return std::nullopt;
 }
 
-std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::json& value,
+std::optional<SceneDefinition> decode_scene(Decoder& decoder, const jsoncons::json& value,
                                             std::string_view pointer)
 {
     if (!decoder.object(
@@ -3062,7 +3078,7 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
         inputs_value
             ? decoder.array<SceneInputDefinition>(
                   *inputs_value, pointer_child(pointer, "inputs"),
-                  [&](const nlohmann::json& input,
+                  [&](const jsoncons::json& input,
                       const std::string& input_pointer) -> std::optional<SceneInputDefinition> {
                       if (!decoder.object(input, input_pointer,
                                           {"defaultValue", "id", "label", "nullable", "type"}))
@@ -3112,7 +3128,7 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
         outcomes_value
             ? decoder.array<SceneOutcomeDefinition>(
                   *outcomes_value, pointer_child(pointer, "outcomes"),
-                  [&](const nlohmann::json& outcome,
+                  [&](const jsoncons::json& outcome,
                       const std::string& outcome_pointer) -> std::optional<SceneOutcomeDefinition> {
                       if (!decoder.object(outcome, outcome_pointer, {"id", "label"}))
                           return std::nullopt;
@@ -3147,7 +3163,7 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
             events_value
                 ? decoder.array<DecodedEvent>(
                       *events_value, pointer_child(program_pointer, "events"),
-                      [&](const nlohmann::json& event,
+                      [&](const jsoncons::json& event,
                           const std::string& event_pointer) -> std::optional<DecodedEvent> {
                           if (!decoder.object(event, event_pointer,
                                               {"completionDependencies", "id", "instruction",
@@ -3202,7 +3218,7 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
                                   ? decoder.array<SceneStepId>(
                                         *dependencies_value,
                                         pointer_child(event_pointer, "completionDependencies"),
-                                        [&](const nlohmann::json& item,
+                                        [&](const jsoncons::json& item,
                                             const std::string& item_pointer) {
                                             return decoder.id<SceneStepId>(item, item_pointer);
                                         })
@@ -3223,8 +3239,7 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
                               return std::nullopt;
                           }
                           bool block_rollback = false;
-                          if (const auto field = event.find("blockRollback");
-                              field != event.end()) {
+                          if (const auto* field = json_access::member(event, "blockRollback")) {
                               const auto parsed = decoder.boolean(
                                   *field, pointer_child(event_pointer, "blockRollback"));
                               if (!parsed)

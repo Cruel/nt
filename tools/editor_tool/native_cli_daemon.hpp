@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <functional>
 #include <optional>
@@ -18,8 +18,7 @@ std::optional<std::string> native_daemon_certification_runtime_root();
 
 // The resident owner captures a completed validation envelope before rendering
 // it, allowing either public output format to use the same proven result.
-void capture_completed_validation(const nlohmann::ordered_json& envelope,
-                                  std::string_view human_message);
+void capture_completed_validation(const jsoncons::ojson& envelope, std::string_view human_message);
 
 // Nullopt means the broker could not be started before dispatch, so the native
 // caller may execute locally. An attempted invocation is never replayed.
@@ -38,14 +37,13 @@ ComfyUiExecutionHooks native_disposable_comfyui_hooks(bool json_mode);
 
 // Immutable worker requests must resolve only against the pinned owner capture.
 // A physical source proof may inspect disk, but never readmit Project semantics.
-std::optional<nlohmann::ordered_json>
-pinned_native_project_request(const nlohmann::ordered_json& request);
+std::optional<jsoncons::ojson> pinned_native_project_request(const jsoncons::ojson& request);
 
 // Hidden broker/worker entrypoints of the same installed native executable.
 // Returns nullopt for an ordinary public CLI invocation.
 std::optional<int> run_native_daemon_process(
     const std::vector<std::string>& argv,
     const std::function<int(const std::vector<std::string>&)>& run_local,
-    const std::function<nlohmann::ordered_json(const nlohmann::ordered_json&)>& project_request);
+    const std::function<jsoncons::ojson(const jsoncons::ojson&)>& project_request);
 
 } // namespace noveltea::cli

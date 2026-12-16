@@ -1,4 +1,5 @@
 #include "native_authoring_programs.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include "native_authoring_messages.hpp"
 #include "native_authoring_shared.hpp"
@@ -11,15 +12,16 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
 
 const Json& object(const Json& source, std::string_view key)
 {
     static const Json empty = Json::object();
     if (!source.is_object())
         return empty;
-    const auto it = source.find(std::string(key));
-    return it != source.end() && it->is_object() ? *it : empty;
+    const auto* it = json_access::member(source, key);
+    return it && it->is_object() ? *it : empty;
 }
 
 const Json& array(const Json& source, std::string_view key)
@@ -27,22 +29,22 @@ const Json& array(const Json& source, std::string_view key)
     static const Json empty = Json::array();
     if (!source.is_object())
         return empty;
-    const auto it = source.find(std::string(key));
-    return it != source.end() && it->is_array() ? *it : empty;
+    const auto* it = json_access::member(source, key);
+    return it && it->is_array() ? *it : empty;
 }
 
 Json optional(const Json& source, std::string_view key)
 {
     if (!source.is_object())
         return nullptr;
-    auto it = source.find(std::string(key));
-    return it == source.end() ? Json(nullptr) : *it;
+    const auto* it = json_access::member(source, key);
+    return !it ? Json(nullptr) : *it;
 }
 
 std::string str(const Json& source, std::string_view key)
 {
     const auto value = optional(source, key);
-    return value.is_string() ? value.get<std::string>() : "";
+    return value.is_string() ? value.as<std::string>() : "";
 }
 
 std::string escape(std::string_view source)
@@ -63,7 +65,7 @@ Json reference(const Json& authored, std::string_view kind)
 {
     if (authored.is_null())
         return nullptr;
-    return {{"kind", kind}, {"id", object(authored, "$ref").at("id")}};
+    return Json::object({{"kind", kind}, {"id", object(authored, "$ref").at("id")}});
 }
 
 Json fields(const Json& source, std::initializer_list<std::string_view> names)
@@ -79,9 +81,10 @@ Json flow_target(const Json& source)
 {
     const auto kind = str(source, "kind");
     if (kind == "return" || kind == "end")
-        return {{"kind", kind}};
+        return Json::object({{"kind", kind}});
     if (kind == "scene" || kind == "dialogue" || kind == "room")
-        return {{"kind", kind}, {kind, Json{{"kind", kind}, {"id", source.at("id")}}}};
+        return Json::object(
+            {{"kind", kind}, {kind, Json::object({{"kind", kind}, {"id", source.at("id")}})}});
     throw std::runtime_error("Unsupported Flow target '" + kind + "'.");
 }
 
@@ -89,7 +92,7 @@ Json commands(const Json& project, const NativeMessageProjection& messages, cons
               const std::string& path)
 {
     Json result = Json::array();
-    for (const auto& item : items) {
+    for (const auto& item : items.array_range()) {
         const auto at = path + "/@" + escape(str(item, "id"));
         try {
             result.push_back(lower_gameplay_command(project, messages, item, at));
@@ -105,10 +108,10 @@ Json commands(const Json& project, const NativeMessageProjection& messages, cons
 Json program(const Json& project, const NativeMessageProjection& messages, const Json& source,
              const std::string& path)
 {
-    return {{"instructions",
-             commands(project, messages, array(source, "instructions"), path + "/instructions")},
-            {"completion", flow_target(source.at("completion"))},
-            {"outcome", source.at("outcome")}};
+    return Json::object({{"instructions", commands(project, messages, array(source, "instructions"),
+                                                   path + "/instructions")},
+                         {"completion", flow_target(source.at("completion"))},
+                         {"outcome", source.at("outcome")}});
 }
 
 Json stage_state(const Json& source)
@@ -123,7 +126,7 @@ Json media(const Json& source)
 {
     const auto kind = str(source, "kind");
     if (kind == "image")
-        return {{"kind", kind}, {"asset", reference(source.at("asset"), "asset")}};
+        return Json::object({{"kind", kind}, {"asset", reference(source.at("asset"), "asset")}});
     if (kind == "character") {
         Json result =
             fields(source, {"kind", "profileId", "poseId", "expressionId", "appearanceId"});
@@ -157,24 +160,26 @@ Json semantic_cue(const Json& cue)
             output["content"] = media(mutation.at("content"));
         result["mutation"] = std::move(output);
     } else if (kind == "gesture") {
-        result.update(fields(cue, {"slotId", "gestureId", "waitForCompletion", "skippable"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(cue, {"slotId", "gestureId", "waitForCompletion", "skippable"})));
     } else if (kind == "voice" || kind == "sound-effect") {
-        result.update(fields(cue, {"pausePolicy", "gain", "pan", "waitForCompletion",
-                                   "skipBehavior", "causality", "synchronized", "startMs"}));
-        if (kind == "voice" && !cue.value("speechSync", true))
+        result.merge_or_update(static_cast<const Json&>(
+            fields(cue, {"pausePolicy", "gain", "pan", "waitForCompletion", "skipBehavior",
+                         "causality", "synchronized", "startMs"})));
+        if (kind == "voice" && !json_access::value_or(cue, "speechSync", true))
             result["speechSync"] = false;
         result["asset"] = reference(cue.at("asset"), "asset");
         if (kind == "voice" && cue.contains("duck") && cue.at("duck") == false)
             result["duck"] = false;
     } else if (kind == "audio-filter") {
-        result.update(lower_audio_filter_fields(cue));
+        result.merge_or_update(static_cast<const Json&>(lower_audio_filter_fields(cue)));
     } else if (kind == "model-playback") {
-        result.update(
+        result.merge_or_update(static_cast<const Json&>(
             fields(cue, {"owner",       "target",  "action",  "clip",    "loopMode", "clock",
                          "rate",        "paused",  "replace", "seconds", "node",     "transform",
                          "additive",    "layer",   "mode",    "weight",  "mask",     "morphTarget",
-                         "morphWeight", "visible", "fadeMs"}));
-        if (result.value("fadeMs", 0u) == 0)
+                         "morphWeight", "visible", "fadeMs"})));
+        if (json_access::value_or(result, "fadeMs", 0u) == 0)
             result.erase("fadeMs");
     } else if (kind == "camera") {
         result["emphasis"] = cue.at("emphasis");
@@ -188,23 +193,24 @@ Json sequence_segments(const Json& project, const NativeMessageProjection& messa
                        const Json& block, const std::string& block_path)
 {
     Json output = Json::array();
-    for (const auto& segment : array(block, "segments")) {
+    for (const auto& segment : array(block, "segments").array_range()) {
         const auto kind = str(segment, "type");
         if (kind == "comment")
             continue;
         const auto path = block_path + "/segments/@" + escape(str(segment, "id"));
         try {
-            Json result{{"id", segment.at("id")}};
+            Json result = Json::object({{"id", segment.at("id")}});
             if (segment.contains("condition"))
                 result["condition"] = lower_gameplay_condition(segment.at("condition"));
             if (kind == "run-lua") {
-                result.update(fields(segment, {"source", "mayYield"}));
+                result.merge_or_update(
+                    static_cast<const Json&>(fields(segment, {"source", "mayYield"})));
                 result["kind"] = "run-lua";
             } else if (kind == "call-scene") {
                 result["kind"] = "call-scene";
                 result["scene"] = reference(segment.at("scene"), "scene");
                 Json inputs = Json::array();
-                for (const auto& binding : array(segment, "inputs"))
+                for (const auto& binding : array(segment, "inputs").array_range())
                     inputs.push_back(fields(binding, {"inputId", "value"}));
                 result["inputs"] = std::move(inputs);
                 result["uiPolicy"] = segment.at("uiPolicy");
@@ -224,24 +230,27 @@ Json sequence_segments(const Json& project, const NativeMessageProjection& messa
                 result["text"] =
                     lower_authoring_text(project, messages, segment.at("text"), path + "/text");
                 Json cues = Json::array();
-                for (const auto& cue : array(segment, "cues"))
+                for (const auto& cue : array(segment, "cues").array_range())
                     if (str(cue, "kind") != "active-text" && str(cue, "kind") != "invalid-markup")
                         cues.push_back(semantic_cue(cue));
                 // Authored cue array order is not runtime order. Preserve both
                 // position dimensions, then sort by stable semantic cue ID.
-                std::sort(cues.begin(), cues.end(), [](const Json& left, const Json& right) {
-                    const auto& a = left.at("position");
-                    const auto& b = right.at("position");
-                    if (a.at("offset") != b.at("offset"))
-                        return a.at("offset") < b.at("offset");
-                    if (a.at("order") != b.at("order"))
-                        return a.at("order") < b.at("order");
-                    return left.at("id").get<std::string>() < right.at("id").get<std::string>();
-                });
+                std::sort(cues.array_range().begin(), cues.array_range().end(),
+                          [](const Json& left, const Json& right) {
+                              const auto& a = left.at("position");
+                              const auto& b = right.at("position");
+                              if (a.at("offset") != b.at("offset"))
+                                  return a.at("offset") < b.at("offset");
+                              if (a.at("order") != b.at("order"))
+                                  return a.at("order") < b.at("order");
+                              return left.at("id").as<std::string>() <
+                                     right.at("id").as<std::string>();
+                          });
                 result["cues"] = std::move(cues);
                 result["effects"] =
                     commands(project, messages, array(segment, "effects"), path + "/effects");
-                result.update(fields(segment, {"showOnce", "logged", "autosaveSafePoint"}));
+                result.merge_or_update(static_cast<const Json&>(
+                    fields(segment, {"showOnce", "logged", "autosaveSafePoint"})));
             } else {
                 throw std::runtime_error("Unsupported Dialogue segment '" + kind + "'.");
             }
@@ -259,11 +268,11 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
               Json& target, const std::string& path)
 {
     Json blocks = Json::array();
-    for (const auto& block : array(data, "blocks")) {
+    for (const auto& block : array(data, "blocks").array_range()) {
         const auto kind = str(block, "type");
         if (kind == "comment")
             continue;
-        Json item{{"id", block.at("id")}};
+        Json item = Json::object({{"id", block.at("id")}});
         if (kind == "choice") {
             item["kind"] = "choice";
         } else if (kind == "redirect") {
@@ -284,7 +293,7 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
         blocks.push_back(std::move(item));
     }
     Json edges = Json::array();
-    for (const auto& edge : array(data, "edges")) {
+    for (const auto& edge : array(data, "edges").array_range()) {
         const auto kind = str(edge, "kind");
         Json result = fields(edge, {"id", "kind", "fromBlockId", "toBlockId"});
         if (kind == "choice") {
@@ -295,7 +304,8 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
                 result["condition"] = lower_gameplay_condition(edge.at("condition"));
             result["effects"] =
                 commands(project, messages, array(edge, "effects"), at + "/effects");
-            result.update(fields(edge, {"logged", "autosaveSafePoint"}));
+            result.merge_or_update(
+                static_cast<const Json&>(fields(edge, {"logged", "autosaveSafePoint"})));
             for (const auto* field : {"seenTracking", "seenKey"})
                 if (edge.contains(field))
                     result[field] = edge.at(field);
@@ -305,24 +315,24 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
         edges.push_back(std::move(result));
     }
     Json stage = Json::array();
-    for (const auto& slot : array(data, "stageSlots"))
-        stage.push_back(
+    for (const auto& slot : array(data, "stageSlots").array_range())
+        stage.push_back(Json::object(
             {{"id", slot.at("id")},
              {"speakerSync", slot.at("speakerSync")},
              {"initial", optional(slot, "initial").is_null() ? Json(nullptr)
-                                                             : stage_state(slot.at("initial"))}});
+                                                             : stage_state(slot.at("initial"))}}));
     Json media_slots = Json::array();
-    for (const auto& slot : array(data, "mediaSlots"))
-        media_slots.push_back(
+    for (const auto& slot : array(data, "mediaSlots").array_range())
+        media_slots.push_back(Json::object(
             {{"id", slot.at("id")},
              {"visible", slot.at("visible")},
              {"initial",
-              optional(slot, "initial").is_null() ? Json(nullptr) : media(slot.at("initial"))}});
+              optional(slot, "initial").is_null() ? Json(nullptr) : media(slot.at("initial"))}}));
     target["stageSlots"] = std::move(stage);
     target["mediaSlots"] = std::move(media_slots);
-    target["program"] = {{"entryBlockId", data.at("entryBlockId")},
-                         {"blocks", std::move(blocks)},
-                         {"edges", std::move(edges)}};
+    target["program"] = Json::object({{"entryBlockId", data.at("entryBlockId")},
+                                      {"blocks", std::move(blocks)},
+                                      {"edges", std::move(edges)}});
     target["completion"] = flow_target(data.at("completion"));
     for (const auto* field :
          {"presentationMode", "windowPolicy", "meta", "includeChoicesInWindow", "maxWindowEntries"})
@@ -338,7 +348,7 @@ Json lower_dialogue_interaction_programs(const Json& project,
                                          const NativeMessageProjection& messages, Json draft)
 {
     const Json& authored = messages.lowered_project;
-    for (auto& target : draft["definitions"]["dialogues"]) {
+    for (auto& target : draft.at("definitions").at("dialogues").array_range()) {
         const auto id = str(target, "id");
         const auto path = "/dialogues/" + escape(id) + "/data";
         const auto& data = object(object(authored.at("dialogues"), id), "data");
@@ -352,7 +362,7 @@ Json lower_dialogue_interaction_programs(const Json& project,
             throw std::runtime_error("at " + path + ": " + error.what());
         }
     }
-    for (auto& verb : draft["definitions"]["verbs"]) {
+    for (auto& verb : draft.at("definitions").at("verbs").array_range()) {
         const auto id = str(verb, "id");
         const auto path = "/verbs/" + escape(id) + "/data";
         const auto& data = object(object(authored.at("verbs"), id), "data");
@@ -367,22 +377,22 @@ Json lower_dialogue_interaction_programs(const Json& project,
         verb["defaultProgram"] =
             program(project, messages, data.at("defaultProgram"), path + "/defaultProgram");
     }
-    for (auto& target : draft["definitions"]["interactions"]) {
+    for (auto& target : draft.at("definitions").at("interactions").array_range()) {
         const auto id = str(target, "id");
         const auto path = "/interactions/" + escape(id) + "/data";
         const auto& data = object(object(authored.at("interactions"), id), "data");
         if (data.empty())
             throw std::runtime_error("at " + path + ": Validated Interaction data is missing.");
         Json rules = Json::array();
-        for (const auto& rule : array(data, "rules")) {
+        for (const auto& rule : array(data, "rules").array_range()) {
             const auto at = path + "/rules/@" + escape(str(rule, "id"));
             Json slots = Json::array();
-            for (const auto& slot : array(rule, "slots")) {
+            for (const auto& slot : array(rule, "slots").array_range()) {
                 Json selectors = Json::array();
-                for (const auto& source : array(slot, "selectors"))
+                for (const auto& source : array(slot, "selectors").array_range())
                     selectors.push_back(lower_subject_selector(source));
-                slots.push_back(
-                    {{"slotId", slot.at("slotId")}, {"selectors", std::move(selectors)}});
+                slots.push_back(Json::object(
+                    {{"slotId", slot.at("slotId")}, {"selectors", std::move(selectors)}}));
             }
             Json offer = nullptr;
             if (!optional(rule, "offer").is_null()) {
@@ -391,14 +401,14 @@ Json lower_dialogue_interaction_programs(const Json& project,
                 if (authored_offer.contains("condition"))
                     offer["condition"] = lower_gameplay_condition(authored_offer.at("condition"));
             }
-            rules.push_back(
+            rules.push_back(Json::object(
                 {{"id", rule.at("id")},
                  {"verb", reference(rule.at("verb"), "verb")},
                  {"slots", std::move(slots)},
                  {"offer", std::move(offer)},
                  {"guard", lower_gameplay_condition(rule.at("guard"))},
                  {"priority", rule.at("priority")},
-                 {"program", program(project, messages, rule.at("program"), at + "/program")}});
+                 {"program", program(project, messages, rule.at("program"), at + "/program")}}));
         }
         target["rules"] = std::move(rules);
     }

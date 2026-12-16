@@ -4,6 +4,7 @@
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
+#include "noveltea/core/json_access.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,23 +12,21 @@
 #include <string>
 #include <utility>
 
-#include <nlohmann/json.hpp>
-
 namespace noveltea {
 namespace {
 
 #if NOVELTEA_ENABLE_DEVTOOLS
-nlohmann::json runtime_debug_value(const core::RuntimeValue& value)
+jsoncons::json runtime_debug_value(const core::RuntimeValue& value)
 {
     return std::visit(
-        [](const auto& typed) -> nlohmann::json {
+        [](const auto& typed) -> jsoncons::json {
             using T = std::decay_t<decltype(typed)>;
             if constexpr (std::is_same_v<T, std::monostate>)
-                return nullptr;
+                return jsoncons::json::null();
             else if constexpr (std::is_same_v<T, core::MessageRef>)
-                return nlohmann::json{{"messageId", typed.id}};
+                return jsoncons::json::object({{"messageId", typed.id}});
             else
-                return typed;
+                return jsoncons::json(typed);
         },
         value);
 }
@@ -66,53 +65,60 @@ std::string runtime_debug_event_label(std::string_view kind, std::string_view id
 
 std::string typed_mutation_result(host::PreviewMutationResult result)
 {
-    nlohmann::json encoded{{"accepted", result.accepted},
-                           {"kind", runtime_debug_event_kind(result.kind)},
-                           {"id", result.id},
-                           {"debugOnly", true},
-                           {"label", runtime_debug_event_label(result.kind, result.id)},
-                           {"rejected", !result.accepted},
-                           {"target", {{"type", "runtime-debug-target"}, {"id", result.id}}}};
+    jsoncons::json encoded = jsoncons::json::object(
+        {{"accepted", result.accepted},
+         {"kind", runtime_debug_event_kind(result.kind)},
+         {"id", result.id},
+         {"debugOnly", true},
+         {"label", runtime_debug_event_label(result.kind, result.id)},
+         {"rejected", !result.accepted},
+         {"target",
+          jsoncons::json::object({{"type", "runtime-debug-target"}, {"id", result.id}})}});
     if (!result.message.empty())
         encoded["message"] = std::move(result.message);
     if (result.old_value)
         encoded["oldValue"] = runtime_debug_value(*result.old_value);
     if (result.new_value)
         encoded["newValue"] = runtime_debug_value(*result.new_value);
-    return encoded.dump();
+    return core::json_access::dump(encoded);
 }
 
-nlohmann::json preview_entity_ref(std::string type, std::string id, std::string collection = {})
+jsoncons::json preview_entity_ref(std::string type, std::string id, std::string collection = {})
 {
-    nlohmann::json result = {{"type", std::move(type)}, {"id", std::move(id)}};
+    jsoncons::json result =
+        jsoncons::json::object({{"type", std::move(type)}, {"id", std::move(id)}});
     if (!collection.empty())
         result["collection"] = std::move(collection);
     return result;
 }
 
-nlohmann::json encode_interaction_subject(const core::compiled::InteractionSubject& subject)
+jsoncons::json encode_interaction_subject(const core::compiled::InteractionSubject& subject)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, core::compiled::CharacterInteractionSubject>)
-                return {{"kind", "character"}, {"id", value.character.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "character"}, {"id", value.character.text()}});
             else if constexpr (std::is_same_v<T, core::compiled::InteractableInteractionSubject>)
-                return {{"kind", "interactable"}, {"id", value.interactable.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "interactable"}, {"id", value.interactable.text()}});
             else
                 return std::visit(
-                    [](const auto& reference) -> nlohmann::json {
+                    [](const auto& reference) -> jsoncons::json {
                         using R = std::decay_t<decltype(reference)>;
                         if constexpr (std::is_same_v<R, core::RoomFeatureRef>)
-                            return {{"kind", "feature"},
-                                    {"ownerKind", "room"},
-                                    {"ownerId", reference.room.text()},
-                                    {"featureId", reference.feature_id.text()}};
+                            return jsoncons::json::object(
+                                {{"kind", "feature"},
+                                 {"ownerKind", "room"},
+                                 {"ownerId", reference.room.text()},
+                                 {"featureId", reference.feature_id.text()}});
                         else
-                            return {{"kind", "feature"},
-                                    {"ownerKind", "interactable"},
-                                    {"ownerId", reference.interactable.text()},
-                                    {"featureId", reference.feature_id.text()}};
+                            return jsoncons::json::object(
+                                {{"kind", "feature"},
+                                 {"ownerKind", "interactable"},
+                                 {"ownerId", reference.interactable.text()},
+                                 {"featureId", reference.feature_id.text()}});
                     },
                     value.feature);
         },
@@ -133,52 +139,53 @@ std::string preview_diagnostic_severity(core::ErrorSeverity severity)
     return "error";
 }
 
-nlohmann::json
+jsoncons::json
 encode_preview_checkpoint_snapshot(const core::CheckpointRuntimeObservation* checkpoint)
 {
     if (checkpoint == nullptr)
-        return nlohmann::json::object();
-    nlohmann::json issues = nlohmann::json::array();
+        return jsoncons::json::object();
+    jsoncons::json issues = jsoncons::json::array();
     for (const auto& issue : checkpoint->readiness.issues) {
-        issues.push_back({{"reason", static_cast<std::uint8_t>(issue.reason)},
-                          {"code", issue.diagnostic.code},
-                          {"message", issue.diagnostic.message},
-                          {"hasBarrier", issue.barrier.has_value()}});
+        issues.push_back(
+            jsoncons::json::object({{"reason", static_cast<std::uint8_t>(issue.reason)},
+                                    {"code", issue.diagnostic.code},
+                                    {"message", issue.diagnostic.message},
+                                    {"hasBarrier", issue.barrier.has_value()}}));
     }
-    nlohmann::json retained = nullptr;
+    jsoncons::json retained = jsoncons::json::null();
     if (checkpoint->retained_revision && checkpoint->retained_metadata) {
-        retained = {{"revision", checkpoint->retained_revision->number()},
-                    {"saveFileFormatVersion", core::save_file_format_version},
-                    {"project", checkpoint->retained_metadata->project.text()},
-                    {"projectVersion", checkpoint->retained_metadata->project_version},
-                    {"saveContract", checkpoint->retained_metadata->save_contract},
-                    {"playTimeMs", checkpoint->retained_metadata->play_time.count()}};
+        retained = jsoncons::json::object(
+            {{"revision", checkpoint->retained_revision->number()},
+             {"saveFileFormatVersion", core::save_file_format_version},
+             {"project", checkpoint->retained_metadata->project.text()},
+             {"projectVersion", checkpoint->retained_metadata->project_version},
+             {"saveContract", checkpoint->retained_metadata->save_contract},
+             {"playTimeMs", checkpoint->retained_metadata->play_time.count()}});
     }
-    nlohmann::json reconstructible = nullptr;
+    jsoncons::json reconstructible = jsoncons::json::null();
     if (checkpoint->presentation.reconstructible_activity) {
         const auto& activity = *checkpoint->presentation.reconstructible_activity;
-        reconstructible = {
-            {"snapshotRevision", activity.snapshot.number()},
-            {"actorIdleCount", activity.actor_idles.size()},
-            {"environmentLoopCount", activity.environment_loops.size()},
-            {"desiredAudioCount", activity.desired_audio.size()},
-        };
+        reconstructible =
+            jsoncons::json::object({{"snapshotRevision", activity.snapshot.number()},
+                                    {"actorIdleCount", activity.actor_idles.size()},
+                                    {"environmentLoopCount", activity.environment_loops.size()},
+                                    {"desiredAudioCount", activity.desired_audio.size()}});
     }
-    return {
-        {"readinessRevision", checkpoint->readiness.revision.number()},
-        {"canCapture", checkpoint->readiness.can_capture()},
-        {"issues", std::move(issues)},
-        {"presentationStatusRevision", checkpoint->presentation.revision.number()},
-        {"activeBarrierCount", checkpoint->presentation.active_barriers.size()},
-        {"reconstructibleActivity", std::move(reconstructible)},
-        {"retained", std::move(retained)},
-        {"replayDistance",
-         {{"structuralGenerations", checkpoint->replay_distance.structural_generations},
-          {"timeGenerations", checkpoint->replay_distance.time_generations},
-          {"playTimeMs", checkpoint->replay_distance.play_time.count()}}},
-        {"thumbnailAvailable", checkpoint->thumbnail_available},
-        {"thumbnailCapturePending", checkpoint->thumbnail_capture_pending},
-    };
+    return jsoncons::json::object(
+        {{"readinessRevision", checkpoint->readiness.revision.number()},
+         {"canCapture", checkpoint->readiness.can_capture()},
+         {"issues", std::move(issues)},
+         {"presentationStatusRevision", checkpoint->presentation.revision.number()},
+         {"activeBarrierCount", checkpoint->presentation.active_barriers.size()},
+         {"reconstructibleActivity", std::move(reconstructible)},
+         {"retained", std::move(retained)},
+         {"replayDistance",
+          jsoncons::json::object(
+              {{"structuralGenerations", checkpoint->replay_distance.structural_generations},
+               {"timeGenerations", checkpoint->replay_distance.time_generations},
+               {"playTimeMs", checkpoint->replay_distance.play_time.count()}})},
+         {"thumbnailAvailable", checkpoint->thumbnail_available},
+         {"thumbnailCapturePending", checkpoint->thumbnail_capture_pending}});
 }
 
 const core::CheckpointRuntimeObservation*
@@ -192,7 +199,7 @@ published_checkpoint(const runtime::RuntimePublication& publication)
     return nullptr;
 }
 
-nlohmann::json encode_preview_debug_snapshot(const runtime::RuntimePublication& publication,
+jsoncons::json encode_preview_debug_snapshot(const runtime::RuntimePublication& publication,
                                              const core::Diagnostics& diagnostics,
                                              bool preview_running)
 {
@@ -200,152 +207,158 @@ nlohmann::json encode_preview_debug_snapshot(const runtime::RuntimePublication& 
     const auto& presentation = publication.presentation;
     const auto counts = core::stage_semantic_counts(presentation.stages.get());
     const auto* checkpoint = published_checkpoint(publication);
-    nlohmann::json choices = nlohmann::json::array();
-    nlohmann::json dialogue_stage_slots = nlohmann::json::array();
-    nlohmann::json dialogue_media_slots = nlohmann::json::array();
+    jsoncons::json choices = jsoncons::json::array();
+    jsoncons::json dialogue_stage_slots = jsoncons::json::array();
+    jsoncons::json dialogue_media_slots = jsoncons::json::array();
     if (view.dialogue && view.dialogue->choice) {
         for (const auto& option : view.dialogue->choice->options) {
-            choices.push_back({{"kind", "dialogue"},
-                               {"id", option.edge.text()},
-                               {"label", option.label},
-                               {"enabled", option.enabled}});
+            choices.push_back(jsoncons::json::object({{"kind", "dialogue"},
+                                                      {"id", option.edge.text()},
+                                                      {"label", option.label},
+                                                      {"enabled", option.enabled}}));
         }
     } else if (view.scene && view.scene->choice) {
         for (const auto& option : view.scene->choice->options) {
-            choices.push_back({{"kind", "scene"},
-                               {"id", option.option.text()},
-                               {"label", option.label},
-                               {"enabled", option.enabled}});
+            choices.push_back(jsoncons::json::object({{"kind", "scene"},
+                                                      {"id", option.option.text()},
+                                                      {"label", option.label},
+                                                      {"enabled", option.enabled}}));
         }
     }
     if (view.dialogue) {
         for (const auto& slot : view.dialogue->stage_slots) {
-            nlohmann::json presentation = nullptr;
+            jsoncons::json presentation = jsoncons::json::null();
             if (slot.presentation) {
-                presentation = {
-                    {"characterId", slot.presentation->character.text()},
-                    {"profileId", slot.presentation->profile_id.text()},
-                    {"poseId", slot.presentation->pose_id.text()},
-                    {"expressionId", slot.presentation->expression_id.text()},
-                    {"appearanceId", slot.presentation->appearance_id
-                                         ? nlohmann::json(slot.presentation->appearance_id->text())
-                                         : nlohmann::json(nullptr)},
-                    {"position", static_cast<int>(slot.presentation->position)},
-                    {"offset",
-                     {{"x", slot.presentation->offset.x}, {"y", slot.presentation->offset.y}}},
-                    {"scale", slot.presentation->scale},
-                    {"visible", slot.presentation->visible}};
+                presentation = jsoncons::json::object(
+                    {{"characterId", slot.presentation->character.text()},
+                     {"profileId", slot.presentation->profile_id.text()},
+                     {"poseId", slot.presentation->pose_id.text()},
+                     {"expressionId", slot.presentation->expression_id.text()},
+                     {"appearanceId", slot.presentation->appearance_id
+                                          ? jsoncons::json(slot.presentation->appearance_id->text())
+                                          : jsoncons::json::null()},
+                     {"position", static_cast<int>(slot.presentation->position)},
+                     {"offset", jsoncons::json::object({{"x", slot.presentation->offset.x},
+                                                        {"y", slot.presentation->offset.y}})},
+                     {"scale", slot.presentation->scale},
+                     {"visible", slot.presentation->visible}});
             }
-            dialogue_stage_slots.push_back({{"id", slot.slot.text()},
-                                            {"speakerSync", slot.speaker_sync},
-                                            {"speaking", slot.speaking},
-                                            {"presentation", std::move(presentation)}});
+            dialogue_stage_slots.push_back(
+                jsoncons::json::object({{"id", slot.slot.text()},
+                                        {"speakerSync", slot.speaker_sync},
+                                        {"speaking", slot.speaking},
+                                        {"presentation", std::move(presentation)}}));
         }
         for (const auto& slot : view.dialogue->media_slots) {
-            nlohmann::json content = nullptr;
+            jsoncons::json content = jsoncons::json::null();
             if (slot.content) {
                 content = std::visit(
-                    [](const auto& value) -> nlohmann::json {
+                    [](const auto& value) -> jsoncons::json {
                         using T = std::decay_t<decltype(value)>;
                         if constexpr (std::is_same_v<T, core::compiled::DialogueImageMedia>) {
-                            return {{"kind", "image"}, {"assetId", value.asset.text()}};
+                            return jsoncons::json::object(
+                                {{"kind", "image"}, {"assetId", value.asset.text()}});
                         } else {
-                            return {
-                                {"kind", "character"},
-                                {"characterId", value.character.text()},
-                                {"profileId", value.profile_id.text()},
-                                {"poseId", value.pose_id.text()},
-                                {"expressionId", value.expression_id.text()},
-                                {"appearanceId", value.appearance_id
-                                                     ? nlohmann::json(value.appearance_id->text())
-                                                     : nlohmann::json(nullptr)}};
+                            return jsoncons::json::object(
+                                {{"kind", "character"},
+                                 {"characterId", value.character.text()},
+                                 {"profileId", value.profile_id.text()},
+                                 {"poseId", value.pose_id.text()},
+                                 {"expressionId", value.expression_id.text()},
+                                 {"appearanceId", value.appearance_id
+                                                      ? jsoncons::json(value.appearance_id->text())
+                                                      : jsoncons::json::null()}});
                         }
                     },
                     *slot.content);
             }
-            dialogue_media_slots.push_back({{"id", slot.slot.text()},
-                                            {"visible", slot.visible},
-                                            {"content", std::move(content)}});
+            dialogue_media_slots.push_back(
+                jsoncons::json::object({{"id", slot.slot.text()},
+                                        {"visible", slot.visible},
+                                        {"content", std::move(content)}}));
         }
     }
 
-    nlohmann::json navigation = nlohmann::json::array();
+    jsoncons::json navigation = jsoncons::json::array();
     if (view.room) {
         for (const auto& exit : view.room->exits) {
-            navigation.push_back({{"exitId", exit.exit.text()},
-                                  {"direction", static_cast<int>(exit.direction)},
-                                  {"label", exit.label},
-                                  {"enabled", exit.enabled}});
+            navigation.push_back(
+                jsoncons::json::object({{"exitId", exit.exit.text()},
+                                        {"direction", static_cast<int>(exit.direction)},
+                                        {"label", exit.label},
+                                        {"enabled", exit.enabled}}));
         }
     }
 
-    nlohmann::json actions = nlohmann::json::array();
-    nlohmann::json verb_offers = nlohmann::json::array();
+    jsoncons::json actions = jsoncons::json::array();
+    jsoncons::json verb_offers = jsoncons::json::array();
     const auto& controls = view.room ? view.room->controls : view.inventory.controls;
     for (const auto& offer : view.verb_offers) {
-        nlohmann::json binding_order = nlohmann::json::array();
+        jsoncons::json binding_order = jsoncons::json::array();
         for (const auto& slot : offer.binding_order)
             binding_order.push_back(slot.text());
-        verb_offers.push_back({{"verbId", offer.verb.text()},
-                               {"slotId", offer.slot.text()},
-                               {"label", offer.label},
-                               {"bindingOrder", binding_order},
-                               {"rank", offer.rank},
-                               {"primary", offer.primary}});
+        verb_offers.push_back(jsoncons::json::object({{"verbId", offer.verb.text()},
+                                                      {"slotId", offer.slot.text()},
+                                                      {"label", offer.label},
+                                                      {"bindingOrder", binding_order},
+                                                      {"rank", offer.rank},
+                                                      {"primary", offer.primary}}));
         if (!view.verb_menu_open)
             continue;
         const auto control = std::find_if(controls.begin(), controls.end(), [&](const auto& value) {
             return value.verb == offer.verb;
         });
-        actions.push_back({{"verbId", offer.verb.text()},
-                           {"label", offer.label},
-                           {"bindingOrder", std::move(binding_order)},
-                           {"selectedCount", static_cast<int>(view.selected_subjects.size())},
-                           {"rank", offer.rank},
-                           {"primary", offer.primary},
-                           {"enabled", control != controls.end() && control->enabled}});
+        actions.push_back(jsoncons::json::object(
+            {{"verbId", offer.verb.text()},
+             {"label", offer.label},
+             {"bindingOrder", std::move(binding_order)},
+             {"selectedCount", static_cast<int>(view.selected_subjects.size())},
+             {"rank", offer.rank},
+             {"primary", offer.primary},
+             {"enabled", control != controls.end() && control->enabled}}));
     }
 
-    nlohmann::json clickable_targets = nlohmann::json::array();
+    jsoncons::json clickable_targets = jsoncons::json::array();
     for (const auto& hotspot : presentation.hotspots) {
         if (!hotspot.condition_eligible || !hotspot.target_available)
             continue;
         clickable_targets.push_back(std::visit(
-            [&hotspot](const auto& target) -> nlohmann::json {
+            [&hotspot](const auto& target) -> jsoncons::json {
                 using T = std::decay_t<decltype(target)>;
                 if constexpr (std::is_same_v<T, core::compiled::InteractionSubject>)
-                    return {{"kind", "subject"},
-                            {"subject", encode_interaction_subject(target)},
-                            {"label", hotspot.label}};
+                    return jsoncons::json::object({{"kind", "subject"},
+                                                   {"subject", encode_interaction_subject(target)},
+                                                   {"label", hotspot.label}});
                 else
-                    return {{"kind", "exit"},
-                            {"exitId", target.exit_id.text()},
-                            {"label", hotspot.label}};
+                    return jsoncons::json::object({{"kind", "exit"},
+                                                   {"exitId", target.exit_id.text()},
+                                                   {"label", hotspot.label}});
             },
             hotspot.target));
     }
 
-    nlohmann::json selected_subjects = nlohmann::json::array();
+    jsoncons::json selected_subjects = jsoncons::json::array();
     for (const auto& subject : view.selected_subjects)
         selected_subjects.push_back(encode_interaction_subject(subject));
 
-    nlohmann::json inventory = nlohmann::json::array();
+    jsoncons::json inventory = jsoncons::json::array();
     for (const auto& item : view.inventory.items) {
-        inventory.push_back(
+        inventory.push_back(jsoncons::json::object(
             {{"id", item.interactable.text()},
              {"label", item.display_name},
              {"selected", std::find(view.selected_subjects.begin(), view.selected_subjects.end(),
                                     core::compiled::InteractionSubject{
                                         core::compiled::InteractableInteractionSubject{
                                             item.interactable}}) != view.selected_subjects.end()},
-             {"enabled", item.enabled}});
+             {"enabled", item.enabled}}));
     }
 
-    nlohmann::json diagnostic_list = nlohmann::json::array();
+    jsoncons::json diagnostic_list = jsoncons::json::array();
     for (const auto& diagnostic : diagnostics) {
-        nlohmann::json encoded = {{"severity", preview_diagnostic_severity(diagnostic.severity)},
-                                  {"message", diagnostic.message},
-                                  {"category", diagnostic.code}};
+        jsoncons::json encoded =
+            jsoncons::json::object({{"severity", preview_diagnostic_severity(diagnostic.severity)},
+                                    {"message", diagnostic.message},
+                                    {"category", diagnostic.code}});
         if (!diagnostic.source_path.empty())
             encoded["path"] = diagnostic.source_path;
         diagnostic_list.push_back(std::move(encoded));
@@ -373,11 +386,12 @@ nlohmann::json encode_preview_debug_snapshot(const runtime::RuntimePublication& 
         waiting_reason = "runtime has ended";
     }
 
-    nlohmann::json waiting = {{"kind", waiting_kind}, {"canContinue", view.can_continue}};
+    jsoncons::json waiting =
+        jsoncons::json::object({{"kind", waiting_kind}, {"canContinue", view.can_continue}});
     if (!waiting_reason.empty())
         waiting["reason"] = std::move(waiting_reason);
 
-    nlohmann::json gameplay_instances = nlohmann::json::array();
+    jsoncons::json gameplay_instances = jsoncons::json::array();
     for (const auto& instance : publication.gameplay_instances) {
         std::string kind;
         std::string id;
@@ -408,57 +422,56 @@ nlohmann::json encode_preview_debug_snapshot(const runtime::RuntimePublication& 
             provenance = "clone";
             break;
         }
-        nlohmann::json source = nullptr;
+        jsoncons::json source = jsoncons::json::null();
         if (instance.provenance.source_instance)
             std::visit([&](const auto& value) { source = value.text(); },
                        *instance.provenance.source_instance);
-        gameplay_instances.push_back(
+        gameplay_instances.push_back(jsoncons::json::object(
             {{"kind", std::move(kind)},
              {"id", std::move(id)},
              {"declared", instance.declared},
              {"provenance", std::move(provenance)},
              {"archetype", instance.provenance.archetype
-                               ? nlohmann::json(instance.provenance.archetype->text())
-                               : nlohmann::json(nullptr)},
-             {"source", std::move(source)}});
+                               ? jsoncons::json(instance.provenance.archetype->text())
+                               : jsoncons::json::null()},
+             {"source", std::move(source)}}));
     }
 
-    nlohmann::json snapshot = {
-        {"loaded", true},
-        {"running", preview_running},
-        {"shellMode", view.mode},
-        {"runtimeMode", view.mode},
-        {"gameplayPaused", view.gameplay_paused},
-        {"waiting", std::move(waiting)},
-        {"availableInputs",
-         {{"continue", view.can_continue},
-          {"choices", std::move(choices)},
-          {"navigation", std::move(navigation)},
-          {"actions", std::move(actions)},
-          {"verbOffers", std::move(verb_offers)},
-          {"verbMenuOpen", view.verb_menu_open},
-          {"selectedSubjects", selected_subjects},
-          {"clickableTargets", std::move(clickable_targets)}}},
-        {"variables", nlohmann::json::array()},
-        {"inventory", std::move(inventory)},
-        {"dialoguePresentation",
-         {{"stageSlots", std::move(dialogue_stage_slots)},
-          {"mediaSlots", std::move(dialogue_media_slots)}}},
-        {"selectedSubjects", std::move(selected_subjects)},
-        {"diagnostics", std::move(diagnostic_list)},
-        {"saveSnapshot", encode_preview_checkpoint_snapshot(checkpoint)},
-        {"publication",
-         {{"revision", publication.revision.number()},
-          {"presentationRevision", presentation.revision.number()},
-          {"observationCount", publication.observations.values.size()},
-          {"actorCount", counts.characters},
-          {"interactableCount", counts.interactables},
-          {"propCount", counts.props},
-          {"environmentCount", counts.environments},
-          {"layoutCount", presentation.layouts.size()},
-          {"desiredAudioCount", presentation.desired_audio.size()},
-          {"gameplayInstances", std::move(gameplay_instances)}}},
-    };
+    jsoncons::json snapshot = jsoncons::json::object(
+        {{"loaded", true},
+         {"running", preview_running},
+         {"shellMode", view.mode},
+         {"runtimeMode", view.mode},
+         {"gameplayPaused", view.gameplay_paused},
+         {"waiting", std::move(waiting)},
+         {"availableInputs",
+          jsoncons::json::object({{"continue", view.can_continue},
+                                  {"choices", std::move(choices)},
+                                  {"navigation", std::move(navigation)},
+                                  {"actions", std::move(actions)},
+                                  {"verbOffers", std::move(verb_offers)},
+                                  {"verbMenuOpen", view.verb_menu_open},
+                                  {"selectedSubjects", selected_subjects},
+                                  {"clickableTargets", std::move(clickable_targets)}})},
+         {"variables", jsoncons::json::array()},
+         {"inventory", std::move(inventory)},
+         {"dialoguePresentation",
+          jsoncons::json::object({{"stageSlots", std::move(dialogue_stage_slots)},
+                                  {"mediaSlots", std::move(dialogue_media_slots)}})},
+         {"selectedSubjects", std::move(selected_subjects)},
+         {"diagnostics", std::move(diagnostic_list)},
+         {"saveSnapshot", encode_preview_checkpoint_snapshot(checkpoint)},
+         {"publication",
+          jsoncons::json::object({{"revision", publication.revision.number()},
+                                  {"presentationRevision", presentation.revision.number()},
+                                  {"observationCount", publication.observations.values.size()},
+                                  {"actorCount", counts.characters},
+                                  {"interactableCount", counts.interactables},
+                                  {"propCount", counts.props},
+                                  {"environmentCount", counts.environments},
+                                  {"layoutCount", presentation.layouts.size()},
+                                  {"desiredAudioCount", presentation.desired_audio.size()},
+                                  {"gameplayInstances", std::move(gameplay_instances)}})}});
 
     if (view.room) {
         snapshot["currentRoomId"] = view.room->room.text();
@@ -525,28 +538,31 @@ std::string RuntimePreviewController::player_request(std::string_view request_te
                           : core::Result<host::PreviewPlayerReply, core::Diagnostics>::failure(
                                 std::move(decoded).error());
     const auto handle = runtime_handle();
-    nlohmann::json response{{"schema", core::editor::preview_player_response_schema},
-                            {"version", core::editor::editor_runtime_protocol_version},
-                            {"sessionGeneration", handle.session_generation},
-                            {"backendGeneration", handle.backend_generation},
-                            {"ok", static_cast<bool>(result)},
-                            {"diagnostics", nlohmann::json::array()}};
+    jsoncons::json response =
+        jsoncons::json::object({{"schema", core::editor::preview_player_response_schema},
+                                {"version", core::editor::editor_runtime_protocol_version},
+                                {"sessionGeneration", handle.session_generation},
+                                {"backendGeneration", handle.backend_generation},
+                                {"ok", static_cast<bool>(result)},
+                                {"diagnostics", jsoncons::json::array()}});
     if (result) {
-        response["result"] = nlohmann::json::object();
+        response["result"] = jsoncons::json::object();
         if (const auto& rollback = result.value().rollback)
-            response["result"] = {{"enabled", rollback->enabled},
-                                  {"canRollback", rollback->rollback_depth > 0},
-                                  {"canRollforward", rollback->rollforward_depth > 0},
-                                  {"rollbackDepth", rollback->rollback_depth},
-                                  {"rollforwardDepth", rollback->rollforward_depth},
-                                  {"retainedBytes", rollback->retained_bytes},
-                                  {"memoryBudgetBytes", rollback->memory_budget_bytes}};
+            response["result"] =
+                jsoncons::json::object({{"enabled", rollback->enabled},
+                                        {"canRollback", rollback->rollback_depth > 0},
+                                        {"canRollforward", rollback->rollforward_depth > 0},
+                                        {"rollbackDepth", rollback->rollback_depth},
+                                        {"rollforwardDepth", rollback->rollforward_depth},
+                                        {"retainedBytes", rollback->retained_bytes},
+                                        {"memoryBudgetBytes", rollback->memory_budget_bytes}});
     } else
         for (const auto& diagnostic : result.error())
-            response["diagnostics"].push_back({{"code", diagnostic.code},
-                                               {"message", diagnostic.message},
-                                               {"path", diagnostic.source_path}});
-    return response.dump();
+            response["diagnostics"].push_back(
+                jsoncons::json::object({{"code", diagnostic.code},
+                                        {"message", diagnostic.message},
+                                        {"path", diagnostic.source_path}}));
+    return core::json_access::dump(response);
 }
 
 bool RuntimePreviewController::continue_dialogue() { return m_preview_host->continue_dialogue(); }
@@ -786,12 +802,12 @@ std::string RuntimePreviewController::fast_forward_to_input()
             break;
         }
     }
-    return nlohmann::json{
-        {"reason", reason},
-        {"stepsApplied", applied},
-        {"ticksApplied", applied},
-        {"finalSnapshot", nlohmann::json::parse(debug_snapshot(), nullptr, false)}}
-        .dump();
+    auto final_snapshot = core::json_access::parse(debug_snapshot());
+    return core::json_access::dump(jsoncons::json::object(
+        {{"reason", reason},
+         {"stepsApplied", applied},
+         {"ticksApplied", applied},
+         {"finalSnapshot", final_snapshot ? std::move(*final_snapshot) : jsoncons::json::null()}}));
 }
 
 std::optional<devtools::RuntimeDebugSnapshot> RuntimePreviewController::debug_snapshot_value() const
@@ -809,9 +825,8 @@ std::optional<devtools::RuntimeDebugSnapshot> RuntimePreviewController::debug_sn
 std::string
 RuntimePreviewController::encode_debug_snapshot(const devtools::RuntimeDebugSnapshot& snapshot)
 {
-    return encode_preview_debug_snapshot(snapshot.publication, snapshot.diagnostics,
-                                         snapshot.preview_running)
-        .dump();
+    return core::json_access::dump(encode_preview_debug_snapshot(
+        snapshot.publication, snapshot.diagnostics, snapshot.preview_running));
 }
 
 std::string RuntimePreviewController::debug_snapshot() const

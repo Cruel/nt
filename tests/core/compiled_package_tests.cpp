@@ -10,7 +10,7 @@
 
 #include "../support/json_test_utils.hpp"
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -24,7 +24,7 @@ using namespace noveltea::core;
 
 namespace {
 
-nlohmann::json read_json(std::string_view name)
+jsoncons::json read_json(std::string_view name)
 {
     const std::string path = std::string(NOVELTEA_SOURCE_DIR) +
                              "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -33,8 +33,8 @@ nlohmann::json read_json(std::string_view name)
     REQUIRE(file.good());
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
-    auto value = nlohmann::json::parse(text, nullptr, false);
-    REQUIRE_FALSE(value.is_discarded());
+    auto value = noveltea::core::json_access::parse(text).value();
+
     return value;
 }
 
@@ -45,9 +45,9 @@ CompiledProject decode_project(std::string_view name)
     return std::move(decoded).value();
 }
 
-nlohmann::json shader_manifest()
+jsoncons::json shader_manifest()
 {
-    return nlohmann::json::parse(R"json({
+    return noveltea::core::json_access::parse(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
         "sprite-shader":{
@@ -100,40 +100,51 @@ nlohmann::json shader_manifest()
           "textures":{}
         }
       }
-    })json");
+    })json")
+        .value();
 }
 
-nlohmann::json package_manifest_for(const CompiledProject& project, bool with_materials)
+jsoncons::json package_manifest_for(const CompiledProject& project, bool with_materials)
 {
-    nlohmann::json entries = nlohmann::json::array({{{"path", "game"}, {"size", 10}}});
+    jsoncons::json entries =
+        jsoncons::json::array({jsoncons::json::object({{"path", "game"}, {"size", 10}})});
     for (const auto& asset : project.assets())
-        entries.push_back({{"path", asset.path}, {"size", 10}});
+        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 10}}));
     if (with_materials) {
-        entries.push_back({{"path", "shader-materials.json"}, {"size", 10}});
-        entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}});
-        entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.fs.bin"}, {"size", 10}});
+        entries.push_back(
+            jsoncons::json::object({{"path", "shader-materials.json"}, {"size", 10}}));
+        entries.push_back(jsoncons::json::object(
+            {{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}}));
+        entries.push_back(jsoncons::json::object(
+            {{"path", "shaders/bgfx/glsl-330/sprite.fs.bin"}, {"size", 10}}));
     }
-    nlohmann::json manifest = {
+    jsoncons::json manifest = jsoncons::json::object({
         {"format", "noveltea.runtime-package"},
         {"runtime_api_version", noveltea::core::player_runtime_api_version},
         {"kind", "runtime"},
         {"created_by", "compiled-package-test"},
-        {"project", {{"name", project.identity().name}, {"version", project.identity().version}}},
+        {"project", jsoncons::json::object({{"name", project.identity().name},
+                                            {"version", project.identity().version}})},
         {"display",
-         {{"reference_resolution", {{"width", 1920}, {"height", 1080}}},
-          {"world_raster_policy", "capped"},
-          {"bar_color", "#000000"}}},
+         jsoncons::json::object(
+             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", "#000000"}})},
         {"accessibility",
-         {{"ui_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}},
-          {"text_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}}}},
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
         {"shader_variants",
-         with_materials ? nlohmann::json::array({"glsl-330"}) : nlohmann::json::array()},
+         with_materials ? jsoncons::json::array({"glsl-330"}) : jsoncons::json::array()},
         {"entries", std::move(entries)},
-    };
+    });
     if (with_materials) {
-        manifest["shader_materials"] = {{"entry", "shader-materials.json"},
-                                        {"schema", "noveltea.shader-materials"},
-                                        {"sources_stripped", true}};
+        manifest["shader_materials"] =
+            jsoncons::json::object({{"entry", "shader-materials.json"},
+                                    {"schema", "noveltea.shader-materials"},
+                                    {"sources_stripped", true}});
     }
     return manifest;
 }
@@ -161,27 +172,32 @@ CompiledProject localized_asset_project(bool use_variant)
     document["localization"]["defaultLocale"] = "fr";
     document["localization"]["locales"][0]["locale"] = "fr";
     document["localization"]["catalogs"][0]["locale"] = "fr";
-    document["resources"]["assets"] = nlohmann::json::array({
-        {{"id", "background"},
-         {"kind", "image"},
-         {"path", "assets/images/background.png"},
-         {"aliases", nlohmann::json::array()},
-         {"sampling", "linear"},
-         {"width", 1920},
-         {"height", 1080},
-         {"localized",
-          nlohmann::json::array(
-              {use_variant ? nlohmann::json{{"locale", "fr"},
-                                            {"state", "variant"},
-                                            {"asset", {{"kind", "asset"}, {"id", "background-fr"}}}}
-                           : nlohmann::json{{"locale", "fr"}, {"state", "source"}}})}},
-        {{"id", "background-fr"},
-         {"kind", "image"},
-         {"path", "assets/images/background-fr.png"},
-         {"aliases", nlohmann::json::array()},
-         {"sampling", "linear"},
-         {"width", 1920},
-         {"height", 1080}},
+    document["resources"]["assets"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "background"},
+             {"kind", "image"},
+             {"path", "assets/images/background.png"},
+             {"aliases", jsoncons::json::array()},
+             {"sampling", "linear"},
+             {"width", 1920},
+             {"height", 1080},
+             {"localized",
+              jsoncons::json::array(
+                  {use_variant
+                       ? jsoncons::json(jsoncons::json::object(
+                             {{"locale", "fr"},
+                              {"state", "variant"},
+                              {"asset", jsoncons::json::object(
+                                            {{"kind", "asset"}, {"id", "background-fr"}})}}))
+                       : jsoncons::json(
+                             jsoncons::json::object({{"locale", "fr"}, {"state", "source"}}))})}}),
+        jsoncons::json::object({{"id", "background-fr"},
+                                {"kind", "image"},
+                                {"path", "assets/images/background-fr.png"},
+                                {"aliases", jsoncons::json::array()},
+                                {"sampling", "linear"},
+                                {"width", 1920},
+                                {"height", 1080}}),
     });
     auto decoded = decode_compiled_project(document, "localized-package-test.json");
     REQUIRE(decoded.has_value());
@@ -191,19 +207,23 @@ CompiledProject localized_asset_project(bool use_variant)
 CompiledProject video_animation_project()
 {
     auto document = read_json("minimal");
-    document["resources"]["assets"].push_back({{"id", "video-source"},
-                                               {"kind", "video"},
-                                               {"path", "assets/video/source.mov"},
-                                               {"aliases", nlohmann::json::array()}});
-    document["resources"]["animations"] = nlohmann::json::array({
-        {{"id", "video-animation"},
-         {"canvas", {{"width", 320}, {"height", 180}}},
-         {"defaultMotionId", "idle"},
-         {"motions", nlohmann::json::array({{{"id", "idle"},
-                                             {"kind", "video"},
-                                             {"video", {{"kind", "asset"}, {"id", "video-source"}}},
-                                             {"sourceRange", {{"startMs", 100}, {"endMs", 1100}}},
-                                             {"markers", nlohmann::json::array()}}})}},
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "video-source"},
+                                {"kind", "video"},
+                                {"path", "assets/video/source.mov"},
+                                {"aliases", jsoncons::json::array()}}));
+    document["resources"]["animations"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "video-animation"},
+             {"canvas", jsoncons::json::object({{"width", 320}, {"height", 180}})},
+             {"defaultMotionId", "idle"},
+             {"motions",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "idle"},
+                   {"kind", "video"},
+                   {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video-source"}})},
+                   {"sourceRange", jsoncons::json::object({{"startMs", 100}, {"endMs", 1100}})},
+                   {"markers", jsoncons::json::array()}})})}}),
     });
     auto decoded = decode_compiled_project(document, "video-animation-package-test.json");
     if (!decoded)
@@ -223,11 +243,12 @@ PreparedMediaCatalog prepared_video_catalog()
          {"assets/.prepared-media/video-animation/idle/a/frame-000001.png", 500}}}}};
 }
 
-void erase_manifest_entry(nlohmann::json& manifest, std::string_view path)
+void erase_manifest_entry(jsoncons::json& manifest, std::string_view path)
 {
     auto& entries = manifest["entries"];
-    for (auto iterator = entries.begin(); iterator != entries.end();) {
-        if (iterator->at("path").get<std::string>() == path)
+    for (auto iterator = (entries).array_range().begin();
+         iterator != (entries).array_range().end();) {
+        if (iterator->at("path").as<std::string>() == path)
             iterator = entries.erase(iterator);
         else
             ++iterator;
@@ -280,18 +301,19 @@ TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fi
     auto document = shader_manifest();
     const auto* preset = material_preset_contract("engine-3d-unlit");
     REQUIRE(preset);
-    document["shaders"]["world"] = {{"interface_contract", preset->contract_identity},
-                                    {"interface_fingerprint", preset->contract_fingerprint},
-                                    {"stages", nlohmann::json::object()},
-                                    {"uniforms", nlohmann::json::object()},
-                                    {"samplers", nlohmann::json::object()},
-                                    {"roles", {"engine-3d"}},
-                                    {"role_bindings", nlohmann::json::object()}};
-    document["materials"]["world"] = {{"role", "engine-3d"},
-                                      {"shader", "world"},
-                                      {"alphaMode", "mask"},
-                                      {"alphaCutoff", 0.25},
-                                      {"doubleSided", true}};
+    document["shaders"]["world"] =
+        jsoncons::json::object({{"interface_contract", preset->contract_identity},
+                                {"interface_fingerprint", preset->contract_fingerprint},
+                                {"stages", jsoncons::json::object()},
+                                {"uniforms", jsoncons::json::object()},
+                                {"samplers", jsoncons::json::object()},
+                                {"roles", jsoncons::json::array({"engine-3d"})},
+                                {"role_bindings", jsoncons::json::object()}});
+    document["materials"]["world"] = jsoncons::json::object({{"role", "engine-3d"},
+                                                             {"shader", "world"},
+                                                             {"alphaMode", "mask"},
+                                                             {"alphaCutoff", 0.25},
+                                                             {"doubleSided", true}});
     auto decoded = decode_shader_material_manifest(document);
     REQUIRE(decoded.has_value());
     const auto& materials = decoded.value().materials;
@@ -358,34 +380,40 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
     CHECK(decoded.value().motions.front().frames.size() == 2);
     CHECK_FALSE(decoded.value().motions.front().alpha_webp.has_value());
 
-    auto alpha_json = nlohmann::json::parse(prepared_json);
+    auto alpha_json = noveltea::core::json_access::parse(prepared_json).value();
     const std::string alpha_path = "assets/.prepared-media/video-animation/idle/a/alpha.webp";
-    alpha_json["motions"][0]["alphaWebp"] = {{"path", alpha_path}};
-    auto with_alpha = decode_prepared_media_catalog_json(alpha_json.dump(), "prepared-media.json");
+    alpha_json["motions"][0]["alphaWebp"] = jsoncons::json::object({{"path", alpha_path}});
+    auto with_alpha = decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(alpha_json), "prepared-media.json");
     REQUIRE(with_alpha.has_value());
     REQUIRE(with_alpha.value().motions.front().alpha_webp.has_value());
     CHECK(with_alpha.value().motions.front().alpha_webp->path == alpha_path);
     auto malformed_alpha = alpha_json;
     malformed_alpha["motions"][0]["alphaWebp"]["path"] = "../outside.webp";
-    CHECK_FALSE(decode_prepared_media_catalog_json(malformed_alpha.dump(), "prepared-media.json"));
+    CHECK_FALSE(decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(malformed_alpha), "prepared-media.json"));
     malformed_alpha = alpha_json;
     malformed_alpha["motions"][0]["alphaWebp"]["extra"] = true;
-    CHECK_FALSE(decode_prepared_media_catalog_json(malformed_alpha.dump(), "prepared-media.json"));
+    CHECK_FALSE(decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(malformed_alpha), "prepared-media.json"));
 
-    auto obsolete = nlohmann::json::parse(prepared_json);
+    auto obsolete = noveltea::core::json_access::parse(prepared_json).value();
     obsolete.erase("version");
-    CHECK_FALSE(decode_prepared_media_catalog_json(obsolete.dump(), "prepared-media.json"));
-    obsolete = nlohmann::json::parse(prepared_json);
+    CHECK_FALSE(decode_prepared_media_catalog_json(noveltea::core::json_access::dump(obsolete),
+                                                   "prepared-media.json"));
+    obsolete = noveltea::core::json_access::parse(prepared_json).value();
     obsolete["motions"][0].erase("browserVideo");
-    CHECK_FALSE(decode_prepared_media_catalog_json(obsolete.dump(), "prepared-media.json"));
-    obsolete = nlohmann::json::parse(prepared_json);
+    CHECK_FALSE(decode_prepared_media_catalog_json(noveltea::core::json_access::dump(obsolete),
+                                                   "prepared-media.json"));
+    obsolete = noveltea::core::json_access::parse(prepared_json).value();
     obsolete["version"] = 0;
-    CHECK_FALSE(decode_prepared_media_catalog_json(obsolete.dump(), "prepared-media.json"));
+    CHECK_FALSE(decode_prepared_media_catalog_json(noveltea::core::json_access::dump(obsolete),
+                                                   "prepared-media.json"));
 
-    auto unknown_representation = nlohmann::json::parse(prepared_json);
+    auto unknown_representation = noveltea::core::json_access::parse(prepared_json).value();
     unknown_representation["motions"][0]["representation"] = "future-codec";
-    auto rejected =
-        decode_prepared_media_catalog_json(unknown_representation.dump(), "prepared-media.json");
+    auto rejected = decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(unknown_representation), "prepared-media.json");
     REQUIRE_FALSE(rejected.has_value());
     CHECK(has_code(rejected.error(), "prepared_media.unknown_value"));
 
@@ -393,8 +421,8 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
     auto manifest_json = package_manifest_for(project, false);
     const auto prepared = decoded.value();
     CHECK(prepared.motions.front().browser_video->width == 320);
-    manifest_json["entries"].push_back(
-        {{"path", prepared.motions.front().browser_video->path}, {"size", 10}});
+    manifest_json["entries"].push_back(jsoncons::json::object(
+        {{"path", prepared.motions.front().browser_video->path}, {"size", 10}}));
     auto manifest = decode_runtime_package_manifest(manifest_json);
     REQUIRE(manifest.has_value());
     auto inventory = inventory_for(manifest.value());
@@ -423,7 +451,8 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
     REQUIRE_FALSE(invalid.has_value());
     CHECK(has_code(invalid.error(), "runtime_package.invalid_video_alpha"));
     auto alpha_manifest_json = manifest_json;
-    alpha_manifest_json["entries"].push_back({{"path", alpha_path}, {"size", 14}});
+    alpha_manifest_json["entries"].push_back(
+        jsoncons::json::object({{"path", alpha_path}, {"size", 14}}));
     auto alpha_manifest = decode_runtime_package_manifest(alpha_manifest_json);
     REQUIRE(alpha_manifest.has_value());
     auto paired =
@@ -448,7 +477,7 @@ TEST_CASE("package manifest rejects unsafe paths and malformed checksums")
     CHECK(has_code(unsafe_result.error(), "runtime_package.invalid_path"));
 
     auto checksum = package_manifest_for(project, false);
-    checksum["checksums"] = {{"game", "NOT-CRC"}};
+    checksum["checksums"] = jsoncons::json::object({{"game", "NOT-CRC"}});
     const auto checksum_result = decode_runtime_package_manifest(checksum);
     REQUIRE_FALSE(checksum_result.has_value());
     CHECK(has_code(checksum_result.error(), "runtime_package.invalid_checksum"));
@@ -488,10 +517,12 @@ TEST_CASE("compiled package accepts system-owned preset shader binaries outside 
     auto manifest = decode_runtime_package_manifest(package_manifest_for(project, true));
     REQUIRE(manifest.has_value());
     auto shader_document = shader_manifest();
-    shader_document["shaders"]["layout-shader"]["stages"]["vertex"]["compiled"]["glsl-330"] = {
-        {"runtimePath", "system:/shaders/bgfx/glsl-330/rmlui_noise_panel.vs.bin"}};
-    shader_document["shaders"]["layout-shader"]["stages"]["fragment"]["compiled"]["glsl-330"] = {
-        {"runtimePath", "system:/shaders/bgfx/glsl-330/rmlui_noise_panel.fs.bin"}};
+    shader_document["shaders"]["layout-shader"]["stages"]["vertex"]["compiled"]["glsl-330"] =
+        jsoncons::json::object(
+            {{"runtimePath", "system:/shaders/bgfx/glsl-330/rmlui_noise_panel.vs.bin"}});
+    shader_document["shaders"]["layout-shader"]["stages"]["fragment"]["compiled"]["glsl-330"] =
+        jsoncons::json::object(
+            {{"runtimePath", "system:/shaders/bgfx/glsl-330/rmlui_noise_panel.fs.bin"}});
     auto shaders = decode_shader_material_manifest(shader_document);
     REQUIRE(shaders.has_value());
     auto files = inventory_for(manifest.value());
@@ -543,28 +574,33 @@ TEST_CASE("runtime package retains source audio for explicit voice-only Source r
     localization["defaultLocale"] = "fr";
     localization["locales"][0]["locale"] = "fr";
     localization["catalogs"][0]["locale"] = "fr";
-    localization["audioLocales"] = {"ja"};
+    localization["audioLocales"] = jsoncons::json::array({"ja"});
     auto& assets = document["resources"]["assets"];
     for (const auto* id : {"voice", "voice-fr", "other", "other-fr", "other-ja"})
-        assets.push_back({{"id", id},
-                          {"kind", "audio"},
-                          {"path", std::string("assets/audio/") + id + ".ogg"},
-                          {"aliases", nlohmann::json::array()}});
+        assets.push_back(
+            jsoncons::json::object({{"id", id},
+                                    {"kind", "audio"},
+                                    {"path", std::string("assets/audio/") + id + ".ogg"},
+                                    {"aliases", jsoncons::json::array()}}));
     const auto variant = [](const char* locale, const char* id) {
-        return nlohmann::json{
-            {"locale", locale}, {"state", "variant"}, {"asset", {{"kind", "asset"}, {"id", id}}}};
+        return jsoncons::json(jsoncons::json::object(
+            {{"locale", locale},
+             {"state", "variant"},
+             {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", id}})}}));
     };
-    for (auto& asset : assets) {
+    for (auto& asset : (assets).array_range()) {
         if (asset["id"] == "voice")
-            asset["localized"] = {variant("fr", "voice-fr")};
+            asset["localized"] = jsoncons::json::array({variant("fr", "voice-fr")});
         else if (asset["id"] == "other")
-            asset["localized"] = {variant("fr", "other-fr"), variant("ja", "other-ja")};
+            asset["localized"] =
+                jsoncons::json::array({variant("fr", "other-fr"), variant("ja", "other-ja")});
     }
     const bool explicit_source = GENERATE(false, true);
     if (explicit_source)
-        for (auto& asset : assets)
+        for (auto& asset : (assets).array_range())
             if (asset["id"] == "voice")
-                asset["localized"].push_back({{"locale", "ja"}, {"state", "source"}});
+                asset["localized"].push_back(
+                    jsoncons::json::object({{"locale", "ja"}, {"state", "source"}}));
     auto decoded = decode_compiled_project(document, "voice-localized-package.json");
     REQUIRE(decoded);
     auto project = std::move(decoded).value();
@@ -593,12 +629,12 @@ TEST_CASE("compiled package validates every localized ActiveText Material occurr
 {
     auto document = read_json("minimal");
     document["definitions"]["rooms"][0]["description"]["markup"] = "active-text";
-    auto french_locale = document["localization"]["locales"][0];
+    auto french_locale = jsoncons::json(document["localization"]["locales"][0]);
     french_locale["locale"] = "fr";
     french_locale["nativeName"] = "Français";
     french_locale["displayName"] = "French";
     document["localization"]["locales"].push_back(std::move(french_locale));
-    auto french_catalog = document["localization"]["catalogs"][0];
+    auto french_catalog = jsoncons::json(document["localization"]["catalogs"][0]);
     french_catalog["locale"] = "fr";
     french_catalog["entries"][0]["value"] = "[fx=missing/material]Texte[/fx]";
     document["localization"]["catalogs"].push_back(std::move(french_catalog));
@@ -626,24 +662,24 @@ TEST_CASE("compiled project validates localized inline icon Image references")
     auto document = read_json("minimal");
     document["definitions"]["rooms"][0]["description"]["markup"] = "active-text";
     auto& assets = document["resources"]["assets"];
-    assets.push_back({{"id", "icon-image"},
-                      {"kind", "image"},
-                      {"path", "assets/images/icon.png"},
-                      {"aliases", nlohmann::json::array()},
-                      {"sampling", "linear"},
-                      {"width", 16},
-                      {"height", 16}});
-    assets.push_back({{"id", "icon-audio"},
-                      {"kind", "audio"},
-                      {"path", "assets/audio/icon.ogg"},
-                      {"aliases", nlohmann::json::array()}});
+    assets.push_back(jsoncons::json::object({{"id", "icon-image"},
+                                             {"kind", "image"},
+                                             {"path", "assets/images/icon.png"},
+                                             {"aliases", jsoncons::json::array()},
+                                             {"sampling", "linear"},
+                                             {"width", 16},
+                                             {"height", 16}}));
+    assets.push_back(jsoncons::json::object({{"id", "icon-audio"},
+                                             {"kind", "audio"},
+                                             {"path", "assets/audio/icon.ogg"},
+                                             {"aliases", jsoncons::json::array()}}));
     auto& localization = document["localization"];
-    auto locale = localization["locales"][0];
+    auto locale = jsoncons::json(localization["locales"][0]);
     locale["locale"] = "fr";
     locale["nativeName"] = "Français";
     locale["displayName"] = "French";
     localization["locales"].push_back(locale);
-    auto catalog = localization["catalogs"][0];
+    auto catalog = jsoncons::json(localization["catalogs"][0]);
     catalog["locale"] = "fr";
     catalog["entries"][0]["value"] = "[icon=icon-image]";
     localization["catalogs"].push_back(catalog);
@@ -651,7 +687,8 @@ TEST_CASE("compiled project validates localized inline icon Image references")
     REQUIRE(valid);
     CHECK(valid.value().active_text_icon_assets().contains(AssetId::create("icon-image").value()));
     auto lazy_document = document;
-    lazy_document["localization"]["catalogs"].erase(1);
+    (lazy_document["localization"]["catalogs"])
+        .erase((lazy_document["localization"]["catalogs"]).array_range().begin() + (1));
     lazy_document["localization"]["locales"][1]["catalogPath"] = "localization/fr.json";
     auto lazy = decode_compiled_project(lazy_document, "lazy-localized-icon.json");
     REQUIRE(lazy);
@@ -661,8 +698,8 @@ TEST_CASE("compiled project validates localized inline icon Image references")
         auto invalid = decode_compiled_project(document, "invalid-localized-icon.json");
         REQUIRE_FALSE(invalid);
         CHECK(has_code(invalid.error(), "rich_text.invalid_tag"));
-        auto invalid_catalog = decode_localization_catalog_json(localization["catalogs"][1].dump(),
-                                                                "localization/fr.json");
+        auto invalid_catalog = decode_localization_catalog_json(
+            noveltea::core::json_access::dump(localization["catalogs"][1]), "localization/fr.json");
         REQUIRE(invalid_catalog);
         auto rejected =
             lazy.value().install_runtime_localization_catalog(std::move(invalid_catalog).value());
@@ -670,7 +707,8 @@ TEST_CASE("compiled project validates localized inline icon Image references")
         CHECK(has_code(rejected.error(), "rich_text.invalid_tag"));
         CHECK(lazy.value().find_localization_catalog("fr") == nullptr);
     }
-    auto valid_catalog = decode_localization_catalog_json(catalog.dump(), "localization/fr.json");
+    auto valid_catalog = decode_localization_catalog_json(
+        noveltea::core::json_access::dump(catalog), "localization/fr.json");
     REQUIRE(valid_catalog);
     REQUIRE(lazy.value().install_runtime_localization_catalog(std::move(valid_catalog).value()));
     CHECK(lazy.value().active_text_icon_assets().contains(AssetId::create("icon-image").value()));
@@ -682,7 +720,7 @@ TEST_CASE("compiled package rejects inventory and cross-document reference failu
     {
         auto project = decode_project("minimal");
         auto document = package_manifest_for(project, false);
-        document["checksums"] = {{"game", "1234abcd"}};
+        document["checksums"] = jsoncons::json::object({{"game", "1234abcd"}});
         auto manifest = decode_runtime_package_manifest(document);
         REQUIRE(manifest.has_value());
         auto files = inventory_for(manifest.value());
@@ -729,9 +767,9 @@ TEST_CASE("compiled package rejects inventory and cross-document reference failu
         (*coin)["presentation"]["inputRegions"][0]["highlight"]["material"]["id"] =
             "wrong-hotspot-material";
         document["resources"]["materialInterfaces"].push_back(
-            {{"id", "wrong-hotspot-material"},
-             {"role", "hotspot-overlay"},
-             {"parameters", nlohmann::json::array()}});
+            jsoncons::json::object({{"id", "wrong-hotspot-material"},
+                                    {"role", "hotspot-overlay"},
+                                    {"parameters", jsoncons::json::array()}}));
         auto decoded = decode_compiled_project(document, "interaction-program.json");
         REQUIRE(decoded.has_value());
         auto project = std::move(decoded).value();

@@ -409,7 +409,7 @@ Records by_id(const Catalog& catalog)
 {
     Records records;
     for (const auto& record : catalog.records)
-        records.emplace(record.metadata.at("id").get<std::string>(), &record);
+        records.emplace(record.metadata.at("id").as<std::string>(), &record);
     return records;
 }
 
@@ -430,8 +430,8 @@ Json impact_report(const Catalog& previous, const Catalog& current)
             old_record->body != found->second->body)
             changed.insert(id);
         if (found != new_records.end() && old_record->path != found->second->path)
-            moved.push_back(
-                {{"id", id}, {"previousPath", old_record->path}, {"path", found->second->path}});
+            moved.push_back(Json::object(
+                {{"id", id}, {"previousPath", old_record->path}, {"path", found->second->path}}));
     }
     for (const auto& [id, record] : new_records) {
         static_cast<void>(record);
@@ -444,12 +444,15 @@ Json impact_report(const Catalog& previous, const Catalog& current)
     std::map<std::string, Json> edges;
     for (const auto& [graph, revision] :
          {std::pair<const Catalog*, std::string>{&previous, "baseline"}, {&current, "working"}}) {
-        for (const auto& ref : graph->references) {
-            Json edge = {{"sourceId", ref.at("source")}, {"targetId", ref.at("target")},
-                         {"path", ref.at("path")},       {"pointer", ref.at("pointer")},
-                         {"line", ref.at("line")},       {"column", ref.at("column")},
-                         {"revision", revision}};
-            edges.emplace(edge.dump(), std::move(edge));
+        for (const auto& ref : graph->references.array_range()) {
+            Json edge = Json::object({{"sourceId", ref.at("source")},
+                                      {"targetId", ref.at("target")},
+                                      {"path", ref.at("path")},
+                                      {"pointer", ref.at("pointer")},
+                                      {"line", ref.at("line")},
+                                      {"column", ref.at("column")},
+                                      {"revision", revision}});
+            edges.emplace(json_access::dump(edge), std::move(edge));
         }
     }
     std::set<std::string> impacted = changed;
@@ -462,8 +465,8 @@ Json impact_report(const Catalog& previous, const Catalog& current)
             grew = false;
             for (const auto& [key, edge] : edges) {
                 static_cast<void>(key);
-                const auto from = edge.at("sourceId").get<std::string>();
-                const auto to = edge.at("targetId").get<std::string>();
+                const auto from = edge.at("sourceId").as<std::string>();
+                const auto to = edge.at("targetId").as<std::string>();
                 if (!impacted.contains(from) && !impacted.contains(to))
                     continue;
                 for (const auto& id : {from, to}) {
@@ -487,23 +490,24 @@ Json impact_report(const Catalog& previous, const Catalog& current)
     for (const auto& id : impacted) {
         const auto found = new_records.find(id);
         const Record* record = found != new_records.end() ? found->second : old_records.at(id);
-        affected.push_back(
+        affected.push_back(Json::object(
             {{"id", id},
              {"path", record->path},
              {"type", record->metadata.at("type")},
              {"status", record->metadata.at("status")},
              {"reason", changed.contains(id) ? "changed" : "linked-dependency-review"},
-             {"witnesses", witness.contains(id) ? witness.at(id) : Json::array()}});
+             {"witnesses", witness.contains(id) ? witness.at(id) : Json(Json::array())}}));
     }
     Json changes = Json::array();
     for (const auto& id : changed)
         changes.push_back(id);
-    return {{"changed", changes},
-            {"moved", moved},
-            {"affected", affected},
-            {"bounded", {{"maxRecords", record_limit}, {"truncated", truncated}}},
-            {"unverified",
-             {"creative-dependency-semantics", "prose-continuity", "human-authorization"}}};
+    return Json::object(
+        {{"changed", changes},
+         {"moved", moved},
+         {"affected", affected},
+         {"bounded", Json::object({{"maxRecords", record_limit}, {"truncated", truncated}})},
+         {"unverified", Json::array({"creative-dependency-semantics", "prose-continuity",
+                                     "human-authorization"})}});
 }
 } // namespace
 
@@ -524,9 +528,10 @@ Json inspect_git_baseline(const fs::path& root, const std::string& revision, Cat
         // Unknown or ambiguous rejected sources are structural errors, not
         // evidence of a deletion or an authorization to edit protected canon.
         bool rejected_source = false;
-        if (!now && std::any_of(decisions.begin(), decisions.end(), [](const Json& decision) {
-                return decision.at("authority") == "user-protected";
-            })) {
+        if (!now && std::any_of(decisions.array_range().begin(), decisions.array_range().end(),
+                                [](const Json& decision) {
+                                    return decision.at("authority") == "user-protected";
+                                })) {
             const Record* candidate = nullptr;
             bool ambiguous = false;
             bool unknown_identity = false;
@@ -593,8 +598,8 @@ Json inspect_git_baseline(const fs::path& root, const std::string& revision, Cat
                 category = "demoted";
             else
                 category = "changed";
-            const auto decision_id = id + "#" + before.at("id").get<std::string>();
-            findings.push_back(
+            const auto decision_id = id + "#" + before.at("id").as<std::string>();
+            findings.push_back(Json::object(
                 {{"code", "protected-decision-change"},
                  {"severity", "approval-required"},
                  {"decisionId", decision_id},
@@ -608,14 +613,14 @@ Json inspect_git_baseline(const fs::path& root, const std::string& revision, Cat
                  {"after", after ? *after : Json(nullptr)},
                  {"message", "Protected decision changed relative to committed Git baseline; "
                              "obtain author approval or restore the baseline decision. "
-                             "This tool cannot verify human authorization."}});
+                             "This tool cannot verify human authorization."}}));
         }
     }
-    return {{"status", "checked"},
-            {"base", previous.sha},
-            {"checkedDecisions", checked},
-            {"findings", findings},
-            {"impact", impact_report(previous.catalog, current)},
-            {"authorizationVerified", false}};
+    return Json::object({{"status", "checked"},
+                         {"base", previous.sha},
+                         {"checkedDecisions", checked},
+                         {"findings", findings},
+                         {"impact", impact_report(previous.catalog, current)},
+                         {"authorizationVerified", false}});
 }
 } // namespace noveltea::narrative

@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include "../support/json_test_utils.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
@@ -14,7 +15,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -56,14 +57,15 @@ CompiledProject fixture()
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
+    auto document = noveltea::core::json_access::parse(source).value();
     auto* stage =
         noveltea::test_support::json_object_by_id(document["stages"], "room:start:default");
     REQUIRE(stage);
-    (*stage)["cast"] = nlohmann::json::parse(R"([
+    (*stage)["cast"] = noveltea::core::json_access::parse(R"([
       {"id":"hero-cast","node":["key-placement"],"character":{"kind":"character","id":"hero"},
        "condition":{"kind":"always"}}
-    ])");
+    ])")
+                           .value();
     auto decoded = decode_compiled_project(document, "scene-program.json");
     if (!decoded)
         for (const auto& diagnostic : decoded.error())
@@ -79,54 +81,63 @@ CompiledProject animation_room_fixture()
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
-    nlohmann::json animation;
+    auto document = noveltea::core::json_access::parse(source).value();
+    jsoncons::json animation;
     animation["id"] = "rain";
-    animation["canvas"] = {{"width", 64}, {"height", 32}};
+    animation["canvas"] = jsoncons::json::object({{"width", 64}, {"height", 32}});
     animation["defaultMotionId"] = "fall";
-    nlohmann::json motion;
+    jsoncons::json motion;
     motion["id"] = "fall";
     motion["kind"] = "sprite-sequence";
-    motion["markers"] = nlohmann::json::array({{{"id", "settled"}, {"timeMs", 75}}});
-    motion["frames"] = nlohmann::json::array(
-        {{{"image", {{"kind", "asset"}, {"id", "image-main"}}}, {"durationMs", 75}},
-         {{"image", {{"kind", "asset"}, {"id", "image-main"}}}, {"durationMs", 125}}});
+    motion["markers"] =
+        jsoncons::json::array({jsoncons::json::object({{"id", "settled"}, {"timeMs", 75}})});
+    motion["frames"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"image", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})},
+              {"durationMs", 75}}),
+         jsoncons::json::object(
+             {{"image", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})},
+              {"durationMs", 125}})});
     auto still = motion;
     still["id"] = "still";
-    still["markers"] = nlohmann::json::array();
-    still["frames"] = nlohmann::json::array(
-        {{{"image", {{"kind", "asset"}, {"id", "image-main"}}}, {"durationMs", 100}}});
-    animation["motions"] = nlohmann::json::array({std::move(motion), std::move(still)});
-    document["resources"]["animations"] = nlohmann::json::array({std::move(animation)});
+    still["markers"] = jsoncons::json::array();
+    still["frames"] = jsoncons::json::array({jsoncons::json::object(
+        {{"image", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})},
+         {"durationMs", 100}})});
+    animation["motions"] = jsoncons::json::array({std::move(motion), std::move(still)});
+    document["resources"]["animations"] = jsoncons::json::array({std::move(animation)});
     auto* stage =
         noveltea::test_support::json_object_by_id(document["stages"], "room:start:default");
     REQUIRE(stage);
-    (*stage)["nodes"].push_back(nlohmann::json::parse(R"({
+    (*stage)["nodes"].push_back(noveltea::core::json_access::parse(R"({
       "id":"rain","visual":{"kind":"animation","animation":{"kind":"animation","id":"rain"},"motionId":null,"playback":null},
       "materialApplication":{"material":{"kind":"material","id":"sprite-material"},"parameters":[],"textures":[]},
       "bounds":{"x":0,"y":0,"width":1920,"height":1080},"plane":"world-overlay","painterOrder":4,
       "visualClock":"unscaled-presentation","scrollPerSecond":[0,0],"visualOpacity":0.8
-    })"));
+    })")
+                                    .value());
     auto* key =
         noveltea::test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(key != nullptr);
-    (*key)["presentation"]["visual"] = {{"kind", "animation"},
-                                        {"animation", {{"kind", "animation"}, {"id", "rain"}}},
-                                        {"motionId", nullptr}};
+    (*key)["presentation"]["visual"] = jsoncons::json::object(
+        {{"kind", "animation"},
+         {"animation", jsoncons::json::object({{"kind", "animation"}, {"id", "rain"}})},
+         {"motionId", nullptr}});
     (*key)["presentation"]["visual"]["playback"] = nullptr;
-    (*key)["presentation"]["inputRegions"] =
-        nlohmann::json::array({{{"id", "alpha"},
-                                {"label", "Key"},
-                                {"condition", {{"kind", "always"}}},
-                                {"inputOrder", 0},
-                                {"highlight", {{"kind", "none"}}},
-                                {"target", {{"kind", "owner"}}},
-                                {"cursor", nullptr},
-                                {"sampleVisualAlpha", true},
-                                {"shape",
-                                 {{"kind", "rect"},
-                                  {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
-                                  {"motionTracks", nlohmann::json::array()}}}}});
+    (*key)["presentation"]["inputRegions"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "alpha"},
+         {"label", "Key"},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
+         {"inputOrder", 0},
+         {"highlight", jsoncons::json::object({{"kind", "none"}})},
+         {"target", jsoncons::json::object({{"kind", "owner"}})},
+         {"cursor", nullptr},
+         {"sampleVisualAlpha", true},
+         {"shape", jsoncons::json::object(
+                       {{"kind", "rect"},
+                        {"bounds",
+                         jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}})},
+                        {"motionTracks", jsoncons::json::array()}})}})});
     auto decoded = decode_compiled_project(document, "animation-room.json");
     if (!decoded)
         for (const auto& diagnostic : decoded.error())
@@ -142,16 +153,16 @@ CompiledProject staged_scene_fixture()
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
+    auto document = noveltea::core::json_access::parse(source).value();
     auto& scenes = document["definitions"]["scenes"];
-    auto opening = std::find_if(scenes.begin(), scenes.end(), [](const nlohmann::json& value) {
-        return value["id"] == "opening";
-    });
-    REQUIRE(opening != scenes.end());
-    (*opening)["stage"] = {
+    auto opening =
+        std::find_if((scenes).array_range().begin(), (scenes).array_range().end(),
+                     [](const jsoncons::json& value) { return value["id"] == "opening"; });
+    REQUIRE(opening != (scenes).array_range().end());
+    (*opening)["stage"] = jsoncons::json::object({
         {"kind", "staged-room"},
-        {"room", {{"kind", "room"}, {"id", "hall"}}},
-    };
+        {"room", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})},
+    });
     auto decoded = decode_compiled_project(document, "staged-scene-program.json");
     if (!decoded)
         for (const auto& diagnostic : decoded.error())
@@ -167,12 +178,14 @@ CompiledProject focus_fixture()
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
+    auto document = noveltea::core::json_access::parse(source).value();
     auto* stage =
         noveltea::test_support::json_object_by_id(document["stages"], "room:start:default");
     REQUIRE(stage);
-    (*stage)["nodes"].push_back(nlohmann::json::parse(
-        R"({"id":"desk","anchor":true,"bounds":{"x":0,"y":0,"width":384,"height":324},"transform":{"position":[960,108,0]}})"));
+    (*stage)["nodes"].push_back(
+        noveltea::core::json_access::parse(
+            R"({"id":"desk","anchor":true,"bounds":{"x":0,"y":0,"width":384,"height":324},"transform":{"position":[960,108,0]}})")
+            .value());
     auto decoded = decode_compiled_project(document, "scene-program-focus.json");
     if (!decoded)
         for (const auto& diagnostic : decoded.error())
@@ -188,19 +201,22 @@ CompiledProject hotspot_fixture(bool inert_targets = false)
         "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
+    auto document = noveltea::core::json_access::parse(source).value();
     if (inert_targets) {
         auto& bindings = document["roomStageMounts"]["start"][0]["regionBindings"];
-        auto room_hotspot = std::ranges::find_if(
-            bindings, [](const auto& value) { return value["regionId"] == "inspect-door"; });
-        REQUIRE(room_hotspot != bindings.end());
+        auto room_hotspot =
+            std::find_if((bindings).array_range().begin(), (bindings).array_range().end(),
+                         [](const auto& value) { return value["regionId"] == "inspect-door"; });
+        REQUIRE(room_hotspot != (bindings).array_range().end());
         bindings.erase(room_hotspot);
 
         auto interactable =
-            std::ranges::find_if(document["definitions"]["interactables"],
-                                 [](const auto& value) { return value["id"] == "key"; });
-        REQUIRE(interactable != document["definitions"]["interactables"].end());
-        (*interactable)["presentation"]["inputRegions"][0]["target"] = {{"kind", "none"}};
+            std::find_if((document["definitions"]["interactables"]).array_range().begin(),
+                         (document["definitions"]["interactables"]).array_range().end(),
+                         [](const auto& value) { return value["id"] == "key"; });
+        REQUIRE(interactable != (document["definitions"]["interactables"]).array_range().end());
+        (*interactable)["presentation"]["inputRegions"][0]["target"] =
+            jsoncons::json::object({{"kind", "none"}});
     }
     auto decoded = decode_compiled_project(document, "interaction-program.json");
     if (!decoded)
@@ -217,73 +233,107 @@ CompiledProject scoped_material_fixture()
         "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
+    auto document = noveltea::core::json_access::parse(source).value();
 
     auto material =
-        std::ranges::find_if(document["resources"]["materialInterfaces"],
-                             [](const auto& value) { return value["id"] == "sprite-material"; });
-    REQUIRE(material != document["resources"]["materialInterfaces"].end());
-    (*material)["parameters"] = nlohmann::json::array(
-        {{{"name", "u_amount"}, {"type", "float"}, {"rendererBinding", nullptr}},
-         {{"name", "u_definition"}, {"type", "float"}, {"rendererBinding", nullptr}},
-         {{"name", "u_material"}, {"type", "float"}, {"rendererBinding", nullptr}},
-         {{"name", "u_renderer"}, {"type", "float"}, {"rendererBinding", "engine.time"}}});
+        std::find_if((document["resources"]["materialInterfaces"]).array_range().begin(),
+                     (document["resources"]["materialInterfaces"]).array_range().end(),
+                     [](const auto& value) { return value["id"] == "sprite-material"; });
+    REQUIRE(material != (document["resources"]["materialInterfaces"]).array_range().end());
+    (*material)["parameters"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"name", "u_amount"}, {"type", "float"}, {"rendererBinding", nullptr}}),
+         jsoncons::json::object(
+             {{"name", "u_definition"}, {"type", "float"}, {"rendererBinding", nullptr}}),
+         jsoncons::json::object(
+             {{"name", "u_material"}, {"type", "float"}, {"rendererBinding", nullptr}}),
+         jsoncons::json::object(
+             {{"name", "u_renderer"}, {"type", "float"}, {"rendererBinding", "engine.time"}})});
     auto alternate_material = *material;
     alternate_material["id"] = "alternate-material";
     document["resources"]["materialInterfaces"].push_back(std::move(alternate_material));
 
-    auto definition = std::ranges::find_if(document["definitions"]["interactables"],
-                                           [](const auto& value) { return value["id"] == "key"; });
-    REQUIRE(definition != document["definitions"]["interactables"].end());
-    (*definition)["presentation"]["materialParameters"] = nlohmann::json::array(
-        {{{"name", "u_amount"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.25}}}}}},
-         {{"name", "u_definition"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.3}}}}}}});
+    auto definition = std::find_if((document["definitions"]["interactables"]).array_range().begin(),
+                                   (document["definitions"]["interactables"]).array_range().end(),
+                                   [](const auto& value) { return value["id"] == "key"; });
+    REQUIRE(definition != (document["definitions"]["interactables"]).array_range().end());
+    (*definition)["presentation"]["materialParameters"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"name", "u_amount"},
+              {"type", "float"},
+              {"source",
+               jsoncons::json::object(
+                   {{"kind", "literal"},
+                    {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.25}})}})}}),
+         jsoncons::json::object(
+             {{"name", "u_definition"},
+              {"type", "float"},
+              {"source",
+               jsoncons::json::object(
+                   {{"kind", "literal"},
+                    {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.3}})}})}})});
 
-    auto instance = std::ranges::find_if(document["interactableInstances"],
-                                         [](const auto& value) { return value["id"] == "key"; });
-    REQUIRE(instance != document["interactableInstances"].end());
-    (*instance)["materialParameters"] = nlohmann::json::array(
-        {{{"name", "u_amount"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.5}}}}}}});
+    auto instance = std::find_if((document["interactableInstances"]).array_range().begin(),
+                                 (document["interactableInstances"]).array_range().end(),
+                                 [](const auto& value) { return value["id"] == "key"; });
+    REQUIRE(instance != (document["interactableInstances"]).array_range().end());
+    (*instance)["materialParameters"] = jsoncons::json::array({jsoncons::json::object(
+        {{"name", "u_amount"},
+         {"type", "float"},
+         {"source",
+          jsoncons::json::object(
+              {{"kind", "literal"},
+               {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.5}})}})}})});
 
     auto* stage =
         noveltea::test_support::json_object_by_id(document["stages"], "room:start:default");
     REQUIRE(stage);
     auto* background = noveltea::test_support::json_object_by_id((*stage)["nodes"], "background");
     REQUIRE(background);
-    (*background)["materialApplication"]["parameters"] = nlohmann::json::array(
-        {{{"name", "u_amount"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.4}}}}}}});
-    (*background)["materialApplication"]["textures"] = nlohmann::json::array(
-        {{{"name", "s_overlay"}, {"source", {{"kind", "asset"}, {"id", "image-main"}}}}});
-    (*stage)["cast"] = nlohmann::json::parse(R"([
+    (*background)["materialApplication"]["parameters"] =
+        jsoncons::json::array({jsoncons::json::object(
+            {{"name", "u_amount"},
+             {"type", "float"},
+             {"source",
+              jsoncons::json::object(
+                  {{"kind", "literal"},
+                   {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.4}})}})}})});
+    (*background)["materialApplication"]["textures"] =
+        jsoncons::json::array({jsoncons::json::object(
+            {{"name", "s_overlay"},
+             {"source", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})});
+    (*stage)["cast"] = noveltea::core::json_access::parse(R"([
       {"id":"hero-cast","node":["key-placement"],"character":{"kind":"character","id":"hero"},
        "condition":{"kind":"always"},"profileId":"stage","poseId":"default","expressionId":"neutral"}
-    ])");
+    ])")
+                           .value();
 
-    auto character = std::ranges::find_if(document["definitions"]["characters"],
-                                          [](const auto& value) { return value["id"] == "hero"; });
-    REQUIRE(character != document["definitions"]["characters"].end());
+    auto character = std::find_if((document["definitions"]["characters"]).array_range().begin(),
+                                  (document["definitions"]["characters"]).array_range().end(),
+                                  [](const auto& value) { return value["id"] == "hero"; });
+    REQUIRE(character != (document["definitions"]["characters"]).array_range().end());
     auto& layer = (*character)["profiles"][0]["poses"][0]["layers"][0];
-    layer["materialParameters"] = nlohmann::json::array(
-        {{{"name", "u_amount"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.6}}}}}}});
-    layer["materialTextures"] = nlohmann::json::array(
-        {{{"name", "s_overlay"}, {"source", {{"kind", "asset"}, {"id", "image-main"}}}}});
+    layer["materialParameters"] = jsoncons::json::array({jsoncons::json::object(
+        {{"name", "u_amount"},
+         {"type", "float"},
+         {"source",
+          jsoncons::json::object(
+              {{"kind", "literal"},
+               {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.6}})}})}})});
+    layer["materialTextures"] = jsoncons::json::array({jsoncons::json::object(
+        {{"name", "s_overlay"},
+         {"source", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})});
     auto& expression_layer = (*character)["expressions"][0]["profiles"][0]["layers"][0];
-    expression_layer["materialParameters"] = nlohmann::json::array(
-        {{{"name", "u_amount"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.6}}}}}}});
-    expression_layer["materialTextures"] = nlohmann::json::array(
-        {{{"name", "s_overlay"}, {"source", {{"kind", "asset"}, {"id", "image-main"}}}}});
+    expression_layer["materialParameters"] = jsoncons::json::array({jsoncons::json::object(
+        {{"name", "u_amount"},
+         {"type", "float"},
+         {"source",
+          jsoncons::json::object(
+              {{"kind", "literal"},
+               {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.6}})}})}})});
+    expression_layer["materialTextures"] = jsoncons::json::array({jsoncons::json::object(
+        {{"name", "s_overlay"},
+         {"source", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})});
 
     auto decoded = decode_compiled_project(document, "scoped-material-parameters.json");
     if (!decoded)
@@ -300,26 +350,28 @@ CompiledProject dialogue_fixture()
         "/editor/src/renderer/test/fixtures/compiled-project-golden/dialogue-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
+    auto document = noveltea::core::json_access::parse(source).value();
     auto& dialogues = document["definitions"]["dialogues"];
-    auto intro = std::find_if(dialogues.begin(), dialogues.end(),
-                              [](const nlohmann::json& value) { return value["id"] == "intro"; });
-    REQUIRE(intro != dialogues.end());
-    (*intro)["stageSlots"] = nlohmann::json::array({
-        {{"id", "speaker"},
-         {"speakerSync", true},
-         {"initial",
-          {{"character", {{"kind", "character"}, {"id", "hero"}}},
-           {"profileId", "stage"},
-           {"poseId", "default"},
-           {"expressionId", "neutral"},
-           {"appearanceId", nullptr},
-           {"position", "left"},
-           {"offset", {{"x", 10.0}, {"y", -5.0}}},
-           {"scale", 1.1},
-           {"visible", true}}}},
+    auto intro = std::find_if((dialogues).array_range().begin(), (dialogues).array_range().end(),
+                              [](const jsoncons::json& value) { return value["id"] == "intro"; });
+    REQUIRE(intro != (dialogues).array_range().end());
+    (*intro)["stageSlots"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "speaker"},
+             {"speakerSync", true},
+             {"initial",
+              jsoncons::json::object(
+                  {{"character", jsoncons::json::object({{"kind", "character"}, {"id", "hero"}})},
+                   {"profileId", "stage"},
+                   {"poseId", "default"},
+                   {"expressionId", "neutral"},
+                   {"appearanceId", nullptr},
+                   {"position", "left"},
+                   {"offset", jsoncons::json::object({{"x", 10.0}, {"y", -5.0}})},
+                   {"scale", 1.1},
+                   {"visible", true}})}}),
     });
-    (*intro)["mediaSlots"] = nlohmann::json::array();
+    (*intro)["mediaSlots"] = jsoncons::json::array();
     auto decoded = decode_compiled_project(document, "dialogue-presentation.json");
     if (!decoded)
         for (const auto& diagnostic : decoded.error())
@@ -335,37 +387,40 @@ CompiledProject layout_contract_fixture()
         "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
+    auto document = noveltea::core::json_access::parse(source).value();
     auto& layouts = document["resources"]["layouts"];
-    auto layout = std::find_if(layouts.begin(), layouts.end(), [](const nlohmann::json& value) {
-        return value["id"] == "hud-inline";
-    });
-    REQUIRE(layout != layouts.end());
+    auto layout =
+        std::find_if((layouts).array_range().begin(), (layouts).array_range().end(),
+                     [](const jsoncons::json& value) { return value["id"] == "hud-inline"; });
+    REQUIRE(layout != (layouts).array_range().end());
     auto contract_layout = *layout;
     contract_layout["id"] = "contract-layout";
-    contract_layout["contract"] = {
-        {"inputs", nlohmann::json::array({{{"id", "count"},
-                                           {"type", "integer"},
-                                           {"nullable", false},
-                                           {"hasDefault", false},
-                                           {"defaultValue", nullptr}}})},
-        {"signals",
-         nlohmann::json::array({{{"id", "confirmed"},
-                                 {"fields", nlohmann::json::array({{{"id", "choice"},
-                                                                    {"type", "integer"},
-                                                                    {"nullable", false},
-                                                                    {"required", true}}})}}})},
-        {"state",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 1}}},
-    };
+    contract_layout["contract"] = jsoncons::json::object({
+        {"inputs", jsoncons::json::array({jsoncons::json::object({{"id", "count"},
+                                                                  {"type", "integer"},
+                                                                  {"nullable", false},
+                                                                  {"hasDefault", false},
+                                                                  {"defaultValue", nullptr}})})},
+        {"signals", jsoncons::json::array({jsoncons::json::object(
+                        {{"id", "confirmed"},
+                         {"fields", jsoncons::json::array(
+                                        {jsoncons::json::object({{"id", "choice"},
+                                                                 {"type", "integer"},
+                                                                 {"nullable", false},
+                                                                 {"required", true}})})}})})},
+        {"state", jsoncons::json::object({{"type", "integer"},
+                                          {"nullable", false},
+                                          {"hasDefault", true},
+                                          {"defaultValue", 1}})},
+    });
     auto incompatible_layout = contract_layout;
     incompatible_layout["id"] = "contract-layout-string";
-    incompatible_layout["contract"]["state"] = {
+    incompatible_layout["contract"]["state"] = jsoncons::json::object({
         {"type", "string"},
         {"nullable", false},
         {"hasDefault", true},
         {"defaultValue", "default"},
-    };
+    });
     layouts.push_back(std::move(contract_layout));
     layouts.push_back(std::move(incompatible_layout));
     auto decoded = decode_compiled_project(document, "layout-contract.json");
@@ -1594,41 +1649,45 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
         std::string(NOVELTEA_SOURCE_DIR) +
         "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
     REQUIRE(input.good());
-    auto document = nlohmann::json::parse(input);
+    auto document = noveltea::core::json_access::parse(input).value();
     auto* definition =
         noveltea::test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(definition);
     auto second_feature = (*definition)["features"][0];
     second_feature["id"] = "handle";
     second_feature["label"] = "Key Handle";
-    second_feature["inventories"] = nlohmann::json::array();
+    second_feature["inventories"] = jsoncons::json::array();
     (*definition)["features"].push_back(second_feature);
     auto& presentation = (*definition)["presentation"];
-    auto behavior = presentation["inputRegions"][0];
+    auto behavior = jsoncons::json(presentation["inputRegions"][0]);
     behavior.erase("sampleVisualAlpha");
-    presentation["inputRegions"] = nlohmann::json::array();
+    presentation["inputRegions"] = jsoncons::json::array();
     auto first = behavior;
     first["id"] = "triangle";
-    first["highlight"] = {{"kind", "none"}};
-    first["shape"] = {{"kind", "rect"},
-                      {"bounds", {{"x", 0}, {"y", 0}, {"width", .5}, {"height", .6}}},
-                      {"motionTracks", nlohmann::json::array()}};
-    first["polygon"] = {{{"x", 0}, {"y", 0}}, {{"x", 1}, {"y", 0}}, {{"x", 0}, {"y", 1}}};
+    first["highlight"] = jsoncons::json::object({{"kind", "none"}});
+    first["shape"] = jsoncons::json::object(
+        {{"kind", "rect"},
+         {"bounds", jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", .5}, {"height", .6}})},
+         {"motionTracks", jsoncons::json::array()}});
+    first["polygon"] = jsoncons::json::array({jsoncons::json::object({{"x", 0}, {"y", 0}}),
+                                              jsoncons::json::object({{"x", 1}, {"y", 0}}),
+                                              jsoncons::json::object({{"x", 0}, {"y", 1}})});
     first["hitTolerance"] = 2;
     auto second = first;
     second.erase("polygon");
     second["id"] = "handle";
     second["shape"]["bounds"]["x"] = .5;
     second["target"]["featureId"] = "handle";
-    second["alphaMask"] = {{"kind", "asset"}, {"id", "image-main"}};
+    second["alphaMask"] = jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}});
     second["maskMode"] = "indexed";
     second["maskIndex"] = 2;
     auto decorative = first;
     decorative.erase("polygon");
     decorative["id"] = "decorative";
-    decorative["shape"]["bounds"] = {{"x", 0}, {"y", .7}, {"width", 1}, {"height", .3}};
-    decorative["target"] = {{"kind", "none"}};
-    presentation["inputRegions"] = {first, second, decorative};
+    decorative["shape"]["bounds"] =
+        jsoncons::json::object({{"x", 0}, {"y", .7}, {"width", 1}, {"height", .3}});
+    decorative["target"] = jsoncons::json::object({{"kind", "none"}});
+    presentation["inputRegions"] = jsoncons::json::array({first, second, decorative});
     auto* mask =
         noveltea::test_support::json_object_by_id(document["resources"]["assets"], "image-main");
     REQUIRE(mask);
@@ -1652,8 +1711,8 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
     placement["canvasLayout"]["order"] = 2048;
     (*stage)["nodes"].push_back(placement);
     auto& claims = document["roomStageMounts"]["start"][0]["slotClaims"];
-    auto claim = claims[0];
-    claim["node"] = nlohmann::json::array({"second-placement"});
+    auto claim = jsoncons::json(claims[0]);
+    claim["node"] = jsoncons::json::array({"second-placement"});
     claim["placementId"] = "second-placement";
     claim["occupants"][0]["id"] = "second-key";
     claim["occupants"][0]["interactable"]["id"] = "second-key";
@@ -1666,29 +1725,33 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
     SECTION("dispatch from two live instances") { CHECK_FALSE(invalid); }
     SECTION("animated envelope and highlight survive compiled admission")
     {
-        document["resources"]["animations"] = nlohmann::json::parse(R"([
+        document["resources"]["animations"] = noveltea::core::json_access::parse(R"([
           {"id":"region-animation","canvas":{"width":1920,"height":1080},
            "defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence",
              "frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":150}],
              "markers":[]}]}
-        ])");
-        presentation["visual"] = {
-            {"kind", "animation"},
-            {"animation", {{"kind", "animation"}, {"id", "region-animation"}}},
-            {"motionId", "idle"},
-            {"playback", nullptr}};
+        ])")
+                                                  .value();
+        presentation["visual"] = jsoncons::json::object(
+            {{"kind", "animation"},
+             {"animation",
+              jsoncons::json::object({{"kind", "animation"}, {"id", "region-animation"}})},
+             {"motionId", "idle"},
+             {"playback", nullptr}});
         auto& region = presentation["inputRegions"][1];
-        region["highlight"] = {{"kind", "default"}};
-        region["shape"]["motionTracks"] = nlohmann::json::parse(R"([
+        region["highlight"] = jsoncons::json::object({{"kind", "default"}});
+        region["shape"]["motionTracks"] = noveltea::core::json_access::parse(R"([
           {"motionId":"idle","keyframes":[
             {"timeMs":0,"active":true,"interpolation":"hold","bounds":{"x":0.5,"y":0,"width":0.5,"height":0.6}},
             {"timeMs":75,"active":false,"interpolation":"hold","bounds":{"x":0.5,"y":0,"width":0.5,"height":0.6}}]}
-        ])");
+        ])")
+                                              .value();
         animated_highlight = true;
     }
     SECTION("reject mixed legacy and new contracts")
     {
-        presentation["hotspots"] = {{"kind", "visual-alpha"}, {"hotspot", behavior}};
+        presentation["hotspots"] =
+            jsoncons::json::object({{"kind", "visual-alpha"}, {"hotspot", behavior}});
         invalid = true;
     }
     SECTION("reject non-nearest mask")
@@ -1712,39 +1775,45 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
     {
         presentation["visual"] = nullptr;
         presentation["material"] = nullptr;
-        presentation["mesh"] = {{"primitive", "plane"},
-                                {"size", {2, 2, 1}},
-                                {"texture", {{"kind", "asset"}, {"id", "image-main"}}}};
+        presentation["mesh"] = jsoncons::json::object(
+            {{"primitive", "plane"},
+             {"size", jsoncons::json::array({2, 2, 1})},
+             {"texture", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}});
         world_regions = true;
     }
     SECTION("World box reuses local InputBox")
     {
         presentation["visual"] = nullptr;
         presentation["material"] = nullptr;
-        presentation["mesh"] = {{"primitive", "box"}, {"size", {2, 2, 2}}};
+        presentation["mesh"] = jsoncons::json::object(
+            {{"primitive", "box"}, {"size", jsoncons::json::array({2, 2, 2})}});
         auto& region = presentation["inputRegions"][0];
         region.erase("polygon");
         region.erase("hitTolerance");
-        region["shape"] = {{"kind", "box"}, {"minimum", {-1, -1, -1}}, {"maximum", {1, 1, 1}}};
-        presentation["inputRegions"] = nlohmann::json::array({region});
+        region["shape"] = jsoncons::json::object({{"kind", "box"},
+                                                  {"minimum", jsoncons::json::array({-1, -1, -1})},
+                                                  {"maximum", jsoncons::json::array({1, 1, 1})}});
+        presentation["inputRegions"] = jsoncons::json::array({region});
         world_regions = true;
     }
     SECTION("reject World box on Canvas")
     {
-        presentation["inputRegions"][0]["shape"] = {
-            {"kind", "box"}, {"minimum", {-1, -1, -1}}, {"maximum", {1, 1, 1}}};
+        presentation["inputRegions"][0]["shape"] =
+            jsoncons::json::object({{"kind", "box"},
+                                    {"minimum", jsoncons::json::array({-1, -1, -1})},
+                                    {"maximum", jsoncons::json::array({1, 1, 1})}});
         invalid = true;
     }
     SECTION("reject planar UV masks on World box")
     {
         presentation["visual"] = nullptr;
         presentation["material"] = nullptr;
-        presentation["mesh"] = {{"primitive", "box"}};
+        presentation["mesh"] = jsoncons::json::object({{"primitive", "box"}});
         invalid = true;
     }
     SECTION("reject mixed Canvas and World visuals")
     {
-        presentation["mesh"] = {{"primitive", "plane"}};
+        presentation["mesh"] = jsoncons::json::object({{"primitive", "plane"}});
         invalid = true;
     }
     auto decoded = decode_compiled_project(document, "interactable-regions.json");
@@ -2463,7 +2532,8 @@ TEST_CASE("Stage publication preparation preserves occurrence identity and is fa
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     const std::string json((std::istreambuf_iterator<char>(input)), {});
-    auto minimal = decode_compiled_project(nlohmann::json::parse(json), "minimal.json");
+    auto minimal =
+        decode_compiled_project(noveltea::core::json_access::parse(json).value(), "minimal.json");
     REQUIRE(minimal);
     RuntimeWorld minimal_world(minimal.value(), state);
     StageProjectionTransaction rejected{occurrences};

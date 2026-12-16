@@ -2,9 +2,6 @@ if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android|Emscripten)$")
     message(FATAL_ERROR "NOVELTEA_BUILD_BENCHMARK_APP supports Linux, Android, and Web")
 endif()
 
-if(NOT TARGET nlohmann_json::nlohmann_json)
-    find_package(nlohmann_json CONFIG REQUIRED)
-endif()
 # Refresh source identity at every build, even if no C++ inputs changed. Only
 # change the generated header when identity changes, so ordinary builds stay incremental.
 set(NOVELTEA_BENCHMARK_IDENTITY_HEADER
@@ -24,9 +21,7 @@ add_dependencies(noveltea-benchmark-runner noveltea-benchmark-source-identity)
 target_include_directories(noveltea-benchmark-runner
     PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated"
     PUBLIC "${PROJECT_SOURCE_DIR}/engine/include")
-target_link_libraries(noveltea-benchmark-runner PRIVATE nlohmann_json::nlohmann_json)
-target_compile_definitions(noveltea-benchmark-runner PUBLIC
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+target_link_libraries(noveltea-benchmark-runner PRIVATE noveltea_jsoncons)
 target_compile_definitions(noveltea-benchmark-runner PRIVATE
     NOVELTEA_BENCHMARK_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
     NOVELTEA_BENCHMARK_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
@@ -81,7 +76,7 @@ endif()
 target_include_directories(noveltea-benchmark-app PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
 target_link_libraries(noveltea-benchmark-app PRIVATE SDL3::SDL3 bgfx::bgfx
     imgui::imgui rmlui_bgfx::rmlui_bgfx RmlUi::Core noveltea_engine noveltea-benchmark-runner PNG::PNG
-    nlohmann_json::nlohmann_json)
+    noveltea_jsoncons)
 noveltea_attach_generated_shaders(noveltea-benchmark-app)
 noveltea_attach_runtime_assets(noveltea-benchmark-app)
 target_compile_definitions(noveltea-benchmark-app PRIVATE
@@ -214,7 +209,7 @@ if(BUILD_TESTING AND NOT ANDROID)
 
     add_executable(noveltea-benchmark-capacity-tests benchmark_capacity_tests.cpp)
     target_link_libraries(noveltea-benchmark-capacity-tests
-        PRIVATE noveltea-benchmark-runner nlohmann_json::nlohmann_json)
+        PRIVATE noveltea-benchmark-runner noveltea_jsoncons)
     noveltea_apply_runtime_compiler_policy(noveltea-benchmark-capacity-tests)
     noveltea_apply_policy_warnings(noveltea-benchmark-capacity-tests)
     add_test(NAME noveltea_benchmark_capacity COMMAND noveltea-benchmark-capacity-tests)
@@ -241,7 +236,7 @@ if(BUILD_TESTING AND NOT ANDROID)
         add_executable(noveltea-benchmark-storage-tests
             benchmark_storage_tests.cpp benchmark_storage.cpp)
         target_link_libraries(noveltea-benchmark-storage-tests
-            PRIVATE noveltea-benchmark-runner SDL3::SDL3 nlohmann_json::nlohmann_json)
+            PRIVATE noveltea-benchmark-runner SDL3::SDL3 noveltea_jsoncons)
         noveltea_apply_runtime_compiler_policy(noveltea-benchmark-storage-tests)
         noveltea_apply_policy_warnings(noveltea-benchmark-storage-tests)
         add_test(NAME noveltea_benchmark_storage COMMAND noveltea-benchmark-storage-tests)
@@ -249,14 +244,14 @@ if(BUILD_TESTING AND NOT ANDROID)
 
     add_executable(noveltea-benchmark-comparison-tests benchmark_comparison_tests.cpp)
     target_link_libraries(noveltea-benchmark-comparison-tests
-        PRIVATE noveltea-benchmark-runner nlohmann_json::nlohmann_json)
+        PRIVATE noveltea-benchmark-runner noveltea_jsoncons)
     noveltea_apply_runtime_compiler_policy(noveltea-benchmark-comparison-tests)
     noveltea_apply_policy_warnings(noveltea-benchmark-comparison-tests)
     add_test(NAME noveltea_benchmark_comparison COMMAND noveltea-benchmark-comparison-tests)
 
     add_executable(noveltea-benchmark-report-tests benchmark_report_tests.cpp)
     target_link_libraries(noveltea-benchmark-report-tests
-        PRIVATE noveltea-benchmark-runner nlohmann_json::nlohmann_json)
+        PRIVATE noveltea-benchmark-runner noveltea_jsoncons)
     noveltea_apply_runtime_compiler_policy(noveltea-benchmark-report-tests)
     noveltea_apply_policy_warnings(noveltea-benchmark-report-tests)
     add_test(NAME noveltea_benchmark_report COMMAND noveltea-benchmark-report-tests)

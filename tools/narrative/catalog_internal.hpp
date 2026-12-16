@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -9,14 +9,15 @@
 #include <vector>
 
 namespace noveltea::narrative {
-using Json = nlohmann::ordered_json;
+using Json = jsoncons::ojson;
+namespace json_access = core::json_access;
 struct Location {
     int line = 2;
     int column = 1;
 };
 struct Record {
     std::string path;
-    Json metadata;
+    Json metadata = Json::null();
     std::string body;
     std::string source_revision;
     std::map<std::string, Location> locations;
@@ -47,23 +48,16 @@ inline Json chronology_json(std::size_t position)
 }
 inline std::size_t chronology_layer(const Json& row)
 {
-    const auto layer = row.find("chronologyLayer");
-    if (layer != row.end()) {
-        if (const auto* value = layer->get_ptr<const Json::number_unsigned_t*>())
-            return static_cast<std::size_t>(*value);
-        if (const auto* value = layer->get_ptr<const Json::number_integer_t*>();
-            value && *value >= 0)
-            return static_cast<std::size_t>(*value);
-    }
+    const auto* layer = json_access::member(row, "chronologyLayer");
+    if (layer && layer->is_uint64())
+        return static_cast<std::size_t>(layer->as<std::uint64_t>());
     return kUnplacedChronology;
 }
 inline bool chronology_less(const Json& a, const Json& b)
 {
     const auto left = chronology_layer(a);
     const auto right = chronology_layer(b);
-    return left != right
-               ? left < right
-               : a["id"].get_ref<const std::string&>() < b["id"].get_ref<const std::string&>();
+    return left != right ? left < right : a["id"].as<std::string>() < b["id"].as<std::string>();
 }
 const Json& parsed_contract();
 // An in-memory source snapshot uses the exact same admission and reference parser as disk.

@@ -1,9 +1,8 @@
 #include "benchmark_report.hpp"
 #include "noveltea/core/json_access.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -11,6 +10,35 @@ using noveltea::benchmark::decode_configuration;
 using noveltea::benchmark::encode_configuration;
 using noveltea::benchmark::encode_result;
 using noveltea::benchmark::Options;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
+
+Json parse_json(std::string_view text)
+{
+    auto parsed = json_access::parse(text);
+    if (!parsed) {
+        std::fputs("report contract: invalid fixture JSON\n", stderr);
+        std::abort();
+    }
+    return std::move(*parsed);
+}
+
+const Json& required(const Json& object, std::string_view key)
+{
+    if (const auto* value = json_access::member(object, key))
+        return *value;
+    std::fprintf(stderr, "report contract: missing fixture member %.*s\n",
+                 static_cast<int>(key.size()), key.data());
+    std::abort();
+}
+
+const Json& required(const Json& array, std::size_t index)
+{
+    if (const auto* value = json_access::element(array, index))
+        return *value;
+    std::fprintf(stderr, "report contract: missing fixture element %zu\n", index);
+    std::abort();
+}
 
 bool check(bool success, const char* explanation)
 {
@@ -19,11 +47,11 @@ bool check(bool success, const char* explanation)
     return success;
 }
 
-bool rejected(nlohmann::json value)
+bool rejected(Json value)
 {
     Options options;
     std::string error;
-    return !decode_configuration(value.dump(), options, error) && !error.empty();
+    return !decode_configuration(json_access::dump(value), options, error) && !error.empty();
 }
 } // namespace
 
@@ -54,8 +82,8 @@ int main()
     original.output_path = "run.json";
     std::string error;
     Options roundtrip;
-    const auto configured = nlohmann::json::parse(encode_configuration(original));
-    if (!check(decode_configuration(configured.dump(), roundtrip, error) &&
+    const auto configured = parse_json(encode_configuration(original));
+    if (!check(decode_configuration(json_access::dump(configured), roundtrip, error) &&
                    roundtrip.measurement_frames == 41 && roundtrip.repeats == 3 &&
                    roundtrip.warmup_seconds == 0.5 && roundtrip.raw_samples &&
                    roundtrip.output_path == "run.json",
@@ -66,12 +94,12 @@ int main()
     cpu.scenario = "cpu-runtime-session";
     cpu.cpu_work_units = 32;
     cpu.profile = "diagnostic";
-    const auto cpu_config = nlohmann::json::parse(encode_configuration(cpu));
+    const auto cpu_config = parse_json(encode_configuration(cpu));
     Options cpu_roundtrip;
-    if (!check(decode_configuration(cpu_config.dump(), cpu_roundtrip, error) &&
+    if (!check(decode_configuration(json_access::dump(cpu_config), cpu_roundtrip, error) &&
                    cpu_roundtrip.scenario == cpu.scenario && cpu_roundtrip.cpu_work_units == 32 &&
                    cpu_roundtrip.profile == "diagnostic" &&
-                   nlohmann::json::parse(encode_configuration(cpu_roundtrip)) == cpu_config,
+                   parse_json(encode_configuration(cpu_roundtrip)) == cpu_config,
                "CPU workload configuration encodes stable project identity and batch size"))
         return 1;
     auto cpu_zero = cpu_config;
@@ -91,9 +119,9 @@ int main()
                "CPU configurations reject out-of-bounds, changed fixture and graphics settings"))
         return 1;
     Options cpu_dashboard;
-    if (!check(decode_configuration(cpu_ui.dump(), cpu_dashboard, error) && !cpu_dashboard.no_ui &&
-                   cpu_dashboard.scenario == cpu.scenario &&
-                   nlohmann::json::parse(encode_configuration(cpu_dashboard)) == cpu_ui,
+    if (!check(decode_configuration(json_access::dump(cpu_ui), cpu_dashboard, error) &&
+                   !cpu_dashboard.no_ui && cpu_dashboard.scenario == cpu.scenario &&
+                   parse_json(encode_configuration(cpu_dashboard)) == cpu_ui,
                "CPU configuration preserves interactive dashboard mode"))
         return 1;
 
@@ -103,12 +131,12 @@ int main()
         asset.asset_cache = "cold";
         asset.cpu_work_units = 4;
         asset.profile = "diagnostic";
-        auto encoded = nlohmann::json::parse(encode_configuration(asset));
+        auto encoded = parse_json(encode_configuration(asset));
         Options restored;
-        if (!check(decode_configuration(encoded.dump(), restored, error) &&
+        if (!check(decode_configuration(json_access::dump(encoded), restored, error) &&
                        restored.scenario == asset.scenario && restored.asset_cache == "cold" &&
                        restored.cpu_work_units == 4 &&
-                       nlohmann::json::parse(encode_configuration(restored)) == encoded,
+                       parse_json(encode_configuration(restored)) == encoded,
                    "asset workload roundtrip retains exact reference and cache identity"))
             return 1;
         auto invalid_cache = encoded;
@@ -126,11 +154,11 @@ int main()
                    "asset workload rejects incompatible cache, source and units"))
             return 1;
         Options asset_dashboard;
-        if (!check(decode_configuration(dashboard_config.dump(), asset_dashboard, error) &&
-                       !asset_dashboard.no_ui && asset_dashboard.scenario == id &&
-                       nlohmann::json::parse(encode_configuration(asset_dashboard)) ==
-                           dashboard_config,
-                   "asset configuration preserves interactive dashboard mode"))
+        if (!check(
+                decode_configuration(json_access::dump(dashboard_config), asset_dashboard, error) &&
+                    !asset_dashboard.no_ui && asset_dashboard.scenario == id &&
+                    parse_json(encode_configuration(asset_dashboard)) == dashboard_config,
+                "asset configuration preserves interactive dashboard mode"))
             return 1;
         noveltea::benchmark::SuiteResult suite;
         noveltea::benchmark::ScenarioResult scenario;
@@ -145,35 +173,39 @@ int main()
         scenario.trials.push_back(trial);
         suite.scenarios.push_back(scenario);
         suite.outcome = "complete";
-        auto result = nlohmann::json::parse(encode_result(asset, shared_environment, suite));
-        if (!check(
-                result["scenarios"][0]["aggregate"]["frame_loop_cadence_hz"].is_null() &&
-                    result["scenarios"][0]["aggregate"].contains("asset_work_batches_per_second") &&
-                    result["graphics"]["asset_workload"]["manager_cache"] == "cold" &&
-                    result["graphics"]["asset_workload"]["os_page_cache"] == "uncontrolled" &&
-                    result["timing"]["gpu_execution_ms"].is_null() &&
-                    noveltea::core::json_access::get_or<std::string>(result["timing"]["frame_wall"],
-                                                                     {})
-                            .find("end-to-end CPU interval between completed work batches") !=
-                        std::string::npos,
-                "asset reports have workload throughput and explicit cache/GPU limitations"))
+        auto result = parse_json(encode_result(asset, shared_environment, suite));
+        if (!check(required(required(required(required(result, "scenarios"), 0), "aggregate"),
+                            "frame_loop_cadence_hz")
+                           .is_null() &&
+                       required(required(required(result, "scenarios"), 0), "aggregate")
+                           .contains("asset_work_batches_per_second") &&
+                       required(required(required(result, "graphics"), "asset_workload"),
+                                "manager_cache") == "cold" &&
+                       required(required(required(result, "graphics"), "asset_workload"),
+                                "os_page_cache") == "uncontrolled" &&
+                       required(required(result, "timing"), "gpu_execution_ms").is_null() &&
+                       noveltea::core::json_access::get_or<std::string>(
+                           required(required(result, "timing"), "frame_wall"), {})
+                               .find("end-to-end CPU interval between completed work batches") !=
+                           std::string::npos,
+                   "asset reports have workload throughput and explicit cache/GPU limitations"))
             return 1;
     }
 
     for (const char* mode : {"video-decode", "video-upload", "video-present"}) {
         Options video;
         video.scenario = mode;
-        const auto encoded = nlohmann::json::parse(encode_configuration(video));
+        const auto encoded = parse_json(encode_configuration(video));
         Options restored;
-        if (!check(encoded["scenario_version"] == 1 &&
-                       encoded["parameters"]["codec"] == "vp9-profile0-webm" &&
-                       decode_configuration(encoded.dump(), restored, error) &&
+        if (!check(required(encoded, "scenario_version") == 1 &&
+                       required(required(encoded, "parameters"), "codec") == "vp9-profile0-webm" &&
+                       decode_configuration(json_access::dump(encoded), restored, error) &&
                        restored.scenario == mode &&
-                       nlohmann::json::parse(encode_configuration(restored)) == encoded,
+                       parse_json(encode_configuration(restored)) == encoded,
                    "video modes retain their exact production prepared-media identity"))
             return 1;
         auto replaced = encoded;
-        replaced["parameters"]["frame_durations_ms"] = {25, 25, 25, 25};
+        replaced["parameters"]["frame_durations_ms"] = Json::array({25, 25, 25, 25});
         auto missing = encoded;
         missing["parameters"].erase("source");
         auto wrong_codec = encoded;
@@ -182,7 +214,7 @@ int main()
         ui["settings"]["no_ui"] = false;
         Options dashboard_video;
         if (!check(rejected(replaced) && rejected(missing) && rejected(wrong_codec) &&
-                       decode_configuration(ui.dump(), dashboard_video, error) &&
+                       decode_configuration(json_access::dump(ui), dashboard_video, error) &&
                        !dashboard_video.no_ui && dashboard_video.scenario == mode,
                    "video configuration rejects changed media but supports dashboard mode"))
             return 1;
@@ -192,13 +224,13 @@ int main()
     native.scenario = "native-2d-geometry";
     native.native_quads = 128;
     native.native_texture_size = 256;
-    const auto native_config = nlohmann::json::parse(encode_configuration(native));
+    const auto native_config = parse_json(encode_configuration(native));
     Options native_roundtrip;
-    if (!check(decode_configuration(native_config.dump(), native_roundtrip, error) &&
+    if (!check(decode_configuration(json_access::dump(native_config), native_roundtrip, error) &&
                    native_roundtrip.native_quads == 128 &&
                    native_roundtrip.native_texture_size == 256 &&
                    native_roundtrip.native_glyphs == 256 &&
-                   nlohmann::json::parse(encode_configuration(native_roundtrip)) == native_config,
+                   parse_json(encode_configuration(native_roundtrip)) == native_config,
                "native 2D workload has stable geometry, glyph, texture and font identity"))
         return 1;
     auto native_bad = native_config;
@@ -235,14 +267,14 @@ int main()
     shader.composite_passes = 3;
     shader.shader_tint = 0.8;
     shader.shader_scope = "full-game-viewport";
-    auto shader_config = nlohmann::json::parse(encode_configuration(shader));
+    auto shader_config = parse_json(encode_configuration(shader));
     Options shader_roundtrip;
-    if (!check(decode_configuration(shader_config.dump(), shader_roundtrip, error) &&
+    if (!check(decode_configuration(json_access::dump(shader_config), shader_roundtrip, error) &&
                    shader_roundtrip.native_quads == 96 &&
                    shader_roundtrip.native_texture_size == 128 &&
                    shader_roundtrip.composite_passes == 3 && shader_roundtrip.shader_tint == 0.8 &&
                    shader_roundtrip.shader_scope == "full-game-viewport" &&
-                   nlohmann::json::parse(encode_configuration(shader_roundtrip)) == shader_config,
+                   parse_json(encode_configuration(shader_roundtrip)) == shader_config,
                "native postprocess configuration roundtrip retains independent scene and passes"))
         return 1;
     shader_config["parameters"]["passes"] = 5;
@@ -267,18 +299,18 @@ int main()
 
     auto missing_alternate = configured;
     missing_alternate.erase("alternate");
-    if (!check(configured["alternate"].is_null() && rejected(missing_alternate),
+    if (!check(required(configured, "alternate").is_null() && rejected(missing_alternate),
                "configuration V1 requires the current-only A/B/A field"))
         return 1;
     Options paired = original;
     paired.scenario = "raw-bgfx-geometry";
     paired.alternate = std::make_shared<Options>(paired);
     paired.alternate->rect_count = 7;
-    const auto paired_config = nlohmann::json::parse(encode_configuration(paired));
+    const auto paired_config = parse_json(encode_configuration(paired));
     Options parsed_pair;
-    if (!check(decode_configuration(paired_config.dump(), parsed_pair, error) &&
+    if (!check(decode_configuration(json_access::dump(paired_config), parsed_pair, error) &&
                    parsed_pair.alternate && parsed_pair.alternate->rect_count == 7 &&
-                   nlohmann::json::parse(encode_configuration(parsed_pair)) == paired_config,
+                   parse_json(encode_configuration(parsed_pair)) == paired_config,
                "candidate B is a complete current V1 configuration and roundtrips"))
         return 1;
     auto nested_pair = paired_config;
@@ -293,14 +325,14 @@ int main()
 
     Options quick_options = original;
     quick_options.quick_suite = true;
-    const auto quick_config = nlohmann::json::parse(encode_configuration(quick_options));
+    const auto quick_config = parse_json(encode_configuration(quick_options));
     Options quick_roundtrip;
     auto invalid_quick = quick_config;
     invalid_quick["settings"]["quick_suite"] = "yes";
-    if (!check(quick_config["settings"]["quick_suite"] == true &&
-                   decode_configuration(quick_config.dump(), quick_roundtrip, error) &&
+    if (!check(required(required(quick_config, "settings"), "quick_suite") == true &&
+                   decode_configuration(json_access::dump(quick_config), quick_roundtrip, error) &&
                    quick_roundtrip.quick_suite &&
-                   nlohmann::json::parse(encode_configuration(quick_roundtrip)) == quick_config &&
+                   parse_json(encode_configuration(quick_roundtrip)) == quick_config &&
                    rejected(invalid_quick),
                "Quick Suite is encoded in the canonical run configuration"))
         return 1;
@@ -313,17 +345,16 @@ int main()
     composition.msaa_samples = 2;
     composition.transparent_overlay = false;
     composition.coverage = 0.375;
-    const auto composition_json = nlohmann::json::parse(encode_configuration(composition));
+    const auto composition_json = parse_json(encode_configuration(composition));
     Options composition_decoded;
-    if (!check(decode_configuration(composition_json.dump(), composition_decoded, error) &&
-                   composition_decoded.composition_path == "offscreen" &&
-                   composition_decoded.composite_passes == 3 &&
-                   composition_decoded.target_scale == 0.5 &&
-                   composition_decoded.msaa_samples == 2 &&
-                   !composition_decoded.transparent_overlay &&
-                   nlohmann::json::parse(encode_configuration(composition_decoded)) ==
-                       composition_json,
-               "composition configuration roundtrips with all independent controls"))
+    if (!check(
+            decode_configuration(json_access::dump(composition_json), composition_decoded, error) &&
+                composition_decoded.composition_path == "offscreen" &&
+                composition_decoded.composite_passes == 3 &&
+                composition_decoded.target_scale == 0.5 && composition_decoded.msaa_samples == 2 &&
+                !composition_decoded.transparent_overlay &&
+                parse_json(encode_configuration(composition_decoded)) == composition_json,
+            "composition configuration roundtrips with all independent controls"))
         return 1;
     auto bad_composition = composition_json;
     bad_composition["parameters"]["msaa_samples"] = 3;
@@ -344,14 +375,14 @@ int main()
     geometry_options.scenario = "raw-bgfx-geometry";
     geometry_options.rect_count = 12;
     geometry_options.rect_scale = 0.75;
-    auto geometry_config = nlohmann::json::parse(encode_configuration(geometry_options));
+    auto geometry_config = parse_json(encode_configuration(geometry_options));
     Options geometry_roundtrip;
-    if (!check(decode_configuration(geometry_config.dump(), geometry_roundtrip, error) &&
-                   geometry_roundtrip.scenario == "raw-bgfx-geometry" &&
-                   geometry_roundtrip.rect_count == 12 && geometry_roundtrip.rect_scale == 0.75 &&
-                   nlohmann::json::parse(encode_configuration(geometry_roundtrip)) ==
-                       geometry_config,
-               "geometry scenario canonical config roundtrip"))
+    if (!check(
+            decode_configuration(json_access::dump(geometry_config), geometry_roundtrip, error) &&
+                geometry_roundtrip.scenario == "raw-bgfx-geometry" &&
+                geometry_roundtrip.rect_count == 12 && geometry_roundtrip.rect_scale == 0.75 &&
+                parse_json(encode_configuration(geometry_roundtrip)) == geometry_config,
+            "geometry scenario canonical config roundtrip"))
         return 1;
     for (const char* id : {"raw-bgfx-clear", "raw-bgfx-single-quad", "raw-bgfx-textured",
                            "raw-bgfx-offscreen", "raw-bgfx-draw-calls"}) {
@@ -365,21 +396,21 @@ int main()
                 ? 64
                 : 256;
         raw_options.coverage = (raw_options.texture_size == 64) ? 0.5 : 1.0;
-        const auto json = nlohmann::json::parse(encode_configuration(raw_options));
+        const auto json = parse_json(encode_configuration(raw_options));
         Options decoded;
-        if (!check(decode_configuration(json.dump(), decoded, error) && decoded.scenario == id &&
-                       decoded.draw_calls == raw_options.draw_calls &&
+        if (!check(decode_configuration(json_access::dump(json), decoded, error) &&
+                       decoded.scenario == id && decoded.draw_calls == raw_options.draw_calls &&
                        decoded.quad_count == raw_options.quad_count &&
                        decoded.texture_size == raw_options.texture_size &&
                        decoded.coverage == raw_options.coverage &&
-                       nlohmann::json::parse(encode_configuration(decoded)) == json,
+                       parse_json(encode_configuration(decoded)) == json,
                    "every raw bgfx scenario retains a strict canonical identity"))
             return 1;
         auto extra_parameters = json;
         extra_parameters["parameters"]["unknown"] = true;
         if (!check(rejected(extra_parameters), "raw workload rejects unexpected parameter keys"))
             return 1;
-        if (json["parameters"].contains("texture_size")) {
+        if (required(json, "parameters").contains("texture_size")) {
             auto bad_texture = json;
             bad_texture["parameters"]["texture_size"] = 63;
             auto bad_coverage = json;
@@ -391,28 +422,29 @@ int main()
     }
     Options ui_options;
     ui_options.scenario = "standalone-rmlui-simple";
-    const auto ui_config = nlohmann::json::parse(encode_configuration(ui_options));
+    const auto ui_config = parse_json(encode_configuration(ui_options));
     Options ui_roundtrip;
-    if (!check(ui_config["parameters"].empty() &&
-                   decode_configuration(ui_config.dump(), ui_roundtrip, error) &&
+    if (!check(required(ui_config, "parameters").empty() &&
+                   decode_configuration(json_access::dump(ui_config), ui_roundtrip, error) &&
                    ui_roundtrip.scenario == ui_options.scenario &&
-                   nlohmann::json::parse(encode_configuration(ui_roundtrip)) == ui_config,
+                   parse_json(encode_configuration(ui_roundtrip)) == ui_config,
                "standalone RmlUi has a stable, parameter-free reference identity"))
         return 1;
     for (const char* id : {"integrated-rmlui-controlled", "integrated-rmlui-production"}) {
         Options integrated = ui_options;
         integrated.scenario = id;
-        const auto config = nlohmann::json::parse(encode_configuration(integrated));
+        const auto config = parse_json(encode_configuration(integrated));
         Options decoded;
-        if (!check(config["parameters"].empty() &&
-                       decode_configuration(config.dump(), decoded, error) &&
+        if (!check(required(config, "parameters").empty() &&
+                       decode_configuration(json_access::dump(config), decoded, error) &&
                        decoded.scenario == id &&
-                       nlohmann::json::parse(encode_configuration(decoded)) == config,
+                       parse_json(encode_configuration(decoded)) == config,
                    "integrated Engine UI mode has a stable, parameter-free identity"))
             return 1;
-        const auto unavailable = nlohmann::json::parse(encode_result(integrated, {}, {}));
-        if (!check(unavailable["graphics"]["ui_base_direct_compat"].is_null() &&
-                       unavailable["graphics"]["ui_reference_msaa_samples"].is_null(),
+        const auto unavailable = parse_json(encode_result(integrated, {}, {}));
+        if (!check(required(required(unavailable, "graphics"), "ui_base_direct_compat").is_null() &&
+                       required(required(unavailable, "graphics"), "ui_reference_msaa_samples")
+                           .is_null(),
                    "missing live RmlUi adapter settings are not guessed from scenario names"))
             return 1;
         noveltea::benchmark::Environment env;
@@ -425,15 +457,17 @@ int main()
             .viewport_width = 1280,
             .viewport_height = 720,
         };
-        const auto rendered = nlohmann::json::parse(encode_result(integrated, env, {}));
-        if (!check(rendered["graphics"]["ui_base_direct_compat"] ==
+        const auto rendered = parse_json(encode_result(integrated, env, {}));
+        if (!check(required(required(rendered, "graphics"), "ui_base_direct_compat") ==
                            (integrated.scenario == "integrated-rmlui-controlled") &&
-                       rendered["graphics"]["ui_reference_msaa_samples"] == 2 &&
-                       rendered["graphics"]["ui_base_presentation_policy"] ==
+                       required(required(rendered, "graphics"), "ui_reference_msaa_samples") == 2 &&
+                       required(required(rendered, "graphics"), "ui_base_presentation_policy") ==
                            "offscreen-required-by-msaa" &&
-                       rendered["graphics"]["ui_preserve_backbuffer"] == true &&
-                       rendered["graphics"]["ui_output_framebuffer"] == "backbuffer" &&
-                       rendered["graphics"]["ui_offscreen_rendering_observed"].is_null(),
+                       required(required(rendered, "graphics"), "ui_preserve_backbuffer") == true &&
+                       required(required(rendered, "graphics"), "ui_output_framebuffer") ==
+                           "backbuffer" &&
+                       required(required(rendered, "graphics"), "ui_offscreen_rendering_observed")
+                           .is_null(),
                    "render report preserves live backend settings without fabricated observations"))
             return 1;
     }
@@ -446,21 +480,21 @@ int main()
         effects.ui_filters = 1;
         effects.ui_masks = 1;
         effects.ui_nested_layers = 2;
-        const auto encoded = nlohmann::json::parse(encode_configuration(effects));
+        const auto encoded = parse_json(encode_configuration(effects));
         Options roundtrip;
-        if (!check(decode_configuration(encoded.dump(), roundtrip, error) &&
-                       nlohmann::json::parse(encode_configuration(roundtrip)) == encoded &&
+        if (!check(decode_configuration(json_access::dump(encoded), roundtrip, error) &&
+                       parse_json(encode_configuration(roundtrip)) == encoded &&
                        roundtrip.ui_masks == 1 && roundtrip.ui_clipping == 0,
                    "advanced effects configuration has exact cross-host roundtrip"))
             return 1;
         auto unknown = encoded;
         unknown["parameters"]["unspecified"] = 3;
-        if (!check(!decode_configuration(unknown.dump(), roundtrip, error),
+        if (!check(!decode_configuration(json_access::dump(unknown), roundtrip, error),
                    "unknown effect parameter is rejected"))
             return 1;
         auto invalid = encoded;
         invalid["parameters"]["masks"] = 17;
-        if (!check(!decode_configuration(invalid.dump(), roundtrip, error),
+        if (!check(!decode_configuration(json_access::dump(invalid), roundtrip, error),
                    "effect bound is rejected"))
             return 1;
     }
@@ -475,19 +509,20 @@ int main()
         scaling.ui_hidden_contexts = 8;
         scaling.ui_text_mode = "dynamic";
         scaling.ui_redraw = "dirty-only";
-        const auto encoded = nlohmann::json::parse(encode_configuration(scaling));
+        const auto encoded = parse_json(encode_configuration(scaling));
         Options decoded;
-        if (!check(encoded["scenario_version"] == 1 && encoded["parameters"].size() == 8 &&
-                       encoded["parameters"]["elements"] == 2048 &&
-                       encoded["parameters"]["text_lines"] == 256 &&
-                       encoded["parameters"]["dynamic_lines"] == 256 &&
-                       encoded["parameters"]["visible_contexts"] == 8 &&
-                       encoded["parameters"]["empty_contexts"] == 8 &&
-                       encoded["parameters"]["hidden_contexts"] == 8 &&
-                       encoded["parameters"]["text_mode"] == "dynamic" &&
-                       encoded["parameters"]["redraw"] == "dirty-only" &&
-                       decode_configuration(encoded.dump(), decoded, error) &&
-                       nlohmann::json::parse(encode_configuration(decoded)) == encoded,
+        if (!check(required(encoded, "scenario_version") == 1 &&
+                       required(encoded, "parameters").size() == 8 &&
+                       required(required(encoded, "parameters"), "elements") == 2048 &&
+                       required(required(encoded, "parameters"), "text_lines") == 256 &&
+                       required(required(encoded, "parameters"), "dynamic_lines") == 256 &&
+                       required(required(encoded, "parameters"), "visible_contexts") == 8 &&
+                       required(required(encoded, "parameters"), "empty_contexts") == 8 &&
+                       required(required(encoded, "parameters"), "hidden_contexts") == 8 &&
+                       required(required(encoded, "parameters"), "text_mode") == "dynamic" &&
+                       required(required(encoded, "parameters"), "redraw") == "dirty-only" &&
+                       decode_configuration(json_access::dump(encoded), decoded, error) &&
+                       parse_json(encode_configuration(decoded)) == encoded,
                    "scaling workload parameters roundtrip with strict identity"))
             return 1;
         auto unknown = encoded;
@@ -524,27 +559,26 @@ int main()
     }
     Options empty_engine_options;
     empty_engine_options.scenario = "engine-empty";
-    const auto empty_engine_config =
-        nlohmann::json::parse(encode_configuration(empty_engine_options));
+    const auto empty_engine_config = parse_json(encode_configuration(empty_engine_options));
     Options empty_engine_roundtrip;
-    if (!check(
-            empty_engine_config["parameters"].empty() &&
-                decode_configuration(empty_engine_config.dump(), empty_engine_roundtrip, error) &&
-                empty_engine_roundtrip.scenario == "engine-empty" &&
-                nlohmann::json::parse(encode_configuration(empty_engine_roundtrip)) ==
-                    empty_engine_config,
-            "empty Engine has stable, parameter-free configuration"))
+    if (!check(required(empty_engine_config, "parameters").empty() &&
+                   decode_configuration(json_access::dump(empty_engine_config),
+                                        empty_engine_roundtrip, error) &&
+                   empty_engine_roundtrip.scenario == "engine-empty" &&
+                   parse_json(encode_configuration(empty_engine_roundtrip)) == empty_engine_config,
+               "empty Engine has stable, parameter-free configuration"))
         return 1;
     for (const char* id : {"engine-compiled-empty", "engine-compiled-menu"}) {
         Options project;
         project.scenario = id;
         project.clock_policy = "fixed-step";
-        const auto encoded = nlohmann::json::parse(encode_configuration(project));
+        const auto encoded = parse_json(encode_configuration(project));
         Options decoded;
-        if (!check(encoded["clock_policy"] == "fixed-step" && encoded["parameters"].empty() &&
-                       decode_configuration(encoded.dump(), decoded, error) &&
+        if (!check(required(encoded, "clock_policy") == "fixed-step" &&
+                       required(encoded, "parameters").empty() &&
+                       decode_configuration(json_access::dump(encoded), decoded, error) &&
                        decoded.scenario == id && decoded.clock_policy == "fixed-step" &&
-                       nlohmann::json::parse(encode_configuration(decoded)) == encoded,
+                       parse_json(encode_configuration(decoded)) == encoded,
                    "Compiled Project reference and fixed clock roundtrip"))
             return 1;
         auto wrong_parameters = encoded;
@@ -555,16 +589,16 @@ int main()
     Options feature_lab;
     feature_lab.scenario = "engine-feature-lab";
     feature_lab.feature_lab_package = "local/feature-lab.ntpkg";
-    const auto feature_encoded = nlohmann::json::parse(encode_configuration(feature_lab));
+    const auto feature_encoded = parse_json(encode_configuration(feature_lab));
     Options feature_decoded;
-    if (!check(decode_configuration(feature_encoded.dump(), feature_decoded, error) &&
+    if (!check(decode_configuration(json_access::dump(feature_encoded), feature_decoded, error) &&
                    feature_decoded.scenario == "engine-feature-lab" &&
                    feature_decoded.feature_lab_package == feature_lab.feature_lab_package &&
-                   nlohmann::json::parse(encode_configuration(feature_decoded)) == feature_encoded,
+                   parse_json(encode_configuration(feature_decoded)) == feature_encoded,
                "optional Feature Lab path roundtrips explicitly"))
         return 1;
     auto missing_package_field = feature_encoded;
-    missing_package_field["parameters"] = nlohmann::json::object();
+    missing_package_field["parameters"] = Json::object();
     auto bad_package_field = feature_encoded;
     bad_package_field["parameters"]["package_path"] = 5;
     auto mismatched_fixed = empty_engine_config;
@@ -602,7 +636,7 @@ int main()
     auto wrong_profile = configured;
     wrong_profile["settings"]["profile"] = "unsupported";
     auto extra_root = configured;
-    extra_root["unused"] = nullptr;
+    extra_root["unused"] = Json::null();
     if (!check(rejected(old_version) && rejected(wrong_scenario_version) &&
                    rejected(bad_parameters) && rejected(bad_clock) && rejected(missing) &&
                    rejected(extra) && rejected(negative_frames) && rejected(wrong_profile) &&
@@ -617,9 +651,9 @@ int main()
     diagnostic["settings"]["profile"] = "diagnostic";
     diagnostic["settings"]["no_ui"] = false;
     Options interactive;
-    if (!check(decode_configuration(diagnostic.dump(), interactive, error) && !interactive.no_ui &&
-                   interactive.profile == "diagnostic" &&
-                   nlohmann::json::parse(encode_configuration(interactive)) == diagnostic,
+    if (!check(decode_configuration(json_access::dump(diagnostic), interactive, error) &&
+                   !interactive.no_ui && interactive.profile == "diagnostic" &&
+                   parse_json(encode_configuration(interactive)) == diagnostic,
                "interactive diagnostic configuration roundtrip"))
         return 1;
 
@@ -652,38 +686,49 @@ int main()
     noveltea::benchmark::SuiteResult suite;
     suite.outcome = "complete";
     suite.scenarios.push_back(scenario);
-    const auto result = nlohmann::json::parse(encode_result(original,
-                                                            {.platform = "Linux",
-                                                             .video_driver = "x11",
-                                                             .renderer = "OpenGL",
-                                                             .frame_path = "bgfx-frame",
-                                                             .gpu_vendor_id = 12,
-                                                             .gpu_device_id = 34,
-                                                             .width_pixels = 1280,
-                                                             .height_pixels = 720},
-                                                            suite));
-    if (!check(result["format"] == "noveltea.benchmark.result" && result["version"] == 1 &&
-                   result["configuration"] == configured &&
-                   result["build"]["revision"].is_string() &&
-                   (result["build"]["tracked_source_dirty"].is_boolean() ||
-                    result["build"]["tracked_source_dirty"].is_null()) &&
-                   result["build"]["source_fingerprint_sha256"].is_string() &&
-                   result["configuration"]["clock_policy"] == "realtime" &&
-                   result["configuration"]["parameters"].empty() &&
-                   result["graphics"]["gpu_device_id"] == 34 &&
-                   result["graphics"]["frame_path"] == "bgfx-frame" &&
-                   result["graphics"]["gpu_driver_version"].is_null() &&
-                   result["graphics"]["internal_render_scale"] == 1.0 &&
-                   result["graphics"]["render_width_pixels"] == 1280 &&
-                   result["graphics"]["render_height_pixels"] == 720 &&
-                   result["timing"]["profile"] == "clean" &&
-                   result["timing"]["gpu_execution_ms"].is_null() &&
-                   result["timing"]["instrumentation_control"].is_null() &&
-                   result["scenarios"][0]["trials"][0]["diagnostic"].is_null() &&
-                   result["timing"]["presented_frame_count"].is_null() &&
-                   result["scenarios"][0]["aggregate"]["frame_loop_cadence_hz"] == 100 &&
-                   result["scenarios"][0]["trials"][0]["raw_samples"].size() == 2 &&
-                   result["scenarios"][0]["trials"][0]["phases"].size() == 7,
+    const auto result = parse_json(encode_result(original,
+                                                 {.platform = "Linux",
+                                                  .video_driver = "x11",
+                                                  .renderer = "OpenGL",
+                                                  .frame_path = "bgfx-frame",
+                                                  .gpu_vendor_id = 12,
+                                                  .gpu_device_id = 34,
+                                                  .width_pixels = 1280,
+                                                  .height_pixels = 720},
+                                                 suite));
+    if (!check(required(result, "format") == "noveltea.benchmark.result" &&
+                   required(result, "version") == 1 &&
+                   required(result, "configuration") == configured &&
+                   required(required(result, "build"), "revision").is_string() &&
+                   (required(required(result, "build"), "tracked_source_dirty").is_bool() ||
+                    required(required(result, "build"), "tracked_source_dirty").is_null()) &&
+                   required(required(result, "build"), "source_fingerprint_sha256").is_string() &&
+                   required(required(result, "configuration"), "clock_policy") == "realtime" &&
+                   required(required(result, "configuration"), "parameters").empty() &&
+                   required(required(result, "graphics"), "gpu_device_id") == 34 &&
+                   required(required(result, "graphics"), "frame_path") == "bgfx-frame" &&
+                   required(required(result, "graphics"), "gpu_driver_version").is_null() &&
+                   required(required(result, "graphics"), "internal_render_scale") == 1.0 &&
+                   required(required(result, "graphics"), "render_width_pixels") == 1280 &&
+                   required(required(result, "graphics"), "render_height_pixels") == 720 &&
+                   required(required(result, "timing"), "profile") == "clean" &&
+                   required(required(result, "timing"), "gpu_execution_ms").is_null() &&
+                   required(required(result, "timing"), "instrumentation_control").is_null() &&
+                   required(
+                       required(required(required(required(result, "scenarios"), 0), "trials"), 0),
+                       "diagnostic")
+                       .is_null() &&
+                   required(required(result, "timing"), "presented_frame_count").is_null() &&
+                   required(required(required(required(result, "scenarios"), 0), "aggregate"),
+                            "frame_loop_cadence_hz") == 100 &&
+                   required(
+                       required(required(required(required(result, "scenarios"), 0), "trials"), 0),
+                       "raw_samples")
+                           .size() == 2 &&
+                   required(
+                       required(required(required(required(result, "scenarios"), 0), "trials"), 0),
+                       "phases")
+                           .size() == 7,
                "result identity, timing, metadata and raw samples"))
         return 1;
 
@@ -692,20 +737,30 @@ int main()
     cpu_environment.frame_path = "cpu-work-batch-no-presentation";
     auto cpu_suite = suite;
     cpu_suite.scenarios[0].scenario = cpu.scenario;
-    const auto cpu_result = nlohmann::json::parse(encode_result(cpu, cpu_environment, cpu_suite));
-    if (!check(cpu_result["graphics"]["renderer"].is_null() &&
-                   cpu_result["graphics"]["gpu_device_id"].is_null() &&
-                   cpu_result["graphics"]["frame_path"] == "cpu-work-batch-no-presentation" &&
-                   noveltea::core::json_access::get_or<std::string>(
-                       cpu_result["timing"]["frame_wall"], {})
-                           .find("end-to-end CPU interval between completed work batches") !=
-                       std::string::npos &&
-                   cpu_result["timing"]["gpu_execution_ms"].is_null() &&
-                   cpu_result["scenarios"][0]["aggregate"]["frame_loop_cadence_hz"].is_null() &&
-                   cpu_result["scenarios"][0]["aggregate"]["cpu_work_batches_per_second"] == 100 &&
-                   cpu_result["scenarios"][0]["trials"][0]["frame_loop_cadence_hz"].is_null() &&
-                   cpu_result["scenarios"][0]["trials"][0]["cpu_work_batches_per_second"] == 100,
-               "headless CPU results report batches per second and no graphics FPS or GPU time"))
+    const auto cpu_result = parse_json(encode_result(cpu, cpu_environment, cpu_suite));
+    if (!check(
+            required(required(cpu_result, "graphics"), "renderer").is_null() &&
+                required(required(cpu_result, "graphics"), "gpu_device_id").is_null() &&
+                required(required(cpu_result, "graphics"), "frame_path") ==
+                    "cpu-work-batch-no-presentation" &&
+                noveltea::core::json_access::get_or<std::string>(
+                    required(required(cpu_result, "timing"), "frame_wall"), {})
+                        .find("end-to-end CPU interval between completed work batches") !=
+                    std::string::npos &&
+                required(required(cpu_result, "timing"), "gpu_execution_ms").is_null() &&
+                required(required(required(required(cpu_result, "scenarios"), 0), "aggregate"),
+                         "frame_loop_cadence_hz")
+                    .is_null() &&
+                required(required(required(required(cpu_result, "scenarios"), 0), "aggregate"),
+                         "cpu_work_batches_per_second") == 100 &&
+                required(
+                    required(required(required(required(cpu_result, "scenarios"), 0), "trials"), 0),
+                    "frame_loop_cadence_hz")
+                    .is_null() &&
+                required(
+                    required(required(required(required(cpu_result, "scenarios"), 0), "trials"), 0),
+                    "cpu_work_batches_per_second") == 100,
+            "headless CPU results report batches per second and no graphics FPS or GPU time"))
         return 1;
 
     Options decode_options;
@@ -716,29 +771,38 @@ int main()
     video_environment.video_codec_backend = "libvpx-vp9";
     video_environment.video_codec_fallback = "no compatible hardware";
     const auto decode_report =
-        nlohmann::json::parse(encode_result(decode_options, video_environment, video_suite));
+        parse_json(encode_result(decode_options, video_environment, video_suite));
     if (!check(
-            decode_report["graphics"]["video_hardware_decode_confirmed"] == false &&
-                decode_report["graphics"]["video_decode_backend"] == "libvpx-vp9" &&
-                decode_report["graphics"]["video_decode_fallback"] == "no compatible hardware" &&
+            required(required(decode_report, "graphics"), "video_hardware_decode_confirmed") ==
+                    false &&
+                required(required(decode_report, "graphics"), "video_decode_backend") ==
+                    "libvpx-vp9" &&
+                required(required(decode_report, "graphics"), "video_decode_fallback") ==
+                    "no compatible hardware" &&
                 noveltea::core::json_access::get_or<std::string>(
-                    decode_report["timing"]["frame_wall"], {})
+                    required(required(decode_report, "timing"), "frame_wall"), {})
                         .find("active CPU decoder operation interval") != std::string::npos &&
-                decode_report["scenarios"][0]["aggregate"]["frame_loop_cadence_hz"].is_null() &&
-                decode_report["scenarios"][0]["aggregate"]["video_decode_work_units_per_second"] ==
-                    100 &&
-                decode_report["scenarios"][0]["trials"][0]["video_decode_work_units_per_second"] ==
-                    100,
+                required(required(required(required(decode_report, "scenarios"), 0), "aggregate"),
+                         "frame_loop_cadence_hz")
+                    .is_null() &&
+                required(required(required(required(decode_report, "scenarios"), 0), "aggregate"),
+                         "video_decode_work_units_per_second") == 100 &&
+                required(
+                    required(required(required(required(decode_report, "scenarios"), 0), "trials"),
+                             0),
+                    "video_decode_work_units_per_second") == 100,
             "decoder-only VP9 rate is CPU throughput, and software fallback is explicit"))
         return 1;
     video_environment.video_codec_backend = "nvdec-vp9";
     const auto hardware_report =
-        nlohmann::json::parse(encode_result(decode_options, video_environment, video_suite));
+        parse_json(encode_result(decode_options, video_environment, video_suite));
     video_environment.video_codec_backend = "browser-media-gpu";
     const auto browser_report =
-        nlohmann::json::parse(encode_result(decode_options, video_environment, video_suite));
-    if (!check(hardware_report["graphics"]["video_hardware_decode_confirmed"] == true &&
-                   browser_report["graphics"]["video_hardware_decode_confirmed"].is_null(),
+        parse_json(encode_result(decode_options, video_environment, video_suite));
+    if (!check(required(required(hardware_report, "graphics"), "video_hardware_decode_confirmed") ==
+                       true &&
+                   required(required(browser_report, "graphics"), "video_hardware_decode_confirmed")
+                       .is_null(),
                "hardware backend is observed, browser-decoder acceleration remains unknown"))
         return 1;
 
@@ -750,18 +814,21 @@ int main()
     raw_offscreen_env.height_pixels = 360;
     raw_offscreen_env.raw_workload = *offscreen_work;
     const auto offscreen_report =
-        nlohmann::json::parse(encode_result(offscreen_options, raw_offscreen_env, suite));
-    if (!check(
-            offscreen_work &&
-                offscreen_report["graphics"]["raw_workload"]["id"] == "raw-bgfx-offscreen" &&
-                offscreen_report["graphics"]["raw_workload"]["render_views"] == 2 &&
-                offscreen_report["graphics"]["raw_workload"]["draw_submissions_per_frame"] == 2 &&
-                offscreen_report["graphics"]["raw_workload"]["vertices_submitted_per_frame"] == 8 &&
-                offscreen_report["graphics"]["raw_workload"]["texture_and_target_bytes"] ==
-                    256 * 256 * 4 + 640 * 360 * 4 &&
-                offscreen_report["graphics"]["render_width_pixels"] == 640 &&
-                result["graphics"]["raw_workload"].is_null(),
-            "raw GPU operation counters and actual framebuffer dimensions appear in report"))
+        parse_json(encode_result(offscreen_options, raw_offscreen_env, suite));
+    if (!check(offscreen_work &&
+                   required(required(required(offscreen_report, "graphics"), "raw_workload"),
+                            "id") == "raw-bgfx-offscreen" &&
+                   required(required(required(offscreen_report, "graphics"), "raw_workload"),
+                            "render_views") == 2 &&
+                   required(required(required(offscreen_report, "graphics"), "raw_workload"),
+                            "draw_submissions_per_frame") == 2 &&
+                   required(required(required(offscreen_report, "graphics"), "raw_workload"),
+                            "vertices_submitted_per_frame") == 8 &&
+                   required(required(required(offscreen_report, "graphics"), "raw_workload"),
+                            "texture_and_target_bytes") == 256 * 256 * 4 + 640 * 360 * 4 &&
+                   required(required(offscreen_report, "graphics"), "render_width_pixels") == 640 &&
+                   required(required(result, "graphics"), "raw_workload").is_null(),
+               "raw GPU operation counters and actual framebuffer dimensions appear in report"))
         return 1;
 
     Options msaa_options;
@@ -774,29 +841,31 @@ int main()
     msaa_env.width_pixels = 640;
     msaa_env.height_pixels = 360;
     msaa_env.raw_workload = *msaa_reference;
-    const auto msaa_report = nlohmann::json::parse(encode_result(msaa_options, msaa_env, suite));
-    const auto& msaa_reported = msaa_report["graphics"]["raw_workload"];
+    const auto msaa_report = parse_json(encode_result(msaa_options, msaa_env, suite));
+    const auto& msaa_reported = required(required(msaa_report, "graphics"), "raw_workload");
     if (!check(
-            msaa_reference && msaa_reported["requested_msaa_samples"] == 4 &&
-                msaa_reported["msaa_samples"] == 4 &&
-                msaa_reported["effective_msaa_samples"].is_null() &&
-                msaa_reported["msaa_sample_count_verified"] == false &&
+            msaa_reference && required(msaa_reported, "requested_msaa_samples") == 4 &&
+                required(msaa_reported, "msaa_samples") == 4 &&
+                required(msaa_reported, "effective_msaa_samples").is_null() &&
+                required(msaa_reported, "msaa_sample_count_verified") == false &&
                 noveltea::core::json_access::get_or<std::string>(
-                    msaa_reported["estimated_extra_msaa_bytes_basis"], {})
+                    required(msaa_reported, "estimated_extra_msaa_bytes_basis"), {})
                         .find("requested") != std::string::npos &&
-                offscreen_report["graphics"]["raw_workload"]["effective_msaa_samples"] == 0 &&
-                offscreen_report["graphics"]["raw_workload"]["msaa_sample_count_verified"] == true,
+                required(required(required(offscreen_report, "graphics"), "raw_workload"),
+                         "effective_msaa_samples") == 0 &&
+                required(required(required(offscreen_report, "graphics"), "raw_workload"),
+                         "msaa_sample_count_verified") == true,
             "MSAA requests and nominal memory budgets are not misreported as effective GPU state"))
         return 1;
 
     noveltea::benchmark::Environment engine_env;
     engine_env.frame_path = "engine-tick";
     engine_env.engine_postprocess_active = false;
-    const auto engine_result =
-        nlohmann::json::parse(encode_result(empty_engine_options, engine_env, {}));
-    if (!check(engine_result["graphics"]["frame_path"] == "engine-tick" &&
-                   engine_result["graphics"]["engine_postprocess_surface_active"] == false &&
-                   engine_result["configuration"]["parameters"].empty(),
+    const auto engine_result = parse_json(encode_result(empty_engine_options, engine_env, {}));
+    if (!check(required(required(engine_result, "graphics"), "frame_path") == "engine-tick" &&
+                   required(required(engine_result, "graphics"),
+                            "engine_postprocess_surface_active") == false &&
+                   required(required(engine_result, "configuration"), "parameters").empty(),
                "empty Engine metadata differs from raw bgfx with observed renderer state"))
         return 1;
     // Even when the host passed as fallback is stale (e.g. Web's bgfx
@@ -814,12 +883,13 @@ int main()
     measured_engine.height_pixels = 720;
     measured_engine.ui_backend =
         noveltea::benchmark::UiBackendSettings{.reference_msaa_samples = 2};
-    const auto single_report = nlohmann::json::parse(
-        encode_result(ui_options, stale_host, single_engine, {measured_engine}));
-    if (!check(single_report["graphics"] == single_report["scenarios"][0]["graphics"] &&
-                   single_report["graphics"]["frame_path"] == "engine-tick" &&
-                   single_report["graphics"]["width_pixels"] == 1280 &&
-                   single_report["graphics"]["ui_reference_msaa_samples"] == 2,
+    const auto single_report =
+        parse_json(encode_result(ui_options, stale_host, single_engine, {measured_engine}));
+    if (!check(required(single_report, "graphics") ==
+                       required(required(required(single_report, "scenarios"), 0), "graphics") &&
+                   required(required(single_report, "graphics"), "frame_path") == "engine-tick" &&
+                   required(required(single_report, "graphics"), "width_pixels") == 1280 &&
+                   required(required(single_report, "graphics"), "ui_reference_msaa_samples") == 2,
                "single Engine scenario metadata cannot inherit the old dashboard host"))
         return 1;
 
@@ -830,13 +900,17 @@ int main()
     noveltea::benchmark::Environment raw_env;
     raw_env.frame_path = "bgfx-frame";
     raw_env.renderer = "OpenGL";
-    const auto multi =
-        nlohmann::json::parse(encode_result(original, raw_env, mixed, {raw_env, engine_env}));
-    if (!check(multi["graphics"].is_null() &&
-                   multi["scenarios"][0]["graphics"]["frame_path"] == "bgfx-frame" &&
-                   multi["scenarios"][1]["graphics"]["frame_path"] == "engine-tick" &&
-                   multi["scenarios"][0]["graphics"]["renderer"] == "OpenGL" &&
-                   multi["scenarios"][1]["graphics"]["renderer"].is_null(),
+    const auto multi = parse_json(encode_result(original, raw_env, mixed, {raw_env, engine_env}));
+    if (!check(required(multi, "graphics").is_null() &&
+                   required(required(required(required(multi, "scenarios"), 0), "graphics"),
+                            "frame_path") == "bgfx-frame" &&
+                   required(required(required(required(multi, "scenarios"), 1), "graphics"),
+                            "frame_path") == "engine-tick" &&
+                   required(required(required(required(multi, "scenarios"), 0), "graphics"),
+                            "renderer") == "OpenGL" &&
+                   required(required(required(required(multi, "scenarios"), 1), "graphics"),
+                            "renderer")
+                       .is_null(),
                "mixed host suite preserves per-scenario graphics identity"))
         return 1;
     original.profile = "diagnostic";
@@ -853,27 +927,31 @@ int main()
     diagnostic_metrics.rmlui_render_ms = trial.cpu_operation;
     diagnostic_metrics.bgfx_wait_render_ms = trial.cpu_operation;
     diagnostic_metrics.draw_calls = {2, 1.0, 1, 1};
-    const auto diagnostic_result = nlohmann::json::parse(encode_result(original, {}, suite));
-    const auto& diagnostic_trial = diagnostic_result["scenarios"][0]["trials"][0]["diagnostic"];
-    if (!check(diagnostic_result["timing"]["profile"] == "diagnostic" &&
-                   diagnostic_result["configuration"]["settings"]["profile"] == "diagnostic" &&
-                   diagnostic_result["timing"]["gpu_execution_ms"].is_null() &&
-                   diagnostic_result["timing"]["bgfx_wait_render_ms"].is_null() &&
-                   diagnostic_result["timing"]["instrumentation_control"]["incremental_ns"] ==
-                       20.0 &&
-                   diagnostic_trial["cpu_submission_ms"]["mean_ms"] == 8.0 &&
-                   diagnostic_trial["engine_layout_ms"]["mean_ms"] == 8.0 &&
-                   diagnostic_trial["engine_update_ms"]["p50_ms"] == 8.0 &&
-                   diagnostic_trial["engine_runtime_ms"]["samples"] == 2 &&
-                   diagnostic_trial["rmlui_update_ms"]["p95_ms"] == 8.0 &&
-                   diagnostic_trial["rmlui_render_ms"]["mean_ms"] == 8.0 &&
-                   diagnostic_trial["engine_scope"].is_string() &&
-                   diagnostic_trial["stage_additivity"].is_string() &&
-                   diagnostic_trial["bgfx_wait_render_ms"]["mean_ms"] == 8.0 &&
-                   diagnostic_trial["gpu_execution_ms"].is_null() &&
-                   diagnostic_trial["draw_calls"]["mean"] == 1.0 &&
-                   diagnostic_trial["stats_scope"].is_string(),
-               "diagnostic report preserves separate scopes and honest absent GPU timing"))
+    const auto diagnostic_result = parse_json(encode_result(original, {}, suite));
+    const auto& diagnostic_trial = required(
+        required(required(required(required(diagnostic_result, "scenarios"), 0), "trials"), 0),
+        "diagnostic");
+    if (!check(
+            required(required(diagnostic_result, "timing"), "profile") == "diagnostic" &&
+                required(required(required(diagnostic_result, "configuration"), "settings"),
+                         "profile") == "diagnostic" &&
+                required(required(diagnostic_result, "timing"), "gpu_execution_ms").is_null() &&
+                required(required(diagnostic_result, "timing"), "bgfx_wait_render_ms").is_null() &&
+                required(required(required(diagnostic_result, "timing"), "instrumentation_control"),
+                         "incremental_ns") == 20.0 &&
+                required(required(diagnostic_trial, "cpu_submission_ms"), "mean_ms") == 8.0 &&
+                required(required(diagnostic_trial, "engine_layout_ms"), "mean_ms") == 8.0 &&
+                required(required(diagnostic_trial, "engine_update_ms"), "p50_ms") == 8.0 &&
+                required(required(diagnostic_trial, "engine_runtime_ms"), "samples") == 2 &&
+                required(required(diagnostic_trial, "rmlui_update_ms"), "p95_ms") == 8.0 &&
+                required(required(diagnostic_trial, "rmlui_render_ms"), "mean_ms") == 8.0 &&
+                required(diagnostic_trial, "engine_scope").is_string() &&
+                required(diagnostic_trial, "stage_additivity").is_string() &&
+                required(required(diagnostic_trial, "bgfx_wait_render_ms"), "mean_ms") == 8.0 &&
+                required(diagnostic_trial, "gpu_execution_ms").is_null() &&
+                required(required(diagnostic_trial, "draw_calls"), "mean") == 1.0 &&
+                required(diagnostic_trial, "stats_scope").is_string(),
+            "diagnostic report preserves separate scopes and honest absent GPU timing"))
         return 1;
     original.raw_samples = false;
     suite.scenarios[0].trials[0].outcome = "failed";
@@ -881,15 +959,24 @@ int main()
         "presentation interrupted; cleanup failed: host shutdown failed";
     suite.scenarios[0].trials[0].measured_frames = 1;
     suite.scenarios[0].trials[0].measured_wall_seconds = 0.01;
-    const auto failed = nlohmann::json::parse(encode_result(original, {}, suite));
-    if (!check(failed["scenarios"][0]["trials"][0]["reason"] ==
+    const auto failed = parse_json(encode_result(original, {}, suite));
+    if (!check(required(required(required(required(required(failed, "scenarios"), 0), "trials"), 0),
+                        "reason") ==
                        "presentation interrupted; cleanup failed: host shutdown failed" &&
-                   failed["scenarios"][0]["trials"][0]["raw_samples"].is_null() &&
-                   failed["scenarios"][0]["trials"][0]["measured_frames"] == 1 &&
-                   failed["scenarios"][0]["trials"][0]["frame_wall_ms"].is_null() &&
-                   failed["graphics"]["gpu_device_id"].is_null() &&
-                   failed["graphics"]["render_width_pixels"].is_null() &&
-                   failed["graphics"]["internal_render_scale"].is_null(),
+                   required(
+                       required(required(required(required(failed, "scenarios"), 0), "trials"), 0),
+                       "raw_samples")
+                       .is_null() &&
+                   required(
+                       required(required(required(required(failed, "scenarios"), 0), "trials"), 0),
+                       "measured_frames") == 1 &&
+                   required(
+                       required(required(required(required(failed, "scenarios"), 0), "trials"), 0),
+                       "frame_wall_ms")
+                       .is_null() &&
+                   required(required(failed, "graphics"), "gpu_device_id").is_null() &&
+                   required(required(failed, "graphics"), "render_width_pixels").is_null() &&
+                   required(required(failed, "graphics"), "internal_render_scale").is_null(),
                "failed trial and missing graphics are not fabricated"))
         return 1;
     return 0;

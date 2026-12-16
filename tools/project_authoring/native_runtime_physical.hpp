@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <functional>
 #include <filesystem>
@@ -15,16 +15,16 @@ namespace noveltea::cli {
 // Reuse the runtime shader compiler/reflection and revision checks without
 // requiring a gameplay package. All project:/ inputs must be pinned under
 // pinned_root; output_root and cache_root use the existing derived cache.
-void prepare_native_shader_metadata(nlohmann::json& metadata, const nlohmann::json& project,
-                                    const nlohmann::json& effective_materials,
-                                    const nlohmann::json& revisions,
+void prepare_native_shader_metadata(jsoncons::json& metadata, const jsoncons::json& project,
+                                    const jsoncons::json& effective_materials,
+                                    const jsoncons::json& revisions,
                                     const std::filesystem::path& pinned_root,
                                     const std::filesystem::path& cache_root,
                                     const std::filesystem::path& output_root,
                                     const std::vector<std::string>& variants,
                                     const std::function<bool()>& cancelled = {});
 
-[[nodiscard]] nlohmann::json prepare_editor_models(const nlohmann::json& request);
+[[nodiscard]] jsoncons::json prepare_editor_models(const jsoncons::json& request);
 
 // Session-private metadata for derived Model files. File bytes are owned by
 // the bounded physical cache, not by this index or the authored Project.
@@ -32,8 +32,8 @@ struct WorkingRuntimeModelCache {
     struct Entry {
         std::string source_path;
         std::map<std::string, std::string> source_hashes;
-        nlohmann::json files;
-        nlohmann::json attribution;
+        jsoncons::json files;
+        jsoncons::json attribution;
     };
     std::map<std::string, Entry> entries;
 };
@@ -56,8 +56,8 @@ struct WorkingRuntimePhysicalInputs {
 // Physical preparation is deliberately separate from pure artifact assembly.
 // The caller owns the admitted Project generation and must prove it remains
 // current before and after this operation, including before publication.
-[[nodiscard]] nlohmann::json
-prepare_native_runtime_physical(const nlohmann::json& artifact, const nlohmann::json& admitted,
+[[nodiscard]] jsoncons::json
+prepare_native_runtime_physical(const jsoncons::json& artifact, const jsoncons::json& admitted,
                                 const std::string& project_root,
                                 const std::function<bool()>& cancelled = {},
                                 const WorkingRuntimePhysicalInputs* working = nullptr);

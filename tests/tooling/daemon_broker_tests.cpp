@@ -5,7 +5,7 @@
 #include "../../tools/project_authoring/validation_work_instrumentation.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -41,18 +41,20 @@ namespace noveltea::tooling::daemon {
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 Json invoke_daemon(const Json& request)
 {
-    const auto text = request.dump();
+    const auto text = noveltea::core::json_access::dump(request);
     std::vector<std::uint8_t> response(128 * 1024);
     const auto required =
         noveltea_tooling_daemon_json(reinterpret_cast<const std::uint8_t*>(text.data()),
                                      text.size(), response.data(), response.size());
     REQUIRE(required <= response.size());
-    return Json::parse(std::string(reinterpret_cast<const char*>(response.data()),
-                                   static_cast<std::size_t>(required)));
+    return noveltea::core::json_access::parse(
+               std::string(reinterpret_cast<const char*>(response.data()),
+                           static_cast<std::size_t>(required)))
+        .value();
 }
 
 std::string unique_build(std::string_view suffix)
@@ -63,11 +65,11 @@ std::string unique_build(std::string_view suffix)
 
 Json context(std::string build)
 {
-    return {{"build", std::move(build)},
-            {"protocol", noveltea::tooling::daemon::protocol_version},
-            {"daemonIdleMs", 5000},
-            {"projectSessionIdleMs", 2500},
-            {"disableDisposableWorkerProcessesForTests", true}};
+    return jsoncons::json::object({{"build", std::move(build)},
+                                   {"protocol", noveltea::tooling::daemon::protocol_version},
+                                   {"daemonIdleMs", 5000},
+                                   {"projectSessionIdleMs", 2500},
+                                   {"disableDisposableWorkerProcessesForTests", true}});
 }
 
 Json scheduler_context(std::string build)
@@ -105,16 +107,17 @@ std::optional<std::uint64_t> owner_worker_for_root(const Json& status,
     const auto canonical = std::filesystem::canonical(root, error);
     if (error || !status.contains("engineeringOwners"))
         return std::nullopt;
-    for (const auto& owner : status["engineeringOwners"]) {
-        const auto owner_root = owner.value("canonicalRoot", std::string{});
+    for (const auto& owner : (status["engineeringOwners"]).array_range()) {
+        const auto owner_root =
+            noveltea::core::json_access::value_or(owner, "canonicalRoot", std::string{});
         if (owner_root.empty())
             continue;
         if (std::filesystem::path(owner_root) == canonical)
-            return owner.value("workerId", std::uint64_t{0});
+            return noveltea::core::json_access::value_or(owner, "workerId", std::uint64_t{0});
         std::error_code equivalent_error;
         if (std::filesystem::equivalent(owner_root, canonical, equivalent_error) &&
             !equivalent_error)
-            return owner.value("workerId", std::uint64_t{0});
+            return noveltea::core::json_access::value_or(owner, "workerId", std::uint64_t{0});
     }
     return std::nullopt;
 }
@@ -122,8 +125,11 @@ std::optional<std::uint64_t> owner_worker_for_root(const Json& status,
 std::vector<std::uint64_t> disposable_worker_ids(const Json& status)
 {
     std::vector<std::uint64_t> result;
-    for (const auto& worker : status.value("engineeringDisposableWorkers", Json::array()))
-        result.push_back(worker.value("workerId", std::uint64_t{0}));
+    for (const auto& worker : (noveltea::core::json_access::value_or(
+                                   status, "engineeringDisposableWorkers", Json(Json::array())))
+                                  .array_range())
+        result.push_back(
+            noveltea::core::json_access::value_or(worker, "workerId", std::uint64_t{0}));
     return result;
 }
 
@@ -133,11 +139,11 @@ Json owner_request(Json base, std::string request_id, const std::filesystem::pat
     base["action"] = "request";
     base["requestId"] = std::move(request_id);
     base["method"] = "invoke";
-    base["payload"] = Json{{"argv", Json::array({"validate"})},
-                           {"executionClass", std::move(execution_class)},
-                           {"ownerProjectRoot", root.string()},
-                           {"ownerProjectRootExplicit", true},
-                           {"environment", Json::object()}};
+    base["payload"] = Json(Json::object({{"argv", Json::array({"validate"})},
+                                         {"executionClass", std::move(execution_class)},
+                                         {"ownerProjectRoot", root.string()},
+                                         {"ownerProjectRootExplicit", true},
+                                         {"environment", Json::object()}}));
     return base;
 }
 
@@ -146,10 +152,10 @@ Json disposable_request(Json base, std::string request_id)
     base["action"] = "request";
     base["requestId"] = std::move(request_id);
     base["method"] = "invoke";
-    base["payload"] = Json{{"argv", Json::array({"project", "create", "unused"})},
-                           {"executionClass", "disposable-heavy"},
-                           {"ownerProjectRoot", nullptr},
-                           {"environment", Json::object()}};
+    base["payload"] = Json(Json::object({{"argv", Json::array({"project", "create", "unused"})},
+                                         {"executionClass", "disposable-heavy"},
+                                         {"ownerProjectRoot", nullptr},
+                                         {"environment", Json::object()}}));
     return base;
 }
 
@@ -762,16 +768,16 @@ TEST_CASE("daemon broker exposes one batched Project authority observation actio
     request["action"] = "serve-project-observe";
     request["projectRoot"] = root.path.generic_string();
     request["authoritativePaths"] = Json::array({"project.yaml", "editor.yaml", "traits.yaml"});
-    request["discoveryScopes"] =
-        Json::array({{{"root", "records"},
-                      {"extensions", Json::array({".yaml", ".lua", ".rcss", ".rml"})},
-                      {"excludedPrefixes", Json::array()}},
-                     {{"root", "scripts"},
-                      {"extensions", Json::array({".lua"})},
-                      {"excludedPrefixes", Json::array()}},
-                     {{"root", "i18n"},
-                      {"extensions", Json::array({".yaml"})},
-                      {"excludedPrefixes", Json::array()}}});
+    request["discoveryScopes"] = Json::array(
+        {jsoncons::json::object({{"root", "records"},
+                                 {"extensions", Json::array({".yaml", ".lua", ".rcss", ".rml"})},
+                                 {"excludedPrefixes", Json::array()}}),
+         jsoncons::json::object({{"root", "scripts"},
+                                 {"extensions", Json::array({".lua"})},
+                                 {"excludedPrefixes", Json::array()}}),
+         jsoncons::json::object({{"root", "i18n"},
+                                 {"extensions", Json::array({".yaml"})},
+                                 {"excludedPrefixes", Json::array()}})});
     const auto first = invoke_daemon(request);
     REQUIRE(first["ok"] == true);
     CHECK(first["authority"] == "proven");
@@ -779,9 +785,9 @@ TEST_CASE("daemon broker exposes one batched Project authority observation actio
     CHECK(first["fullRescan"] == true);
     REQUIRE(first["manifest"]["entries"].is_array());
     CHECK(first["manifest"]["entries"].size() == 6);
-    for (const auto& entry : first["manifest"]["entries"]) {
+    for (const auto& entry : first["manifest"]["entries"].array_range()) {
         REQUIRE(entry["sourceIdentity"].is_string());
-        CHECK_FALSE(entry["sourceIdentity"].get<std::string>().empty());
+        CHECK_FALSE(entry["sourceIdentity"].as<std::string>().empty());
     }
 
     const auto unchanged = invoke_daemon(request);
@@ -789,17 +795,18 @@ TEST_CASE("daemon broker exposes one batched Project authority observation actio
     CHECK(unchanged["unchanged"] == true);
     CHECK(unchanged["previousAuthority"] == "proven");
     CHECK(unchanged["delta"] ==
-          Json{{"added", Json::array()}, {"changed", Json::array()}, {"removed", Json::array()}});
+          Json(Json::object(
+              {{"added", Json::array()}, {"changed", Json::array()}, {"removed", Json::array()}})));
 
 #if !defined(_WIN32)
     // ENAMETOOLONG is a deterministic metadata-inspection failure even when tests run as root.
     // It must not be treated as an absent discovery root or replace the retained manifest.
-    const auto valid_discovery_scopes = request["discoveryScopes"];
-    request["discoveryScopes"].push_back(
-        {{"root", std::string(300, 'x')}, {"extensions", Json::array({".yaml"})}});
+    const auto valid_discovery_scopes = jsoncons::json(request["discoveryScopes"]);
+    request["discoveryScopes"].push_back(jsoncons::json::object(
+        {{"root", std::string(300, 'x')}, {"extensions", Json::array({".yaml"})}}));
     const auto discovery_error = invoke_daemon(request);
     CHECK(discovery_error["ok"] == false);
-    CHECK(discovery_error["error"].get<std::string>().find(
+    CHECK(discovery_error["error"].as<std::string>().find(
               "Cannot inspect Project discovery directory") != std::string::npos);
 
     request["discoveryScopes"] = valid_discovery_scopes;
@@ -813,7 +820,7 @@ TEST_CASE("daemon broker exposes one batched Project authority observation actio
     std::filesystem::create_directory(root.path / "records/room.yaml");
     const auto reclassified = invoke_daemon(request);
     CHECK(reclassified["ok"] == false);
-    CHECK(reclassified["error"].get<std::string>().find("not a regular file") != std::string::npos);
+    CHECK(reclassified["error"].as<std::string>().find("not a regular file") != std::string::npos);
 
     request["action"] = "serve-project-release";
     request.erase("authoritativePaths");
@@ -1243,16 +1250,17 @@ TEST_CASE("daemon Project owner accepts equivalent Windows path spellings",
                 early_result = foreground.get();
                 return true;
             }
-            return daemon_status(request).value("projectOwnerWorkers", 0) == 1;
+            return noveltea::core::json_access::value_or(daemon_status(request),
+                                                         "projectOwnerWorkers", 0) == 1;
         },
         std::chrono::seconds(5)));
     if (early_result) {
-        INFO(early_result->dump());
+        INFO(noveltea::core::json_access::dump(*(early_result)));
         FAIL("Project owner request completed before an owner worker was admitted");
     }
     const auto status = daemon_status(request);
     REQUIRE(status["engineeringOwners"].size() == 1);
-    const auto owner = status["engineeringOwners"][0]["workerId"].get<std::uint64_t>();
+    const auto owner = status["engineeringOwners"][0]["workerId"].as<std::uint64_t>();
     stage("owner nominated");
 
     auto next = request;
@@ -1283,15 +1291,15 @@ TEST_CASE("daemon Project owner accepts equivalent Windows path spellings",
     observe["ownerWorkerId"] = owner;
     observe["projectRoot"] = alternate_root;
     observe["authoritativePaths"] = Json::array({"project.yaml", "editor.yaml", "traits.yaml"});
-    observe["discoveryScopes"] =
-        Json::array({Json{{"root", "records"}, {"extensions", Json::array({".yaml"})}},
-                     Json{{"root", "scripts"}, {"extensions", Json::array({".lua"})}},
-                     Json{{"root", "i18n"}, {"extensions", Json::array({".yaml"})}}});
+    observe["discoveryScopes"] = Json::array(
+        {Json(Json::object({{"root", "records"}, {"extensions", Json::array({".yaml"})}})),
+         Json(Json::object({{"root", "scripts"}, {"extensions", Json::array({".lua"})}})),
+         Json(Json::object({{"root", "i18n"}, {"extensions", Json::array({".yaml"})}}))});
     const auto observed = invoke_daemon(observe);
     REQUIRE(observed["ok"] == true);
     REQUIRE(observed.contains("manifest"));
     stage("case-variant observation accepted");
-    CHECK(std::filesystem::path(observed["manifest"]["canonicalRoot"].get<std::string>()) ==
+    CHECK(std::filesystem::path(observed["manifest"]["canonicalRoot"].as<std::string>()) ==
           std::filesystem::canonical(project.path));
 
     auto complete = request;
@@ -1299,7 +1307,7 @@ TEST_CASE("daemon Project owner accepts equivalent Windows path spellings",
     complete["ownerWorkerId"] = owner;
     complete["token"] = owner_work["token"];
     complete["requestOk"] = true;
-    complete["result"] = Json{{"done", true}};
+    complete["result"] = Json(Json::object({{"done", true}}));
     REQUIRE(invoke_daemon(complete)["ok"] == true);
     REQUIRE(foreground.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     REQUIRE(foreground.get()["ok"] == true);
@@ -1323,12 +1331,14 @@ TEST_CASE("daemon protocol event shapes preserve request identity")
     // stage boundary in Windows CI; narrow protocol-framing regressions.
     std::cerr << "[protocol-events] simple result\n";
 #endif
-    const auto result = Json::parse(result_event_json("req-1", true, R"({"value":4})"));
-    CHECK(result == Json{{"type", "result"},
-                         {"requestId", "req-1"},
-                         {"ok", true},
-                         {"final", true},
-                         {"result", Json{{"value", 4}}}});
+    const auto result =
+        noveltea::core::json_access::parse(result_event_json("req-1", true, R"({"value":4})"))
+            .value();
+    CHECK(result == Json(Json::object({{"type", "result"},
+                                       {"requestId", "req-1"},
+                                       {"ok", true},
+                                       {"final", true},
+                                       {"result", Json(Json::object({{"value", 4}}))}})));
 
     // The broker embeds an already-serialized result without constructing
     // another diagnostic tree. Its framing must still escape externally
@@ -1337,44 +1347,55 @@ TEST_CASE("daemon protocol event shapes preserve request identity")
     std::cerr << "[protocol-events] large result\n";
 #endif
     const std::string id = "request-\"quoted\"\\suffix";
-    Json large{{"diagnostics", Json::array()}};
+    Json large = Json::object({{"diagnostics", Json::array()}});
     for (int index = 0; index < 512; ++index)
         large["diagnostics"].push_back(
-            {{"code", "room.description.empty"}, {"path", "/rooms/room-" + std::to_string(index)}});
-    const auto escaped = Json::parse(result_event_json(id, false, large.dump(), "bad \"input\""));
+            jsoncons::json::object({{"code", "room.description.empty"},
+                                    {"path", "/rooms/room-" + std::to_string(index)}}));
+    const auto escaped =
+        noveltea::core::json_access::parse(
+            result_event_json(id, false, noveltea::core::json_access::dump(large), "bad \"input\""))
+            .value();
     CHECK(escaped.at("requestId") == id);
     CHECK(escaped.at("result") == large);
     CHECK(escaped.at("error") == "bad \"input\"");
 #ifdef _WIN32
     std::cerr << "[protocol-events] malformed result\n";
 #endif
-    const auto malformed = Json::parse(result_event_json(id, false, "{broken", "invalid result"));
+    const auto malformed = noveltea::core::json_access::parse(
+                               result_event_json(id, false, "{broken", "invalid result"))
+                               .value();
     CHECK(malformed.at("result").is_null());
     CHECK(malformed.at("requestId") == id);
 
 #ifdef _WIN32
     std::cerr << "[protocol-events] text events\n";
 #endif
-    const auto stdout_event = Json::parse(text_event_json("stdout", "req-2", "hello"));
-    CHECK(stdout_event == Json{{"type", "stdout"}, {"requestId", "req-2"}, {"text", "hello"}});
-    const auto stderr_event = Json::parse(text_event_json("stderr", "req-2", "warning"));
+    const auto stdout_event =
+        noveltea::core::json_access::parse(text_event_json("stdout", "req-2", "hello")).value();
+    CHECK(stdout_event ==
+          Json(Json::object({{"type", "stdout"}, {"requestId", "req-2"}, {"text", "hello"}})));
+    const auto stderr_event =
+        noveltea::core::json_access::parse(text_event_json("stderr", "req-2", "warning")).value();
     CHECK(stderr_event["type"] == "stderr");
 
 #ifdef _WIN32
     std::cerr << "[protocol-events] progress events\n";
 #endif
-    const auto progress = Json::parse(progress_event_json("req-3", "loading", 2, 5));
-    CHECK(progress == Json{{"type", "progress"},
-                           {"requestId", "req-3"},
-                           {"message", "loading"},
-                           {"completed", 2},
-                           {"total", 5}});
+    const auto progress =
+        noveltea::core::json_access::parse(progress_event_json("req-3", "loading", 2, 5)).value();
+    CHECK(progress == Json(Json::object({{"type", "progress"},
+                                         {"requestId", "req-3"},
+                                         {"message", "loading"},
+                                         {"completed", 2},
+                                         {"total", 5}})));
 
 #ifdef _WIN32
     std::cerr << "[protocol-events] cancellation\n";
 #endif
-    const auto cancellation = Json::parse(cancellation_event_json("req-4"));
-    CHECK(cancellation == Json{{"type", "cancel"}, {"requestId", "req-4"}});
+    const auto cancellation =
+        noveltea::core::json_access::parse(cancellation_event_json("req-4")).value();
+    CHECK(cancellation == Json(Json::object({{"type", "cancel"}, {"requestId", "req-4"}})));
 }
 
 #if defined(__linux__)
@@ -1404,13 +1425,13 @@ TEST_CASE("Linux brokers concurrently initialize a fresh private runtime directo
                 request["runtimeRoot"] = runtime.path.string();
                 request["action"] = "serve-start";
                 const auto started = invoke_daemon(request);
-                if (!started.value("ok", false)) {
-                    std::cerr << "parallel daemon start " << index << ": " << started.dump()
-                              << std::endl;
+                if (!noveltea::core::json_access::value_or(started, "ok", false)) {
+                    std::cerr << "parallel daemon start " << index << ": "
+                              << noveltea::core::json_access::dump(started) << std::endl;
                     ::_exit(11);
                 }
                 request["action"] = "serve-abort";
-                if (!invoke_daemon(request).value("ok", false))
+                if (!noveltea::core::json_access::value_or(invoke_daemon(request), "ok", false))
                     ::_exit(12);
                 ::_exit(0);
             }
@@ -1439,7 +1460,7 @@ TEST_CASE("daemon broker exposes starting, queues work until ready, and drains o
     auto request = context(unique_build("lifecycle"));
     request["action"] = "serve-start";
     const auto started = invoke_daemon(request);
-    INFO("daemon startup response: " << started.dump());
+    INFO("daemon startup response: " << noveltea::core::json_access::dump(started));
     REQUIRE(started["ok"] == true);
     REQUIRE(started["running"] == true);
     CHECK(started["state"] == "starting");
@@ -1451,7 +1472,7 @@ TEST_CASE("daemon broker exposes starting, queues work until ready, and drains o
     CHECK(starting["state"] == "starting");
     CHECK(starting["build"] == request["build"]);
     CHECK(starting["protocol"] == noveltea::tooling::daemon::protocol_version);
-    CHECK(starting["pid"].is_number_integer());
+    CHECK(starting["pid"].is_int64());
 
     auto work_request = request;
     work_request["action"] = "request";
@@ -1474,20 +1495,20 @@ TEST_CASE("daemon broker exposes starting, queues work until ready, and drains o
     REQUIRE(next["stopped"] == false);
     CHECK(next["requestId"] == "queued-1");
     CHECK(next["method"] == "future-worker-command");
-    REQUIRE(next["token"].is_number_unsigned());
+    REQUIRE(next["token"].is_uint64());
 
     auto complete_request = request;
     complete_request["action"] = "serve-complete";
     complete_request["token"] = next["token"];
     complete_request["requestOk"] = true;
-    complete_request["result"] = Json{{"value", 7}};
+    complete_request["result"] = Json(Json::object({{"value", 7}}));
     REQUIRE(invoke_daemon(complete_request)["ok"] == true);
 
     REQUIRE(pending.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     const auto completed = pending.get();
     CHECK(completed["ok"] == true);
     CHECK(completed["requestId"] == "queued-1");
-    CHECK(completed["result"] == Json{{"value", 7}});
+    CHECK(completed["result"] == Json(Json::object({{"value", 7}})));
 
     const auto ready_status = invoke_daemon(status_request);
     CHECK(ready_status["state"] == "ready");
@@ -1536,11 +1557,13 @@ TEST_CASE("daemon shutdown does not wait for optional exact-validation persisten
     auto work = owner_request(request, "validation-publication", project.path);
     work["payload"]["authoringValidationSemanticKey"] = "test-semantic-key";
     auto foreground = std::async(std::launch::async, [work] { return invoke_daemon(work); });
-    REQUIRE(
-        wait_until([&] { return daemon_status(request).value("projectOwnerWorkers", 0) == 1; }));
+    REQUIRE(wait_until([&] {
+        return noveltea::core::json_access::value_or(daemon_status(request), "projectOwnerWorkers",
+                                                     0) == 1;
+    }));
     const auto owner_status = daemon_status(request);
     REQUIRE(owner_status["engineeringOwners"].size() == 1);
-    const auto owner = owner_status["engineeringOwners"][0]["workerId"].get<std::uint64_t>();
+    const auto owner = owner_status["engineeringOwners"][0]["workerId"].as<std::uint64_t>();
 
     auto next = request;
     next["action"] = "owner-next";
@@ -1553,10 +1576,10 @@ TEST_CASE("daemon shutdown does not wait for optional exact-validation persisten
     observe["ownerWorkerId"] = owner;
     observe["projectRoot"] = project.path.string();
     observe["authoritativePaths"] = Json::array({"project.yaml", "editor.yaml", "traits.yaml"});
-    observe["discoveryScopes"] =
-        Json::array({Json{{"root", "records"}, {"extensions", Json::array({".yaml"})}},
-                     Json{{"root", "scripts"}, {"extensions", Json::array({".lua"})}},
-                     Json{{"root", "i18n"}, {"extensions", Json::array({".yaml"})}}});
+    observe["discoveryScopes"] = Json::array(
+        {Json(Json::object({{"root", "records"}, {"extensions", Json::array({".yaml"})}})),
+         Json(Json::object({{"root", "scripts"}, {"extensions", Json::array({".lua"})}})),
+         Json(Json::object({{"root", "i18n"}, {"extensions", Json::array({".yaml"})}}))});
     REQUIRE(invoke_daemon(observe)["ok"] == true);
 
     auto retain = request;
@@ -1564,10 +1587,10 @@ TEST_CASE("daemon shutdown does not wait for optional exact-validation persisten
     retain["ownerWorkerId"] = owner;
     retain["token"] = owner_work["token"];
     retain["semanticKey"] = "test-semantic-key";
-    retain["validationResult"] = Json{{"success", true},
-                                      {"exitCode", 0},
-                                      {"diagnostics", Json::array()},
-                                      {"editorDiagnostics", Json::array()}};
+    retain["validationResult"] = Json(Json::object({{"success", true},
+                                                    {"exitCode", 0},
+                                                    {"diagnostics", Json::array()},
+                                                    {"editorDiagnostics", Json::array()}}));
     REQUIRE(invoke_daemon(retain)["ok"] == true);
 
     auto complete = request;
@@ -1575,7 +1598,7 @@ TEST_CASE("daemon shutdown does not wait for optional exact-validation persisten
     complete["ownerWorkerId"] = owner;
     complete["token"] = owner_work["token"];
     complete["requestOk"] = true;
-    complete["result"] = Json{{"done", true}};
+    complete["result"] = Json(Json::object({{"done", true}}));
     REQUIRE(invoke_daemon(complete)["ok"] == true);
     REQUIRE(foreground.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     REQUIRE(foreground.get()["ok"] == true);
@@ -1631,9 +1654,10 @@ TEST_CASE("daemon rejects the superseded direct execution class")
     work_request["action"] = "request";
     work_request["requestId"] = "direct-cutover";
     work_request["method"] = "invoke";
-    work_request["payload"] = Json{{"argv", Json::array({"project", "create", "new"})},
-                                   {"executionClass", "direct"},
-                                   {"ownerProjectRoot", nullptr}};
+    work_request["payload"] =
+        Json(Json::object({{"argv", Json::array({"project", "create", "new"})},
+                           {"executionClass", "direct"},
+                           {"ownerProjectRoot", nullptr}}));
     const auto rejected = invoke_daemon(work_request);
     CHECK(rejected["ok"] == false);
     CHECK(rejected["error"] == "daemon execution class is unsupported");
@@ -1697,7 +1721,8 @@ TEST_CASE("daemon scheduler bounds owners and prioritizes queued Project admissi
     auto ninth =
         std::async(std::launch::async, [ninth_request] { return invoke_daemon(ninth_request); });
     REQUIRE(wait_until([&] {
-        return daemon_status(request).value("engineeringQueuedProjectAdmissions", 0) == 1;
+        return noveltea::core::json_access::value_or(daemon_status(request),
+                                                     "engineeringQueuedProjectAdmissions", 0) == 1;
     }));
     CHECK_FALSE(owner_worker_for_root(daemon_status(request), ninth_root).has_value());
 
@@ -1714,7 +1739,7 @@ TEST_CASE("daemon scheduler bounds owners and prioritizes queued Project admissi
     complete["ownerWorkerId"] = *first_owner;
     complete["token"] = first_work["token"];
     complete["requestOk"] = true;
-    complete["result"] = Json{{"done", true}};
+    complete["result"] = Json(Json::object({{"done", true}}));
     REQUIRE(invoke_daemon(complete)["ok"] == true);
     REQUIRE(owner_results.front().wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     CHECK(owner_results.front().get()["ok"] == true);
@@ -1744,7 +1769,7 @@ TEST_CASE("daemon scheduler bounds owners and prioritizes queued Project admissi
         complete["ownerWorkerId"] = *owner;
         complete["token"] = owner_work["token"];
         complete["requestOk"] = true;
-        complete["result"] = Json{{"done", true}};
+        complete["result"] = Json(Json::object({{"done", true}}));
         REQUIRE(invoke_daemon(complete)["ok"] == true);
         REQUIRE(owner_results[index].wait_for(std::chrono::seconds(2)) ==
                 std::future_status::ready);
@@ -1763,7 +1788,7 @@ TEST_CASE("daemon scheduler bounds owners and prioritizes queued Project admissi
     complete["ownerWorkerId"] = *ninth_owner;
     complete["token"] = ninth_work["token"];
     complete["requestOk"] = true;
-    complete["result"] = Json{{"done", true}};
+    complete["result"] = Json(Json::object({{"done", true}}));
     REQUIRE(invoke_daemon(complete)["ok"] == true);
     REQUIRE(ninth.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     CHECK(ninth.get()["ok"] == true);
@@ -1789,7 +1814,7 @@ TEST_CASE("daemon scheduler bounds owners and prioritizes queued Project admissi
     disposable_complete["disposableWorkerId"] = disposable_ids.front();
     disposable_complete["token"] = heavy_work["token"];
     disposable_complete["requestOk"] = true;
-    disposable_complete["result"] = Json{{"done", true}};
+    disposable_complete["result"] = Json(Json::object({{"done", true}}));
     REQUIRE(invoke_daemon(disposable_complete)["ok"] == true);
     REQUIRE(heavy.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     CHECK(heavy.get()["ok"] == true);
@@ -1797,7 +1822,7 @@ TEST_CASE("daemon scheduler bounds owners and prioritizes queued Project admissi
     REQUIRE(wait_until([&] {
         const auto current = daemon_status(request);
         return current["disposableStandbyWorkers"] == 1 &&
-               current["engineeringWorkerProcesses"].get<std::size_t>() <= 8;
+               current["engineeringWorkerProcesses"].as<std::size_t>() <= 8;
     }));
 
     request["action"] = "serve-abort";
@@ -1878,7 +1903,7 @@ TEST_CASE(
     }));
 
     status = daemon_status(request);
-    for (const auto& worker : status["engineeringDisposableWorkers"]) {
+    for (const auto& worker : status["engineeringDisposableWorkers"].array_range()) {
         if (worker["state"] == "starting") {
             ready = request;
             ready["action"] = "disposable-ready";
@@ -1893,9 +1918,9 @@ TEST_CASE(
     REQUIRE(wait_until([&] { return daemon_status(request)["disposableBusyWorkers"] == 1; }));
     status = daemon_status(request);
     std::uint64_t crashed_worker = 0;
-    for (const auto& worker : status["engineeringDisposableWorkers"]) {
+    for (const auto& worker : status["engineeringDisposableWorkers"].array_range()) {
         if (worker["state"] == "busy") {
-            crashed_worker = worker["workerId"].get<std::uint64_t>();
+            crashed_worker = worker["workerId"].as<std::uint64_t>();
             break;
         }
     }
@@ -1931,11 +1956,13 @@ TEST_CASE(
     auto owner_work_request = owner_request(request, "owner-before-crash", root);
     auto owner_result = std::async(
         std::launch::async, [owner_work_request] { return invoke_daemon(owner_work_request); });
-    REQUIRE(
-        wait_until([&] { return daemon_status(request).value("projectOwnerWorkers", 0) == 1; }));
+    REQUIRE(wait_until([&] {
+        return noveltea::core::json_access::value_or(daemon_status(request), "projectOwnerWorkers",
+                                                     0) == 1;
+    }));
     status = daemon_status(request);
     REQUIRE(status["engineeringOwners"].size() == 1);
-    const auto first_owner = status["engineeringOwners"][0]["workerId"].get<std::uint64_t>();
+    const auto first_owner = status["engineeringOwners"][0]["workerId"].as<std::uint64_t>();
     auto owner_next = request;
     owner_next["action"] = "owner-next";
     owner_next["ownerWorkerId"] = first_owner;
@@ -1946,7 +1973,7 @@ TEST_CASE(
     owner_complete["ownerWorkerId"] = first_owner;
     owner_complete["token"] = first_owner_work["token"];
     owner_complete["requestOk"] = true;
-    owner_complete["result"] = Json{{"done", true}};
+    owner_complete["result"] = Json(Json::object({{"done", true}}));
     REQUIRE(invoke_daemon(owner_complete)["ok"] == true);
     REQUIRE(owner_result.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     CHECK(owner_result.get()["ok"] == true);
@@ -1966,7 +1993,7 @@ TEST_CASE(
     status = daemon_status(request);
     std::size_t same_root_owners = 0;
     const auto canonical_root = std::filesystem::canonical(root).string();
-    for (const auto& owner : status["engineeringOwners"])
+    for (const auto& owner : status["engineeringOwners"].array_range())
         if (owner["canonicalRoot"] == canonical_root)
             ++same_root_owners;
     CHECK(same_root_owners == 1);
@@ -1983,7 +2010,7 @@ TEST_CASE(
     owner_complete["ownerWorkerId"] = *replacement_owner;
     owner_complete["token"] = replacement_work["token"];
     owner_complete["requestOk"] = true;
-    owner_complete["result"] = Json{{"done", true}};
+    owner_complete["result"] = Json(Json::object({{"done", true}}));
     REQUIRE(invoke_daemon(owner_complete)["ok"] == true);
     REQUIRE(replacement_result.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     CHECK(replacement_result.get()["ok"] == true);
@@ -2034,9 +2061,9 @@ TEST_CASE("daemon disposable crash recovers registered output publication transa
         REQUIRE(wait_until([&] { return daemon_status(request)["disposableBusyWorkers"] == 1; }));
         status = daemon_status(request);
         std::uint64_t worker_id = 0;
-        for (const auto& worker : status["engineeringDisposableWorkers"])
+        for (const auto& worker : status["engineeringDisposableWorkers"].array_range())
             if (worker["state"] == "busy") {
-                worker_id = worker["workerId"].get<std::uint64_t>();
+                worker_id = worker["workerId"].as<std::uint64_t>();
                 break;
             }
         REQUIRE(worker_id != 0);
@@ -2056,16 +2083,16 @@ TEST_CASE("daemon disposable crash recovers registered output publication transa
         register_output["stagedOutputPath"] = transaction.string();
         REQUIRE(invoke_daemon(register_output)["ok"] == true);
 
-        Json journal = {
+        Json journal = jsoncons::json::object({
             {"format", "noveltea.output-publication-transaction"},
             {"version", 1},
             {"state", accepted ? "accepted" : "prepared"},
-            {"entries", Json::array({{{"finalPath", output.string()},
-                                      {"stagedPath", staged.string()},
-                                      {"backupPath", backup.string()},
-                                      {"hadPrevious", true}}})},
-        };
-        write_project_file(transaction, journal.dump());
+            {"entries", Json::array({jsoncons::json::object({{"finalPath", output.string()},
+                                                             {"stagedPath", staged.string()},
+                                                             {"backupPath", backup.string()},
+                                                             {"hadPrevious", true}})})},
+        });
+        write_project_file(transaction, noveltea::core::json_access::dump(journal));
         std::filesystem::rename(output, backup);
         if (phase == "activated" || accepted)
             std::filesystem::rename(staged, output);
@@ -2113,14 +2140,16 @@ TEST_CASE("daemon Project owner crash rolls back an activated mixed publication"
     const auto transaction = files.path / "mixed.noveltea-publication-transaction.json";
     write_project_file(output, "previous");
     write_project_file(staged, "replacement");
-    write_project_file(transaction, Json{{"format", "noveltea.output-publication-transaction"},
-                                         {"version", 1},
-                                         {"state", "prepared"},
-                                         {"entries", Json::array({{{"finalPath", output.string()},
-                                                                   {"stagedPath", staged.string()},
-                                                                   {"backupPath", backup.string()},
-                                                                   {"hadPrevious", true}}})}}
-                                        .dump());
+    write_project_file(
+        transaction,
+        noveltea::core::json_access::dump(Json(Json::object(
+            {{"format", "noveltea.output-publication-transaction"},
+             {"version", 1},
+             {"state", "prepared"},
+             {"entries", Json::array({jsoncons::json::object({{"finalPath", output.string()},
+                                                              {"stagedPath", staged.string()},
+                                                              {"backupPath", backup.string()},
+                                                              {"hadPrevious", true}})})}}))));
     std::filesystem::rename(output, backup);
     std::filesystem::rename(staged, output);
 
@@ -2131,11 +2160,13 @@ TEST_CASE("daemon Project owner crash rolls back an activated mixed publication"
     mutation_request["payload"]["publicationTransactionPath"] = transaction.string();
     auto mutation = std::async(std::launch::async,
                                [mutation_request] { return invoke_daemon(mutation_request); });
-    REQUIRE(
-        wait_until([&] { return daemon_status(request).value("projectOwnerWorkers", 0) == 1; }));
+    REQUIRE(wait_until([&] {
+        return noveltea::core::json_access::value_or(daemon_status(request), "projectOwnerWorkers",
+                                                     0) == 1;
+    }));
     const auto owner_status = daemon_status(request);
     REQUIRE(owner_status["engineeringOwners"].size() == 1);
-    const auto owner_id = owner_status["engineeringOwners"][0]["workerId"].get<std::uint64_t>();
+    const auto owner_id = owner_status["engineeringOwners"][0]["workerId"].as<std::uint64_t>();
     auto next = request;
     next["action"] = "owner-next";
     next["ownerWorkerId"] = owner_id;
@@ -2190,7 +2221,7 @@ TEST_CASE("queued daemon request IDs are scoped to each client connection")
         request["action"] = "serve-complete";
         request["token"] = next["token"];
         request["requestOk"] = true;
-        request["result"] = Json{{"index", index}};
+        request["result"] = Json(Json::object({{"index", index}}));
         REQUIRE(invoke_daemon(request)["ok"] == true);
     }
     REQUIRE(first.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
@@ -2221,7 +2252,7 @@ TEST_CASE("active daemon request observes client cancellation")
     work_request["action"] = "request";
     work_request["requestId"] = "active-cancel";
     work_request["method"] = "work";
-    work_request["payload"] = Json{{"argv", Json::array({"validate"})}};
+    work_request["payload"] = Json(Json::object({{"argv", Json::array({"validate"})}}));
     work_request["cancelAfterMs"] = 20;
     auto pending =
         std::async(std::launch::async, [work_request]() { return invoke_daemon(work_request); });
@@ -2309,7 +2340,7 @@ TEST_CASE("daemon client accepts streamed events before the final result")
 
     request["action"] = "serve-event";
     request["token"] = next["token"];
-    request["event"] = Json{{"type", "stdout"}, {"text", "streamed-event\n"}};
+    request["event"] = Json(Json::object({{"type", "stdout"}, {"text", "streamed-event\n"}}));
     const auto streamed = invoke_daemon(request);
     REQUIRE(streamed["ok"] == true);
     CHECK(streamed["delivered"] == true);
@@ -2318,12 +2349,12 @@ TEST_CASE("daemon client accepts streamed events before the final result")
     request.erase("event");
     request["action"] = "serve-complete";
     request["requestOk"] = true;
-    request["result"] = Json{{"value", 9}};
+    request["result"] = Json(Json::object({{"value", 9}}));
     REQUIRE(invoke_daemon(request)["ok"] == true);
     REQUIRE(pending.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     const auto result = pending.get();
     CHECK(result["ok"] == true);
-    CHECK(result["result"] == Json{{"value", 9}});
+    CHECK(result["result"] == Json(Json::object({{"value", 9}})));
 
     request.erase("token");
     request.erase("requestOk");
@@ -2346,7 +2377,7 @@ TEST_CASE("daemon graceful stop waits for active requests to settle")
     work_request["action"] = "request";
     work_request["requestId"] = "active-drain";
     work_request["method"] = "work";
-    work_request["payload"] = Json{{"argv", Json::array({"validate"})}};
+    work_request["payload"] = Json(Json::object({{"argv", Json::array({"validate"})}}));
     auto pending =
         std::async(std::launch::async, [work_request]() { return invoke_daemon(work_request); });
 
@@ -2414,7 +2445,10 @@ TEST_CASE("daemon Windows stop drains and joins simultaneous waiting clients",
                 std::launch::async, [pending_request] { return invoke_daemon(pending_request); }));
         }
         REQUIRE(wait_until(
-            [&] { return daemon_status(request).value("queuedRequests", 0) == pending.size(); },
+            [&] {
+                return noveltea::core::json_access::value_or(daemon_status(request),
+                                                             "queuedRequests", 0) == pending.size();
+            },
             std::chrono::seconds(5)));
 
         request["action"] = "stop";
@@ -2464,7 +2498,7 @@ TEST_CASE("daemon idle timeout ignores active and queued work")
     request["action"] = "serve-complete";
     request["token"] = next["token"];
     request["requestOk"] = true;
-    request["result"] = Json{{"done", true}};
+    request["result"] = Json(Json::object({{"done", true}}));
     REQUIRE(invoke_daemon(request)["ok"] == true);
     REQUIRE(pending.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     (void)pending.get();
@@ -2587,8 +2621,9 @@ TEST_CASE("daemon owner survives tight idle-loop ticks during repeated owner com
         Json taken;
         REQUIRE(wait_until([&] {
             taken = invoke_daemon(next);
-            return taken.value("ok", false) && !taken.value("idle", false) &&
-                   !taken.value("stopped", false);
+            return noveltea::core::json_access::value_or(taken, "ok", false) &&
+                   !noveltea::core::json_access::value_or(taken, "idle", false) &&
+                   !noveltea::core::json_access::value_or(taken, "stopped", false);
         }));
 
         auto complete = request;
@@ -2651,7 +2686,7 @@ TEST_CASE("daemon ensure bounds hung status I/O by the startup deadline")
     request["startupTimeoutMs"] = 80;
 
     const auto identity = noveltea::tooling::daemon::endpoint_identity(
-        request["build"].get<std::string>(), request["protocol"].get<std::uint32_t>());
+        request["build"].as<std::string>(), request["protocol"].as<std::uint32_t>());
     const auto socket_path = runtime.path / ("daemon-" + identity + ".sock");
     const auto lifetime_path = runtime.path / ("daemon-" + identity + ".live.lock");
     const auto listener = ::socket(AF_UNIX, SOCK_STREAM, 0);
@@ -2695,7 +2730,7 @@ TEST_CASE("daemon startup refuses to unlink an endpoint with live ownership")
     auto request = context(unique_build("live-endpoint"));
     request["runtimeRoot"] = runtime.path.generic_string();
     const auto identity = noveltea::tooling::daemon::endpoint_identity(
-        request["build"].get<std::string>(), request["protocol"].get<std::uint32_t>());
+        request["build"].as<std::string>(), request["protocol"].as<std::uint32_t>());
     const auto socket_path = runtime.path / ("daemon-" + identity + ".sock");
     const auto lifetime_path = runtime.path / ("daemon-" + identity + ".live.lock");
 
@@ -2757,7 +2792,7 @@ TEST_CASE("daemon Unix endpoint is private to the current user")
     CHECK((directory_info.st_mode & 0077) == 0);
 
     const auto identity = noveltea::tooling::daemon::endpoint_identity(
-        request["build"].get<std::string>(), request["protocol"].get<std::uint32_t>());
+        request["build"].as<std::string>(), request["protocol"].as<std::uint32_t>());
     const auto socket_path = runtime.path / ("daemon-" + identity + ".sock");
     struct stat socket_info {};
     REQUIRE(::lstat(socket_path.c_str(), &socket_info) == 0);

@@ -1,7 +1,7 @@
 #include "noveltea/assets/resource_aliases.hpp"
 #include "noveltea/core/json_access.hpp"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <initializer_list>
 #include <string_view>
@@ -15,20 +15,20 @@ template<class T> AssetLoadResult<T> fail(std::string message)
     return {std::nullopt, std::move(message)};
 }
 
-std::optional<std::string> get_string(const nlohmann::json& object, const char* key)
+std::optional<std::string> get_string(const jsoncons::json& object, const char* key)
 {
-    const auto it = object.find(key);
-    if (it == object.end() || !it->is_string())
+    const auto* value = core::json_access::member(object, key);
+    if (!value)
         return std::nullopt;
-    return core::json_access::get<std::string>(*it);
+    return core::json_access::get<std::string>(*value);
 }
 
-bool has_only_keys(const nlohmann::json& object, std::initializer_list<std::string_view> allowed)
+bool has_only_keys(const jsoncons::json& object, std::initializer_list<std::string_view> allowed)
 {
-    for (auto it = object.begin(); it != object.end(); ++it) {
+    for (const auto& entry : object.object_range()) {
         bool found = false;
         for (const auto key : allowed) {
-            if (it.key() == key) {
+            if (entry.key() == key) {
                 found = true;
                 break;
             }
@@ -78,32 +78,32 @@ std::optional<MaterialTextureSampler> parse_sampler(const std::string& value)
     return std::nullopt;
 }
 
-std::optional<std::string> parse_audio_aliases(const nlohmann::json& resources,
+std::optional<std::string> parse_audio_aliases(const jsoncons::json& resources,
                                                ResourceAliasRegistry& registry)
 {
-    const auto it = resources.find("audio");
-    if (it == resources.end())
+    const auto* audio = core::json_access::member(resources, "audio");
+    if (!audio)
         return std::nullopt;
-    if (!it->is_object())
+    if (!audio->is_object())
         return "resource alias manifest audio must be an object";
 
-    for (auto item = it->begin(); item != it->end(); ++item) {
-        const std::string& alias = item.key();
-        const auto& value = *item;
+    for (const auto& item : audio->object_range()) {
+        const std::string alias(item.key());
+        const auto& value = item.value();
         if (alias.empty() || !value.is_object() || !has_only_keys(value, {"path", "kind", "load"}))
             return "resource alias manifest contains an invalid audio entry";
         auto path = get_string(value, "path");
         if (!path || path->empty())
             return "resource alias manifest audio path must be a non-empty string";
         AudioAssetRequest request{.path = *path};
-        if (value.contains("kind")) {
+        if (core::json_access::member(value, "kind")) {
             auto kind_name = get_string(value, "kind");
             auto kind = kind_name ? parse_audio_kind(*kind_name) : std::nullopt;
             if (!kind)
                 return "resource alias manifest audio kind is invalid";
             request.kind = *kind;
         }
-        if (value.contains("load")) {
+        if (core::json_access::member(value, "load")) {
             auto mode_name = get_string(value, "load");
             auto mode = mode_name ? parse_audio_load_mode(*mode_name) : std::nullopt;
             if (!mode)
@@ -115,25 +115,25 @@ std::optional<std::string> parse_audio_aliases(const nlohmann::json& resources,
     return std::nullopt;
 }
 
-std::optional<std::string> parse_texture_aliases(const nlohmann::json& resources,
+std::optional<std::string> parse_texture_aliases(const jsoncons::json& resources,
                                                  ResourceAliasRegistry& registry)
 {
-    const auto it = resources.find("textures");
-    if (it == resources.end())
+    const auto* textures = core::json_access::member(resources, "textures");
+    if (!textures)
         return std::nullopt;
-    if (!it->is_object())
+    if (!textures->is_object())
         return "resource alias manifest textures must be an object";
 
-    for (auto item = it->begin(); item != it->end(); ++item) {
-        const std::string& alias = item.key();
-        const auto& value = *item;
+    for (const auto& item : textures->object_range()) {
+        const std::string alias(item.key());
+        const auto& value = item.value();
         if (alias.empty() || !value.is_object() || !has_only_keys(value, {"path", "sampler"}))
             return "resource alias manifest contains an invalid texture entry";
         auto path = get_string(value, "path");
         if (!path || path->empty())
             return "resource alias manifest texture path must be a non-empty string";
         TextureAssetRequest request{.path = *path};
-        if (value.contains("sampler")) {
+        if (core::json_access::member(value, "sampler")) {
             auto sampler_name = get_string(value, "sampler");
             auto sampler = sampler_name ? parse_sampler(*sampler_name) : std::nullopt;
             if (!sampler)
@@ -145,18 +145,18 @@ std::optional<std::string> parse_texture_aliases(const nlohmann::json& resources
     return std::nullopt;
 }
 
-std::optional<std::string> parse_material_aliases(const nlohmann::json& resources,
+std::optional<std::string> parse_material_aliases(const jsoncons::json& resources,
                                                   ResourceAliasRegistry& registry)
 {
-    const auto it = resources.find("materials");
-    if (it == resources.end())
+    const auto* materials = core::json_access::member(resources, "materials");
+    if (!materials)
         return std::nullopt;
-    if (!it->is_object())
+    if (!materials->is_object())
         return "resource alias manifest materials must be an object";
 
-    for (auto item = it->begin(); item != it->end(); ++item) {
-        const std::string& alias = item.key();
-        const auto& value = *item;
+    for (const auto& item : materials->object_range()) {
+        const std::string alias(item.key());
+        const auto& value = item.value();
         if (alias.empty() || !value.is_object() || !has_only_keys(value, {"id"}))
             return "resource alias manifest contains an invalid material entry";
         auto id = get_string(value, "id");
@@ -224,10 +224,11 @@ ResourceAliasRegistry::material_request(std::string_view alias) const
 
 AssetLoadResult<ResourceAliasRegistry> parse_resource_alias_registry(std::string_view json_text)
 {
-    const auto root = nlohmann::json::parse(json_text, nullptr, false);
-    if (root.is_discarded()) {
+    const auto parsed = core::json_access::parse(json_text);
+    if (!parsed) {
         return fail<ResourceAliasRegistry>("invalid resource alias manifest JSON");
     }
+    const auto& root = *parsed;
     if (!root.is_object()) {
         return fail<ResourceAliasRegistry>("resource alias manifest root must be an object");
     }

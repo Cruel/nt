@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
@@ -17,7 +18,7 @@
 #include <string>
 #include <string_view>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace noveltea::script::test {
 namespace {
@@ -31,7 +32,7 @@ template<class Id> Id id(std::string value)
     return std::move(result).value();
 }
 
-nlohmann::json load_document(std::string_view filename)
+jsoncons::json load_document(std::string_view filename)
 {
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -39,12 +40,12 @@ nlohmann::json load_document(std::string_view filename)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     return document;
 }
 
-core::CompiledProject decode_document(nlohmann::json document, std::string_view source)
+core::CompiledProject decode_document(jsoncons::json document, std::string_view source)
 {
     auto decoded = core::decode_compiled_project(document, std::string(source));
     if (!decoded)
@@ -55,14 +56,15 @@ core::CompiledProject decode_document(nlohmann::json document, std::string_view 
     return std::move(decoded).value();
 }
 
-nlohmann::json& room_document(nlohmann::json& document, std::string_view room)
+jsoncons::json& room_document(jsoncons::json& document, std::string_view room)
 {
     auto& rooms = document["definitions"]["rooms"];
-    const auto found =
-        std::find_if(rooms.begin(), rooms.end(), [room](const nlohmann::json& value) {
-            return value.value("id", std::string{}) == room;
-        });
-    REQUIRE(found != rooms.end());
+    const auto found = std::find_if((rooms).array_range().begin(), (rooms).array_range().end(),
+                                    [room](const jsoncons::json& value) {
+                                        return noveltea::core::json_access::value_or(
+                                                   value, "id", std::string{}) == room;
+                                    });
+    REQUIRE(found != (rooms).array_range().end());
     return *found;
 }
 
@@ -273,10 +275,10 @@ TEST_CASE("Room navigation preparation resolves a complete target without mutati
     RuntimeFixture fixture;
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
-    room_document(document, "start")["exits"][0]["transition"] = {
-        {"kind", "dissolve"}, {"durationMs", 400}, {"color", nullptr}, {"skippable", true}};
-    document["settings"]["roomNavigationTransition"] = {
-        {"kind", "fade"}, {"durationMs", 150}, {"color", "#101010"}, {"skippable", false}};
+    room_document(document, "start")["exits"][0]["transition"] = jsoncons::json::object(
+        {{"kind", "dissolve"}, {"durationMs", 400}, {"color", nullptr}, {"skippable", true}});
+    document["settings"]["roomNavigationTransition"] = jsoncons::json::object(
+        {{"kind", "fade"}, {"durationMs", 150}, {"color", "#101010"}, {"skippable", false}});
     auto project = decode_document(std::move(document), "room-preparation");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
     REQUIRE(created);
@@ -381,25 +383,29 @@ TEST_CASE("Room resolution composes overlapping Character and Interactable occup
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
     auto& stages = document["stages"];
-    auto stage = std::ranges::find_if(
-        stages, [](const auto& value) { return value["id"] == "room:start:default"; });
-    REQUIRE(stage != stages.end());
-    (*stage)["cast"] = nlohmann::json::parse(R"([
+    auto stage =
+        std::find_if((stages).array_range().begin(), (stages).array_range().end(),
+                     [](const auto& value) { return value["id"] == "room:start:default"; });
+    REQUIRE(stage != (stages).array_range().end());
+    (*stage)["cast"] = noveltea::core::json_access::parse(R"([
       {"id":"hero-cast","node":["key-placement"],"character":{"kind":"character","id":"hero"},
        "condition":{"kind":"always"}}
-    ])");
-    document["resources"]["scripts"].push_back(
+    ])")
+                           .value();
+    document["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "room-compose"},
          {"source",
-          {{"kind", "inline-lua"},
-           {"source", "return { compose = function(context, presentation) "
-                      "assert(context.room == 'start'); local ok, err = "
-                      "presentation.set_interactable_visible('key', false); "
-                      "if not ok then error(err) end end }"}}}});
-    room_document(document, "start")["scriptHooks"].push_back(
+          jsoncons::json::object({{"kind", "inline-lua"},
+                                  {"source", "return { compose = function(context, presentation) "
+                                             "assert(context.room == 'start'); local ok, err = "
+                                             "presentation.set_interactable_visible('key', false); "
+                                             "if not ok then error(err) end end }"}})}}));
+    room_document(document, "start")["scriptHooks"].push_back(jsoncons::json::object(
         {{"hook", "resolve"},
          {"handler",
-          {{"module", {{"kind", "script"}, {"id", "room-compose"}}}, {"export", "compose"}}}});
+          jsoncons::json::object(
+              {{"module", jsoncons::json::object({{"kind", "script"}, {"id", "room-compose"}})},
+               {"export", "compose"}})}}));
     auto project = decode_document(std::move(document), "room-composition");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
     REQUIRE(created);
@@ -432,38 +438,44 @@ TEST_CASE("typed Room navigation preserves serialized atomic lifecycle order")
     RuntimeFixture fixture;
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
-    document["resources"]["scripts"].push_back(
+    document["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "ordered-room-hooks"},
          {"source",
-          {{"kind", "inline-lua"},
-           {"source", "return { before_leave = function() "
-                      "noveltea.notify('before-leave-start'); "
-                      "noveltea.notify('before-leave-end') end }"}}}});
-    for (auto& hook : room_document(document, "start")["scriptHooks"]) {
+          jsoncons::json::object({{"kind", "inline-lua"},
+                                  {"source", "return { before_leave = function() "
+                                             "noveltea.notify('before-leave-start'); "
+                                             "noveltea.notify('before-leave-end') end }"}})}}));
+    for (auto& hook : (room_document(document, "start")["scriptHooks"]).array_range()) {
         if (hook["hook"] == "before-leave")
-            hook["handler"] = {{"module", {{"kind", "script"}, {"id", "ordered-room-hooks"}}},
-                               {"export", "before_leave"}};
+            hook["handler"] = jsoncons::json::object(
+                {{"module",
+                  jsoncons::json::object({{"kind", "script"}, {"id", "ordered-room-hooks"}})},
+                 {"export", "before_leave"}});
     }
     room_document(document, "start")["lifecycle"]["beforeLeave"] =
-        nlohmann::json::array({{{"id", "before-leave-command"},
-                                {"kind", "set-global-property"},
-                                {"property", {{"kind", "property"}, {"id", "count"}}},
-                                {"value", 10}}});
+        jsoncons::json::array({jsoncons::json::object(
+            {{"id", "before-leave-command"},
+             {"kind", "set-global-property"},
+             {"property", jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+             {"value", 10}})});
     room_document(document, "hall")["lifecycle"]["beforeEnter"] =
-        nlohmann::json::array({{{"id", "before-enter-command"},
-                                {"kind", "set-global-property"},
-                                {"property", {{"kind", "property"}, {"id", "count"}}},
-                                {"value", 20}}});
+        jsoncons::json::array({jsoncons::json::object(
+            {{"id", "before-enter-command"},
+             {"kind", "set-global-property"},
+             {"property", jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+             {"value", 20}})});
     room_document(document, "start")["lifecycle"]["afterLeave"] =
-        nlohmann::json::array({{{"id", "after-leave-command"},
-                                {"kind", "set-global-property"},
-                                {"property", {{"kind", "property"}, {"id", "count"}}},
-                                {"value", 30}}});
+        jsoncons::json::array({jsoncons::json::object(
+            {{"id", "after-leave-command"},
+             {"kind", "set-global-property"},
+             {"property", jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+             {"value", 30}})});
     room_document(document, "hall")["lifecycle"]["afterEnter"] =
-        nlohmann::json::array({{{"id", "after-enter-command"},
-                                {"kind", "set-global-property"},
-                                {"property", {{"kind", "property"}, {"id", "count"}}},
-                                {"value", 40}}});
+        jsoncons::json::array({jsoncons::json::object(
+            {{"id", "after-enter-command"},
+             {"kind", "set-global-property"},
+             {"property", jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+             {"value", 40}})});
     auto project = decode_document(std::move(document), "room-navigation");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
     REQUIRE(created);
@@ -587,9 +599,10 @@ TEST_CASE("typed Room lifecycle rejection and failures preserve the room-switch 
         install_room_scripts(fixture, false);
         auto document = load_document("comprehensive.json");
         room_document(document, "start")["lifecycle"]["onLeaveRejected"] =
-            nlohmann::json::array({{{"id", "rejected-scene"},
-                                    {"kind", "call-scene"},
-                                    {"scene", {{"kind", "scene"}, {"id", "opening"}}}}});
+            jsoncons::json::array({jsoncons::json::object(
+                {{"id", "rejected-scene"},
+                 {"kind", "call-scene"},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}})});
         auto project = decode_document(std::move(document), "room-reject-child-scene");
         auto created = test_support::create_execution_kernel(project, fixture.runtime);
         REQUIRE(created);
@@ -641,8 +654,8 @@ TEST_CASE("typed Room lifecycle rejection and failures preserve the room-switch 
         RuntimeFixture fixture;
         install_room_scripts(fixture, true, false, false, false);
         auto document = load_document("comprehensive.json");
-        room_document(document, "hall")["lifecycle"]["canEnter"] = {{"kind", "lua-predicate"},
-                                                                    {"source", "can_enter_hall()"}};
+        room_document(document, "hall")["lifecycle"]["canEnter"] =
+            jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "can_enter_hall()"}});
         auto project = decode_document(std::move(document), "room-reject-target");
         auto created = test_support::create_execution_kernel(project, fixture.runtime);
         REQUIRE(created);
@@ -659,8 +672,8 @@ TEST_CASE("typed Room lifecycle rejection and failures preserve the room-switch 
         RuntimeFixture fixture;
         install_room_scripts(fixture, true, false, false, false);
         auto document = load_document("comprehensive.json");
-        room_document(document, "start")["lifecycle"]["canEnter"] = {
-            {"kind", "lua-predicate"}, {"source", "can_enter_hall()"}};
+        room_document(document, "start")["lifecycle"]["canEnter"] =
+            jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "can_enter_hall()"}});
         auto project = decode_document(std::move(document), "room-reject-initial");
         auto created = test_support::create_execution_kernel(project, fixture.runtime);
         REQUIRE(created);
@@ -698,17 +711,19 @@ TEST_CASE("typed Room lifecycle rejection and failures preserve the room-switch 
         RuntimeFixture fixture;
         install_room_scripts(fixture);
         auto document = load_document("comprehensive.json");
-        document["resources"]["scripts"].push_back(
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", "failing-after-enter"},
              {"source",
-              {{"kind", "inline-lua"},
-               {"source",
-                "return { after_enter = function() error('after-enter failed') end }"}}}});
-        room_document(document, "hall")["scriptHooks"].push_back(
+              jsoncons::json::object(
+                  {{"kind", "inline-lua"},
+                   {"source",
+                    "return { after_enter = function() error('after-enter failed') end }"}})}}));
+        room_document(document, "hall")["scriptHooks"].push_back(jsoncons::json::object(
             {{"hook", "after-enter"},
-             {"handler",
-              {{"module", {{"kind", "script"}, {"id", "failing-after-enter"}}},
-               {"export", "after_enter"}}}});
+             {"handler", jsoncons::json::object(
+                             {{"module", jsoncons::json::object(
+                                             {{"kind", "script"}, {"id", "failing-after-enter"}})},
+                              {"export", "after_enter"}})}}));
         auto project = decode_document(std::move(document), "room-postcommit-failure");
         auto created = test_support::create_execution_kernel(project, fixture.runtime);
         REQUIRE(created);
@@ -733,14 +748,17 @@ TEST_CASE("Room self-loop navigation creates a distinct Active Room Context")
     RuntimeFixture fixture;
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
-    room_document(document, "start")["exits"].push_back(
+    room_document(document, "start")["exits"].push_back(jsoncons::json::object(
         {{"id", "self-loop"},
-         {"condition", {{"kind", "always"}}},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
          {"direction", "custom"},
-         {"label", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Stay"}}}}},
-         {"target", {{"kind", "room"}, {"id", "start"}}},
-         {"onRejected", nlohmann::json::array()},
-         {"transition", nullptr}});
+         {"label",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Stay"}})}})},
+         {"target", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})},
+         {"onRejected", jsoncons::json::array()},
+         {"transition", nullptr}}));
     auto project = decode_document(std::move(document), "room-self-loop");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
     REQUIRE(created);
@@ -767,8 +785,8 @@ TEST_CASE("Directed Room Change diagnoses false guards and remains authoritative
     RuntimeFixture fixture;
     install_room_scripts(fixture, true, false, false, false);
     auto document = load_document("comprehensive.json");
-    room_document(document, "hall")["lifecycle"]["canEnter"] = {{"kind", "lua-predicate"},
-                                                                {"source", "can_enter_hall()"}};
+    room_document(document, "hall")["lifecycle"]["canEnter"] =
+        jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "can_enter_hall()"}});
     auto project = decode_document(std::move(document), "directed-room-guard");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
     REQUIRE(created);
@@ -792,21 +810,23 @@ TEST_CASE("Navigation rejection hook receives the failed stage and Active Room C
     RuntimeFixture fixture;
     install_room_scripts(fixture, false);
     auto document = load_document("comprehensive.json");
-    document["resources"]["scripts"].push_back(
+    document["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "room-rejection-hooks"},
          {"source",
-          {{"kind", "inline-lua"},
-           {"source", "return { reject_leave = function(context) "
-                      "assert(context.origin == 'start'); assert(context.target == 'hall'); "
-                      "assert(context.entry_cause == 'navigation-attempt'); "
-                      "assert(context.rejection_stage == 'source-can-leave'); "
-                      "assert(context.active_room_context.room == 'start'); "
-                      "noveltea.notify('navigation-rejected') end }"}}}});
-    room_document(document, "start")["scriptHooks"].push_back(
+          jsoncons::json::object(
+              {{"kind", "inline-lua"},
+               {"source", "return { reject_leave = function(context) "
+                          "assert(context.origin == 'start'); assert(context.target == 'hall'); "
+                          "assert(context.entry_cause == 'navigation-attempt'); "
+                          "assert(context.rejection_stage == 'source-can-leave'); "
+                          "assert(context.active_room_context.room == 'start'); "
+                          "noveltea.notify('navigation-rejected') end }"}})}}));
+    room_document(document, "start")["scriptHooks"].push_back(jsoncons::json::object(
         {{"hook", "reject-leave"},
-         {"handler",
-          {{"module", {{"kind", "script"}, {"id", "room-rejection-hooks"}}},
-           {"export", "reject_leave"}}}});
+         {"handler", jsoncons::json::object(
+                         {{"module", jsoncons::json::object(
+                                         {{"kind", "script"}, {"id", "room-rejection-hooks"}})},
+                          {"export", "reject_leave"}})}}));
     auto project = decode_document(std::move(document), "room-rejection-context");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
     REQUIRE(created);
@@ -825,15 +845,18 @@ TEST_CASE("Room lifecycle Hook Registry handlers cannot yield")
     RuntimeFixture fixture;
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
-    document["resources"]["scripts"].push_back(
+    document["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "yielding-room-hooks"},
          {"source",
-          {{"kind", "inline-lua"},
-           {"source", "return { before_leave = function() coroutine.yield() end }"}}}});
-    for (auto& hook : room_document(document, "start")["scriptHooks"]) {
+          jsoncons::json::object(
+              {{"kind", "inline-lua"},
+               {"source", "return { before_leave = function() coroutine.yield() end }"}})}}));
+    for (auto& hook : (room_document(document, "start")["scriptHooks"]).array_range()) {
         if (hook["hook"] == "before-leave")
-            hook["handler"] = {{"module", {{"kind", "script"}, {"id", "yielding-room-hooks"}}},
-                               {"export", "before_leave"}};
+            hook["handler"] = jsoncons::json::object(
+                {{"module",
+                  jsoncons::json::object({{"kind", "script"}, {"id", "yielding-room-hooks"}})},
+                 {"export", "before_leave"}});
     }
     auto project = decode_document(std::move(document), "room-yield-forbidden");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
@@ -856,39 +879,42 @@ TEST_CASE("typed Room flow targets run lifecycle and Trait-backed Properties hav
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
     room_document(document, "start")["properties"].push_back(
+        jsoncons::json::object({{"id", "map"},
+                                {"label", "Map"},
+                                {"description", "Room map"},
+                                {"type", "string"},
+                                {"nullable", false},
+                                {"enumValues", jsoncons::json::array()}}));
+    document["properties"].push_back(jsoncons::json::object(
         {{"id", "map"},
          {"label", "Map"},
          {"description", "Room map"},
          {"type", "string"},
          {"nullable", false},
-         {"enumValues", nlohmann::json::array()}});
-    document["properties"].push_back(
-        {{"id", "map"},
-         {"label", "Map"},
-         {"description", "Room map"},
-         {"type", "string"},
-         {"nullable", false},
-         {"enumValues", nlohmann::json::array()},
-         {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "tower"}}}}},
-         {"scope", "identity"}});
-    document["traits"].push_back(
+         {"enumValues", jsoncons::json::array()},
+         {"owner", jsoncons::json::object(
+                       {{"kind", "room"},
+                        {"room", jsoncons::json::object({{"kind", "room"}, {"id", "tower"}})}})},
+         {"scope", "identity"}}));
+    document["traits"].push_back(jsoncons::json::object(
         {{"id", "mapped-room"},
          {"label", "Mapped Room"},
          {"description", "Provides the ordinary map Property."},
-         {"ownerKinds", nlohmann::json::array({"room"})},
-         {"properties", nlohmann::json::array({{{"id", "map"},
-                                                {"label", "Map"},
-                                                {"description", "Room map"},
-                                                {"type", "string"},
-                                                {"nullable", false},
-                                                {"enumValues", nlohmann::json::array()},
-                                                {"defaultValue", "house"}}})}});
+         {"ownerKinds", jsoncons::json::array({"room"})},
+         {"properties",
+          jsoncons::json::array({jsoncons::json::object({{"id", "map"},
+                                                         {"label", "Map"},
+                                                         {"description", "Room map"},
+                                                         {"type", "string"},
+                                                         {"nullable", false},
+                                                         {"enumValues", jsoncons::json::array()},
+                                                         {"defaultValue", "house"}})})}}));
     room_document(document, "start")["propertyAssignments"].push_back(
-        {{"propertyId", "map"}, {"value", "start-map"}});
+        jsoncons::json::object({{"propertyId", "map"}, {"value", "start-map"}}));
     room_document(document, "hall")["traits"].push_back("mapped-room");
     room_document(document, "tower")["traits"].push_back("mapped-room");
     room_document(document, "tower")["propertyAssignments"].push_back(
-        {{"propertyId", "map"}, {"value", "authored-tower"}});
+        jsoncons::json::object({{"propertyId", "map"}, {"value", "authored-tower"}}));
     auto project = decode_document(std::move(document), "room-traits");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
     REQUIRE(created);
@@ -952,19 +978,21 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
     RuntimeFixture fixture;
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
         {"id":"camera","camera":{"projection":"canvas-2d"}},
         {"id":"alternate","camera":{"projection":"canvas-2d"}},
         {"id":"object"}
       ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
                     "target":{"kind":"viewport"}}]}
-    ])");
-    document["roomStageMounts"] = nlohmann::json::parse(R"({
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
       "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"},"camera":"alternate"}],
       "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}],
       "tower":[]
-    })");
+    })")
+                                      .value();
     auto project = decode_document(std::move(document), "continuous-save");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
     REQUIRE(created);
@@ -1005,7 +1033,8 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
     REQUIRE(encoded);
     const auto& rows = encoded.value()["presentation"]["stageNodes"];
     REQUIRE(rows.size() == 2);
-    CHECK(rows[0]["owner"] == nlohmann::json{{"kind", "continuous-stage"}, {"stage", "shared"}});
+    CHECK(rows[0]["owner"] == jsoncons::json(jsoncons::json::object(
+                                  {{"kind", "continuous-stage"}, {"stage", "shared"}})));
     CHECK(rows[0]["slot"] == "continuous");
     CHECK(rows[1]["motion"]["mode"] == "disabled");
     auto decoded = core::decode_save_state(project, encoded.value(), "continuous-save.json");
@@ -1058,7 +1087,8 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
     invalid["presentation"]["stageNodes"][0]["owner"]["stage"] = "not-mounted";
     CHECK_FALSE(core::decode_save_state(project, invalid, "wrong-owner.json"));
     invalid = encoded.value();
-    invalid["presentation"]["stageNodes"][0]["address"]["terminal"] = {"missing"};
+    invalid["presentation"]["stageNodes"][0]["address"]["terminal"] =
+        jsoncons::json::array({"missing"});
     CHECK_FALSE(core::decode_save_state(project, invalid, "wrong-node.json"));
 }
 
@@ -1068,19 +1098,22 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     RuntimeFixture fixture;
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"shared","space":"world-3d","continuity":"continuous","nodes":[
         {"id":"camera","camera":{"projection":"perspective-3d"}},
         {"id":"object","light":{"kind":"point","intensity":1}}
       ]}
-    ])");
-    document["roomStageMounts"] = nlohmann::json::parse(R"({
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
       "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
       "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}],
       "tower":[]
-    })");
-    document["resources"]["scripts"].push_back(
-        {{"id", "stage-hooks"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+    })")
+                                      .value();
+    document["resources"]["scripts"].push_back(jsoncons::json::object(
+        {{"id", "stage-hooks"},
+         {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", R"lua(
             hooks.register('stage', 'resolve', 'shared', 'stage-hooks', 'resolve')
             hooks.register('room', 'resolve', 'start', 'stage-hooks', 'compose')
             return {
@@ -1100,24 +1133,27 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(draft:set_light('first', 'object', {intensity = 3}))
                 end
             }
-        )lua"}}}});
-    document["bootstrapModule"] = {{"kind", "script"}, {"id", "stage-hooks"}};
-    for (auto& scene : document["definitions"]["scenes"])
+        )lua"}})}}));
+    document["bootstrapModule"] =
+        jsoncons::json::object({{"kind", "script"}, {"id", "stage-hooks"}});
+    for (auto& scene : (document["definitions"]["scenes"]).array_range())
         if (scene["id"] == "opening")
-            scene["stage"] = {{"kind", "staged-room"},
-                              {"room", {{"kind", "room"}, {"id", "hall"}}}};
-    auto inherited = document["definitions"]["scenes"].front();
+            scene["stage"] = jsoncons::json::object(
+                {{"kind", "staged-room"},
+                 {"room", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})}});
+    auto inherited = (document["definitions"]["scenes"]).at(0);
     inherited["id"] = "inherited";
-    inherited["stage"] = {{"kind", "inherited"}};
+    inherited["stage"] = jsoncons::json::object({{"kind", "inherited"}});
     auto intruder = inherited;
     intruder["id"] = "intruder";
-    intruder["program"]["events"] = nlohmann::json::parse(R"([
+    intruder["program"]["events"] = noveltea::core::json_access::parse(R"([
       {"id":"mutate","timeline":{"trackId":"main","startMs":0,"durationMs":0},
        "completionDependencies":[],"instruction":{"id":"mutate","kind":"stage-motion",
        "mode":"ambient","action":"disable","enabled":false,"playbackRate":1,"track":null,
        "owner":"active-room","target":{"slotId":"first",
           "address":{"compositionInstances":[],"terminal":["object"]}}}}
-    ])");
+    ])")
+                                        .value();
     document["definitions"]["scenes"].push_back(std::move(inherited));
     document["definitions"]["scenes"].push_back(std::move(intruder));
     auto project = decode_document(std::move(document), "stage-resolve");

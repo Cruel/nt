@@ -320,7 +320,7 @@ if (ozz && (!existsSync(path.join(deps, 'ozz-src')) || !statSync(path.join(deps,
 if (existsSync(deps)) {
   const androidRequired = new Set([
     'bgfx.cmake', 'fast_float', 'freetype', 'harfbuzz', 'libpng',
-    'libunibreak_src', 'lua_src', 'miniaudio', 'miniz', 'nlohmann_json',
+    'libunibreak_src', 'lua_src', 'miniaudio', 'miniz', 'noveltea_jsoncons',
     'rmlui', 'sheenbidi', 'sol2', 'twink', 'libwebm', 'libvpx',
     'noveltea_xxhash_source',
   ]);

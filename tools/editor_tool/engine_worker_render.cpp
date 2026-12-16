@@ -9,7 +9,7 @@
 #include <noveltea/runtime_preview_controller.hpp>
 #include <noveltea/render/render_host_types.hpp>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -21,7 +21,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 using core::editor::FocusedEditorDocumentLimits;
@@ -38,8 +39,7 @@ const Json* field(const Json& object, const char* key)
 {
     if (!object.is_object())
         return nullptr;
-    const auto it = object.find(key);
-    return it == object.end() ? nullptr : &*it;
+    return json_access::member(object, key);
 }
 
 std::optional<std::string> string_field(const Json& object, const char* key)
@@ -47,7 +47,7 @@ std::optional<std::string> string_field(const Json& object, const char* key)
     const auto* value = field(object, key);
     if (!value || !value->is_string())
         return std::nullopt;
-    auto text = value->get<std::string>();
+    auto text = value->as<std::string>();
     if (text.empty() || text.size() > limits.max_string_bytes ||
         text.find('\0') != std::string::npos)
         return std::nullopt;
@@ -57,9 +57,9 @@ std::optional<std::string> string_field(const Json& object, const char* key)
 std::optional<std::uint64_t> uint_field(const Json& object, const char* key)
 {
     const auto* value = field(object, key);
-    if (!value || !value->is_number_unsigned())
+    if (!value || !value->is_uint64())
         return std::nullopt;
-    return value->get<std::uint64_t>();
+    return value->as<std::uint64_t>();
 }
 
 bool valid_digest(std::string_view hash)
@@ -79,24 +79,24 @@ Json diagnostics_json(const core::Diagnostics& diagnostics)
 {
     Json result = Json::array();
     for (const auto& diagnostic : diagnostics)
-        result.push_back(
+        result.push_back(Json::object(
             {{"severity", diagnostic.severity == core::ErrorSeverity::Info      ? "info"
                           : diagnostic.severity == core::ErrorSeverity::Warning ? "warning"
                                                                                 : "error"},
              {"code", diagnostic.code},
              {"message", diagnostic.message},
-             {"path",
-              diagnostic.json_pointer.empty() ? diagnostic.source_path : diagnostic.json_pointer}});
+             {"path", diagnostic.json_pointer.empty() ? diagnostic.source_path
+                                                      : diagnostic.json_pointer}}));
     return result;
 }
 
 Json renderer_json(const ToolingRendererIdentity& identity)
 {
-    return {{"backend", identity.backend},
-            {"acceleration", identity.device.acceleration},
-            {"vendor", identity.device.vendor},
-            {"device", identity.device.device},
-            {"version", identity.device.version}};
+    return Json::object({{"backend", identity.backend},
+                         {"acceleration", identity.device.acceleration},
+                         {"vendor", identity.device.vendor},
+                         {"device", identity.device.device},
+                         {"version", identity.device.version}});
 }
 
 bool safe_regular_file(const fs::path& path)
@@ -285,18 +285,19 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         response_path.parent_path() != request_path.parent_path() ||
         response_path == request_path || fs::exists(fs::symlink_status(response_path, error)))
         return 2;
-    Json response{{"schema", "noveltea.engine-render-response"},
-                  {"version", 1},
-                  {"requestId", *id},
-                  {"ok", false},
-                  {"exitCode", 6},
-                  {"diagnostics", Json::array()},
-                  {"renderer", nullptr}};
+    Json response = Json::object({{"schema", "noveltea.engine-render-response"},
+                                  {"version", 1},
+                                  {"requestId", *id},
+                                  {"ok", false},
+                                  {"exitCode", 6},
+                                  {"diagnostics", Json::array()},
+                                  {"renderer", nullptr}});
     const auto finish = [&](int code, core::Diagnostics diagnostics = {}) {
         response["ok"] = code == 0;
         response["exitCode"] = code;
         response["diagnostics"] = diagnostics_json(diagnostics);
-        return write_private_file(response_path, response.dump()) ? (code == 0 ? 0 : 1) : 2;
+        return write_private_file(response_path, json_access::dump(response)) ? (code == 0 ? 0 : 1)
+                                                                              : 2;
     };
     const auto fail = [&](int code, std::string diagnostic_code, std::string message) {
         return finish(code, {{std::move(diagnostic_code), std::move(message)}});
@@ -343,8 +344,8 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
             return 2;
         width = static_cast<std::uint32_t>(*w);
         height = static_cast<std::uint32_t>(*h);
-        auto decoded =
-            core::editor::decode_focused_editor_document_request_text(document_wire->dump());
+        auto decoded = core::editor::decode_focused_editor_document_request_text(
+            json_access::dump(*document_wire));
         if (!decoded)
             return finish(4, std::move(decoded).error());
         document = std::move(decoded).value();
@@ -363,11 +364,11 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         const auto* manifest_wire = field(*document_wire, "resources");
         const auto* data_wire = field(*document_wire, "data");
         if (!manifest_wire || !data_wire ||
-            digest(manifest_wire->dump()) != document->resource_revision ||
-            digest(Json{{"sourceRevision", *source_revision},
-                        {"resourceRevision", document->resource_revision},
-                        {"data", *data_wire}}
-                       .dump()) != document->revision)
+            digest(json_access::dump(*manifest_wire)) != document->resource_revision ||
+            digest(
+                json_access::dump(Json::object({{"sourceRevision", *source_revision},
+                                                {"resourceRevision", document->resource_revision},
+                                                {"data", *data_wire}}))) != document->revision)
             return 2;
         if (subject == "layout") {
             auto decoded_layout = core::editor::decode_editor_preview_document_text(

@@ -2,7 +2,7 @@
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/render/material_contract.hpp"
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #if NOVELTEA_HAS_EMBEDDED_SHADERC
 #include "embedded_bgfx_resources.hpp"
@@ -12,8 +12,7 @@
 
 namespace bgfx {
 bool compileShader(const char* varying, const char* comment, char* shader, std::uint32_t shader_len,
-                   const Options& options, bx::WriterI* shader_writer,
-                   bx::WriterI* message_writer);
+                   const Options& options, bx::WriterI* shader_writer, bx::WriterI* message_writer);
 }
 #endif
 
@@ -89,19 +88,39 @@ vec4 v_color0     : COLOR0;
         const char ch = original[i];
         const char next = i + 1 < original.size() ? original[i + 1] : '\0';
         if (line_comment) {
-            if (ch == '\n') line_comment = false;
+            if (ch == '\n')
+                line_comment = false;
             continue;
         }
         if (block_comment) {
-            if (ch == '*' && next == '/') { block_comment = false; ++i; }
+            if (ch == '*' && next == '/') {
+                block_comment = false;
+                ++i;
+            }
             continue;
         }
-        if (!quoted && ch == '/' && next == '/') { line_comment = true; ++i; continue; }
-        if (!quoted && ch == '/' && next == '*') { block_comment = true; ++i; continue; }
-        if (ch == '"' && (i == 0 || original[i - 1] != '\\')) { quoted = !quoted; continue; }
-        if (quoted) continue;
-        if (ch == '{') ++depth;
-        if (ch == '}' && --depth == 0) { end = i; break; }
+        if (!quoted && ch == '/' && next == '/') {
+            line_comment = true;
+            ++i;
+            continue;
+        }
+        if (!quoted && ch == '/' && next == '*') {
+            block_comment = true;
+            ++i;
+            continue;
+        }
+        if (ch == '"' && (i == 0 || original[i - 1] != '\\')) {
+            quoted = !quoted;
+            continue;
+        }
+        if (quoted)
+            continue;
+        if (ch == '{')
+            ++depth;
+        if (ch == '}' && --depth == 0) {
+            end = i;
+            break;
+        }
     }
     if (end == std::string::npos)
         return std::nullopt;
@@ -222,8 +241,7 @@ constexpr std::uint64_t fnv_prime = 1099511628211ull;
 }
 
 [[nodiscard]] std::vector<std::pair<std::string, std::uint16_t>>
-sampler_stage_declarations(std::string_view source,
-                           std::string_view prefix = "SAMPLER2D(")
+sampler_stage_declarations(std::string_view source, std::string_view prefix = "SAMPLER2D(")
 {
     const std::string uncommented = strip_shader_comments(source);
     std::vector<std::pair<std::string, std::uint16_t>> declarations;
@@ -307,8 +325,9 @@ parse_varying_declarations(std::string_view source)
         const auto name = trim(left.substr(space + 1));
         if (type.empty() || name.empty())
             return std::nullopt;
-        declarations.push_back(
-            {.type = std::string(type), .name = std::string(name), .semantic = std::string(semantic)});
+        declarations.push_back({.type = std::string(type),
+                                .name = std::string(name),
+                                .semantic = std::string(semantic)});
     }
     return declarations;
 }
@@ -350,8 +369,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                              const std::filesystem::path& source_path, std::string message)
 {
     add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
-                   ShaderCompileDiagnosticCode::ContractViolation, ShaderId{}, stage, {}, source_path,
-                   {}, {}, 0, std::move(message));
+                   ShaderCompileDiagnosticCode::ContractViolation, ShaderId{}, stage, {},
+                   source_path, {}, {}, 0, std::move(message));
 }
 
 [[nodiscard]] bool validate_contract_source_interface(
@@ -375,9 +394,10 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             }
         for (const auto& input : inputs)
             if (!contains_name(role.attributes, input)) {
-                add_contract_diagnostic(diagnostics, stage, source_path,
-                                        "Vertex shader input '" + input +
-                                            "' is not a renderer-owned attribute for this Material role.");
+                add_contract_diagnostic(
+                    diagnostics, stage, source_path,
+                    "Vertex shader input '" + input +
+                        "' is not a renderer-owned attribute for this Material role.");
                 valid = false;
             }
         for (const auto& varying : role.varyings)
@@ -411,9 +431,9 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             }
         for (const auto& input : inputs) {
             const bool base = contains_name(role.varyings, input);
-            const bool additional = std::any_of(
-                additional_varyings.begin(), additional_varyings.end(),
-                [&input](const auto& varying) { return varying.name == input; });
+            const bool additional =
+                std::any_of(additional_varyings.begin(), additional_varyings.end(),
+                            [&input](const auto& varying) { return varying.name == input; });
             if (!base && !additional) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Fragment shader input '" + input +
@@ -425,27 +445,28 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
     return valid;
 }
 
-[[nodiscard]] bool validate_additional_varyings(
-    const MaterialRoleContract& role, std::span<const VaryingDeclaration> additional,
-    const std::filesystem::path& source_path, std::vector<ShaderCompileDiagnostic>& diagnostics)
+[[nodiscard]] bool validate_additional_varyings(const MaterialRoleContract& role,
+                                                std::span<const VaryingDeclaration> additional,
+                                                const std::filesystem::path& source_path,
+                                                std::vector<ShaderCompileDiagnostic>& diagnostics)
 {
     bool valid = true;
     for (const auto& candidate : additional) {
-        const auto reserved_name =
-            contains_name(role.attributes, candidate.name) || contains_name(role.varyings, candidate.name) ||
-            contains_name(role.predefined_uniforms, candidate.name) ||
-            contains_name(role.renderer_uniforms, candidate.name) ||
-            find_sampler(role.samplers, candidate.name) != nullptr;
+        const auto reserved_name = contains_name(role.attributes, candidate.name) ||
+                                   contains_name(role.varyings, candidate.name) ||
+                                   contains_name(role.predefined_uniforms, candidate.name) ||
+                                   contains_name(role.renderer_uniforms, candidate.name) ||
+                                   find_sampler(role.samplers, candidate.name) != nullptr;
         bool reserved_semantic = false;
         for (const auto& slot : role.attributes)
             reserved_semantic = reserved_semantic || slot.semantic == candidate.semantic;
         for (const auto& slot : role.varyings)
             reserved_semantic = reserved_semantic || slot.semantic == candidate.semantic;
         if (reserved_name || reserved_semantic) {
-            add_contract_diagnostic(
-                diagnostics, ShaderStage::Vertex, source_path,
-                "Additional varying '" + candidate.name + "' with semantic '" + candidate.semantic +
-                    "' collides with the renderer-owned Material interface.");
+            add_contract_diagnostic(diagnostics, ShaderStage::Vertex, source_path,
+                                    "Additional varying '" + candidate.name + "' with semantic '" +
+                                        candidate.semantic +
+                                        "' collides with the renderer-owned Material interface.");
             valid = false;
         }
     }
@@ -453,17 +474,19 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
         for (std::size_t j = i + 1; j < additional.size(); ++j)
             if (additional[i].name == additional[j].name ||
                 additional[i].semantic == additional[j].semantic) {
-                add_contract_diagnostic(diagnostics, ShaderStage::Vertex, source_path,
-                                        "Additional varying declarations must have unique names and semantics.");
+                add_contract_diagnostic(
+                    diagnostics, ShaderStage::Vertex, source_path,
+                    "Additional varying declarations must have unique names and semantics.");
                 valid = false;
             }
     return valid;
 }
 
-[[nodiscard]] bool validate_reflected_contract(
-    const MaterialPresetContract& preset, const MaterialRoleContract& role, ShaderStage stage,
-    std::span<const ShaderReflectedInput> inputs, const std::filesystem::path& source_path,
-    std::vector<ShaderCompileDiagnostic>& diagnostics)
+[[nodiscard]] bool validate_reflected_contract(const MaterialPresetContract& preset,
+                                               const MaterialRoleContract& role, ShaderStage stage,
+                                               std::span<const ShaderReflectedInput> inputs,
+                                               const std::filesystem::path& source_path,
+                                               std::vector<ShaderCompileDiagnostic>& diagnostics)
 {
     bool valid = true;
     const auto find_input = [&](std::string_view name) -> const ShaderReflectedInput* {
@@ -516,11 +539,11 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                     valid = false;
                 }
                 if (input.register_index != reserved->stage) {
-                    add_contract_diagnostic(
-                        diagnostics, stage, source_path,
-                        "Sampler '" + input.name + "' must use reserved stage " +
-                            std::to_string(reserved->stage) + ", not stage " +
-                            std::to_string(input.register_index) + ".");
+                    add_contract_diagnostic(diagnostics, stage, source_path,
+                                            "Sampler '" + input.name +
+                                                "' must use reserved stage " +
+                                                std::to_string(reserved->stage) + ", not stage " +
+                                                std::to_string(input.register_index) + ".");
                     valid = false;
                 }
             } else {
@@ -529,10 +552,10 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                         ((role.id == "engine-3d" && (reserved.stage < 5 || reserved.stage > 11)) ||
                          reserved.source_ownership == "renderer" ||
                          sampler_capability(preset, reserved.name) != "disabled")) {
-                        add_contract_diagnostic(
-                            diagnostics, stage, source_path,
-                            "Sampler '" + input.name + "' uses renderer-reserved stage " +
-                                std::to_string(reserved.stage) + ".");
+                        add_contract_diagnostic(diagnostics, stage, source_path,
+                                                "Sampler '" + input.name +
+                                                    "' uses renderer-reserved stage " +
+                                                    std::to_string(reserved.stage) + ".");
                         valid = false;
                     }
             }
@@ -565,8 +588,7 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                                             "' is disabled by the selected Material preset.");
                 valid = false;
             }
-            if (input.type != reserved->physical_type ||
-                input.array_size != reserved->array_size ||
+            if (input.type != reserved->physical_type || input.array_size != reserved->array_size ||
                 (!reserved->stage.empty() && reserved->stage != to_string(stage))) {
                 add_contract_diagnostic(
                     diagnostics, stage, source_path,
@@ -678,8 +700,7 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
 
 [[nodiscard]] std::string content_hash(std::string_view value)
 {
-    return "sha256:" +
-           core::sha256_hex(std::as_bytes(std::span(value.data(), value.size())));
+    return "sha256:" + core::sha256_hex(std::as_bytes(std::span(value.data(), value.size())));
 }
 
 [[nodiscard]] std::optional<std::string> read_text_file(const std::filesystem::path& path)
@@ -793,11 +814,11 @@ public:
 
 [[nodiscard]] std::string embedded_toolchain_hash()
 {
-    static const std::string value = core::sha256_hex(std::as_bytes(std::span(
-        embedded_bgfx::shader_sha256.data(), embedded_bgfx::shader_sha256.size()))) +
-                                     core::sha256_hex(std::as_bytes(std::span(
-                                         embedded_bgfx::compute_sha256.data(),
-                                         embedded_bgfx::compute_sha256.size())));
+    static const std::string value =
+        core::sha256_hex(std::as_bytes(
+            std::span(embedded_bgfx::shader_sha256.data(), embedded_bgfx::shader_sha256.size()))) +
+        core::sha256_hex(std::as_bytes(
+            std::span(embedded_bgfx::compute_sha256.data(), embedded_bgfx::compute_sha256.size())));
     return core::sha256_hex(std::as_bytes(std::span(value.data(), value.size())));
 }
 
@@ -837,10 +858,11 @@ materialize_embedded_engine_shader_resources(const std::filesystem::path& cache_
 materialize_embedded_bgfx_resources(const std::filesystem::path& cache_root)
 {
     const auto root = cache_root / "toolchain" / "bgfx" / embedded_toolchain_hash();
-    const auto shader = std::string_view(
-        reinterpret_cast<const char*>(embedded_bgfx::shader_bytes), sizeof(embedded_bgfx::shader_bytes));
-    const auto compute = std::string_view(reinterpret_cast<const char*>(embedded_bgfx::compute_bytes),
-                                          sizeof(embedded_bgfx::compute_bytes));
+    const auto shader = std::string_view(reinterpret_cast<const char*>(embedded_bgfx::shader_bytes),
+                                         sizeof(embedded_bgfx::shader_bytes));
+    const auto compute =
+        std::string_view(reinterpret_cast<const char*>(embedded_bgfx::compute_bytes),
+                         sizeof(embedded_bgfx::compute_bytes));
     if (!write_text_file_if_changed(root / "bgfx_shader.sh", shader) ||
         !write_text_file_if_changed(root / "bgfx_compute.sh", compute)) {
         return std::nullopt;
@@ -849,11 +871,12 @@ materialize_embedded_bgfx_resources(const std::filesystem::path& cache_root)
     const auto compute_check = read_text_file(root / "bgfx_compute.sh");
     if (!shader_check || !compute_check)
         return std::nullopt;
-    const auto shader_hash = core::sha256_hex(
-        std::as_bytes(std::span(shader_check->data(), shader_check->size())));
-    const auto compute_hash = core::sha256_hex(
-        std::as_bytes(std::span(compute_check->data(), compute_check->size())));
-    if (shader_hash != embedded_bgfx::shader_sha256 || compute_hash != embedded_bgfx::compute_sha256)
+    const auto shader_hash =
+        core::sha256_hex(std::as_bytes(std::span(shader_check->data(), shader_check->size())));
+    const auto compute_hash =
+        core::sha256_hex(std::as_bytes(std::span(compute_check->data(), compute_check->size())));
+    if (shader_hash != embedded_bgfx::shader_sha256 ||
+        compute_hash != embedded_bgfx::compute_sha256)
         return std::nullopt;
     return root;
 }
@@ -872,8 +895,8 @@ struct ScopedDirectoryCleanup {
 {
     const auto extension = path.extension().generic_string();
     return extension == ".sc" || extension == ".glsl" || extension == ".vert" ||
-           extension == ".frag" || extension == ".vs" || extension == ".fs" ||
-           extension == ".sh" || extension == ".inc";
+           extension == ".frag" || extension == ".vs" || extension == ".fs" || extension == ".sh" ||
+           extension == ".inc";
 }
 
 [[nodiscard]] bool copy_shader_include_tree(const std::filesystem::path& source_root,
@@ -890,9 +913,11 @@ struct ScopedDirectoryCleanup {
     while (!iteration_error && iterator != end) {
         const auto entry = *iterator;
         std::error_code type_error;
-        if (entry.is_regular_file(type_error) && !type_error && shader_include_candidate(entry.path())) {
+        if (entry.is_regular_file(type_error) && !type_error &&
+            shader_include_candidate(entry.path())) {
             std::error_code relative_error;
-            const auto relative = std::filesystem::relative(entry.path(), source_root, relative_error);
+            const auto relative =
+                std::filesystem::relative(entry.path(), source_root, relative_error);
             if (relative_error)
                 return false;
             const auto destination = destination_root / relative;
@@ -902,7 +927,8 @@ struct ScopedDirectoryCleanup {
                 return false;
             std::error_code copy_error;
             std::filesystem::copy_file(entry.path(), destination,
-                                       std::filesystem::copy_options::overwrite_existing, copy_error);
+                                       std::filesystem::copy_options::overwrite_existing,
+                                       copy_error);
             if (copy_error)
                 return false;
         }
@@ -928,7 +954,8 @@ narrow_shaderc_stage_path(const std::filesystem::path& native_path)
     short_path.resize(static_cast<std::size_t>(written));
     const std::filesystem::path alias(std::move(short_path));
     const auto alias_utf8 = path_utf8(alias);
-    if (!std::all_of(alias_utf8.begin(), alias_utf8.end(), [](unsigned char ch) { return ch < 0x80; }))
+    if (!std::all_of(alias_utf8.begin(), alias_utf8.end(),
+                     [](unsigned char ch) { return ch < 0x80; }))
         return std::nullopt;
     return alias;
 }
@@ -946,8 +973,7 @@ narrow_shaderc_stage_path(const std::filesystem::path& native_path)
         return {.exit_code = -1, .output = "failed to read shader source or varying definition"};
 
     std::string normalized_source = *source;
-    if (normalized_source.size() >= 3 &&
-        static_cast<unsigned char>(normalized_source[0]) == 0xef &&
+    if (normalized_source.size() >= 3 && static_cast<unsigned char>(normalized_source[0]) == 0xef &&
         static_cast<unsigned char>(normalized_source[1]) == 0xbb &&
         static_cast<unsigned char>(normalized_source[2]) == 0xbf) {
         normalized_source.erase(0, 3);
@@ -965,9 +991,9 @@ narrow_shaderc_stage_path(const std::filesystem::path& native_path)
     native_options.preprocessOnly = preprocess_only;
 #if defined(_WIN32)
     const auto stage_key = hash_hex(path_utf8(source_path) + ":" + variant.name + ":" +
-                                    std::string(to_string(stage))) + "-" + unique_file_suffix('-');
-    const auto stage_root =
-        std::filesystem::temp_directory_path() / "noveltea-shaderc" / stage_key;
+                                    std::string(to_string(stage))) +
+                           "-" + unique_file_suffix('-');
+    const auto stage_root = std::filesystem::temp_directory_path() / "noveltea-shaderc" / stage_key;
     ScopedDirectoryCleanup stage_cleanup{stage_root};
     std::error_code stage_error;
     std::filesystem::create_directories(stage_root, stage_error);
@@ -992,12 +1018,14 @@ narrow_shaderc_stage_path(const std::filesystem::path& native_path)
     const auto narrow_root = narrow_shaderc_stage_path(stage_root);
     if (!narrow_root)
         return {.exit_code = -1,
-                .output = "Windows temporary path cannot be represented safely for embedded shaderc"};
+                .output =
+                    "Windows temporary path cannot be represented safely for embedded shaderc"};
     native_options.inputFilePath = path_utf8(*narrow_root / "source" / "input.sc");
     native_options.outputFilePath = path_utf8(*narrow_root / "output.bin");
     native_options.includeDirs = {path_utf8(*narrow_root / "source")};
     for (const auto& root : staged_include_roots)
-        native_options.includeDirs.push_back(path_utf8(*narrow_root / root.lexically_relative(stage_root)));
+        native_options.includeDirs.push_back(
+            path_utf8(*narrow_root / root.lexically_relative(stage_root)));
 #else
     native_options.inputFilePath = path_utf8(source_path);
     native_options.outputFilePath = path_utf8(output_path);
@@ -1017,9 +1045,9 @@ narrow_shaderc_stage_path(const std::filesystem::path& native_path)
     VectorWriter message_writer;
     // The pinned bgfx structured compiler takes ownership of the input buffer and
     // deletes it after preprocessing, matching its argc/argv frontend.
-    const bool compiled = bgfx::compileShader(varying->c_str(), comment.c_str(),
-                                              mutable_source.release(), source_size, native_options,
-                                              &binary_writer, &message_writer);
+    const bool compiled =
+        bgfx::compileShader(varying->c_str(), comment.c_str(), mutable_source.release(),
+                            source_size, native_options, &binary_writer, &message_writer);
     if (!compiled)
         return {.exit_code = 1, .output = std::move(message_writer.value)};
     if (preprocess_only) {
@@ -1147,8 +1175,9 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
     if (starts_with(identity, "project:/")) {
         if (!starts_with(identity, "project:/shaders/")) {
             add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
-                           ShaderCompileDiagnosticCode::InvalidSourcePath, ShaderId{}, stage, {}, {},
-                           {}, {}, 0, "Project shader sources must live below project:/shaders/.");
+                           ShaderCompileDiagnosticCode::InvalidSourcePath, ShaderId{}, stage, {},
+                           {}, {}, {}, 0,
+                           "Project shader sources must live below project:/shaders/.");
             return std::nullopt;
         }
         root = options.project_root / "shaders";
@@ -1158,14 +1187,14 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
         relative = identity.substr(std::string_view("engine:/").size());
         if (root.empty()) {
             add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
-                           ShaderCompileDiagnosticCode::InvalidSourcePath, ShaderId{}, stage, {}, {},
-                           {}, {}, 0, "Engine shader source root is not configured.");
+                           ShaderCompileDiagnosticCode::InvalidSourcePath, ShaderId{}, stage, {},
+                           {}, {}, {}, 0, "Engine shader source root is not configured.");
             return std::nullopt;
         }
     } else {
         add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
-                       ShaderCompileDiagnosticCode::InvalidSourcePath, ShaderId{}, stage, {}, {}, {},
-                       {}, 0, "Shader source identity must use project:/shaders/ or engine:/.");
+                       ShaderCompileDiagnosticCode::InvalidSourcePath, ShaderId{}, stage, {}, {},
+                       {}, {}, 0, "Shader source identity must use project:/shaders/ or engine:/.");
         return std::nullopt;
     }
 
@@ -1173,14 +1202,16 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
     if (!path_within_root(candidate, root)) {
         add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
                        ShaderCompileDiagnosticCode::InvalidSourcePath, ShaderId{}, stage, {},
-                       candidate, {}, {}, 0, "Shader source path escapes its declared source root.");
+                       candidate, {}, {}, 0,
+                       "Shader source path escapes its declared source root.");
         return std::nullopt;
     }
     std::error_code exists_error;
     if (!std::filesystem::is_regular_file(candidate, exists_error) || exists_error) {
         add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
                        ShaderCompileDiagnosticCode::MissingSource, ShaderId{}, stage, {}, candidate,
-                       {}, {}, 0, "Shader source file does not exist: '" + path_utf8(candidate) + "'.");
+                       {}, {}, 0,
+                       "Shader source file does not exist: '" + path_utf8(candidate) + "'.");
         return std::nullopt;
     }
     return ResolvedSourceFile{.path = candidate, .identity = std::string(identity)};
@@ -1236,15 +1267,14 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
     return {};
 }
 
-[[nodiscard]] bool collect_source_dependencies(
-    const ResolvedSourceFile& source, const ShaderCompileOptions& options,
-    std::vector<std::pair<std::string, std::string>>& dependencies,
-    std::set<std::string>& absent_dependencies,
-    std::vector<ShaderCompileDiagnostic>& diagnostics, ShaderStage stage)
+[[nodiscard]] bool
+collect_source_dependencies(const ResolvedSourceFile& source, const ShaderCompileOptions& options,
+                            std::vector<std::pair<std::string, std::string>>& dependencies,
+                            std::set<std::string>& absent_dependencies,
+                            std::vector<ShaderCompileDiagnostic>& diagnostics, ShaderStage stage)
 {
-    if (std::any_of(dependencies.begin(), dependencies.end(), [&](const auto& dependency) {
-            return dependency.first == source.identity;
-        })) {
+    if (std::any_of(dependencies.begin(), dependencies.end(),
+                    [&](const auto& dependency) { return dependency.first == source.identity; })) {
         return true;
     }
     const auto text = read_text_file(source.path);
@@ -1268,12 +1298,14 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
         if (include_path.is_absolute()) {
             add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
                            ShaderCompileDiagnosticCode::UnsafeIncludePath, ShaderId{}, stage, {},
-                           source.path, {}, {}, 0, "Absolute shader include paths are not allowed.");
+                           source.path, {}, {}, 0,
+                           "Absolute shader include paths are not allowed.");
             return false;
         }
 
         std::vector<std::filesystem::path> candidates = {source.path.parent_path() / include_path,
-                                                         options.project_root / "shaders" / include_path};
+                                                         options.project_root / "shaders" /
+                                                             include_path};
         if (!options.engine_shader_root.empty())
             candidates.push_back(options.engine_shader_root / include_path);
 
@@ -1292,8 +1324,8 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
             if (error && error != std::errc::no_such_file_or_directory &&
                 error != std::errc::not_a_directory) {
                 add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
-                               ShaderCompileDiagnosticCode::SourceReadFailed, ShaderId{}, stage,
-                               {}, source.path, {}, {}, 0,
+                               ShaderCompileDiagnosticCode::SourceReadFailed, ShaderId{}, stage, {},
+                               source.path, {}, {}, 0,
                                "Cannot inspect shader include candidate '" + *target + "'.");
                 diagnostics.back().line = line_number;
                 return false;
@@ -1310,16 +1342,16 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
                 (options.engine_shader_root.empty() ||
                  !path_within_root(lexical_candidate, options.engine_shader_root))) {
                 add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
-                               ShaderCompileDiagnosticCode::UnsafeIncludePath, ShaderId{}, stage, {},
-                               source.path, {}, {}, 0,
+                               ShaderCompileDiagnosticCode::UnsafeIncludePath, ShaderId{}, stage,
+                               {}, source.path, {}, {}, 0,
                                "Shader include escapes the project and engine shader roots: '" +
                                    *target + "'.");
             } else {
                 add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
                                ShaderCompileDiagnosticCode::MissingSource, ShaderId{}, stage, {},
                                source.path, {}, {}, 0,
-                               "Shader include could not be resolved: '" + *target +
-                                   "' (line " + std::to_string(line_number) + ").");
+                               "Shader include could not be resolved: '" + *target + "' (line " +
+                                   std::to_string(line_number) + ").");
             }
             diagnostics.back().line = line_number;
             return false;
@@ -1328,7 +1360,8 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
         if (identity.empty()) {
             add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
                            ShaderCompileDiagnosticCode::UnsafeIncludePath, ShaderId{}, stage, {},
-                           *resolved, {}, {}, 0, "Resolved shader include is outside allowed roots.");
+                           *resolved, {}, {}, 0,
+                           "Resolved shader include is outside allowed roots.");
             return false;
         }
         const ResolvedSourceFile dependency{.path = *resolved, .identity = identity};
@@ -1339,8 +1372,8 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
     return true;
 }
 
-[[nodiscard]] std::string source_dependency_fingerprint(
-    const std::vector<std::pair<std::string, std::string>>& dependencies)
+[[nodiscard]] std::string
+source_dependency_fingerprint(const std::vector<std::pair<std::string, std::string>>& dependencies)
 {
     std::ostringstream out;
     for (const auto& [identity, text] : dependencies)
@@ -1456,22 +1489,22 @@ reflect_shader_binary(const std::filesystem::path& path)
         sampled_images.push_back(input.name);
     }
     reflected.inputs.erase(
-        std::remove_if(reflected.inputs.begin(), reflected.inputs.end(),
-                       [&sampled_images](const ShaderReflectedInput& input) {
-                           if (input.kind != ShaderReflectedInputKind::Uniform ||
-                               input.type != "unknown")
-                               return false;
-                           const std::string_view name = input.name;
-                           std::string_view logical_name;
-                           if (name.ends_with("Sampler"))
-                               logical_name = name.substr(0, name.size() - std::string_view("Sampler").size());
-                           else if (name.ends_with("Texture"))
-                               logical_name = name.substr(0, name.size() - std::string_view("Texture").size());
-                           else
-                               return false;
-                           return std::find(sampled_images.begin(), sampled_images.end(), logical_name) !=
-                                  sampled_images.end();
-                       }),
+        std::remove_if(
+            reflected.inputs.begin(), reflected.inputs.end(),
+            [&sampled_images](const ShaderReflectedInput& input) {
+                if (input.kind != ShaderReflectedInputKind::Uniform || input.type != "unknown")
+                    return false;
+                const std::string_view name = input.name;
+                std::string_view logical_name;
+                if (name.ends_with("Sampler"))
+                    logical_name = name.substr(0, name.size() - std::string_view("Sampler").size());
+                else if (name.ends_with("Texture"))
+                    logical_name = name.substr(0, name.size() - std::string_view("Texture").size());
+                else
+                    return false;
+                return std::find(sampled_images.begin(), sampled_images.end(), logical_name) !=
+                       sampled_images.end();
+            }),
         reflected.inputs.end());
 
     const auto payload_size = read_u32();
@@ -1503,37 +1536,37 @@ compiled_binary_metadata(const std::filesystem::path& path)
     };
 }
 
-[[nodiscard]] nlohmann::json read_cache_manifest(const std::filesystem::path& path,
+[[nodiscard]] jsoncons::json read_cache_manifest(const std::filesystem::path& path,
                                                  std::vector<ShaderCompileDiagnostic>& diagnostics)
 {
     std::error_code exists_error;
     if (path.empty() || !std::filesystem::exists(path, exists_error) || exists_error)
-        return nlohmann::json::object();
+        return jsoncons::json::object();
     const auto text = read_text_file(path);
     if (!text) {
         add_diagnostic(diagnostics, ShaderCompileSeverity::Warning,
                        ShaderCompileDiagnosticCode::CacheReadFailed, ShaderId{},
                        ShaderStage::Fragment, {}, {}, path, {}, 0,
                        "Failed to read shader compiler cache manifest.");
-        return nlohmann::json::object();
+        return jsoncons::json::object();
     }
-    auto manifest = nlohmann::json::parse(*text, nullptr, false);
-    if (manifest.is_discarded() || !manifest.is_object()) {
+    auto manifest = core::json_access::parse(*text);
+    if (!manifest || !manifest->is_object()) {
         add_diagnostic(diagnostics, ShaderCompileSeverity::Warning,
                        ShaderCompileDiagnosticCode::CacheReadFailed, ShaderId{},
                        ShaderStage::Fragment, {}, {}, path, {}, 0,
                        "Failed to parse shader compiler cache manifest.");
-        return nlohmann::json::object();
+        return jsoncons::json::object();
     }
-    return manifest;
+    return std::move(*manifest);
 }
 
-void write_cache_manifest(const std::filesystem::path& path, const nlohmann::json& manifest,
+void write_cache_manifest(const std::filesystem::path& path, const jsoncons::json& manifest,
                           std::vector<ShaderCompileDiagnostic>& diagnostics)
 {
     if (path.empty())
         return;
-    if (!write_text_file_if_changed(path, manifest.dump(2))) {
+    if (!write_text_file_if_changed(path, core::json_access::dump_pretty(manifest, 2))) {
         add_diagnostic(diagnostics, ShaderCompileSeverity::Warning,
                        ShaderCompileDiagnosticCode::CacheWriteFailed, ShaderId{},
                        ShaderStage::Fragment, {}, {}, path, {}, 0,
@@ -1541,22 +1574,23 @@ void write_cache_manifest(const std::filesystem::path& path, const nlohmann::jso
     }
 }
 
-[[nodiscard]] bool cache_entry_matches(const nlohmann::json& manifest,
+[[nodiscard]] bool cache_entry_matches(const jsoncons::json& manifest,
                                        const std::string& runtime_path,
                                        const std::string& cache_key,
                                        const std::filesystem::path& output_path)
 {
-    const auto entry = manifest.find(runtime_path);
-    if (entry == manifest.end() || !entry->is_object() ||
-        entry->value("cacheKey", std::string{}) != cache_key)
+    const auto* entry = core::json_access::member(manifest, runtime_path);
+    if (!entry || !entry->is_object() ||
+        core::json_access::value_or(*entry, "cacheKey", std::string{}) != cache_key)
         return false;
     std::error_code error;
     const auto status = std::filesystem::symlink_status(output_path, error);
     if (error || std::filesystem::is_symlink(status) || !std::filesystem::is_regular_file(status))
         return false;
     const auto current = compiled_binary_metadata(output_path);
-    return current && entry->value("byteHash", std::string{}) == current->byte_hash &&
-           entry->value("byteSize", std::uint64_t{0}) == current->byte_size;
+    return current &&
+           core::json_access::value_or(*entry, "byteHash", std::string{}) == current->byte_hash &&
+           core::json_access::value_or(*entry, "byteSize", std::uint64_t{0}) == current->byte_size;
 }
 
 [[nodiscard]] bool safe_compiler_output_path(const std::filesystem::path& root,
@@ -1584,7 +1618,7 @@ void write_cache_manifest(const std::filesystem::path& path, const nlohmann::jso
 }
 
 [[nodiscard]] bool stage_working_shader_tree(const ShaderCompileOptions& options,
-                                              const std::filesystem::path& staging_root)
+                                             const std::filesystem::path& staging_root)
 {
     namespace fs = std::filesystem;
     const auto safe_key = [&](const std::string& key) {
@@ -1610,8 +1644,8 @@ void write_cache_manifest(const std::filesystem::path& path, const nlohmann::jso
         return false;
     if (fs::is_directory(status)) {
         error.clear();
-        for (fs::recursive_directory_iterator it(source_root, error), end;
-             !error && it != end; it.increment(error)) {
+        for (fs::recursive_directory_iterator it(source_root, error), end; !error && it != end;
+             it.increment(error)) {
             const auto entry_status = it->symlink_status(error);
             if (error || fs::is_symlink(entry_status))
                 return false;
@@ -1769,8 +1803,9 @@ shader_compile_variants_from_names(const std::vector<std::string>& names,
     return variants;
 }
 
-ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
-    const ShaderSourceProgramRequest& request, const ShaderCompileOptions& options) const
+ShaderSourceProgramCompileResult
+ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& request,
+                                              const ShaderCompileOptions& options) const
 {
     ShaderSourceProgramCompileResult result;
     if (!options.source_overlays.empty() || !options.deleted_sources.empty()) {
@@ -1854,8 +1889,9 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
 
     if (request.vertex_source.empty() && request.fragment_source.empty()) {
         add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
-                       ShaderCompileDiagnosticCode::MissingSource, ShaderId{}, ShaderStage::Fragment,
-                       {}, {}, {}, {}, 0, "Source program requires at least one shader stage.");
+                       ShaderCompileDiagnosticCode::MissingSource, ShaderId{},
+                       ShaderStage::Fragment, {}, {}, {}, {}, 0,
+                       "Source program requires at least one shader stage.");
         return result;
     }
     if (request.varying_definition.empty()) {
@@ -1965,7 +2001,8 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
     const auto prepare_stage = [&](ShaderStage stage, const std::string& identity) {
         if (identity.empty())
             return true;
-        auto source = resolve_source_identity(identity, effective_options, stage, result.diagnostics);
+        auto source =
+            resolve_source_identity(identity, effective_options, stage, result.diagnostics);
         if (!source)
             return false;
         StageWork work{.stage = stage, .source = std::move(*source)};
@@ -1985,10 +2022,11 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
         for (const auto& stage : stages) {
             const auto source_text = read_text_file(stage.source.path);
             if (!source_text) {
-                add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
-                               ShaderCompileDiagnosticCode::SourceReadFailed, ShaderId{}, stage.stage,
-                               {}, stage.source.path, {}, {}, 0,
-                               "Failed to read shader root source for Material contract certification.");
+                add_diagnostic(
+                    result.diagnostics, ShaderCompileSeverity::Error,
+                    ShaderCompileDiagnosticCode::SourceReadFailed, ShaderId{}, stage.stage, {},
+                    stage.source.path, {}, {}, 0,
+                    "Failed to read shader root source for Material contract certification.");
                 return result;
             }
             if (!validate_contract_source_interface(*role_contract, stage.stage, *source_text,
@@ -2002,18 +2040,19 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
     // alpha plane. The wrapper retains the authored main() entry point for
     // Metal/HLSL varying parity and multiplies the premultiplied output before
     // its exits. Opaque quads bind a white plane.
-    const bool wrap_video_alpha =
-        role_contract && role_contract->id == "engine-2d";
+    const bool wrap_video_alpha = role_contract && role_contract->id == "engine-2d";
     if (wrap_video_alpha) {
         for (auto& stage : stages) {
             if (stage.stage != ShaderStage::Fragment)
                 continue;
             const auto source_text = read_text_file(stage.source.path);
-            if (!source_text) return result;
+            if (!source_text)
+                return result;
             const auto wrapped = wrap_engine_2d_video_alpha(*source_text);
             if (!wrapped) {
-                add_contract_diagnostic(result.diagnostics, stage.stage, stage.source.path,
-                                        "Engine2D fragment source has no safe, unique main() to wrap.");
+                add_contract_diagnostic(
+                    result.diagnostics, stage.stage, stage.source.path,
+                    "Engine2D fragment source has no safe, unique main() to wrap.");
                 return result;
             }
             stage.compiled_source = effective_options.cache_root / "shader-cache" /
@@ -2054,12 +2093,13 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
 
     const auto manifest_path = effective_options.cache_root / "shader-cache" / "manifest.json";
     auto cache_manifest = read_cache_manifest(manifest_path, result.diagnostics);
-    nlohmann::json shard_manifest_updates = nlohmann::json::object();
+    jsoncons::json shard_manifest_updates = jsoncons::json::object();
     for (const auto& stage : stages) {
         for (const auto& variant : effective_options.variants) {
             std::ostringstream key_input;
-            key_input << result.program_identity << '\n' << variant.name << ':' << variant.platform
-                      << ':' << variant.profile << '\n' << to_string(stage.stage) << '\n';
+            key_input << result.program_identity << '\n'
+                      << variant.name << ':' << variant.platform << ':' << variant.profile << '\n'
+                      << to_string(stage.stage) << '\n';
             const auto cache_key = hash_hex(key_input.str());
             const auto package_path = "shaders/derived/" + variant.name + "/" +
                                       result.program_identity + "." + stage_suffix(stage.stage) +
@@ -2075,10 +2115,21 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
             }
 
             std::vector<std::string> args = {
-                "shaderc", "-f", path_utf8(stage.compiled_source), "-o", path_utf8(output_path),
-                "--type", shaderc_stage_type(stage.stage), "--platform", variant.platform,
-                "--profile", variant.profile, "--varyingdef", path_utf8(effective_varying.path),
-                "-i", path_utf8(effective_options.project_root / "shaders"),
+                "shaderc",
+                "-f",
+                path_utf8(stage.compiled_source),
+                "-o",
+                path_utf8(output_path),
+                "--type",
+                shaderc_stage_type(stage.stage),
+                "--platform",
+                variant.platform,
+                "--profile",
+                variant.profile,
+                "--varyingdef",
+                path_utf8(effective_varying.path),
+                "-i",
+                path_utf8(effective_options.project_root / "shaders"),
             };
             if (!effective_options.engine_shader_root.empty()) {
                 args.push_back("-i");
@@ -2102,8 +2153,8 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                     if (!cache_hit) {
                         add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
                                        ShaderCompileDiagnosticCode::ReflectionFailed, ShaderId{},
-                                       stage.stage, variant.name, stage.source.path, output_path, {}, 0,
-                                       "Compiled shader output could not be reflected.");
+                                       stage.stage, variant.name, stage.source.path, output_path,
+                                       {}, 0, "Compiled shader output could not be reflected.");
                     }
                     return false;
                 }
@@ -2115,36 +2166,38 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                 std::vector<std::pair<std::string, std::uint16_t>> sampler_stages;
                 bool have_sampler_stages = false;
                 if (cache_hit) {
-                    const auto entry = cache_manifest.find(package_path);
-                    if (entry != cache_manifest.end() && entry->is_object() &&
-                        entry->value("samplerStageSchema", std::string{}) == "preprocessed-v1" &&
+                    const auto* entry = core::json_access::member(cache_manifest, package_path);
+                    if (entry && entry->is_object() &&
+                        core::json_access::value_or(*entry, "samplerStageSchema", std::string{}) ==
+                            "preprocessed-v1" &&
                         entry->contains("samplerStages") && entry->at("samplerStages").is_array()) {
                         const auto& stages_json = entry->at("samplerStages");
-                        const auto proof = content_hash(
-                            cache_key + "\n" + metadata->byte_hash + "\n" + stages_json.dump());
-                        if (entry->value("samplerStageProof", std::string{}) == proof) {
+                        const auto proof =
+                            content_hash(cache_key + "\n" + metadata->byte_hash + "\n" +
+                                         core::json_access::dump(stages_json));
+                        if (core::json_access::value_or(*entry, "samplerStageProof",
+                                                        std::string{}) == proof) {
                             have_sampler_stages = true;
-                            for (const auto& item : stages_json) {
+                            for (const auto& item : stages_json.array_range()) {
                                 if (!item.is_object() || !item.contains("name") ||
                                     !item.at("name").is_string() || !item.contains("stage") ||
-                                    !item.at("stage").is_number_unsigned() ||
-                                    item.at("stage").get<std::uint64_t>() > UINT16_MAX ||
-                                    item.at("name").get_ref<const std::string&>().empty()) {
+                                    !item.at("stage").is_uint64() ||
+                                    item.at("stage").as<std::uint64_t>() > UINT16_MAX ||
+                                    item.at("name").as_string_view().empty()) {
                                     have_sampler_stages = false;
                                     break;
                                 }
-                                sampler_stages.emplace_back(
-                                    item.at("name").get<std::string>(),
-                                    item.at("stage").get<std::uint16_t>());
+                                sampler_stages.emplace_back(item.at("name").as<std::string>(),
+                                                            item.at("stage").as<std::uint16_t>());
                             }
                         }
                     }
                 }
                 if (!have_sampler_stages) {
                     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-                    const auto probe_root = std::filesystem::temp_directory_path() /
-                                            ("noveltea-sampler-probe-" + cache_key + "-" +
-                                             std::to_string(nonce));
+                    const auto probe_root =
+                        std::filesystem::temp_directory_path() /
+                        ("noveltea-sampler-probe-" + cache_key + "-" + std::to_string(nonce));
                     ScopedDirectoryCleanup probe_cleanup{probe_root};
                     const auto probe_project_root = probe_root / "project";
                     const auto probe_engine_root = probe_root / "engine";
@@ -2157,9 +2210,9 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                                               path_from_utf8(identity.substr(
                                                   std::string_view("project:/shaders/").size()));
                         } else if (starts_with(identity, "engine:/")) {
-                            dependency_path = probe_engine_root /
-                                              path_from_utf8(identity.substr(
-                                                  std::string_view("engine:/").size()));
+                            dependency_path =
+                                probe_engine_root / path_from_utf8(identity.substr(
+                                                        std::string_view("engine:/").size()));
                         } else {
                             probe_ready = false;
                             break;
@@ -2181,11 +2234,11 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                             probe_source_path = dependency_path;
                     }
                     if (!probe_ready || probe_source_path.empty()) {
-                        add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
-                                       ShaderCompileDiagnosticCode::ReflectionFailed, ShaderId{},
-                                       stage.stage, variant.name, stage.source.path, output_path,
-                                       command_line, 0,
-                                       "Failed to prepare preprocessed sampler-stage reflection source.");
+                        add_diagnostic(
+                            result.diagnostics, ShaderCompileSeverity::Error,
+                            ShaderCompileDiagnosticCode::ReflectionFailed, ShaderId{}, stage.stage,
+                            variant.name, stage.source.path, output_path, command_line, 0,
+                            "Failed to prepare preprocessed sampler-stage reflection source.");
                         return false;
                     }
                     std::vector<std::filesystem::path> probe_include_roots = {probe_project_root};
@@ -2196,16 +2249,17 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                         args, stage.stage, variant, probe_source_path, probe_root / "probe.out",
                         effective_varying.path, probe_include_roots, true);
                     if (preprocessed.exit_code != 0) {
-                        add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
-                                       ShaderCompileDiagnosticCode::ReflectionFailed, ShaderId{},
-                                       stage.stage, variant.name, stage.source.path, output_path,
-                                       command_line, preprocessed.exit_code,
-                                       "shaderc preprocessing failed while reflecting sampler stages.\n" +
-                                           preprocessed.output);
+                        add_diagnostic(
+                            result.diagnostics, ShaderCompileSeverity::Error,
+                            ShaderCompileDiagnosticCode::ReflectionFailed, ShaderId{}, stage.stage,
+                            variant.name, stage.source.path, output_path, command_line,
+                            preprocessed.exit_code,
+                            "shaderc preprocessing failed while reflecting sampler stages.\n" +
+                                preprocessed.output);
                         return false;
                     }
-                    sampler_stages = sampler_stage_declarations(preprocessed.payload,
-                                                                 "NOVELTEA_SAMPLER_STAGE(");
+                    sampler_stages =
+                        sampler_stage_declarations(preprocessed.payload, "NOVELTEA_SAMPLER_STAGE(");
                 }
                 for (auto& input : reflected->inputs) {
                     if (input.kind != ShaderReflectedInputKind::SampledImage)
@@ -2222,11 +2276,11 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                 if (stage.video_alpha_wrapped) {
                     // The reserved post-Material sampler is not part of the
                     // authorable Material interface or exposed reflection.
-                    std::erase_if(reflected->inputs, [](const auto& input) {
-                        return input.name == "s_videoAlpha";
-                    });
+                    std::erase_if(reflected->inputs,
+                                  [](const auto& input) { return input.name == "s_videoAlpha"; });
                 }
-                if (wrap_video_alpha && std::ranges::any_of(reflected->inputs, [](const auto& input) {
+                if (wrap_video_alpha &&
+                    std::ranges::any_of(reflected->inputs, [](const auto& input) {
                         return input.kind == ShaderReflectedInputKind::SampledImage &&
                                input.register_index == 15;
                     })) {
@@ -2246,7 +2300,8 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                 for (const auto& dependency : stage.dependencies) {
                     dependencies.push_back(dependency.first);
                     dependency_revisions.push_back(
-                        {.identity = dependency.first, .content_hash = content_hash(dependency.second)});
+                        {.identity = dependency.first,
+                         .content_hash = content_hash(dependency.second)});
                 }
                 for (const auto& absent : stage.absent_dependencies)
                     dependency_revisions.push_back({.identity = absent, .content_hash = "absent"});
@@ -2271,11 +2326,11 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                     .byte_hash = metadata->byte_hash,
                     .byte_size = metadata->byte_size,
                     .reflected_inputs = reflected->inputs,
-                    .browser_payload = variant.name == "essl-300" ? reflected->source_payload
-                                                                  : std::nullopt,
+                    .browser_payload =
+                        variant.name == "essl-300" ? reflected->source_payload : std::nullopt,
                     .cache_hit = cache_hit,
                 });
-                cache_manifest[package_path] = nlohmann::json::object({
+                cache_manifest[package_path] = jsoncons::json::object({
                     {"cacheKey", cache_key},
                     {"programIdentity", result.program_identity},
                     {"stage", to_string(stage.stage)},
@@ -2285,12 +2340,14 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                     {"byteSize", metadata->byte_size},
                 });
 #if NOVELTEA_HAS_EMBEDDED_SHADERC
-                nlohmann::json stage_json = nlohmann::json::array();
+                jsoncons::json stage_json = jsoncons::json::array();
                 for (const auto& [name, index] : sampler_stages)
-                    stage_json.push_back({{"name", name}, {"stage", index}});
+                    stage_json.push_back(
+                        jsoncons::json::object({{"name", name}, {"stage", index}}));
                 cache_manifest[package_path]["samplerStageSchema"] = "preprocessed-v1";
-                cache_manifest[package_path]["samplerStageProof"] = content_hash(
-                    cache_key + "\n" + metadata->byte_hash + "\n" + stage_json.dump());
+                cache_manifest[package_path]["samplerStageProof"] =
+                    content_hash(cache_key + "\n" + metadata->byte_hash + "\n" +
+                                 core::json_access::dump(stage_json));
                 cache_manifest[package_path]["samplerStages"] = std::move(stage_json);
 #endif
                 if (!effective_options.manifest_shard_path.empty())
@@ -2303,8 +2360,8 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                 if (append_output(true))
                     continue;
                 add_diagnostic(result.diagnostics, ShaderCompileSeverity::Warning,
-                               ShaderCompileDiagnosticCode::CacheReadFailed, ShaderId{}, stage.stage,
-                               variant.name, stage.source.path, output_path, {}, 0,
+                               ShaderCompileDiagnosticCode::CacheReadFailed, ShaderId{},
+                               stage.stage, variant.name, stage.source.path, output_path, {}, 0,
                                "Cached shader output could not be reflected; recompiling.");
             }
 
@@ -2320,22 +2377,23 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
             }
 
 #if NOVELTEA_HAS_EMBEDDED_SHADERC
-            const auto process = run_embedded_shaderc(args, stage.stage, variant,
-                                                      stage.compiled_source, output_path,
-                                                      effective_varying.path, include_roots);
+            const auto process =
+                run_embedded_shaderc(args, stage.stage, variant, stage.compiled_source, output_path,
+                                     effective_varying.path, include_roots);
 #else
-            const ProcessResult process{.exit_code = -1, .output = "embedded shaderc is unavailable"};
+            const ProcessResult process{.exit_code = -1,
+                                        .output = "embedded shaderc is unavailable"};
 #endif
             std::error_code output_error;
-            if (process.exit_code != 0 || !std::filesystem::is_regular_file(output_path, output_error) ||
-                output_error) {
+            if (process.exit_code != 0 ||
+                !std::filesystem::is_regular_file(output_path, output_error) || output_error) {
                 add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
                                ShaderCompileDiagnosticCode::CompilerFailed, ShaderId{}, stage.stage,
                                variant.name, stage.source.path, output_path, command_line,
                                process.exit_code,
                                "shaderc failed for source program stage '" +
-                                   std::string(to_string(stage.stage)) + "' variant '" + variant.name +
-                                   "'.\n" + process.output);
+                                   std::string(to_string(stage.stage)) + "' variant '" +
+                                   variant.name + "'.\n" + process.output);
                 continue;
             }
             append_output(false);
@@ -2376,8 +2434,8 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
         if (!shard_manifest_updates.empty()) {
             auto existing_shard =
                 read_cache_manifest(effective_options.manifest_shard_path, result.diagnostics);
-            for (auto& [key, entry] : shard_manifest_updates.items())
-                existing_shard[key] = std::move(entry);
+            for (auto& entry : shard_manifest_updates.object_range())
+                existing_shard[entry.key()] = std::move(entry.value());
             write_cache_manifest(effective_options.manifest_shard_path, existing_shard,
                                  result.diagnostics);
         }
@@ -2455,7 +2513,7 @@ ShaderCompilerService::compile_shader_project(const ShaderMaterialProject& proje
                             variant.name, *source_path, output_path, {}, 0,
                             "Cached shader output metadata could not be verified; recompiling.");
                     } else {
-                        cache_manifest[package_path] = nlohmann::json::object({
+                        cache_manifest[package_path] = jsoncons::json::object({
                             {"cacheKey", cache_key},
                             {"shader", shader.id.string()},
                             {"stage", to_string(stage.stage)},
@@ -2550,7 +2608,7 @@ ShaderCompilerService::compile_shader_project(const ShaderMaterialProject& proje
                     continue;
                 }
 
-                cache_manifest[package_path] = nlohmann::json::object({
+                cache_manifest[package_path] = jsoncons::json::object({
                     {"cacheKey", cache_key},
                     {"shader", shader.id.string()},
                     {"stage", to_string(stage.stage)},
@@ -2652,8 +2710,8 @@ bool ShaderCompilerService::merge_manifest_shards(const std::filesystem::path& c
             continue;
         auto shard = read_cache_manifest(shard_path, ignored_diagnostics);
         if (shard.is_object()) {
-            for (auto& [key, entry] : shard.items()) {
-                manifest[key] = std::move(entry);
+            for (auto& entry : shard.object_range()) {
+                manifest[entry.key()] = std::move(entry.value());
                 changed = true;
             }
         }
@@ -2662,7 +2720,7 @@ bool ShaderCompilerService::merge_manifest_shards(const std::filesystem::path& c
     }
     if (!changed)
         return true;
-    return write_text_file_if_changed(manifest_path, manifest.dump(2));
+    return write_text_file_if_changed(manifest_path, core::json_access::dump_pretty(manifest, 2));
 }
 
 } // namespace noveltea

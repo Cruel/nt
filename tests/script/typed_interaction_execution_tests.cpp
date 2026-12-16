@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
@@ -14,7 +15,7 @@
 #include <memory>
 #include <string>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace noveltea::script::test {
 namespace {
@@ -28,7 +29,7 @@ template<class Id> Id id(std::string value)
     return std::move(result).value();
 }
 
-nlohmann::json load_document()
+jsoncons::json load_document()
 {
     std::ifstream input(
         std::string(NOVELTEA_SOURCE_DIR) +
@@ -36,23 +37,25 @@ nlohmann::json load_document()
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     return document;
 }
 
-nlohmann::json& definition(nlohmann::json& document, std::string_view collection,
+jsoncons::json& definition(jsoncons::json& document, std::string_view collection,
                            std::string_view identifier)
 {
     auto& values = document["definitions"][std::string(collection)];
-    const auto found = std::find_if(values.begin(), values.end(), [identifier](const auto& value) {
-        return value.value("id", std::string{}) == identifier;
-    });
-    REQUIRE(found != values.end());
+    const auto found = std::find_if((values).array_range().begin(), (values).array_range().end(),
+                                    [identifier](const auto& value) {
+                                        return noveltea::core::json_access::value_or(
+                                                   value, "id", std::string{}) == identifier;
+                                    });
+    REQUIRE(found != (values).array_range().end());
     return *found;
 }
 
-core::CompiledProject decode(nlohmann::json document)
+core::CompiledProject decode(jsoncons::json document)
 {
     auto decoded = core::decode_compiled_project(document, "typed-interaction-test");
     if (!decoded)
@@ -128,34 +131,38 @@ void drive_interaction(TypedExecutionKernel& kernel, std::string_view locale = "
     FAIL("Interaction did not complete");
 }
 
-nlohmann::json program(nlohmann::json instructions, std::string outcome = "handled")
+jsoncons::json program(jsoncons::json instructions, std::string outcome = "handled")
 {
-    return {{"instructions", std::move(instructions)},
-            {"completion", {{"kind", "return"}}},
-            {"outcome", std::move(outcome)}};
+    return jsoncons::json::object({{"instructions", std::move(instructions)},
+                                   {"completion", jsoncons::json::object({{"kind", "return"}})},
+                                   {"outcome", std::move(outcome)}});
 }
 
-nlohmann::json interactable_operand(std::string id)
+jsoncons::json interactable_operand(std::string id)
 {
-    return {{"kind", "interactable"},
-            {"interactable", {{"kind", "interactable"}, {"id", std::move(id)}}}};
+    return jsoncons::json::object(
+        {{"kind", "interactable"},
+         {"interactable",
+          jsoncons::json::object({{"kind", "interactable"}, {"id", std::move(id)}})}});
 }
 
-nlohmann::json inventory_location(nlohmann::json owner, std::string inventory_id)
+jsoncons::json inventory_location(jsoncons::json owner, std::string inventory_id)
 {
-    return {
-        {"kind", "inventory"},
-        {"inventory",
-         {{"kind", "inventory"},
-          {"inventory", {{"owner", std::move(owner)}, {"inventoryId", std::move(inventory_id)}}}}}};
+    return jsoncons::json::object(
+        {{"kind", "inventory"},
+         {"inventory", jsoncons::json::object(
+                           {{"kind", "inventory"},
+                            {"inventory", jsoncons::json::object(
+                                              {{"owner", std::move(owner)},
+                                               {"inventoryId", std::move(inventory_id)}})}})}});
 }
 
-nlohmann::json move_instance(std::string id, std::string interactable, nlohmann::json location)
+jsoncons::json move_instance(std::string id, std::string interactable, jsoncons::json location)
 {
-    return {{"id", std::move(id)},
-            {"kind", "move-instance"},
-            {"subject", interactable_operand(std::move(interactable))},
-            {"location", std::move(location)}};
+    return jsoncons::json::object({{"id", std::move(id)},
+                                   {"kind", "move-instance"},
+                                   {"subject", interactable_operand(std::move(interactable))},
+                                   {"location", std::move(location)}});
 }
 
 } // namespace
@@ -164,12 +171,14 @@ TEST_CASE(
     "typed Interaction selects exact selector before broader selector and mutates session state")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    rules[0]["program"] = program(nlohmann::json::array(
-        {move_instance("exact-move", "key", inventory_location({{"kind", "project"}}, "player"))}));
-    rules[1]["program"] = program(
-        nlohmann::json::array({move_instance("wildcard-move", "key", {{"kind", "unplaced"}})}));
+    rules[0]["program"] = program(jsoncons::json::array({move_instance(
+        "exact-move", "key",
+        inventory_location(jsoncons::json::object({{"kind", "project"}}), "player"))}));
+    rules[1]["program"] = program(jsoncons::json::array(
+        {move_instance("wildcard-move", "key", jsoncons::json::object({{"kind", "unplaced"}}))}));
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -208,21 +217,23 @@ TEST_CASE(
 TEST_CASE("typed Interaction selects typed wildcard before any-subject wildcard")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto generic = definition(document, "interactions", "actions")["rules"][2];
     generic["id"] = "generic-subject";
-    generic["slots"] = nlohmann::json::array(
-        {{{"slotId", "target"},
-          {"selectors", nlohmann::json::array({{{"kind", "any-subject"}}})}}});
-    generic["program"] = program(nlohmann::json::array());
+    generic["slots"] = jsoncons::json::array({jsoncons::json::object(
+        {{"slotId", "target"},
+         {"selectors",
+          jsoncons::json::array({jsoncons::json::object({{"kind", "any-subject"}})})}})});
+    generic["program"] = program(jsoncons::json::array());
     auto typed = generic;
     typed["id"] = "typed-interactable";
-    typed["slots"] = nlohmann::json::array(
-        {{{"slotId", "target"},
-          {"selectors",
-           nlohmann::json::array({{{"kind", "family"}, {"family", "interactable"}}})}}});
+    typed["slots"] = jsoncons::json::array({jsoncons::json::object(
+        {{"slotId", "target"},
+         {"selectors", jsoncons::json::array({jsoncons::json::object(
+                           {{"kind", "family"}, {"family", "interactable"}})})}})});
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(generic), std::move(typed)});
+        jsoncons::json::array({std::move(generic), std::move(typed)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -247,20 +258,22 @@ TEST_CASE("typed Interaction selects typed wildcard before any-subject wildcard"
 TEST_CASE("Interaction Guard fallthrough advances from a false narrower tier to a broader tier")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto narrow = definition(document, "interactions", "actions")["rules"][2];
     narrow["id"] = "narrow-false";
-    narrow["guard"] = {{"kind", "lua-predicate"}, {"source", "offer_false()"}};
+    narrow["guard"] =
+        jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "offer_false()"}});
     narrow["priority"] = 100;
-    narrow["program"] = program(nlohmann::json::array());
+    narrow["program"] = program(jsoncons::json::array());
     auto broad = narrow;
     broad["id"] = "broad-true";
-    broad["guard"] = {{"kind", "always"}};
+    broad["guard"] = jsoncons::json::object({{"kind", "always"}});
     broad["priority"] = 0;
-    broad["slots"][0]["selectors"] =
-        nlohmann::json::array({{{"kind", "family"}, {"family", "interactable"}}});
+    broad["slots"][0]["selectors"] = jsoncons::json::array(
+        {jsoncons::json::object({{"kind", "family"}, {"family", "interactable"}})});
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(broad), std::move(narrow)});
+        jsoncons::json::array({std::move(broad), std::move(narrow)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -284,17 +297,18 @@ TEST_CASE("Interaction Guard fallthrough advances from a false narrower tier to 
 TEST_CASE("Interaction priority selects one passing rule within a structural tier")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto low = definition(document, "interactions", "actions")["rules"][2];
     low["id"] = "low-priority";
-    low["guard"] = {{"kind", "always"}};
+    low["guard"] = jsoncons::json::object({{"kind", "always"}});
     low["priority"] = 5;
-    low["program"] = program(nlohmann::json::array());
+    low["program"] = program(jsoncons::json::array());
     auto high = low;
     high["id"] = "high-priority";
     high["priority"] = 10;
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(low), std::move(high)});
+        jsoncons::json::array({std::move(low), std::move(high)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -318,17 +332,18 @@ TEST_CASE("Interaction priority selects one passing rule within a structural tie
 TEST_CASE("equal-priority passing Interaction rules fault as ambiguous before execution")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto first = definition(document, "interactions", "actions")["rules"][2];
     first["id"] = "ambiguous-a";
-    first["guard"] = {{"kind", "always"}};
+    first["guard"] = jsoncons::json::object({{"kind", "always"}});
     first["priority"] = 10;
-    first["program"] =
-        program(nlohmann::json::array({move_instance("move", "key", {{"kind", "unplaced"}})}));
+    first["program"] = program(jsoncons::json::array(
+        {move_instance("move", "key", jsoncons::json::object({{"kind", "unplaced"}}))}));
     auto second = first;
     second["id"] = "ambiguous-b";
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(first), std::move(second)});
+        jsoncons::json::array({std::move(first), std::move(second)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -350,14 +365,16 @@ TEST_CASE("equal-priority passing Interaction rules fault as ambiguous before ex
 TEST_CASE("Interaction Guard errors fault before behavior execution")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto rule = definition(document, "interactions", "actions")["rules"][2];
     rule["id"] = "guard-error";
-    rule["guard"] = {{"kind", "lua-predicate"}, {"source", "error('guard failed')"}};
-    rule["program"] =
-        program(nlohmann::json::array({move_instance("move", "key", {{"kind", "unplaced"}})}));
+    rule["guard"] =
+        jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "error('guard failed')"}});
+    rule["program"] = program(jsoncons::json::array(
+        {move_instance("move", "key", jsoncons::json::object({{"kind", "unplaced"}}))}));
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(rule)});
+        jsoncons::json::array({std::move(rule)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -378,23 +395,28 @@ TEST_CASE("Interaction Guard errors fault before behavior execution")
 TEST_CASE("compact Interaction mutation batches validate atomically before commit")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto rule = definition(document, "interactions", "actions")["rules"][2];
     rule["id"] = "atomic-cycle";
-    const nlohmann::json key_into_coin = move_instance(
+    const jsoncons::json key_into_coin = move_instance(
         "key-into-coin", "key",
-        inventory_location({{"kind", "interactable"},
-                            {"interactable", {{"kind", "interactable"}, {"id", "coin"}}}},
+        inventory_location(jsoncons::json::object(
+                               {{"kind", "interactable"},
+                                {"interactable", jsoncons::json::object(
+                                                     {{"kind", "interactable"}, {"id", "coin"}})}}),
                            "pouch"));
-    const nlohmann::json coin_into_key = move_instance(
+    const jsoncons::json coin_into_key = move_instance(
         "coin-into-key", "coin",
-        inventory_location(
-            {{"kind", "interactable"}, {"interactable", {{"kind", "interactable"}, {"id", "key"}}}},
-            "hidden"));
+        inventory_location(jsoncons::json::object(
+                               {{"kind", "interactable"},
+                                {"interactable", jsoncons::json::object(
+                                                     {{"kind", "interactable"}, {"id", "key"}})}}),
+                           "hidden"));
     rule["program"] =
-        program(nlohmann::json::array({std::move(key_into_coin), std::move(coin_into_key)}));
+        program(jsoncons::json::array({std::move(key_into_coin), std::move(coin_into_key)}));
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(rule)});
+        jsoncons::json::array({std::move(rule)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -417,28 +439,35 @@ TEST_CASE("compact Interaction mutation batches validate atomically before commi
 TEST_CASE("committed Interaction effects survive a later Lua handoff failure without fallback")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto rule = definition(document, "interactions", "actions")["rules"][2];
     rule["id"] = "commit-then-fail";
-    const nlohmann::json move = {
+    const jsoncons::json move = jsoncons::json::object({
         {"id", "move"},
         {"kind", "move-instance"},
-        {"subject",
-         {{"kind", "interactable"}, {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}},
+        {"subject", jsoncons::json::object(
+                        {{"kind", "interactable"},
+                         {"interactable",
+                          jsoncons::json::object({{"kind", "interactable"}, {"id", "key"}})}})},
         {"location",
-         {{"kind", "inventory"},
-          {"inventory",
-           {{"kind", "inventory"},
-            {"inventory", {{"owner", {{"kind", "project"}}}, {"inventoryId", "player"}}}}}}},
-    };
-    const nlohmann::json lua = {
+         jsoncons::json::object(
+             {{"kind", "inventory"},
+              {"inventory",
+               jsoncons::json::object(
+                   {{"kind", "inventory"},
+                    {"inventory", jsoncons::json::object(
+                                      {{"owner", jsoncons::json::object({{"kind", "project"}})},
+                                       {"inventoryId", "player"}})}})}})},
+    });
+    const jsoncons::json lua = jsoncons::json::object({
         {"id", "lua"},
         {"kind", "run-lua"},
         {"source", "error('terminal failed')"},
-    };
-    rule["program"] = program(nlohmann::json::array({std::move(move), std::move(lua)}));
+    });
+    rule["program"] = program(jsoncons::json::array({std::move(move), std::move(lua)}));
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(rule)});
+        jsoncons::json::array({std::move(rule)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -468,35 +497,40 @@ TEST_CASE("committed Interaction effects survive a later Lua handoff failure wit
 TEST_CASE("Interaction nested If resumes a yielding command after committing prior mutations")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto rule = definition(document, "interactions", "actions")["rules"][2];
     rule["id"] = "nested-yield";
-    const auto move =
-        move_instance("move", "key", inventory_location({{"kind", "project"}}, "player"));
-    const nlohmann::json yield = {
-        {"id", "yield"}, {"kind", "run-lua"}, {"source", "yielding_interaction()"}};
-    const nlohmann::json nested_after = {
+    const auto move = move_instance(
+        "move", "key", inventory_location(jsoncons::json::object({{"kind", "project"}}), "player"));
+    const jsoncons::json yield = jsoncons::json::object(
+        {{"id", "yield"}, {"kind", "run-lua"}, {"source", "yielding_interaction()"}});
+    const jsoncons::json nested_after = jsoncons::json::object({
         {"id", "nested-after"},
         {"kind", "notify"},
         {"message",
-         {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "nested-after"}}}}},
-    };
-    const nlohmann::json branch = {
+         jsoncons::json::object(
+             {{"markup", "plain"},
+              {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "nested-after"}})}})},
+    });
+    const jsoncons::json branch = jsoncons::json::object({
         {"id", "branch"},
         {"kind", "if"},
-        {"condition", {{"kind", "always"}}},
-        {"then", nlohmann::json::array({move, yield, nested_after})},
-        {"else", nlohmann::json::array()},
-    };
-    const nlohmann::json root_after = {
+        {"condition", jsoncons::json::object({{"kind", "always"}})},
+        {"then", jsoncons::json::array({move, yield, nested_after})},
+        {"else", jsoncons::json::array()},
+    });
+    const jsoncons::json root_after = jsoncons::json::object({
         {"id", "root-after"},
         {"kind", "notify"},
         {"message",
-         {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "root-after"}}}}},
-    };
-    rule["program"] = program(nlohmann::json::array({branch, root_after}));
+         jsoncons::json::object(
+             {{"markup", "plain"},
+              {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "root-after"}})}})},
+    });
+    rule["program"] = program(jsoncons::json::array({branch, root_after}));
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(rule)});
+        jsoncons::json::array({std::move(rule)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -539,12 +573,12 @@ TEST_CASE("named Verb slots allow the same live subject to bind more than once")
 {
     auto document = load_document();
     auto& use = definition(document, "verbs", "use");
-    use["availability"] = {{"kind", "always"}};
-    const auto second_slot = use["slots"][0];
+    use["availability"] = jsoncons::json::object({{"kind", "always"}});
+    const auto second_slot = jsoncons::json(use["slots"][0]);
     use["slots"][0]["id"] = "source";
     use["slots"].push_back(second_slot);
-    use["bindingOrder"] = nlohmann::json::array({"source", "target"});
-    definition(document, "interactions", "actions")["rules"] = nlohmann::json::array();
+    use["bindingOrder"] = jsoncons::json::array({"source", "target"});
+    definition(document, "interactions", "actions")["rules"] = jsoncons::json::array();
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -569,10 +603,11 @@ TEST_CASE("Reachability admits every named Verb slot and preserves scripted auth
 {
     auto document = load_document();
     auto& room = definition(document, "rooms", "start");
-    room["reachability"] = nlohmann::json::parse(R"json([
+    room["reachability"] = noveltea::core::json_access::parse(R"json([
         {"match":{"subject":{"kind":"interactable","interactable":{"kind":"interactable","id":"key"}}},
          "mode":"distant","verbs":[{"kind":"verb","id":"inspect"}]}
-    ])json");
+    ])json")
+                               .value();
     bool restricted = true;
     SECTION("distant") {}
     SECTION("visual-only")
@@ -619,29 +654,36 @@ TEST_CASE("typed Interaction selector unions cannot overwrite an earlier mismatc
     auto document = load_document();
     auto exact_then_wildcard = definition(document, "interactions", "actions")["rules"][2];
     exact_then_wildcard["id"] = "mismatched-exact";
-    exact_then_wildcard["verb"] = {{"kind", "verb"}, {"id", "combine"}};
-    exact_then_wildcard["slots"] = nlohmann::json::array(
-        {{{"slotId", "first"},
-          {"selectors", nlohmann::json::array(
-                            {{{"kind", "exact"},
-                              {"subject",
-                               {{"kind", "interactable"},
-                                {"interactable", {{"kind", "interactable"}, {"id", "coin"}}}}}}})}},
-         {{"slotId", "second"},
-          {"selectors",
-           nlohmann::json::array({{{"kind", "family"}, {"family", "interactable"}}})}}});
+    exact_then_wildcard["verb"] = jsoncons::json::object({{"kind", "verb"}, {"id", "combine"}});
+    exact_then_wildcard["slots"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"slotId", "first"},
+              {"selectors", jsoncons::json::array({jsoncons::json::object(
+                                {{"kind", "exact"},
+                                 {"subject", jsoncons::json::object(
+                                                 {{"kind", "interactable"},
+                                                  {"interactable", jsoncons::json::object(
+                                                                       {{"kind", "interactable"},
+                                                                        {"id", "coin"}})}})}})})}}),
+         jsoncons::json::object(
+             {{"slotId", "second"},
+              {"selectors", jsoncons::json::array({jsoncons::json::object(
+                                {{"kind", "family"}, {"family", "interactable"}})})}})});
     exact_then_wildcard["offer"] = nullptr;
-    exact_then_wildcard["program"] = program(nlohmann::json::array());
+    exact_then_wildcard["program"] = program(jsoncons::json::array());
     auto generic = exact_then_wildcard;
     generic["id"] = "matching-wildcards";
-    generic["slots"] = nlohmann::json::array(
-        {{{"slotId", "first"},
-          {"selectors", nlohmann::json::array({{{"kind", "family"}, {"family", "interactable"}}})}},
-         {{"slotId", "second"},
-          {"selectors",
-           nlohmann::json::array({{{"kind", "family"}, {"family", "interactable"}}})}}});
+    generic["slots"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"slotId", "first"},
+              {"selectors", jsoncons::json::array({jsoncons::json::object(
+                                {{"kind", "family"}, {"family", "interactable"}})})}}),
+         jsoncons::json::object(
+             {{"slotId", "second"},
+              {"selectors", jsoncons::json::array({jsoncons::json::object(
+                                {{"kind", "family"}, {"family", "interactable"}})})}})});
     definition(document, "interactions", "actions")["rules"] =
-        nlohmann::json::array({std::move(exact_then_wildcard), std::move(generic)});
+        jsoncons::json::array({std::move(exact_then_wildcard), std::move(generic)});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -666,7 +708,8 @@ TEST_CASE("typed Interaction selector unions cannot overwrite an earlier mismatc
 TEST_CASE("Verb Offers resolve exact rule-derived declarations before broader Verb declarations")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -692,11 +735,11 @@ TEST_CASE("resident Interaction prediction keeps only programs plausible for Cur
 {
     auto document = load_document();
     auto& use = definition(document, "verbs", "use");
-    use["availability"] = {{"kind", "always"}};
+    use["availability"] = jsoncons::json::object({{"kind", "always"}});
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    const auto source = std::find_if(rules.begin(), rules.end(),
+    const auto source = std::find_if((rules).array_range().begin(), (rules).array_range().end(),
                                      [](const auto& rule) { return rule["id"] == "any-context"; });
-    REQUIRE(source != rules.end());
+    REQUIRE(source != (rules).array_range().end());
     auto absent = *source;
     absent["id"] = "absent-coin";
     absent["offer"] = nullptr;
@@ -730,20 +773,21 @@ TEST_CASE("resident Interaction plausibility accepts an explicit non-current Roo
 {
     auto document = load_document();
     auto& use = definition(document, "verbs", "use");
-    use["availability"] = {{"kind", "always"}};
+    use["availability"] = jsoncons::json::object({{"kind", "always"}});
     use["offers"][0]["primary"] = true;
     auto& combine = definition(document, "verbs", "combine");
-    combine["availability"] = {{"kind", "always"}};
-    document["undefinedInteractionProgram"] = program(nlohmann::json::array());
+    combine["availability"] = jsoncons::json::object({{"kind", "always"}});
+    document["undefinedInteractionProgram"] = program(jsoncons::json::array());
 
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    const auto source = std::find_if(rules.begin(), rules.end(),
+    const auto source = std::find_if((rules).array_range().begin(), (rules).array_range().end(),
                                      [](const auto& rule) { return rule["id"] == "any-context"; });
-    REQUIRE(source != rules.end());
+    REQUIRE(source != (rules).array_range().end());
     auto coin_rule = *source;
     coin_rule["id"] = "future-coin";
-    coin_rule["guard"] = {{"kind", "lua-predicate"},
-                          {"source", "error('resident prediction must not execute Lua')"}};
+    coin_rule["guard"] =
+        jsoncons::json::object({{"kind", "lua-predicate"},
+                                {"source", "error('resident prediction must not execute Lua')"}});
     coin_rule["offer"] = nullptr;
     coin_rule["slots"][0]["selectors"][0]["subject"]["interactable"]["id"] = "coin";
     rules.push_back(std::move(coin_rule));
@@ -821,11 +865,12 @@ TEST_CASE("a false most-specific Verb Offer suppresses the Verb without broader 
 {
     auto document = load_document();
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    const auto room_feature = std::find_if(
-        rules.begin(), rules.end(), [](const auto& rule) { return rule["id"] == "room-feature"; });
-    REQUIRE(room_feature != rules.end());
-    (*room_feature)["offer"]["condition"] = {{"kind", "lua-predicate"},
-                                             {"source", "offer_false()"}};
+    const auto room_feature =
+        std::find_if((rules).array_range().begin(), (rules).array_range().end(),
+                     [](const auto& rule) { return rule["id"] == "room-feature"; });
+    REQUIRE(room_feature != (rules).array_range().end());
+    (*room_feature)["offer"]["condition"] =
+        jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "offer_false()"}});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -847,21 +892,25 @@ TEST_CASE("Verb Offer publication orders equal authored ranks by stable Verb ID"
 {
     auto document = load_document();
     auto& inspect = definition(document, "verbs", "inspect");
-    inspect["offers"].push_back(
+    inspect["offers"].push_back(jsoncons::json::object(
         {{"id", "inspect-key"},
          {"slotId", "target"},
-         {"selectors", nlohmann::json::array(
-                           {{{"kind", "exact"},
-                             {"subject",
-                              {{"kind", "interactable"},
-                               {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}}}})},
+         {"selectors",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"kind", "exact"},
+               {"subject", jsoncons::json::object(
+                               {{"kind", "interactable"},
+                                {"interactable", jsoncons::json::object({{"kind", "interactable"},
+                                                                         {"id", "key"}})}})}})})},
          {"rank", 20},
-         {"primary", false}});
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+         {"primary", false}}));
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    const auto use_rule = std::find_if(
-        rules.begin(), rules.end(), [](const auto& rule) { return rule["id"] == "any-context"; });
-    REQUIRE(use_rule != rules.end());
+    const auto use_rule =
+        std::find_if((rules).array_range().begin(), (rules).array_range().end(),
+                     [](const auto& rule) { return rule["id"] == "any-context"; });
+    REQUIRE(use_rule != (rules).array_range().end());
     (*use_rule)["offer"] = nullptr;
 
     RuntimeFixture fixture;
@@ -892,10 +941,10 @@ TEST_CASE("direct complete-command submission does not require a discoverable Ve
 {
     auto document = load_document();
     auto& use = definition(document, "verbs", "use");
-    use["availability"] = {{"kind", "always"}};
-    use["offers"] = nlohmann::json::array();
+    use["availability"] = jsoncons::json::object({{"kind", "always"}});
+    use["offers"] = jsoncons::json::array();
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    for (auto& rule : rules)
+    for (auto& rule : (rules).array_range())
         if (rule["verb"]["id"] == "use")
             rule["offer"] = nullptr;
 
@@ -918,16 +967,17 @@ TEST_CASE("direct complete-command submission does not require a discoverable Ve
 TEST_CASE("Present Inventory resolves Player Inventory and the Project default Layout")
 {
     auto document = load_document();
-    document["settings"]["inventory"] = {
+    document["settings"]["inventory"] = jsoncons::json::object({
         {"playerInventory", "player"},
-        {"defaultLayout", {{"kind", "layout"}, {"id", "hud-inline"}}},
-    };
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+        {"defaultLayout", jsoncons::json::object({{"kind", "layout"}, {"id", "hud-inline"}})},
+    });
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    rules[2]["program"] =
-        program(nlohmann::json::array({{{"id", "show-player-inventory"},
-                                        {"kind", "present-inventory"},
-                                        {"inventory", {{"kind", "player-inventory"}}}}}));
+    rules[2]["program"] = program(jsoncons::json::array({jsoncons::json::object(
+        {{"id", "show-player-inventory"},
+         {"kind", "present-inventory"},
+         {"inventory", jsoncons::json::object({{"kind", "player-inventory"}})}})}));
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -976,10 +1026,10 @@ TEST_CASE("Present Inventory resolves Player Inventory and the Project default L
 TEST_CASE("Present Inventory resolves built-in fallback and explicit Layout precedence")
 {
     auto document = load_document();
-    document["settings"]["inventory"] = {
+    document["settings"]["inventory"] = jsoncons::json::object({
         {"playerInventory", "player"},
         {"defaultLayout", nullptr},
-    };
+    });
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -1013,18 +1063,19 @@ TEST_CASE(
     "Present Inventory command can inherit the triggering Layout occurrence as lifetime parent")
 {
     auto document = load_document();
-    document["settings"]["inventory"] = {
+    document["settings"]["inventory"] = jsoncons::json::object({
         {"playerInventory", "player"},
         {"defaultLayout", nullptr},
-    };
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    });
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    rules[2]["program"] =
-        program(nlohmann::json::array({{{"id", "show-child-inventory"},
-                                        {"kind", "present-inventory"},
-                                        {"inventory", {{"kind", "player-inventory"}}},
-                                        {"parentToTriggeringLayout", true},
-                                        {"coexist", true}}}));
+    rules[2]["program"] = program(jsoncons::json::array({jsoncons::json::object(
+        {{"id", "show-child-inventory"},
+         {"kind", "present-inventory"},
+         {"inventory", jsoncons::json::object({{"kind", "player-inventory"}})},
+         {"parentToTriggeringLayout", true},
+         {"coexist", true}})}));
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -1064,17 +1115,18 @@ TEST_CASE(
 TEST_CASE("Present Inventory command can explicitly ignore the triggering anchor")
 {
     auto document = load_document();
-    document["settings"]["inventory"] = {
+    document["settings"]["inventory"] = jsoncons::json::object({
         {"playerInventory", "player"},
         {"defaultLayout", nullptr},
-    };
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    });
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    rules[2]["program"] =
-        program(nlohmann::json::array({{{"id", "show-unanchored-inventory"},
-                                        {"kind", "present-inventory"},
-                                        {"inventory", {{"kind", "player-inventory"}}},
-                                        {"useTriggerAnchor", false}}}));
+    rules[2]["program"] = program(jsoncons::json::array({jsoncons::json::object(
+        {{"id", "show-unanchored-inventory"},
+         {"kind", "present-inventory"},
+         {"inventory", jsoncons::json::object({{"kind", "player-inventory"}})},
+         {"useTriggerAnchor", false}})}));
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -1100,14 +1152,15 @@ TEST_CASE("Present Inventory command can explicitly ignore the triggering anchor
 
 TEST_CASE("shared Navigate Exit remains vetoable while Change Room is authoritative")
 {
-    const auto run_command = [](nlohmann::json command, const core::RoomId& expected_room) {
+    const auto run_command = [](jsoncons::json command, const core::RoomId& expected_room) {
         RuntimeFixture fixture;
         auto document = load_document();
-        definition(document, "rooms", "start")["lifecycle"]["canLeave"] = {
-            {"kind", "lua-predicate"}, {"source", "offer_false()"}};
-        definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+        definition(document, "rooms", "start")["lifecycle"]["canLeave"] =
+            jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "offer_false()"}});
+        definition(document, "verbs", "use")["availability"] =
+            jsoncons::json::object({{"kind", "always"}});
         auto& rules = definition(document, "interactions", "actions")["rules"];
-        rules[2]["program"] = program(nlohmann::json::array({std::move(command)}));
+        rules[2]["program"] = program(jsoncons::json::array({std::move(command)}));
 
         auto project = decode(std::move(document));
         auto created = test_support::create_execution_kernel(project, fixture.runtime);
@@ -1126,18 +1179,23 @@ TEST_CASE("shared Navigate Exit remains vetoable while Change Room is authoritat
     };
 
     const auto navigation_diagnostics =
-        run_command({{"id", "navigate"}, {"kind", "navigate-exit"}, {"exitId", "north-exit"}},
+        run_command(jsoncons::json::object(
+                        {{"id", "navigate"}, {"kind", "navigate-exit"}, {"exitId", "north-exit"}}),
                     id<core::RoomId>("start"));
     CHECK(std::none_of(navigation_diagnostics.begin(), navigation_diagnostics.end(),
                        [](const core::Diagnostic& item) {
                            return item.code == "execution.directed_room_guard_false";
                        }));
 
-    const auto directed_diagnostics =
-        run_command({{"id", "change"},
-                     {"kind", "change-room"},
-                     {"room", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "hall"}}}}}},
-                    id<core::RoomId>("hall"));
+    const auto directed_diagnostics = run_command(
+        jsoncons::json::object(
+            {{"id", "change"},
+             {"kind", "change-room"},
+             {"room",
+              jsoncons::json::object(
+                  {{"kind", "room"},
+                   {"room", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})}})}}),
+        id<core::RoomId>("hall"));
     CHECK(std::any_of(directed_diagnostics.begin(), directed_diagnostics.end(),
                       [](const core::Diagnostic& item) {
                           return item.code == "execution.directed_room_guard_false";
@@ -1147,16 +1205,17 @@ TEST_CASE("shared Navigate Exit remains vetoable while Change Room is authoritat
 TEST_CASE("Present Inventory mount survives save encode and strict restore validation")
 {
     auto document = load_document();
-    document["settings"]["inventory"] = {
+    document["settings"]["inventory"] = jsoncons::json::object({
         {"playerInventory", "player"},
         {"defaultLayout", nullptr},
-    };
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    });
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     auto& rules = definition(document, "interactions", "actions")["rules"];
-    rules[2]["program"] =
-        program(nlohmann::json::array({{{"id", "show-player-inventory"},
-                                        {"kind", "present-inventory"},
-                                        {"inventory", {{"kind", "player-inventory"}}}}}));
+    rules[2]["program"] = program(jsoncons::json::array({jsoncons::json::object(
+        {{"id", "show-player-inventory"},
+         {"kind", "present-inventory"},
+         {"inventory", jsoncons::json::object({{"kind", "player-inventory"}})}})}));
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -1195,13 +1254,15 @@ TEST_CASE(
     "typed Interaction falls back to the selected Verb default then emits typed undefined fallback")
 {
     auto document = load_document();
-    definition(document, "interactions", "actions")["rules"] = nlohmann::json::array();
-    definition(document, "verbs", "unlock")["availability"] = {{"kind", "always"}};
+    definition(document, "interactions", "actions")["rules"] = jsoncons::json::array();
+    definition(document, "verbs", "unlock")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     definition(document, "verbs", "unlock")["defaultProgram"] =
-        program(nlohmann::json::array(), "unhandled");
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+        program(jsoncons::json::array(), "unhandled");
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     definition(document, "verbs", "use")["defaultProgram"] =
-        program(nlohmann::json::array(), "unhandled");
+        program(jsoncons::json::array(), "unhandled");
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -1234,16 +1295,19 @@ TEST_CASE(
 TEST_CASE("Interaction fallback uses optional Project behavior before the engine response")
 {
     auto document = load_document();
-    definition(document, "interactions", "actions")["rules"] = nlohmann::json::array();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "interactions", "actions")["rules"] = jsoncons::json::array();
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     definition(document, "verbs", "use")["defaultProgram"] =
-        program(nlohmann::json::array(), "unhandled");
-    document["undefinedInteractionProgram"] = program(nlohmann::json::array(
-        {{{"id", "project-fallback"},
-          {"kind", "notify"},
-          {"message",
-           {{"markup", "plain"},
-            {"source", {{"kind", "inline"}, {"text", "Project fallback"}}}}}}}));
+        program(jsoncons::json::array(), "unhandled");
+    document["undefinedInteractionProgram"] = program(jsoncons::json::array({jsoncons::json::object(
+        {{"id", "project-fallback"},
+         {"kind", "notify"},
+         {"message",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source",
+                jsoncons::json::object({{"kind", "inline"}, {"text", "Project fallback"}})}})}})}));
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));
@@ -1275,10 +1339,11 @@ TEST_CASE("Interaction fallback uses optional Project behavior before the engine
 TEST_CASE("undefined Interaction engine fallback is localized by runtime locale")
 {
     auto document = load_document();
-    definition(document, "interactions", "actions")["rules"] = nlohmann::json::array();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "interactions", "actions")["rules"] = jsoncons::json::array();
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
     definition(document, "verbs", "use")["defaultProgram"] =
-        program(nlohmann::json::array(), "unhandled");
+        program(jsoncons::json::array(), "unhandled");
     document.erase("undefinedInteractionProgram");
 
     RuntimeFixture fixture;
@@ -1331,7 +1396,8 @@ TEST_CASE("Room and Interactable Features preserve owner-qualified semantic invo
     SECTION("Interactable Feature")
     {
         auto document = load_document();
-        definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+        definition(document, "verbs", "use")["availability"] =
+            jsoncons::json::object({{"kind", "always"}});
         RuntimeFixture fixture;
         auto project = decode(std::move(document));
         auto created = test_support::create_execution_kernel(project, fixture.runtime);
@@ -1359,7 +1425,8 @@ TEST_CASE("Room and Interactable Features preserve owner-qualified semantic invo
 TEST_CASE("Interactable subjects remain distinct from owner Feature subjects")
 {
     auto document = load_document();
-    definition(document, "verbs", "use")["availability"] = {{"kind", "always"}};
+    definition(document, "verbs", "use")["availability"] =
+        jsoncons::json::object({{"kind", "always"}});
 
     RuntimeFixture fixture;
     auto project = decode(std::move(document));

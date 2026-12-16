@@ -100,10 +100,10 @@ std::optional<PropertyOwnerRef> playback_property_owner(std::string_view kind, s
 
 std::optional<RuntimeValue> expectation_runtime_value(const auto& fields)
 {
-    const auto value = fields.find("value");
-    if (value == fields.end())
+    const auto* value = json_access::member(fields, "value");
+    if (!value)
         return std::nullopt;
-    auto decoded = decode_editor_runtime_value_text(value->dump());
+    auto decoded = decode_editor_runtime_value_text(json_access::dump(*value));
     if (!decoded)
         return std::nullopt;
     return *decoded.value_if();
@@ -113,21 +113,20 @@ std::optional<PersistableValue> expectation_persistable_value(const auto& value)
 {
     if (value.is_null())
         return PersistableValue{std::monostate{}};
-    if (value.is_boolean())
-        return PersistableValue{*json_access::get<bool>(value)};
-    if (value.is_number_integer())
-        return PersistableValue{*json_access::get<std::int64_t>(value)};
-    if (value.is_number_float()) {
-        const auto number = *json_access::get<double>(value);
-        return std::isfinite(number) ? std::optional<PersistableValue>{PersistableValue{number}}
-                                     : std::nullopt;
+    if (const auto b = json_access::get<bool>(value))
+        return PersistableValue{*b};
+    if (const auto i = json_access::get<std::int64_t>(value))
+        return PersistableValue{*i};
+    if (const auto number = json_access::get<double>(value)) {
+        return std::isfinite(*number) ? std::optional<PersistableValue>{PersistableValue{*number}}
+                                      : std::nullopt;
     }
-    if (value.is_string())
-        return PersistableValue{*json_access::get<std::string>(value)};
+    if (const auto s = json_access::get<std::string>(value))
+        return PersistableValue{*s};
     if (value.is_array()) {
         PersistableValue::Array array;
         array.reserve(value.size());
-        for (const auto& item : value) {
+        for (const auto& item : value.array_range()) {
             auto decoded = expectation_persistable_value(item);
             if (!decoded)
                 return std::nullopt;
@@ -138,11 +137,11 @@ std::optional<PersistableValue> expectation_persistable_value(const auto& value)
     if (value.is_object()) {
         PersistableValue::Object object;
         object.reserve(value.size());
-        for (auto item = value.begin(); item != value.end(); ++item) {
+        for (const auto& item : value.object_range()) {
             auto decoded = expectation_persistable_value(item.value());
             if (!decoded)
                 return std::nullopt;
-            object.emplace_back(item.key(), std::move(*decoded));
+            object.emplace_back(std::string(item.key()), std::move(*decoded));
         }
         return PersistableValue{std::move(object)};
     }
@@ -253,7 +252,7 @@ bool location_is_present(const CharacterWorldLocation& actual)
     return !std::holds_alternative<compiled::UnplacedLocation>(actual);
 }
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 std::optional<PresentationOwner> playback_audio_owner(const Json& selector,
                                                       const SessionState& state)
@@ -291,17 +290,17 @@ Json describe_audio_owner(const PresentationOwner& owner)
         [](const auto& value) -> Json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, ScenePresentationOwner>)
-                return {{"kind", "scene"}, {"scene", value.scene.text()}};
+                return Json::object({{"kind", "scene"}, {"scene", value.scene.text()}});
             else if constexpr (std::is_same_v<T, DialoguePresentationOwner>)
-                return {{"kind", "dialogue"}, {"dialogue", value.dialogue.text()}};
+                return Json::object({{"kind", "dialogue"}, {"dialogue", value.dialogue.text()}});
             else if constexpr (std::is_same_v<T, CurrentRoomPresentationOwner>)
-                return {{"kind", "current-room"}, {"room", value.room.text()}};
+                return Json::object({{"kind", "current-room"}, {"room", value.room.text()}});
             else if constexpr (std::is_same_v<T, RoomPresentationOwner>)
-                return {{"kind", "named-room"}, {"room", value.room.text()}};
+                return Json::object({{"kind", "named-room"}, {"room", value.room.text()}});
             else if constexpr (std::is_same_v<T, SessionPresentationOwner>)
-                return {{"kind", "session"}};
+                return Json::object({{"kind", "session"}});
             else
-                return nullptr;
+                return Json::null();
         },
         owner);
 }
@@ -313,8 +312,8 @@ std::optional<AudioFilterInstanceTarget> playback_audio_instance(const Json& fie
         DesiredAudioInstanceId::create(json_access::value_or(fields, "instanceId", std::string{}));
     if (!id)
         return std::nullopt;
-    const auto found = fields.find("instanceOwner");
-    const auto owner = found != fields.end() ? playback_audio_owner(*found, state)
+    const auto* found = json_access::member(fields, "instanceOwner");
+    const auto owner = found ? playback_audio_owner(*found, state)
                        : id.value_if()->text() == "background-music"
                            ? std::optional<PresentationOwner>{state.session_presentation_owner()}
                            : std::nullopt;
@@ -355,16 +354,17 @@ std::string_view audio_filter_name(AudioFilterKind kind)
 
 Json describe_audio_filter(const DesiredAudioFilter& filter)
 {
-    Json result{{"filterKind", audio_filter_name(filter.kind)},
-                {"declaringOwner", describe_audio_owner(filter.owner)}};
+    Json result = Json::object({{"filterKind", audio_filter_name(filter.kind)},
+                                {"declaringOwner", describe_audio_owner(filter.owner)}});
     if (const auto* pass = std::get_if<AudioPassFilter>(&filter.params)) {
-        result.update(
-            Json{{"cutoffHz", pass->cutoff_hz}, {"order", pass->order}, {"wet", pass->wet}});
+        result["cutoffHz"] = pass->cutoff_hz;
+        result["order"] = pass->order;
+        result["wet"] = pass->wet;
     } else if (const auto* reverb = std::get_if<AudioReverbFilter>(&filter.params)) {
-        result.update(Json{{"roomSize", reverb->room_size},
-                           {"damping", reverb->damping},
-                           {"wet", reverb->wet},
-                           {"width", reverb->width}});
+        result["roomSize"] = reverb->room_size;
+        result["damping"] = reverb->damping;
+        result["wet"] = reverb->wet;
+        result["width"] = reverb->width;
     }
     return result;
 }
@@ -375,7 +375,7 @@ TypedPlaybackExpectationReport evaluate_audio_filter(const TypedPlaybackExpectat
 {
     const auto& fields = expectation.fields;
     const auto& state = session.presentation_state();
-    const auto target_fields = json_access::value_or(fields, "target", Json::object());
+    const Json target_fields = json_access::value_or<Json>(fields, "target", Json::object());
     const auto kind = json_access::value_or(fields, "filterKind", std::string{});
     const bool absent = json_access::value_or(fields, "absent", false);
     std::optional<AudioFilterTarget> target;
@@ -403,21 +403,25 @@ TypedPlaybackExpectationReport evaluate_audio_filter(const TypedPlaybackExpectat
     }
     Json actual = kind == "any" ? std::move(active)
                   : winner      ? describe_audio_filter(*winner)
-                                : Json(nullptr);
+                                : Json::null();
     Json diff = Json::object();
     bool passed = absent ? (kind == "any" ? actual.empty() : !winner) : winner != nullptr;
     if (winner && !absent) {
         for (const auto* parameter : {"cutoffHz", "order", "wet", "roomSize", "damping", "width"}) {
-            if (const auto expected = fields.find(parameter); expected != fields.end()) {
-                if (!actual.contains(parameter) || actual[parameter] != *expected)
-                    diff[parameter] = {{"expected", *expected},
-                                       {"actual", actual.value(parameter, Json(nullptr))}};
+            if (const auto* expected = json_access::member(fields, parameter)) {
+                const auto* actual_value = json_access::member(actual, parameter);
+                if (!actual_value || *actual_value != *expected)
+                    diff[parameter] =
+                        Json::object({{"expected", *expected},
+                                      {"actual", actual_value ? *actual_value : Json::null()}});
             }
         }
-        if (const auto owner = fields.find("declaringOwner");
-            owner != fields.end() && playback_audio_owner(*owner, state) !=
-                                         std::optional<PresentationOwner>{winner->owner}) {
-            diff["declaringOwner"] = {{"expected", *owner}, {"actual", actual["declaringOwner"]}};
+        if (const auto* owner = json_access::member(fields, "declaringOwner");
+            owner && playback_audio_owner(*owner, state) !=
+                         std::optional<PresentationOwner>{winner->owner}) {
+            const auto* actual_owner = json_access::member(actual, "declaringOwner");
+            diff["declaringOwner"] = Json::object(
+                {{"expected", *owner}, {"actual", actual_owner ? *actual_owner : Json::null()}});
         }
         passed = diff.empty();
     }
@@ -425,11 +429,11 @@ TypedPlaybackExpectationReport evaluate_audio_filter(const TypedPlaybackExpectat
                                           passed ? "Expectation passed."
                                                  : "Effective desired Audio Filter did not match."};
     if (!passed)
-        report.details = Json{{"target", target_fields},
-                              {"filterKind", kind},
-                              {"expected", fields},
-                              {"actual", std::move(actual)},
-                              {"parameterDiff", std::move(diff)}};
+        report.details = Json::object({{"target", target_fields},
+                                       {"filterKind", kind},
+                                       {"expected", fields},
+                                       {"actual", std::move(actual)},
+                                       {"parameterDiff", std::move(diff)}});
     return report;
 }
 
@@ -445,27 +449,30 @@ TypedPlaybackExpectationReport evaluate_desired_audio(const TypedPlaybackExpecta
     });
     const bool absent = json_access::value_or(fields, "absent", false);
     bool passed = absent ? found == snapshot.desired_audio.end() : false;
-    Json actual = nullptr;
+    Json actual = Json::null();
     const auto locale = session.runtime_locale();
     if (found != snapshot.desired_audio.end()) {
         const auto* physical =
             session.compiled_project().resolve_audio_asset(found->asset, found->purpose, locale);
-        actual = {{"instanceId", found->instance.text()},
-                  {"instanceOwner", describe_audio_owner(found->owner)},
-                  {"asset", found->asset.text()},
-                  {"purpose", audio_purpose_name(found->purpose)},
-                  {"locale", locale},
-                  {"physicalAsset", nullptr},
-                  {"loopRange", nullptr}};
+        actual = Json::object({{"instanceId", found->instance.text()},
+                               {"instanceOwner", describe_audio_owner(found->owner)},
+                               {"asset", found->asset.text()},
+                               {"purpose", audio_purpose_name(found->purpose)},
+                               {"locale", locale},
+                               {"physicalAsset", Json::null()},
+                               {"loopRange", Json::null()}});
         if (physical) {
             actual["physicalAsset"] = physical->id.text();
             const auto range = compiled::resolve_audio_loop_range(*physical, found->loop_range);
             actual["loopRange"] =
-                range ? Json{{"startMs", range->start_ms}, {"endMs", range->end_ms}} : Json("full");
-            const auto expected_range = fields.find("loopRange");
-            passed = !absent && actual["asset"] == fields["asset"] &&
-                     actual["purpose"] == fields["purpose"] &&
-                     (expected_range == fields.end() || actual["loopRange"] == *expected_range);
+                range ? Json::object({{"startMs", range->start_ms}, {"endMs", range->end_ms}})
+                      : Json("full");
+            const auto* expected_range = json_access::member(fields, "loopRange");
+            const auto* expected_asset = json_access::member(fields, "asset");
+            const auto* expected_purpose = json_access::member(fields, "purpose");
+            passed = !absent && expected_asset && actual["asset"] == *expected_asset &&
+                     expected_purpose && actual["purpose"] == *expected_purpose &&
+                     (!expected_range || actual["loopRange"] == *expected_range);
         }
     }
     TypedPlaybackExpectationReport report{
@@ -473,7 +480,7 @@ TypedPlaybackExpectationReport evaluate_desired_audio(const TypedPlaybackExpecta
         passed ? "Expectation passed." : "Locale-resolved semantic desired audio did not match."};
     if (!passed)
         report.details =
-            Json{{"expected", fields}, {"actual", std::move(actual)}, {"locale", locale}};
+            Json::object({{"expected", fields}, {"actual", std::move(actual)}, {"locale", locale}});
     return report;
 }
 
@@ -514,9 +521,8 @@ evaluate_profile_playback_expectation(const TypedPlaybackExpectation& expectatio
         if (!id)
             return result(false, "Invalid profile property identity.");
         const auto found = profile.properties().find(*id.value_if());
-        const auto value = fields.find("value");
-        const auto expected =
-            value == fields.end() ? std::nullopt : expectation_persistable_value(*value);
+        const auto* value = json_access::member(fields, "value");
+        const auto expected = value ? expectation_persistable_value(*value) : std::nullopt;
         return result(found != profile.properties().end() && expected &&
                           persistable_values_equal(found->second, *expected),
                       "Profile property value did not match.");
@@ -573,10 +579,9 @@ TypedPlaybackExpectationReport evaluate_playback_expectation(
         if ((back != 0) != json_access::value_or(fields, "canRollback", false) ||
             (forward != 0) != json_access::value_or(fields, "canRollforward", false))
             return fail("Rollback availability did not match.");
-        const auto back_depth = fields.find("rollbackDepth");
-        const auto forward_depth = fields.find("rollforwardDepth");
-        if ((back_depth != fields.end() && *back_depth != back) ||
-            (forward_depth != fields.end() && *forward_depth != forward))
+        const auto* back_depth = json_access::member(fields, "rollbackDepth");
+        const auto* forward_depth = json_access::member(fields, "rollforwardDepth");
+        if ((back_depth && *back_depth != back) || (forward_depth && *forward_depth != forward))
             return fail("Rollback history depth did not match.");
         return pass();
     }
@@ -792,9 +797,8 @@ TypedPlaybackExpectationReport evaluate_playback_expectation(
         if (states.size() != 1)
             return fail(
                 "Layout state expectation requires exactly one live state slot for the Layout.");
-        const auto value = fields.find("value");
-        const auto expected =
-            value == fields.end() ? std::nullopt : expectation_persistable_value(*value);
+        const auto* value = json_access::member(fields, "value");
+        const auto expected = value ? expectation_persistable_value(*value) : std::nullopt;
         if (!expected)
             return fail("Layout state expectation contains an invalid persistable value.");
         if (expectation.op == TypedPlaybackExpectationOperator::Equal ||

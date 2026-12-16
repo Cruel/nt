@@ -6,7 +6,7 @@
 namespace noveltea::core {
 
 inline std::optional<std::uint64_t> decode_audio_time_ms(JsonDecoder& decoder,
-                                                         const nlohmann::json& value,
+                                                         const jsoncons::json& value,
                                                          std::string_view path,
                                                          std::string_view invalid_code)
 {
@@ -20,7 +20,7 @@ inline std::optional<std::uint64_t> decode_audio_time_ms(JsonDecoder& decoder,
 }
 
 inline std::optional<compiled::AudioLoopRange>
-decode_audio_loop_range(JsonDecoder& decoder, const nlohmann::json& value, std::string_view path,
+decode_audio_loop_range(JsonDecoder& decoder, const jsoncons::json& value, std::string_view path,
                         std::string_view invalid_code)
 {
     if (!decoder.object(value, path, {"startMs", "endMs"}))
@@ -44,25 +44,26 @@ decode_audio_loop_range(JsonDecoder& decoder, const nlohmann::json& value, std::
 }
 
 inline std::optional<compiled::AudioLoopOverride>
-decode_audio_loop_override(JsonDecoder& decoder, const nlohmann::json& value, std::string_view path,
+decode_audio_loop_override(JsonDecoder& decoder, const jsoncons::json& value, std::string_view path,
                            std::string_view invalid_code, bool saved)
 {
-    if ((saved && value.is_null()) || (!saved && value == "inherit"))
+    if ((saved && value.is_null()) ||
+        (!saved && value.is_string() && value.as_string_view() == "inherit"))
         return compiled::AudioLoopOverride{};
-    if (value == "full")
+    if (value.is_string() && value.as_string_view() == "full")
         return compiled::FullAudioLoop{};
     if (auto range = decode_audio_loop_range(decoder, value, path, invalid_code))
         return *range;
     return std::nullopt;
 }
 
-inline nlohmann::json encode_saved_audio_loop_override(const compiled::AudioLoopOverride& value)
+inline jsoncons::json encode_saved_audio_loop_override(const compiled::AudioLoopOverride& value)
 {
     if (std::holds_alternative<compiled::FullAudioLoop>(value))
-        return "full";
+        return jsoncons::json("full");
     if (const auto* range = std::get_if<compiled::AudioLoopRange>(&value))
-        return {{"startMs", range->start_ms}, {"endMs", range->end_ms}};
-    return nullptr;
+        return jsoncons::json::object({{"startMs", range->start_ms}, {"endMs", range->end_ms}});
+    return jsoncons::json::null();
 }
 
 } // namespace noveltea::core

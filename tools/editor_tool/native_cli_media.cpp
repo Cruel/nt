@@ -1,4 +1,5 @@
 #include "native_cli_media.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "native_cli_paths.hpp"
 #include "native_cli_media_pin.hpp"
 
@@ -193,7 +194,7 @@ bool token_present(std::string_view text, std::string_view token)
 }
 } // namespace
 
-nlohmann::json inspect_native_media_tool()
+jsoncons::json inspect_native_media_tool()
 {
     const char* override = std::getenv("NOVELTEA_FFMPEG");
     const bool bundled = override == nullptr;
@@ -239,9 +240,10 @@ nlohmann::json inspect_native_media_tool()
         if (!token_present(protocols, protocol))
             throw std::runtime_error("Media tool '" + text_path(executable) +
                                      "' is missing protocol " + std::string(protocol) + ".");
-    return {{"executable", text_path(executable)},
-            {"bundled", bundled},
-            {"version", match[1].str()},
-            {"release", bundled ? nlohmann::json(media_pin_release) : nlohmann::json(nullptr)}};
+    return jsoncons::json::object(
+        {{"executable", text_path(executable)},
+         {"bundled", bundled},
+         {"version", match[1].str()},
+         {"release", bundled ? jsoncons::json(media_pin_release) : jsoncons::json::null()}});
 }
 } // namespace noveltea::cli

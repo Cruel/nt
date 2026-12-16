@@ -4,7 +4,7 @@
 namespace noveltea::core::compiled::wire::detail {
 
 std::optional<AudioFilterMutation>
-decode_audio_filter_mutation(Decoder& d, const nlohmann::json& value, std::string_view path)
+decode_audio_filter_mutation(Decoder& d, const jsoncons::json& value, std::string_view path)
 {
     const auto invalid = [&]() -> std::optional<AudioFilterMutation> {
         d.error("compiled_project.invalid_audio_filter", "Invalid Audio Filter mutation.",
@@ -86,7 +86,7 @@ decode_audio_filter_mutation(Decoder& d, const nlohmann::json& value, std::strin
     return result;
 }
 
-std::optional<RuntimeValue> decode_runtime_value(Decoder& decoder, const nlohmann::json& value,
+std::optional<RuntimeValue> decode_runtime_value(Decoder& decoder, const jsoncons::json& value,
                                                  std::string_view pointer, bool allow_null)
 {
     if (value.is_null()) {
@@ -97,19 +97,17 @@ std::optional<RuntimeValue> decode_runtime_value(Decoder& decoder, const nlohman
     }
     if (const auto decoded = json_access::get<bool>(value))
         return RuntimeValue{*decoded};
-    if (const auto* integer = value.get_ptr<const nlohmann::json::number_integer_t*>())
-        return RuntimeValue{static_cast<std::int64_t>(*integer)};
-    if (const auto* integer = value.get_ptr<const nlohmann::json::number_unsigned_t*>()) {
-        if (*integer <= static_cast<nlohmann::json::number_unsigned_t>(
-                            std::numeric_limits<std::int64_t>::max()))
-            return RuntimeValue{static_cast<std::int64_t>(*integer)};
+    if (value.is_int64() || value.is_uint64()) {
+        if (const auto integer = json_access::get<std::int64_t>(value))
+            return RuntimeValue{*integer};
         decoder.error(k_code_number, "Integer is outside the signed 64-bit runtime range.",
                       std::string(pointer));
         return std::nullopt;
     }
-    if (const auto* number = value.get_ptr<const nlohmann::json::number_float_t*>()) {
-        if (std::isfinite(*number))
-            return RuntimeValue{static_cast<double>(*number)};
+    if (value.is_double()) {
+        const auto number = json_access::get<double>(value);
+        if (number && std::isfinite(*number))
+            return RuntimeValue{*number};
         decoder.error(k_code_number, "Number must be finite.", std::string(pointer));
         return std::nullopt;
     }
@@ -140,25 +138,23 @@ std::optional<RuntimeValue> decode_runtime_value(Decoder& decoder, const nlohman
 }
 
 std::optional<PersistableValue>
-decode_persistable_value(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_persistable_value(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (value.is_null())
         return PersistableValue{std::monostate{}};
     if (const auto decoded = json_access::get<bool>(value))
         return PersistableValue{*decoded};
-    if (const auto* integer = value.get_ptr<const nlohmann::json::number_integer_t*>())
-        return PersistableValue{static_cast<std::int64_t>(*integer)};
-    if (const auto* integer = value.get_ptr<const nlohmann::json::number_unsigned_t*>()) {
-        if (*integer <= static_cast<nlohmann::json::number_unsigned_t>(
-                            std::numeric_limits<std::int64_t>::max()))
-            return PersistableValue{static_cast<std::int64_t>(*integer)};
+    if (value.is_int64() || value.is_uint64()) {
+        if (const auto integer = json_access::get<std::int64_t>(value))
+            return PersistableValue{*integer};
         decoder.error(k_code_number, "Integer is outside the signed 64-bit persistable range.",
                       std::string(pointer));
         return std::nullopt;
     }
-    if (const auto* number = value.get_ptr<const nlohmann::json::number_float_t*>()) {
-        if (std::isfinite(*number))
-            return PersistableValue{static_cast<double>(*number)};
+    if (value.is_double()) {
+        const auto number = json_access::get<double>(value);
+        if (number && std::isfinite(*number))
+            return PersistableValue{*number};
         decoder.error(k_code_number, "Persistable number must be finite.", std::string(pointer));
         return std::nullopt;
     }
@@ -169,7 +165,9 @@ decode_persistable_value(Decoder& decoder, const nlohmann::json& value, std::str
         array.reserve(value.size());
         for (std::size_t index = 0; index < value.size(); ++index) {
             const auto item_pointer = pointer_child(pointer, std::to_string(index));
-            auto item = decode_persistable_value(decoder, value[index], item_pointer);
+            const auto* elem = json_access::element(value, index);
+            auto item =
+                elem ? decode_persistable_value(decoder, *elem, item_pointer) : std::nullopt;
             if (!item)
                 return std::nullopt;
             array.push_back(std::move(*item));
@@ -179,13 +177,15 @@ decode_persistable_value(Decoder& decoder, const nlohmann::json& value, std::str
     if (value.is_object()) {
         PersistableValue::Object object;
         object.reserve(value.size());
-        for (const auto& [key, member] : value.items()) {
+        for (const auto& entry : value.object_range()) {
+            const auto key = std::string(entry.key());
             if (key.empty()) {
                 decoder.error(k_code_type, "Persistable object keys must not be empty.",
                               std::string(pointer));
                 return std::nullopt;
             }
-            auto decoded = decode_persistable_value(decoder, member, pointer_child(pointer, key));
+            auto decoded =
+                decode_persistable_value(decoder, entry.value(), pointer_child(pointer, key));
             if (!decoded)
                 return std::nullopt;
             object.emplace_back(key, std::move(*decoded));
@@ -196,7 +196,7 @@ decode_persistable_value(Decoder& decoder, const nlohmann::json& value, std::str
     return std::nullopt;
 }
 
-std::optional<TextContent> decode_text(Decoder& decoder, const nlohmann::json& value,
+std::optional<TextContent> decode_text(Decoder& decoder, const jsoncons::json& value,
                                        std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"markup", "source"}))
@@ -251,24 +251,24 @@ std::optional<TextContent> decode_text(Decoder& decoder, const nlohmann::json& v
 
 namespace {
 std::optional<GameplayIdentityOperand> decode_gameplay_identity_operand(Decoder& decoder,
-                                                                        const nlohmann::json& value,
+                                                                        const jsoncons::json& value,
                                                                         std::string_view pointer);
 std::optional<LocationSubjectOperand> decode_location_subject_operand(Decoder& decoder,
-                                                                      const nlohmann::json& value,
+                                                                      const jsoncons::json& value,
                                                                       std::string_view pointer);
 std::optional<InteractableOperand> decode_interactable_operand(Decoder& decoder,
-                                                               const nlohmann::json& value,
+                                                               const jsoncons::json& value,
                                                                std::string_view pointer);
 std::optional<LocationOperand>
-decode_location_operand(Decoder& decoder, const nlohmann::json& value, std::string_view pointer);
+decode_location_operand(Decoder& decoder, const jsoncons::json& value, std::string_view pointer);
 std::optional<InventoryOperand>
-decode_inventory_operand(Decoder& decoder, const nlohmann::json& value, std::string_view pointer);
+decode_inventory_operand(Decoder& decoder, const jsoncons::json& value, std::string_view pointer);
 std::optional<ConditionInteractableMatcher>
-decode_condition_interactable_matcher(Decoder& decoder, const nlohmann::json& value,
+decode_condition_interactable_matcher(Decoder& decoder, const jsoncons::json& value,
                                       std::string_view pointer);
 } // namespace
 
-std::optional<Condition> decode_condition_impl(Decoder& decoder, const nlohmann::json& value,
+std::optional<Condition> decode_condition_impl(Decoder& decoder, const jsoncons::json& value,
                                                std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -291,7 +291,7 @@ std::optional<Condition> decode_condition_impl(Decoder& decoder, const nlohmann:
             conditions_value
                 ? decoder.array<Condition>(
                       *conditions_value, pointer_child(pointer, "conditions"),
-                      [&](const nlohmann::json& item,
+                      [&](const jsoncons::json& item,
                           const std::string& item_pointer) -> std::optional<Condition> {
                           return decode_condition_impl(decoder, item, item_pointer);
                       })
@@ -525,7 +525,7 @@ std::optional<Condition> decode_condition_impl(Decoder& decoder, const nlohmann:
     return std::nullopt;
 }
 
-std::optional<Effect> decode_effect_impl(Decoder& decoder, const nlohmann::json& value,
+std::optional<Effect> decode_effect_impl(Decoder& decoder, const jsoncons::json& value,
                                          std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -568,7 +568,7 @@ std::optional<Effect> decode_effect_impl(Decoder& decoder, const nlohmann::json&
 }
 
 std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
-                                                            const nlohmann::json& value,
+                                                            const jsoncons::json& value,
                                                             std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1198,7 +1198,7 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
     return std::nullopt;
 }
 
-std::optional<FlowTarget> decode_flow_target_impl(Decoder& decoder, const nlohmann::json& value,
+std::optional<FlowTarget> decode_flow_target_impl(Decoder& decoder, const jsoncons::json& value,
                                                   std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1249,7 +1249,7 @@ std::optional<FlowTarget> decode_flow_target_impl(Decoder& decoder, const nlohma
     return std::nullopt;
 }
 
-std::optional<Vector2> decode_vector2(Decoder& decoder, const nlohmann::json& value,
+std::optional<Vector2> decode_vector2(Decoder& decoder, const jsoncons::json& value,
                                       std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"x", "y"}))
@@ -1261,7 +1261,7 @@ std::optional<Vector2> decode_vector2(Decoder& decoder, const nlohmann::json& va
     return x && y ? std::optional<Vector2>(Vector2{*x, *y}) : std::nullopt;
 }
 
-std::optional<NormalizedRect> decode_rect(Decoder& decoder, const nlohmann::json& value,
+std::optional<NormalizedRect> decode_rect(Decoder& decoder, const jsoncons::json& value,
                                           std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"height", "width", "x", "y"}))
@@ -1313,7 +1313,7 @@ std::optional<NormalizedRect> decode_rect(Decoder& decoder, const nlohmann::json
 }
 
 std::optional<BackgroundPresentation>
-decode_background(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_background(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(
             value, pointer,
@@ -1350,13 +1350,12 @@ decode_background(Decoder& decoder, const nlohmann::json& value, std::string_vie
     std::vector<MaterialApplicationTextureOverride> material_textures;
     bool material_ok = material_value != nullptr;
     if (material_value && !material_value->is_null()) {
-        nlohmann::json application{
-            {"material", *material_value},
-            {"parameters",
-             material_parameters_value ? *material_parameters_value : nlohmann::json::array()},
-            {"textures",
-             material_textures_value ? *material_textures_value : nlohmann::json::array()},
-        };
+        auto application = jsoncons::json::object(
+            {{"material", *material_value},
+             {"parameters",
+              material_parameters_value ? *material_parameters_value : jsoncons::json::array()},
+             {"textures",
+              material_textures_value ? *material_textures_value : jsoncons::json::array()}});
         auto decoded = decode_material_application(decoder, application, pointer);
         material_ok = decoded.has_value();
         if (decoded) {
@@ -1380,7 +1379,7 @@ decode_background(Decoder& decoder, const nlohmann::json& value, std::string_vie
                                   std::move(material_textures)};
 }
 
-std::optional<RoomPlacementRef> decode_placement_ref(Decoder& decoder, const nlohmann::json& value,
+std::optional<RoomPlacementRef> decode_placement_ref(Decoder& decoder, const jsoncons::json& value,
                                                      std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"placementId", "room"}))
@@ -1401,7 +1400,7 @@ std::optional<RoomPlacementRef> decode_placement_ref(Decoder& decoder, const nlo
 
 namespace {
 std::optional<InventoryOwnerRef>
-decode_inventory_owner(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_inventory_owner(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected an Inventory owner object.", std::string(pointer));
@@ -1474,7 +1473,7 @@ decode_inventory_owner(Decoder& decoder, const nlohmann::json& value, std::strin
     return std::nullopt;
 }
 
-std::optional<InventoryRef> decode_inventory_ref(Decoder& decoder, const nlohmann::json& value,
+std::optional<InventoryRef> decode_inventory_ref(Decoder& decoder, const jsoncons::json& value,
                                                  std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"inventoryId", "owner"}))
@@ -1494,7 +1493,7 @@ std::optional<InventoryRef> decode_inventory_ref(Decoder& decoder, const nlohman
 }
 
 std::optional<GameplayIdentityOperand> decode_gameplay_identity_operand(Decoder& decoder,
-                                                                        const nlohmann::json& value,
+                                                                        const jsoncons::json& value,
                                                                         std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1592,7 +1591,7 @@ std::optional<GameplayIdentityOperand> decode_gameplay_identity_operand(Decoder&
 }
 
 std::optional<InteractableOperand>
-decode_interactable_operand(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_interactable_operand(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     auto decoded = decode_gameplay_identity_operand(decoder, value, pointer);
     if (!decoded)
@@ -1608,7 +1607,7 @@ decode_interactable_operand(Decoder& decoder, const nlohmann::json& value, std::
 }
 
 std::optional<LocationSubjectOperand> decode_location_subject_operand(Decoder& decoder,
-                                                                      const nlohmann::json& value,
+                                                                      const jsoncons::json& value,
                                                                       std::string_view pointer)
 {
     auto decoded = decode_gameplay_identity_operand(decoder, value, pointer);
@@ -1626,7 +1625,7 @@ std::optional<LocationSubjectOperand> decode_location_subject_operand(Decoder& d
     return std::nullopt;
 }
 
-std::optional<RoomOperand> decode_room_operand(Decoder& decoder, const nlohmann::json& value,
+std::optional<RoomOperand> decode_room_operand(Decoder& decoder, const jsoncons::json& value,
                                                std::string_view pointer)
 {
     auto decoded = decode_gameplay_identity_operand(decoder, value, pointer);
@@ -1643,7 +1642,7 @@ std::optional<RoomOperand> decode_room_operand(Decoder& decoder, const nlohmann:
 }
 
 std::optional<InventoryOwnerOperand> decode_inventory_owner_operand(Decoder& decoder,
-                                                                    const nlohmann::json& value,
+                                                                    const jsoncons::json& value,
                                                                     std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1680,7 +1679,7 @@ std::optional<InventoryOwnerOperand> decode_inventory_owner_operand(Decoder& dec
 }
 
 std::optional<InventoryOperand>
-decode_inventory_operand(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_inventory_operand(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected an Inventory operand object.", std::string(pointer));
@@ -1735,7 +1734,7 @@ decode_inventory_operand(Decoder& decoder, const nlohmann::json& value, std::str
 }
 
 std::optional<LocationOperand>
-decode_location_operand(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_location_operand(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected a Location operand object.", std::string(pointer));
@@ -1777,7 +1776,7 @@ decode_location_operand(Decoder& decoder, const nlohmann::json& value, std::stri
 }
 
 std::optional<ConditionInteractableMatcher>
-decode_condition_interactable_matcher(Decoder& decoder, const nlohmann::json& value,
+decode_condition_interactable_matcher(Decoder& decoder, const jsoncons::json& value,
                                       std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"definition", "exact", "properties", "traits"}))
@@ -1796,7 +1795,7 @@ decode_condition_interactable_matcher(Decoder& decoder, const nlohmann::json& va
         traits_value
             ? decoder.array<TraitId>(
                   *traits_value, pointer_child(pointer, "traits"),
-                  [&](const nlohmann::json& trait,
+                  [&](const jsoncons::json& trait,
                       const std::string& item_pointer) -> std::optional<TraitId> {
                       return decode_reference<TraitId>(decoder, trait, item_pointer, "trait");
                   })
@@ -1805,7 +1804,7 @@ decode_condition_interactable_matcher(Decoder& decoder, const nlohmann::json& va
         properties_value
             ? decoder.array<InteractablePropertyMatch>(
                   *properties_value, pointer_child(pointer, "properties"),
-                  [&](const nlohmann::json& item,
+                  [&](const jsoncons::json& item,
                       const std::string& item_pointer) -> std::optional<InteractablePropertyMatch> {
                       if (!decoder.object(item, item_pointer, {"propertyId", "value"}))
                           return std::nullopt;
@@ -1841,27 +1840,27 @@ decode_condition_interactable_matcher(Decoder& decoder, const nlohmann::json& va
 } // namespace
 
 std::optional<GameplayIdentityOperand>
-decode_prediction_identity_operand(Decoder& decoder, const nlohmann::json& value,
+decode_prediction_identity_operand(Decoder& decoder, const jsoncons::json& value,
                                    std::string_view pointer)
 {
     return decode_gameplay_identity_operand(decoder, value, pointer);
 }
 
 std::optional<LocationSubjectOperand>
-decode_prediction_location_subject_operand(Decoder& decoder, const nlohmann::json& value,
+decode_prediction_location_subject_operand(Decoder& decoder, const jsoncons::json& value,
                                            std::string_view pointer)
 {
     return decode_location_subject_operand(decoder, value, pointer);
 }
 
 std::optional<LocationOperand> decode_prediction_location_operand(Decoder& decoder,
-                                                                  const nlohmann::json& value,
+                                                                  const jsoncons::json& value,
                                                                   std::string_view pointer)
 {
     return decode_location_operand(decoder, value, pointer);
 }
 
-std::optional<InteractableLocation> decode_location(Decoder& decoder, const nlohmann::json& value,
+std::optional<InteractableLocation> decode_location(Decoder& decoder, const jsoncons::json& value,
                                                     std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1901,7 +1900,7 @@ std::optional<InteractableLocation> decode_location(Decoder& decoder, const nloh
     return std::nullopt;
 }
 
-std::optional<LayoutSource> decode_layout_source(Decoder& decoder, const nlohmann::json& value,
+std::optional<LayoutSource> decode_layout_source(Decoder& decoder, const jsoncons::json& value,
                                                  std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1937,7 +1936,7 @@ std::optional<LayoutSource> decode_layout_source(Decoder& decoder, const nlohman
     return std::nullopt;
 }
 
-std::optional<ScriptSource> decode_script_source(Decoder& decoder, const nlohmann::json& value,
+std::optional<ScriptSource> decode_script_source(Decoder& decoder, const jsoncons::json& value,
                                                  std::string_view pointer)
 {
     if (!value.is_object()) {

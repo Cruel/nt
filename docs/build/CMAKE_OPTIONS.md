@@ -15,7 +15,7 @@ provided, CMake emits a `FATAL_ERROR` with a clear message.
 | FreeType, HarfBuzz, SheenBidi, libunibreak | Engine-owned text shaping/layout. | Desktop: vcpkg packages. Web/Android: FetchContent. |
 
 The lower production modules remain backend-neutral. `noveltea_domain` has no third-party runtime
-dependency. `noveltea_content` uses nlohmann-json and miniz headers privately at named external
+dependency. `noveltea_content` uses jsoncons and miniz headers privately at named external
 boundaries. `noveltea_runtime` depends on domain/content; `noveltea_presentation` depends on
 domain/runtime; and `noveltea_script_lua` depends on domain/runtime while keeping Lua/sol2 private.
 SDL, bgfx, RmlUi, miniaudio, text backends, Twink, and optional ImGui belong to `noveltea_engine`.
@@ -62,7 +62,6 @@ set `-DNOVELTEA_ENABLE_OZZ_ANIMATION=ON`. Android Gradle builds default to Ozz e
 | `NOVELTEA_LOCAL_RMLUI_BGFX_DIR` | `${CMAKE_SOURCE_DIR}/rmlui-bgfx` | Local checkout path used when `NOVELTEA_USE_LOCAL_RMLUI_BGFX=ON`. |
 | `NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY` | `https://github.com/Cruel/rmlui-bgfx.git` | FetchContent repository for `rmlui-bgfx`. |
 | `NOVELTEA_RMLUI_BGFX_GIT_TAG` | `a1b330d3f9205f120bfec3b7004b1b4dc45d303d` | FetchContent ref for `rmlui-bgfx`, including the frame-submission result contract. |
-| `NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS` | `JSON_NOEXCEPTION=1` | Semicolon-separated definitions applied only to direct nlohmann-json consumers. Keep the default unless the JSON boundary implementation and its failure-path coverage are updated together. |
 
 For local tandem development with a checkout beside `nt`, use the dedicated preset or enable the explicit local dependency mode:
 

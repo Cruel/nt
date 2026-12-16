@@ -80,6 +80,19 @@ foreach(index RANGE 0 ${last_command})
     string(JSON command GET "${record}" command)
     string(JSON output GET "${record}" output)
 
+    # The exception-enabled authoring implementation has a private namespace;
+    # every other consumer must share the nonthrowing runtime configuration.
+    if(command MATCHES "[/-]Djsoncons=noveltea_authoring_jsoncons")
+        if(command MATCHES "[/-]DJSONCONS_NO_EXCEPTIONS" OR
+           NOT source MATCHES "/tools/project_authoring/|/cmake/jsoncons_authoring_mode_probe\\.cpp$" OR
+           NOT output MATCHES "CMakeFiles[/\\\\](noveltea_project_authoring_(contracts|yaml|session)|noveltea-authoring-node|noveltea-(schema|flow|flow-session|dialogue-scene|yaml|room-session|room-map|project-session|semantic-graph|character-archetype|asset-animation|material|interactable-inventory|verb-interaction|test|localization|layout|jsoncons-mode)-certify)\\.dir[/\\\\]")
+            message(FATAL_ERROR "Conflicting or leaked private authoring jsoncons configuration: ${source}")
+        endif()
+    elseif(command MATCHES "noveltea_jsoncons-src[/\\\\]include" AND
+           NOT command MATCHES "[/-]DJSONCONS_NO_EXCEPTIONS=1")
+        message(FATAL_ERROR "Unconfigured jsoncons consumer: ${source}")
+    endif()
+
     # Host compiler/schema tooling and the PE resource/platform-publication
     # host-tool certifications (including Android Gradle/APK fixtures) are
     # isolated from players and use the host exception/RTTI model. Narrative
@@ -99,6 +112,9 @@ foreach(index RANGE 0 ${last_command})
         set(is_first_party FALSE)
     endif()
     if(is_first_party)
+        if(NOT command MATCHES "[/-]DJSONCONS_NO_EXCEPTIONS=1")
+            message(FATAL_ERROR "First-party compile command lacks JSONCONS_NO_EXCEPTIONS=1: ${source}")
+        endif()
         math(EXPR found_first_party_commands "${found_first_party_commands} + 1")
         foreach(required IN LISTS required_compiler_flags)
             string(FIND " ${command} " " ${required} " flag_position)
@@ -213,7 +229,21 @@ if(platform_name STREQUAL "linux")
     if(link_command MATCHES "vcpkg_installed/x64-linux/")
         message(FATAL_ERROR "Runtime link graph contains an ordinary x64-linux vcpkg archive")
     endif()
-    if(NOT link_command MATCHES "vcpkg_installed/x64-linux-noveltea/")
+    # The host-authoring Release preset has its own vcpkg feature closure,
+    # but uses the same runtime compiler policy as the standard Linux triplet.
+    # Require the configured policy triplet, not merely an arbitrary Linux ABI.
+    set(policy_triplet "x64-linux-noveltea")
+    if(EXISTS "${BUILD_DIR}/CMakeCache.txt")
+        file(STRINGS "${BUILD_DIR}/CMakeCache.txt" configured_triplet
+            REGEX "^VCPKG_TARGET_TRIPLET:[^=]+=")
+        if(configured_triplet)
+            string(REGEX REPLACE "^[^=]+=" "" policy_triplet "${configured_triplet}")
+        endif()
+    endif()
+    if(NOT policy_triplet MATCHES "^x64-linux(-authoring)?-noveltea$")
+        message(FATAL_ERROR "Unsupported Linux runtime policy triplet: ${policy_triplet}")
+    endif()
+    if(NOT link_command MATCHES "vcpkg_installed/${policy_triplet}/")
         message(FATAL_ERROR "Runtime link graph does not contain the NovelTea policy triplet")
     endif()
     if(link_command MATCHES "vcpkg_installed/[^ ]*/[^ ]*rmlui")

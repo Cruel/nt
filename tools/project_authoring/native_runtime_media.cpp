@@ -1,4 +1,5 @@
 #include "native_runtime_media.hpp"
+#include "noveltea/core/json_access.hpp"
 #include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
 #include "source_authority.hpp"
@@ -47,7 +48,9 @@
 namespace noveltea::cli {
 namespace {
 namespace fs = std::filesystem;
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+using OrderedJson = jsoncons::ojson;
+namespace json_access = core::json_access;
 
 using VideoError = MediaPreparationError;
 
@@ -517,14 +520,16 @@ struct ColorConversion {
 
 [[nodiscard]] Json native_alpha_encode(const Json& request)
 {
-    const auto serialized = request.dump();
+    const auto serialized = json_access::dump(request);
     std::vector<std::uint8_t> response(256 * 1024);
     const auto size = noveltea_tooling_encode_alpha_webp_json(
         reinterpret_cast<const std::uint8_t*>(serialized.data()), serialized.size(),
         response.data(), response.size());
     if (size > response.size())
         throw VideoError("Native alpha encoder response exceeded its bounded output.");
-    return Json::parse(response.begin(), response.begin() + static_cast<std::ptrdiff_t>(size));
+    return json_access::parse(
+               std::string_view(reinterpret_cast<const char*>(response.data()), size))
+        .value();
 }
 
 // One projection for both freshly transcoded and verified cached media.
@@ -532,17 +537,17 @@ struct ColorConversion {
                                          const fs::path& destination, const Json& metadata,
                                          Json& artifact)
 {
-    const auto animation = request.at("animationId").get<std::string>();
-    const auto motion = request.at("motionId").get<std::string>();
+    const auto animation = request.at("animationId").as<std::string>();
+    const auto motion = request.at("motionId").as<std::string>();
     const auto& canvas = request.at("canvas");
     const auto package_path = "assets/.prepared-media/" + segment(animation) + "/" +
                               segment(motion) + "/" + key.substr(0, 16) + "/opaque.webm";
     const auto append_file = [&](const std::string& filename, const std::string& path,
                                  const std::string& suffix, const Json& hash) {
-        Json entry{{"source", runtime_path_to_utf8(destination / filename)},
-                   {"packagePath", path},
-                   {"storage", "stored"},
-                   {"expectedSha256", hash}};
+        Json entry = Json::object({{"source", runtime_path_to_utf8(destination / filename)},
+                                   {"packagePath", path},
+                                   {"storage", "stored"},
+                                   {"expectedSha256", hash}});
         artifact["packageOptions"]["fileEntries"].push_back(entry);
         entry["assetId"] = "prepared-media:" + animation + ":" + motion + ":" + suffix;
         entry["kind"] = "prepared-media";
@@ -551,13 +556,13 @@ struct ColorConversion {
     const auto append_warning = [&](std::string code, std::string message) {
         const auto owner = "/animations/" + animation;
         artifact["diagnostics"].push_back(
-            {{"code", std::move(code)},
-             {"severity", "warning"},
-             {"path", owner + "/data/motions"},
-             {"message", std::move(message)},
-             {"category", "Animations"},
-             {"boundaries", Json::array({"authoring", "runtime-package"})},
-             {"ownerPaths", Json::array({owner})}});
+            Json::object({{"code", std::move(code)},
+                          {"severity", "warning"},
+                          {"path", owner + "/data/motions"},
+                          {"message", std::move(message)},
+                          {"category", "Animations"},
+                          {"boundaries", Json::array({"authoring", "runtime-package"})},
+                          {"ownerPaths", Json::array({owner})}}));
     };
     if (metadata.at("reducedPrecision") == true)
         append_warning("animation.video.color-precision-reduced",
@@ -570,17 +575,17 @@ struct ColorConversion {
                            "' contains audio. Generic Animation is visual-only; embedded audio is "
                            "ignored and removed from the prepared runtime representation.");
     append_file("opaque.webm", package_path, "browser", metadata.at("videoSha256"));
-    Json result{
-        {"animationId", animation},
-        {"motionId", motion},
-        {"representation", "opaque-vp9-webm"},
-        {"contentHash", key},
-        {"browserVideo",
-         {{"path", package_path}, {"width", canvas.at("width")}, {"height", canvas.at("height")}}},
-        {"frames", metadata.at("frames")}};
+    Json result = Json::object({{"animationId", animation},
+                                {"motionId", motion},
+                                {"representation", "opaque-vp9-webm"},
+                                {"contentHash", key},
+                                {"browserVideo", Json::object({{"path", package_path},
+                                                               {"width", canvas.at("width")},
+                                                               {"height", canvas.at("height")}})},
+                                {"frames", metadata.at("frames")}});
     if (!metadata.at("alphaSha256").is_null()) {
         const auto alpha_path = package_path.substr(0, package_path.size() - 11) + "alpha.webp";
-        result["alphaWebp"] = {{"path", alpha_path}};
+        result["alphaWebp"] = Json::object({{"path", alpha_path}});
         append_file("alpha.webp", alpha_path, "alpha", metadata.at("alphaSha256"));
     }
     return result;
@@ -595,22 +600,28 @@ struct ColorConversion {
             fs::is_symlink(fs::symlink_status(metadata_path)) ||
             !fs::is_regular_file(metadata_path))
             return std::nullopt;
-        auto metadata = Json::parse(read(metadata_path, 4ull * 1024 * 1024));
-        if (!metadata.is_object() || metadata.size() != 8 ||
+        auto parsed = json_access::parse(read(metadata_path, 4ull * 1024 * 1024));
+        if (!parsed)
+            return std::nullopt;
+        auto& metadata = *parsed;
+        if (!metadata.is_object() || metadata.size() != 8 || !metadata.contains("schema") ||
+            !metadata.contains("version") || !metadata.contains("contentHash") ||
+            !metadata.contains("reducedPrecision") || !metadata.contains("audioIgnored") ||
+            !metadata.contains("frames") || !metadata.contains("videoSha256") ||
+            !metadata.contains("alphaSha256") ||
             metadata.at("schema") != "noveltea.private.prepared-media-cache" ||
             metadata.at("version") != 1 || metadata.at("contentHash") != Json(key) ||
-            !metadata.at("reducedPrecision").is_boolean() ||
-            !metadata.at("audioIgnored").is_boolean())
+            !metadata.at("reducedPrecision").is_bool() || !metadata.at("audioIgnored").is_bool())
             return std::nullopt;
         const auto& frames = metadata.at("frames");
         if (!frames.is_array() || frames.empty() || frames.size() > 65536)
             return std::nullopt;
         std::uint64_t total = 0;
-        for (const auto& frame : frames) {
-            if (!frame.is_object() || frame.size() != 1 ||
-                !frame.at("durationMs").is_number_unsigned())
+        for (const auto& frame : frames.array_range()) {
+            if (!frame.is_object() || frame.size() != 1 || !frame.contains("durationMs") ||
+                !frame.at("durationMs").is_uint64())
                 return std::nullopt;
-            const auto duration = frame.at("durationMs").get<std::uint64_t>();
+            const auto duration = frame.at("durationMs").as<std::uint64_t>();
             if (duration == 0 || duration > 86'400'000 || total > 86'400'000 - duration)
                 return std::nullopt;
             total += duration;
@@ -619,14 +630,13 @@ struct ColorConversion {
             const auto path = destination / name;
             return hash.is_string() && !fs::is_symlink(fs::symlink_status(path)) &&
                    fs::is_regular_file(path) &&
-                   "sha256:" + digest(read(path, 128ull * 1024 * 1024)) ==
-                       hash.get_ref<const std::string&>();
+                   "sha256:" + digest(read(path, 128ull * 1024 * 1024)) == hash.as<std::string>();
         };
         if (!matches("opaque.webm", metadata.at("videoSha256")) ||
             (!metadata.at("alphaSha256").is_null() &&
              !matches("alpha.webp", metadata.at("alphaSha256"))))
             return std::nullopt;
-        return metadata;
+        return parsed;
     } catch (const std::exception&) {
         return std::nullopt;
     }
@@ -636,42 +646,49 @@ struct ColorConversion {
                                  Json& artifact, const std::function<bool()>& cancelled,
                                  const fs::path& cache_root, const fs::path& work_root)
 {
-    const auto relative = request.at("sourcePath").get<std::string>();
+    const auto relative = request.at("sourcePath").as<std::string>();
     if (!revisions.contains(relative))
         throw VideoError("Video source is missing an admitted physical revision.",
                          MediaFailureKind::InvalidContent);
     const auto input = source_path(root, relative);
     const auto source = read(input, 512ull * 1024 * 1024);
     if (!revisions.at(relative).is_string() ||
-        !authoring::source_revision_matches(source, revisions.at(relative).get<std::string>()))
+        !authoring::source_revision_matches(source, revisions.at(relative).as<std::string>()))
         throw VideoError("Video source changed after Project admission.",
                          MediaFailureKind::SourceDrift);
     const auto& canvas = request.at("canvas");
-    const int width = canvas.at("width").get<int>();
-    const int height = canvas.at("height").get<int>();
+    const int width = canvas.at("width").as<int>();
+    const int height = canvas.at("height").as<int>();
     if (width < 1 || height < 1 || width > 10000 || height > 10000)
         throw VideoError("Video canvas exceeds the native decoder's bounds.",
                          MediaFailureKind::InvalidContent);
-    const Json range = request.value("sourceRange", Json(nullptr));
-    const Json sampling = request.value("frameSampling", Json{{"mode", "source"}});
-    const nlohmann::ordered_json ordered_canvas{{"width", width}, {"height", height}};
-    nlohmann::ordered_json ordered_range = nullptr;
+    const Json range = request.contains("sourceRange") ? request.at("sourceRange") : Json::null();
+    const Json sampling = request.contains("frameSampling")
+                              ? request.at("frameSampling")
+                              : Json(Json::object({{"mode", "source"}}));
+    const OrderedJson ordered_canvas = OrderedJson::object({{"width", width}, {"height", height}});
+    OrderedJson ordered_range = nullptr;
     if (!range.is_null())
-        ordered_range = {{"startMs", range.at("startMs")}, {"endMs", range.at("endMs")}};
-    nlohmann::ordered_json ordered_sampling = {{"mode", sampling.at("mode")}};
+        ordered_range =
+            OrderedJson::object({{"startMs", json_access::to_ordered(range.at("startMs"))},
+                                 {"endMs", json_access::to_ordered(range.at("endMs"))}});
+    OrderedJson ordered_sampling =
+        OrderedJson::object({{"mode", json_access::to_ordered(sampling.at("mode"))}});
     if (sampling.contains("percent"))
-        ordered_sampling["percent"] = sampling.at("percent");
+        ordered_sampling["percent"] = json_access::to_ordered(sampling.at("percent"));
     if (sampling.contains("fps"))
-        ordered_sampling["fps"] = {{"numerator", sampling.at("fps").at("numerator")},
-                                   {"denominator", sampling.at("fps").at("denominator")}};
-    nlohmann::ordered_json key_data{{"animationId", request.at("animationId")},
-                                    {"motionId", request.at("motionId")},
-                                    {"canvas", ordered_canvas},
-                                    {"sourceRange", ordered_range},
-                                    {"sampling", ordered_sampling},
-                                    {"representationVersion", 5},
-                                    {"toolRelease", "ffmpeg-r3"}};
-    const auto key = digest(source + std::string(1, '\0') + key_data.dump());
+        ordered_sampling["fps"] = OrderedJson::object(
+            {{"numerator", json_access::to_ordered(sampling.at("fps").at("numerator"))},
+             {"denominator", json_access::to_ordered(sampling.at("fps").at("denominator"))}});
+    OrderedJson key_data =
+        OrderedJson::object({{"animationId", json_access::to_ordered(request.at("animationId"))},
+                             {"motionId", json_access::to_ordered(request.at("motionId"))},
+                             {"canvas", ordered_canvas},
+                             {"sourceRange", ordered_range},
+                             {"sampling", ordered_sampling},
+                             {"representationVersion", 5},
+                             {"toolRelease", "ffmpeg-r3"}});
+    const auto key = digest(source + std::string(1, '\0') + json_access::dump(key_data));
     const auto& cache = cache_root.empty() ? root : cache_root;
     const auto parent = cache / ".noveltea/build/prepared-media";
     for (const auto& candidate : {cache / ".noveltea", cache / ".noveltea/build", parent}) {
@@ -725,8 +742,8 @@ struct ColorConversion {
                    source_samples[source_samples.size() - 2].time_ms;
     std::string filter = "setpts=PTS-STARTPTS";
     if (!range.is_null()) {
-        const auto start = range.at("startMs").get<std::int64_t>();
-        const auto stop = range.at("endMs").get<std::int64_t>();
+        const auto start = range.at("startMs").as<std::int64_t>();
+        const auto stop = range.at("endMs").as<std::int64_t>();
         if (start < 0 || stop <= start)
             throw VideoError("Video motion has an invalid clip range.",
                              MediaFailureKind::InvalidContent);
@@ -740,15 +757,15 @@ struct ColorConversion {
                   std::to_string(end - 1) + ")',setpts='if(eq(N\\,0)\\,0\\,PTS-" + seconds(start) +
                   "/TB)'";
     }
-    const auto mode = sampling.at("mode").get<std::string>();
+    const auto mode = sampling.at("mode").as<std::string>();
     if (mode == "target-fps") {
         const auto fps = sampling.at("fps");
-        filter += ",fps=fps=" + std::to_string(fps.at("numerator").get<int>()) + "/" +
-                  std::to_string(fps.at("denominator").get<int>()) + ":round=near";
+        filter += ",fps=fps=" + std::to_string(fps.at("numerator").as<int>()) + "/" +
+                  std::to_string(fps.at("denominator").as<int>()) + ":round=near";
         filter += ",trim=end=" + seconds(static_cast<std::int64_t>(std::round(endpoint)));
     } else if (mode == "retain-percent") {
         const int count = static_cast<int>(end - first);
-        const double percent = sampling.at("percent").get<double>();
+        const double percent = sampling.at("percent").as<double>();
         const int kept =
             std::min(count, std::max(1, static_cast<int>(std::round(count * percent / 100))));
         if (kept == 1)
@@ -838,7 +855,7 @@ struct ColorConversion {
                             : static_cast<std::int64_t>(std::round(endpoint));
         if (to <= from)
             throw VideoError("Prepared VP9 frame duration is invalid.");
-        frames.push_back({{"durationMs", to - from}});
+        frames.push_back(Json::object({{"durationMs", to - from}}));
         durations.push_back(static_cast<std::uint64_t>(to - from));
     }
     const auto browser_bytes = read(stage_video, 128ull * 1024 * 1024);
@@ -901,38 +918,40 @@ struct ColorConversion {
                                            "-f",
                                            "webp",
                                            "pipe:1"});
-        const auto alpha =
-            native_alpha_encode({{"executable", runtime_path_to_utf8(absolute_ffmpeg_binary())},
-                                 {"arguments", arguments},
-                                 {"durationsMs", durations},
-                                 {"width", width},
-                                 {"height", height},
-                                 {"outputPath", runtime_path_to_utf8(stage_alpha)}});
-        if (!alpha.value("ok", false))
-            throw VideoError("Native animated WebP alpha preparation failed: " +
-                             alpha.value("error", std::string("invalid runtime alpha")));
-        encoded_alpha = alpha.value("hasAlpha", false);
+        const auto alpha = native_alpha_encode(
+            Json::object({{"executable", runtime_path_to_utf8(absolute_ffmpeg_binary())},
+                          {"arguments", arguments},
+                          {"durationsMs", durations},
+                          {"width", width},
+                          {"height", height},
+                          {"outputPath", runtime_path_to_utf8(stage_alpha)}}));
+        if (!json_access::value_or(alpha, "ok", false))
+            throw VideoError(
+                "Native animated WebP alpha preparation failed: " +
+                json_access::value_or(alpha, "error", std::string("invalid runtime alpha")));
+        encoded_alpha = json_access::value_or(alpha, "hasAlpha", false);
         if (encoded_alpha && read(stage_alpha, 128ull * 1024 * 1024).empty())
             throw VideoError("Animated WebP alpha output is empty.");
     }
     if (cancelled && cancelled())
         throw VideoError("Video preparation was cancelled.");
     if (!authoring::source_revision_matches(read(input, 512ull * 1024 * 1024),
-                                            revisions.at(relative).get<std::string>()))
+                                            revisions.at(relative).as<std::string>()))
         throw VideoError("Video source changed while preparing media.",
                          MediaFailureKind::SourceDrift);
     const auto alpha_digest =
         encoded_alpha ? "sha256:" + digest(read(stage_alpha, 128ull * 1024 * 1024)) : std::string{};
-    const Json metadata{{"schema", "noveltea.private.prepared-media-cache"},
-                        {"version", 1},
-                        {"contentHash", key},
-                        {"frames", std::move(frames)},
-                        {"videoSha256", "sha256:" + digest(browser_bytes)},
-                        {"alphaSha256", encoded_alpha ? Json(alpha_digest) : Json(nullptr)},
-                        {"reducedPrecision", color.reduced_precision},
-                        {"audioIgnored", probe.stderr_text.find(" Audio:") != std::string::npos}};
+    const Json metadata =
+        Json::object({{"schema", "noveltea.private.prepared-media-cache"},
+                      {"version", 1},
+                      {"contentHash", key},
+                      {"frames", std::move(frames)},
+                      {"videoSha256", "sha256:" + digest(browser_bytes)},
+                      {"alphaSha256", encoded_alpha ? Json(alpha_digest) : Json(nullptr)},
+                      {"reducedPrecision", color.reduced_precision},
+                      {"audioIgnored", probe.stderr_text.find(" Audio:") != std::string::npos}});
     if (!cache_root.empty())
-        write(stage / "focused-cache.json", metadata.dump());
+        write(stage / "focused-cache.json", json_access::dump(metadata));
     const auto existing_status = fs::symlink_status(destination);
     if (fs::exists(existing_status) &&
         (fs::is_symlink(existing_status) || !fs::is_directory(existing_status)))
@@ -988,8 +1007,9 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                                   const fs::path& root, const std::function<bool()>& cancelled,
                                   const fs::path& cache_root)
 {
-    Json manifest{
-        {"schema", "noveltea.private.prepared-media"}, {"version", 1}, {"motions", Json::array()}};
+    Json manifest = Json::object({{"schema", "noveltea.private.prepared-media"},
+                                  {"version", 1},
+                                  {"motions", Json::array()}});
     struct WorkDirectory {
         fs::path path;
         ~WorkDirectory()
@@ -1000,11 +1020,12 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             }
         }
     } work;
-    const auto animations = project.value("animations", Json::object());
-    for (const auto& [id, record] : animations.items()) {
+    const auto animations =
+        project.contains("animations") ? project.at("animations") : Json(Json::object());
+    for (const auto& [id, record] : animations.object_range()) {
         const auto& data = record.at("data");
-        for (const auto& motion : data.at("motions")) {
-            if (motion.value("kind", "") != "video")
+        for (const auto& motion : data.at("motions").array_range()) {
+            if (json_access::value_or(motion, "kind", std::string{}) != "video")
                 continue;
             if (!cache_root.empty() && work.path.empty()) {
                 const auto candidate = focused_media_work_directory(cache_root, root.parent_path());
@@ -1019,16 +1040,16 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                 work.path = candidate;
                 fs::permissions(work.path, fs::perms::owner_all, fs::perm_options::replace);
             }
-            const auto asset_id = motion.at("video").at("$ref").at("id").get<std::string>();
+            const auto asset_id = motion.at("video").at("$ref").at("id").as<std::string>();
             const auto& asset = project.at("assets").at(asset_id).at("data");
-            if (asset.value("kind", "") != "video")
+            if (json_access::value_or(asset, "kind", std::string{}) != "video")
                 throw VideoError("Animation video motion must reference a Video Asset.",
                                  MediaFailureKind::InvalidContent);
-            Json request{{"animationId", id},
-                         {"motionId", motion.at("id")},
-                         {"assetId", asset_id},
-                         {"sourcePath", asset.at("source").at("path")},
-                         {"canvas", data.at("canvas")}};
+            Json request = Json::object({{"animationId", id},
+                                         {"motionId", motion.at("id")},
+                                         {"assetId", asset_id},
+                                         {"sourcePath", asset.at("source").at("path")},
+                                         {"canvas", data.at("canvas")}});
             for (const auto* optional : {"sourceRange", "frameSampling"})
                 if (motion.contains(optional))
                     request[optional] = motion.at(optional);
@@ -1037,24 +1058,25 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                                                             cancelled, cache_root, work.path));
             } catch (const MediaPreparationError& error) {
                 throw VideoError("Cannot prepare Animation '" + id + "' motion '" +
-                                     motion.at("id").get<std::string>() + "': " + error.what(),
+                                     motion.at("id").as<std::string>() + "': " + error.what(),
                                  error.kind);
             } catch (const std::exception& error) {
                 throw VideoError("Cannot prepare Animation '" + id + "' motion '" +
-                                 motion.at("id").get<std::string>() + "': " + error.what());
+                                 motion.at("id").as<std::string>() + "': " + error.what());
             }
         }
     }
     if (!manifest["motions"].empty()) {
         artifact["packageOptions"]["textEntries"].push_back(
-            {{"text", manifest.dump()},
-             {"packagePath", "assets/.prepared-media/manifest.json"},
-             {"storage", "compressed"}});
+            Json::object({{"text", json_access::dump(manifest)},
+                          {"packagePath", "assets/.prepared-media/manifest.json"},
+                          {"storage", "compressed"}}));
         const auto media_files =
-            std::count_if(artifact.at("fileEntries").begin(), artifact.at("fileEntries").end(),
+            std::count_if(artifact.at("fileEntries").array_range().begin(),
+                          artifact.at("fileEntries").array_range().end(),
                           [](const Json& item) { return item.at("kind") == "prepared-media"; });
         artifact["manifestPreview"]["entryCount"] =
-            artifact["manifestPreview"]["entryCount"].get<std::size_t>() + media_files + 1;
+            artifact["manifestPreview"]["entryCount"].as<std::size_t>() + media_files + 1;
         artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
     }
 }

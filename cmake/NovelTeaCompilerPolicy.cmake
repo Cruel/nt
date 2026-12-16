@@ -10,12 +10,13 @@ function(noveltea_apply_runtime_compiler_policy target)
             $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
             $<$<COMPILE_LANGUAGE:CXX>:/Zc:preprocessor>
             $<$<COMPILE_LANGUAGE:CXX>:/FI${CMAKE_SOURCE_DIR}/engine/include/noveltea/core/compiler_policy.hpp>)
-        target_compile_definitions("${target}" PRIVATE _HAS_EXCEPTIONS=0)
+        target_compile_definitions("${target}" PRIVATE _HAS_EXCEPTIONS=0 JSONCONS_NO_EXCEPTIONS=1)
     else()
         target_compile_options("${target}" PRIVATE
             $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
             $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
             $<$<COMPILE_LANGUAGE:CXX>:-include${CMAKE_SOURCE_DIR}/engine/include/noveltea/core/compiler_policy.hpp>)
+        target_compile_definitions("${target}" PRIVATE JSONCONS_NO_EXCEPTIONS=1)
     endif()
 
     set_property(TARGET "${target}" PROPERTY NOVELTEA_RUNTIME_COMPILER_POLICY TRUE)

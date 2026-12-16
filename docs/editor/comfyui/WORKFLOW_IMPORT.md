@@ -64,7 +64,7 @@ than retaining a partially valid ComfyUI server setting. Verification cache
 `serverIdentity` values use the same canonical HTTP(S) origin, hostname, port,
 and path normalization as `comfyUiServerIdentity()` in the editor. Network JSON,
 cache files, and workflow packages use non-throwing parsers because native builds
-compile with `JSON_NOEXCEPTION=1`; malformed data must yield diagnostics, never
+compile with `JSONCONS_NO_EXCEPTIONS=1`; malformed data must yield diagnostics, never
 abort the CLI process.
 
 The native `run` path resolves explicit IDs or configured dotted classification defaults,

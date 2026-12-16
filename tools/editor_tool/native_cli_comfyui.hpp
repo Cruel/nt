@@ -2,21 +2,21 @@
 
 #include <filesystem>
 #include <functional>
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace noveltea::cli {
 struct ComfyUiResult {
-    nlohmann::ordered_json envelope;
+    jsoncons::ojson envelope;
     std::string human;
 };
 
 // Shared ~/.noveltea/config.json reader. Invalid documents have the same
 // default-config semantics as the editor's loadNovelTeaUserConfig(), and the
 // export subdocument is independently validated by the existing Zod mirror.
-nlohmann::ordered_json load_native_user_export_config();
+jsoncons::ojson load_native_user_export_config();
 
 struct ComfyUiStagedFilesystemOutput {
     std::filesystem::path staged_path;
@@ -32,8 +32,7 @@ struct ComfyUiStagedFilesystemOutput {
 // In the direct standalone candidate, native Project authority is used instead.
 struct ComfyUiExecutionHooks {
     std::function<void(const std::filesystem::path&)> register_staged_output;
-    std::function<nlohmann::ordered_json(const nlohmann::ordered_json&)>
-        commit_staged_project_assets;
+    std::function<jsoncons::ojson(const jsoncons::ojson&)> commit_staged_project_assets;
     // For Projectless/file-only disposable runs, broker transaction ownership
     // must cover activation and acceptance. Never install files in the worker.
     std::function<void(const std::vector<ComfyUiStagedFilesystemOutput>&)> publish_staged_files;
@@ -44,6 +43,6 @@ struct ComfyUiExecutionHooks {
 // Project admission stays with the existing native CLI Project authority.
 ComfyUiResult run_native_comfyui_catalog(
     const std::vector<std::string>& command, const std::filesystem::path& project_root,
-    const std::function<nlohmann::ordered_json(const nlohmann::ordered_json&)>& project_request,
-    bool json_mode, const ComfyUiExecutionHooks& hooks = {});
+    const std::function<jsoncons::ojson(const jsoncons::ojson&)>& project_request, bool json_mode,
+    const ComfyUiExecutionHooks& hooks = {});
 } // namespace noveltea::cli

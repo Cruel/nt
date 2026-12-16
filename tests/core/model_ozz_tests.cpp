@@ -3,6 +3,7 @@
 #include <noveltea/core/prepared_model_codec.hpp>
 #include "model_ozz_conversion.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -111,6 +112,12 @@ TEST_CASE("Prepared Ozz clips reject malformed inner archives before sampling", 
     auto framed = encode_prepared_model(model);
     REQUIRE(framed);
     REQUIRE(decode_prepared_model(framed.value()).value() == model);
+    // Humanoid metadata follows the clip payload in the prepared V1 layout.
+    // Locate the exact framed payload rather than assuming it ends the file.
+    const auto clip_start =
+        std::search(framed.value().begin(), framed.value().end(), bytes.begin(), bytes.end());
+    REQUIRE(clip_start != framed.value().end());
+    const auto clip_offset = static_cast<std::size_t>(clip_start - framed.value().begin());
     auto corrupt = bytes;
     corrupt.push_back(std::byte{});
     REQUIRE_FALSE(sample_model_clip(corrupt, 1, 0));
@@ -126,7 +133,7 @@ TEST_CASE("Prepared Ozz clips reject malformed inner archives before sampling", 
         corrupt = bytes;
         corrupt[offset] = std::byte{0xff};
         auto artifact = framed.value();
-        artifact[artifact.size() - bytes.size() + offset] = std::byte{0xff};
+        artifact[clip_offset + offset] = std::byte{0xff};
         REQUIRE_FALSE(decode_prepared_model(artifact));
         REQUIRE_FALSE(sample_model_clip(corrupt, 1, 0));
     }

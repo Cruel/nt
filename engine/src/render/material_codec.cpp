@@ -4,7 +4,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/json_access.hpp"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -266,7 +266,7 @@ material_texture_sampler(std::string_view address, std::string_view filter)
     return std::nullopt;
 }
 
-[[nodiscard]] std::optional<float> json_float(const nlohmann::json& value)
+[[nodiscard]] std::optional<float> json_float(const jsoncons::json& value)
 {
     if (!value.is_number())
         return std::nullopt;
@@ -278,37 +278,37 @@ material_texture_sampler(std::string_view address, std::string_view filter)
     return static_cast<float>(number);
 }
 
-[[nodiscard]] std::optional<std::array<float, 2>> parse_vec2(const nlohmann::json& value)
+[[nodiscard]] std::optional<std::array<float, 2>> parse_vec2(const jsoncons::json& value)
 {
     if (!value.is_array() || value.size() != 2)
         return std::nullopt;
-    const auto x = json_float(value[0]);
-    const auto y = json_float(value[1]);
+    const auto x = json_float(*core::json_access::element(value, 0));
+    const auto y = json_float(*core::json_access::element(value, 1));
     if (!x || !y)
         return std::nullopt;
     return std::array<float, 2>{*x, *y};
 }
 
-[[nodiscard]] std::optional<std::array<float, 3>> parse_vec3(const nlohmann::json& value)
+[[nodiscard]] std::optional<std::array<float, 3>> parse_vec3(const jsoncons::json& value)
 {
     if (!value.is_array() || value.size() != 3)
         return std::nullopt;
-    const auto x = json_float(value[0]);
-    const auto y = json_float(value[1]);
-    const auto z = json_float(value[2]);
+    const auto x = json_float(*core::json_access::element(value, 0));
+    const auto y = json_float(*core::json_access::element(value, 1));
+    const auto z = json_float(*core::json_access::element(value, 2));
     if (!x || !y || !z)
         return std::nullopt;
     return std::array<float, 3>{*x, *y, *z};
 }
 
-[[nodiscard]] std::optional<std::array<float, 4>> parse_vec4(const nlohmann::json& value)
+[[nodiscard]] std::optional<std::array<float, 4>> parse_vec4(const jsoncons::json& value)
 {
     if (!value.is_array() || value.size() != 4)
         return std::nullopt;
-    const auto x = json_float(value[0]);
-    const auto y = json_float(value[1]);
-    const auto z = json_float(value[2]);
-    const auto w = json_float(value[3]);
+    const auto x = json_float(*core::json_access::element(value, 0));
+    const auto y = json_float(*core::json_access::element(value, 1));
+    const auto z = json_float(*core::json_access::element(value, 2));
+    const auto w = json_float(*core::json_access::element(value, 3));
     if (!x || !y || !z || !w)
         return std::nullopt;
     return std::array<float, 4>{*x, *y, *z, *w};
@@ -349,7 +349,7 @@ material_texture_sampler(std::string_view address, std::string_view filter)
                        static_cast<float>(*b) * inv, static_cast<float>(*a) * inv};
 }
 
-[[nodiscard]] bool parse_uniform_value(const nlohmann::json& value, ShaderUniformType type,
+[[nodiscard]] bool parse_uniform_value(const jsoncons::json& value, ShaderUniformType type,
                                        ShaderUniformValue& out)
 {
     switch (type) {
@@ -382,9 +382,8 @@ material_texture_sampler(std::string_view address, std::string_view filter)
         return true;
     }
     case ShaderUniformType::Color: {
-        if (value.is_string()) {
-            if (const auto parsed =
-                    parse_color(core::json_access::get_or<std::string_view>(value, {}))) {
+        if (const auto text = core::json_access::get<std::string_view>(value)) {
+            if (const auto parsed = parse_color(*text)) {
                 out = *parsed;
                 return true;
             }
@@ -397,8 +396,8 @@ material_texture_sampler(std::string_view address, std::string_view filter)
         if (!value.is_object() || value.size() != 4)
             return false;
         const auto component = [&](std::string_view name) -> std::optional<float> {
-            const auto found = value.find(name);
-            return found == value.end() ? std::nullopt : json_float(*found);
+            const auto* found = core::json_access::member(value, name);
+            return found ? json_float(*found) : std::nullopt;
         };
         const auto r = component("r");
         const auto g = component("g");
@@ -410,30 +409,27 @@ material_texture_sampler(std::string_view address, std::string_view filter)
         return true;
     }
     case ShaderUniformType::Int: {
-        if (!value.is_number_integer())
-            return false;
         const auto parsed = core::json_access::get<int>(value);
         if (!parsed || !core::compiled::material_int_is_exact(*parsed))
             return false;
         out = *parsed;
         return true;
     }
-    case ShaderUniformType::Bool:
-        if (!value.is_boolean())
+    case ShaderUniformType::Bool: {
+        const auto parsed = core::json_access::get<bool>(value);
+        if (!parsed)
             return false;
-        out = core::json_access::get_or<bool>(value, false);
+        out = *parsed;
         return true;
+    }
     }
     return false;
 }
 
-[[nodiscard]] const nlohmann::json& unwrap_material_value(const nlohmann::json& json)
+[[nodiscard]] const jsoncons::json& unwrap_material_value(const jsoncons::json& json)
 {
-    if (json.is_object()) {
-        const auto value_it = json.find("value");
-        if (value_it != json.end())
-            return *value_it;
-    }
+    if (const auto* inner = core::json_access::member(json, "value"))
+        return *inner;
     return json;
 }
 
@@ -481,7 +477,7 @@ material_texture_sampler(std::string_view address, std::string_view filter)
     return false;
 }
 
-void parse_shader_stage_definition(std::string_view stage_name, const nlohmann::json& stage_json,
+void parse_shader_stage_definition(std::string_view stage_name, const jsoncons::json& stage_json,
                                    ShaderDefinition& shader,
                                    std::vector<MaterialDiagnostic>& diagnostics)
 {
@@ -502,42 +498,40 @@ void parse_shader_stage_definition(std::string_view stage_name, const nlohmann::
     ShaderStageDefinition stage_definition;
     stage_definition.stage = *stage;
 
-    const auto source_it = stage_json.find("source");
-    if (source_it != stage_json.end()) {
-        if (!source_it->is_string()) {
+    if (const auto* source_it = core::json_access::member(stage_json, "source")) {
+        const auto source = core::json_access::get<std::string>(*source_it);
+        if (!source) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                            field_path(base_path, "source"), "shader stage source must be a string");
+        } else if (!valid_asset_ref(*source)) {
+            add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidShaderSourceRef,
+                           field_path(base_path, "source"),
+                           "invalid shader source reference: " + *source);
         } else {
-            const std::string source = source_it->get<std::string>();
-            if (!valid_asset_ref(source)) {
-                add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidShaderSourceRef,
-                               field_path(base_path, "source"),
-                               "invalid shader source reference: " + source);
-            } else {
-                stage_definition.source.path = source;
-            }
+            stage_definition.source.path = *source;
         }
     }
 
-    const auto source_text_it = stage_json.find("source_text");
-    if (source_text_it != stage_json.end()) {
-        if (!source_text_it->is_string()) {
+    if (const auto* source_text_it = core::json_access::member(stage_json, "source_text")) {
+        const auto text = core::json_access::get<std::string>(*source_text_it);
+        if (!text) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                            field_path(base_path, "source_text"),
                            "shader stage source_text must be a string");
         } else {
-            stage_definition.source_text = source_text_it->get<std::string>();
+            stage_definition.source_text = *text;
         }
     }
 
-    const auto compiled_it = stage_json.find("compiled");
-    if (compiled_it != stage_json.end()) {
+    if (const auto* compiled_it = core::json_access::member(stage_json, "compiled")) {
         if (!compiled_it->is_object()) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                            field_path(base_path, "compiled"),
                            "shader stage compiled field must be an object");
         } else {
-            for (const auto& [variant, binary_json] : compiled_it->items()) {
+            for (const auto& compiled_entry : compiled_it->object_range()) {
+                const std::string variant(compiled_entry.key());
+                const auto& binary_json = compiled_entry.value();
                 const std::string path = field_path(field_path(base_path, "compiled"), variant);
                 if (!valid_variant(variant)) {
                     add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidCompiledBinaryRef,
@@ -573,10 +567,8 @@ void parse_shader_stage_definition(std::string_view stage_name, const nlohmann::
                 }
                 const auto byte_hash =
                     core::json_access::member_as<std::string>(binary_json, "byteHash");
-                const auto* byte_size_json = core::json_access::member(binary_json, "byteSize");
-                const auto byte_size = byte_size_json && byte_size_json->is_number_unsigned()
-                                           ? core::json_access::get<std::uint64_t>(*byte_size_json)
-                                           : std::nullopt;
+                const auto byte_size =
+                    core::json_access::member_as<std::uint64_t>(binary_json, "byteSize");
                 if (!runtime_path->starts_with("project:/") || binary_json.size() != 3 ||
                     !byte_hash || !byte_size) {
                     add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidCompiledBinaryRef,
@@ -606,11 +598,11 @@ void parse_shader_stage_definition(std::string_view stage_name, const nlohmann::
     shader.stages.push_back(std::move(stage_definition));
 }
 
-void parse_shader_uniforms(const nlohmann::json& shader_json, ShaderDefinition& shader,
+void parse_shader_uniforms(const jsoncons::json& shader_json, ShaderDefinition& shader,
                            std::vector<MaterialDiagnostic>& diagnostics)
 {
-    const auto uniforms_it = shader_json.find("uniforms");
-    if (uniforms_it == shader_json.end())
+    const auto* uniforms_it = core::json_access::member(shader_json, "uniforms");
+    if (!uniforms_it)
         return;
     const std::string base_path = "/shaders/" + shader.id.string() + "/uniforms";
     if (!uniforms_it->is_object()) {
@@ -620,7 +612,9 @@ void parse_shader_uniforms(const nlohmann::json& shader_json, ShaderDefinition& 
     }
 
     std::unordered_set<std::string> seen;
-    for (const auto& [name, uniform_json] : uniforms_it->items()) {
+    for (const auto& uniform_entry : uniforms_it->object_range()) {
+        const std::string name(uniform_entry.key());
+        const auto& uniform_json = uniform_entry.value();
         const std::string path = base_path + "/" + name;
         if (!valid_uniform_name(name)) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration, path,
@@ -638,23 +632,24 @@ void parse_shader_uniforms(const nlohmann::json& shader_json, ShaderDefinition& 
             continue;
         }
 
-        const auto type_it = uniform_json.find("type");
-        if (type_it == uniform_json.end()) {
+        const auto* type_it = core::json_access::member(uniform_json, "type");
+        if (!type_it) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                            field_path(path, "type"),
                            "shader uniform is missing required type field");
             continue;
         }
-        if (!type_it->is_string()) {
+        const auto type_text = core::json_access::get<std::string_view>(*type_it);
+        if (!type_text) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
                            field_path(path, "type"), "shader uniform type must be a string");
             continue;
         }
-        const auto uniform_type = parse_uniform_type(type_it->get<std::string_view>());
+        const auto uniform_type = parse_uniform_type(*type_text);
         if (!uniform_type) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
                            field_path(path, "type"),
-                           "unsupported shader uniform type: " + type_it->get<std::string>());
+                           "unsupported shader uniform type: " + std::string(*type_text));
             continue;
         }
 
@@ -662,16 +657,14 @@ void parse_shader_uniforms(const nlohmann::json& shader_json, ShaderDefinition& 
         uniform.name = name;
         uniform.type = *uniform_type;
 
-        const auto default_it = uniform_json.find("default");
-        if (default_it != uniform_json.end() &&
-            !parse_uniform_value(*default_it, *uniform_type, uniform.default_value)) {
+        if (const auto* default_it = core::json_access::member(uniform_json, "default");
+            default_it && !parse_uniform_value(*default_it, *uniform_type, uniform.default_value)) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformValue,
                            field_path(path, "default"),
                            "shader uniform default does not match declared type");
         }
 
-        const auto range_it = uniform_json.find("range");
-        if (range_it != uniform_json.end()) {
+        if (const auto* range_it = core::json_access::member(uniform_json, "range")) {
             const auto range = parse_vec2(*range_it);
             if (!range) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
@@ -682,39 +675,36 @@ void parse_shader_uniforms(const nlohmann::json& shader_json, ShaderDefinition& 
             }
         }
 
-        const auto binding_it = uniform_json.find("binding");
-        if (binding_it != uniform_json.end()) {
-            if (!binding_it->is_string()) {
+        if (const auto* binding_it = core::json_access::member(uniform_json, "binding")) {
+            const auto binding_text = core::json_access::get<std::string_view>(*binding_it);
+            if (!binding_text) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
                                field_path(path, "binding"),
                                "shader uniform binding must be a string");
-            } else if (const auto binding =
-                           parse_input_semantic(binding_it->get<std::string_view>())) {
+            } else if (const auto binding = parse_input_semantic(*binding_text)) {
                 uniform.binding = *binding;
             } else {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::UnknownInputBinding,
                                field_path(path, "binding"),
-                               "unsupported shader uniform binding: " +
-                                   binding_it->get<std::string>());
+                               "unsupported shader uniform binding: " + std::string(*binding_text));
             }
         }
 
-        const auto editor_it = uniform_json.find("editor");
-        if (editor_it != uniform_json.end() && editor_it->is_object()) {
-            const auto label_it = editor_it->find("label");
-            if (label_it != editor_it->end() && label_it->is_string())
-                uniform.editor_label = label_it->get<std::string>();
+        if (const auto* editor_it = core::json_access::member(uniform_json, "editor");
+            editor_it && editor_it->is_object()) {
+            if (const auto label = core::json_access::member_as<std::string>(*editor_it, "label"))
+                uniform.editor_label = *label;
         }
 
         shader.uniforms.push_back(std::move(uniform));
     }
 }
 
-void parse_shader_samplers(const nlohmann::json& shader_json, ShaderDefinition& shader,
+void parse_shader_samplers(const jsoncons::json& shader_json, ShaderDefinition& shader,
                            std::vector<MaterialDiagnostic>& diagnostics)
 {
-    const auto samplers_it = shader_json.find("samplers");
-    if (samplers_it == shader_json.end())
+    const auto* samplers_it = core::json_access::member(shader_json, "samplers");
+    if (!samplers_it)
         return;
     const std::string base_path = "/shaders/" + shader.id.string() + "/samplers";
     if (!samplers_it->is_object()) {
@@ -724,7 +714,9 @@ void parse_shader_samplers(const nlohmann::json& shader_json, ShaderDefinition& 
     }
 
     std::unordered_set<std::string> seen;
-    for (const auto& [name, sampler_json] : samplers_it->items()) {
+    for (const auto& sampler_entry : samplers_it->object_range()) {
+        const std::string name(sampler_entry.key());
+        const auto& sampler_json = sampler_entry.value();
         const std::string path = base_path + "/" + name;
         if (!valid_sampler_name(name)) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration, path,
@@ -744,54 +736,54 @@ void parse_shader_samplers(const nlohmann::json& shader_json, ShaderDefinition& 
 
         ShaderSamplerDeclaration sampler;
         sampler.name = name;
-        const auto type_it = sampler_json.find("type");
-        if (type_it == sampler_json.end() || !type_it->is_string()) {
+        const auto type_text = core::json_access::member_as<std::string_view>(sampler_json, "type");
+        if (!type_text) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration,
                            field_path(path, "type"), "shader sampler type must be a string");
             continue;
         }
-        const auto type = parse_sampler_type(type_it->get<std::string_view>());
+        const auto type = parse_sampler_type(*type_text);
         if (!type) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::UnsupportedSampler,
                            field_path(path, "type"),
-                           "unsupported shader sampler type: " + type_it->get<std::string>());
+                           "unsupported shader sampler type: " + std::string(*type_text));
             continue;
         }
         sampler.type = *type;
-        const auto stage_it = sampler_json.find("stage");
-        if (stage_it == sampler_json.end()) {
+        const auto* stage_it = core::json_access::member(sampler_json, "stage");
+        if (!stage_it) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                            field_path(path, "stage"), "shader sampler stage is required");
             continue;
         }
-        if (!stage_it->is_number_unsigned() ||
-            stage_it->get<std::uint64_t>() > std::numeric_limits<std::uint8_t>::max()) {
+        const auto stage_value = core::json_access::get<std::uint8_t>(*stage_it);
+        if (!stage_value) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration,
                            field_path(path, "stage"),
                            "shader sampler stage must be an unsigned 8-bit integer");
             continue;
         }
-        sampler.stage = static_cast<std::uint8_t>(stage_it->get<std::uint64_t>());
-        const auto binding_it = sampler_json.find("binding");
-        if (binding_it == sampler_json.end()) {
+        sampler.stage = *stage_value;
+        const auto* binding_it = core::json_access::member(sampler_json, "binding");
+        if (!binding_it) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                            field_path(path, "binding"),
                            "shader sampler binding is required and may be null");
             continue;
         }
         if (!binding_it->is_null()) {
-            if (!binding_it->is_string()) {
+            const auto binding_text = core::json_access::get<std::string_view>(*binding_it);
+            if (!binding_text) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration,
                                field_path(path, "binding"),
                                "shader sampler binding must be a string or null");
                 continue;
             }
-            const auto binding = parse_sampler_semantic(binding_it->get<std::string_view>());
+            const auto binding = parse_sampler_semantic(*binding_text);
             if (!binding) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::UnknownInputBinding,
                                field_path(path, "binding"),
-                               "unsupported shader sampler binding: " +
-                                   binding_it->get<std::string>());
+                               "unsupported shader sampler binding: " + std::string(*binding_text));
                 continue;
             }
             sampler.binding = *binding;
@@ -800,12 +792,12 @@ void parse_shader_samplers(const nlohmann::json& shader_json, ShaderDefinition& 
     }
 }
 
-void parse_shader_roles(const nlohmann::json& shader_json, ShaderDefinition& shader,
+void parse_shader_roles(const jsoncons::json& shader_json, ShaderDefinition& shader,
                         std::vector<MaterialDiagnostic>& diagnostics)
 {
-    const auto roles_it = shader_json.find("roles");
+    const auto* roles_it = core::json_access::member(shader_json, "roles");
     const std::string base_path = "/shaders/" + shader.id.string() + "/roles";
-    if (roles_it == shader_json.end()) {
+    if (!roles_it) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField, base_path,
                        "shader is missing required roles field");
         return;
@@ -819,23 +811,23 @@ void parse_shader_roles(const nlohmann::json& shader_json, ShaderDefinition& sha
 
     std::unordered_set<std::string> seen;
     for (std::size_t index = 0; index < roles_it->size(); ++index) {
-        const auto& role_json = (*roles_it)[index];
+        const auto& role_json = *core::json_access::element(*roles_it, index);
         const std::string path = base_path + "/" + std::to_string(index);
-        if (!role_json.is_string()) {
+        const auto role_value = core::json_access::get<std::string_view>(role_json);
+        if (!role_value) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
                            "shader role entry must be a string");
             continue;
         }
-        const auto role_value = core::json_access::get_or<std::string_view>(role_json, {});
-        const auto role = parse_shader_role(role_value);
+        const auto role = parse_shader_role(*role_value);
         if (!role) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::UnknownShaderRole, path,
-                           "unsupported shader role: " + std::string(role_value));
+                           "unsupported shader role: " + std::string(*role_value));
             continue;
         }
         if (deferred_shader_role(*role)) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::DeferredShaderRole, path,
-                           "shader role is recognized but deferred: " + std::string(role_value));
+                           "shader role is recognized but deferred: " + std::string(*role_value));
             continue;
         }
         const std::string normalized(to_string(*role));
@@ -848,12 +840,12 @@ void parse_shader_roles(const nlohmann::json& shader_json, ShaderDefinition& sha
     }
 }
 
-void parse_shader_role_bindings(const nlohmann::json& shader_json, ShaderDefinition& shader,
+void parse_shader_role_bindings(const jsoncons::json& shader_json, ShaderDefinition& shader,
                                 std::vector<MaterialDiagnostic>& diagnostics)
 {
-    const auto bindings_it = shader_json.find("role_bindings");
+    const auto* bindings_it = core::json_access::member(shader_json, "role_bindings");
     const std::string base_path = "/shaders/" + shader.id.string() + "/role_bindings";
-    if (bindings_it == shader_json.end()) {
+    if (!bindings_it) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField, base_path,
                        "shader is missing required role_bindings field");
         return;
@@ -864,7 +856,9 @@ void parse_shader_role_bindings(const nlohmann::json& shader_json, ShaderDefinit
         return;
     }
 
-    for (const auto& [role_name, binding_json] : bindings_it->items()) {
+    for (const auto& entry : bindings_it->object_range()) {
+        const std::string role_name(entry.key());
+        const auto& binding_json = entry.value();
         const std::string path = base_path + "/" + role_name;
         const auto role = parse_shader_role(role_name);
         if (!role) {
@@ -882,7 +876,8 @@ void parse_shader_role_bindings(const nlohmann::json& shader_json, ShaderDefinit
                            "role binding must be an object");
             continue;
         }
-        for (const auto& [field, _] : binding_json.items()) {
+        for (const auto& field_entry : binding_json.object_range()) {
+            const std::string field(field_entry.key());
             if (field != "vertex" && field != "fragment")
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                                field_path(path, field), "unknown role binding field: " + field);
@@ -891,19 +886,20 @@ void parse_shader_role_bindings(const nlohmann::json& shader_json, ShaderDefinit
         binding.role = *role;
         for (const std::string_view stage_name :
              {std::string_view("vertex"), std::string_view("fragment")}) {
-            const auto stage_it = binding_json.find(stage_name);
-            if (stage_it == binding_json.end())
+            const auto* stage_it = core::json_access::member(binding_json, stage_name);
+            if (!stage_it)
                 continue;
             const std::string stage_path = field_path(path, stage_name);
-            if (!stage_it->is_string()) {
+            const auto stage_id = core::json_access::get<std::string_view>(*stage_it);
+            if (!stage_id) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, stage_path,
                                "role shader id must be a string");
                 continue;
             }
-            const auto parsed_id = parse_shader_id(stage_it->get<std::string_view>());
+            const auto parsed_id = parse_shader_id(*stage_id);
             if (!parsed_id.ok()) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidShaderId, stage_path,
-                               "invalid role shader id: " + stage_it->get<std::string>());
+                               "invalid role shader id: " + std::string(*stage_id));
                 continue;
             }
             if (stage_name == "vertex")
@@ -920,7 +916,7 @@ void parse_shader_role_bindings(const nlohmann::json& shader_json, ShaderDefinit
     }
 }
 
-void parse_shader_definition(std::string_view id, const nlohmann::json& shader_json,
+void parse_shader_definition(std::string_view id, const jsoncons::json& shader_json,
                              ShaderMaterialProject& project,
                              std::vector<MaterialDiagnostic>& diagnostics)
 {
@@ -941,25 +937,25 @@ void parse_shader_definition(std::string_view id, const nlohmann::json& shader_j
 
     const std::string shader_path = "/shaders/" + shader.id.string();
     bool contract_metadata_valid = true;
-    const auto contract_it = shader_json.find("interface_contract");
-    if (contract_it == shader_json.end() || !contract_it->is_string() ||
-        contract_it->get_ref<const std::string&>().empty()) {
+    const auto contract =
+        core::json_access::member_as<std::string>(shader_json, "interface_contract");
+    if (!contract || contract->empty()) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                        shader_path + "/interface_contract",
                        "shader interface_contract is required and must be a non-empty string");
         contract_metadata_valid = false;
     } else {
-        shader.interface_contract = contract_it->get<std::string>();
+        shader.interface_contract = *contract;
     }
-    const auto fingerprint_it = shader_json.find("interface_fingerprint");
-    if (fingerprint_it == shader_json.end() || !fingerprint_it->is_string() ||
-        fingerprint_it->get_ref<const std::string&>().empty()) {
+    const auto fingerprint =
+        core::json_access::member_as<std::string>(shader_json, "interface_fingerprint");
+    if (!fingerprint || fingerprint->empty()) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                        shader_path + "/interface_fingerprint",
                        "shader interface_fingerprint is required and must be a non-empty string");
         contract_metadata_valid = false;
     } else {
-        shader.interface_fingerprint = fingerprint_it->get<std::string>();
+        shader.interface_fingerprint = *fingerprint;
         const bool valid_fingerprint =
             shader.interface_fingerprint.size() == 71 &&
             shader.interface_fingerprint.starts_with("sha256:") &&
@@ -994,18 +990,17 @@ void parse_shader_definition(std::string_view id, const nlohmann::json& shader_j
         }
     }
 
-    const auto display_it = shader_json.find("display_name");
-    if (display_it != shader_json.end()) {
-        if (display_it->is_string())
-            shader.display_name = display_it->get<std::string>();
+    if (const auto* display_it = core::json_access::member(shader_json, "display_name")) {
+        if (const auto display_name = core::json_access::get<std::string>(*display_it))
+            shader.display_name = *display_name;
         else
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                            "/shaders/" + shader.id.string() + "/display_name",
                            "shader display_name must be a string");
     }
 
-    const auto stages_it = shader_json.find("stages");
-    if (stages_it == shader_json.end()) {
+    const auto* stages_it = core::json_access::member(shader_json, "stages");
+    if (!stages_it) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                        "/shaders/" + shader.id.string() + "/stages",
                        "shader is missing required stages field");
@@ -1014,8 +1009,8 @@ void parse_shader_definition(std::string_view id, const nlohmann::json& shader_j
                        "/shaders/" + shader.id.string() + "/stages",
                        "shader stages field must be an object");
     } else {
-        for (const auto& [stage_name, stage_json] : stages_it->items())
-            parse_shader_stage_definition(stage_name, stage_json, shader, diagnostics);
+        for (const auto& entry : stages_it->object_range())
+            parse_shader_stage_definition(entry.key(), entry.value(), shader, diagnostics);
     }
 
     parse_shader_uniforms(shader_json, shader, diagnostics);
@@ -1081,12 +1076,12 @@ void parse_shader_definition(std::string_view id, const nlohmann::json& shader_j
     project.shaders.push_back(std::move(shader));
 }
 
-void parse_material_uniforms(const nlohmann::json& material_json, const ShaderDefinition* shader,
+void parse_material_uniforms(const jsoncons::json& material_json, const ShaderDefinition* shader,
                              MaterialDefinition& material,
                              std::vector<MaterialDiagnostic>& diagnostics)
 {
-    const auto uniforms_it = material_json.find("uniforms");
-    if (uniforms_it == material_json.end())
+    const auto* uniforms_it = core::json_access::member(material_json, "uniforms");
+    if (!uniforms_it)
         return;
     const std::string base_path = "/materials/" + material.id.string() + "/uniforms";
     if (!uniforms_it->is_object()) {
@@ -1095,7 +1090,9 @@ void parse_material_uniforms(const nlohmann::json& material_json, const ShaderDe
         return;
     }
 
-    for (const auto& [name, assignment_json] : uniforms_it->items()) {
+    for (const auto& entry : uniforms_it->object_range()) {
+        const std::string name(entry.key());
+        const auto& assignment_json = entry.value();
         const std::string path = base_path + "/" + name;
         if (!valid_uniform_name(name)) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration, path,
@@ -1132,12 +1129,12 @@ void parse_material_uniforms(const nlohmann::json& material_json, const ShaderDe
     }
 }
 
-void parse_material_textures(const nlohmann::json& material_json, const ShaderDefinition* shader,
+void parse_material_textures(const jsoncons::json& material_json, const ShaderDefinition* shader,
                              MaterialDefinition& material,
                              std::vector<MaterialDiagnostic>& diagnostics)
 {
-    const auto textures_it = material_json.find("textures");
-    if (textures_it == material_json.end())
+    const auto* textures_it = core::json_access::member(material_json, "textures");
+    if (!textures_it)
         return;
     const std::string base_path = "/materials/" + material.id.string() + "/textures";
     if (!textures_it->is_object()) {
@@ -1146,7 +1143,9 @@ void parse_material_textures(const nlohmann::json& material_json, const ShaderDe
         return;
     }
 
-    for (const auto& [name, texture_json] : textures_it->items()) {
+    for (const auto& entry : textures_it->object_range()) {
+        const std::string name(entry.key());
+        const auto& texture_json = entry.value();
         const std::string path = base_path + "/" + name;
         if (!valid_sampler_name(name)) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidTextureSlotName, path,
@@ -1170,7 +1169,8 @@ void parse_material_textures(const nlohmann::json& material_json, const ShaderDe
             continue;
         }
         bool unknown_field = false;
-        for (const auto& [field, _] : texture_json.items()) {
+        for (const auto& field_entry : texture_json.object_range()) {
+            const std::string field(field_entry.key());
             if (field != "source" && field != "address" && field != "filter") {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSchema,
                                field_path(path, field),
@@ -1195,8 +1195,7 @@ void parse_material_textures(const nlohmann::json& material_json, const ShaderDe
 
         MaterialTextureAssignment assignment;
         assignment.sampler = name;
-        const auto source_it = texture_json.find("source");
-        if (source_it != texture_json.end()) {
+        if (const auto* source_it = core::json_access::member(texture_json, "source")) {
             if (renderer_owned || declaration->binding) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidTextureSource,
                                field_path(path, "source"),
@@ -1204,13 +1203,14 @@ void parse_material_textures(const nlohmann::json& material_json, const ShaderDe
                                    name);
                 continue;
             }
-            if (!source_it->is_string()) {
+            const auto source = core::json_access::get<std::string>(*source_it);
+            if (!source) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidTextureSource,
                                field_path(path, "source"),
                                "material texture source must be a string");
                 continue;
             }
-            assignment.source = source_it->get<std::string>();
+            assignment.source = *source;
             if (assignment.source == "$draw.texture" || !valid_asset_ref(assignment.source)) {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidTextureSource,
                                field_path(path, "source"),
@@ -1224,61 +1224,61 @@ void parse_material_textures(const nlohmann::json& material_json, const ShaderDe
             continue;
         }
 
-        const auto address_it = texture_json.find("address");
-        if (address_it == texture_json.end()) {
+        const auto* address_it = core::json_access::member(texture_json, "address");
+        if (!address_it) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                            field_path(path, "address"),
                            "material texture configuration is missing address policy");
             continue;
         }
-        if (!address_it->is_string()) {
+        const auto address = core::json_access::get<std::string>(*address_it);
+        if (!address) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                            field_path(path, "address"),
                            "material texture address policy must be a string");
             continue;
         }
-        const std::string address = address_it->get<std::string>();
-        const auto filter_it = texture_json.find("filter");
-        if (filter_it == texture_json.end()) {
+        const auto* filter_it = core::json_access::member(texture_json, "filter");
+        if (!filter_it) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                            field_path(path, "filter"),
                            "material texture configuration is missing filter policy");
             continue;
         }
-        if (!filter_it->is_string()) {
+        const auto filter = core::json_access::get<std::string>(*filter_it);
+        if (!filter) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                            field_path(path, "filter"),
                            "material texture filter policy must be a string");
             continue;
         }
-        const std::string filter = filter_it->get<std::string>();
         if (contract_sampler != nullptr &&
-            (!policy_contains(contract_sampler->address_policy, address) ||
-             !policy_contains(contract_sampler->filter_policy, filter))) {
+            (!policy_contains(contract_sampler->address_policy, *address) ||
+             !policy_contains(contract_sampler->filter_policy, *filter))) {
             add_diagnostic(
                 diagnostics, MaterialDiagnosticCode::UnsupportedSampler, path,
                 "material texture sampling policy is not permitted by the renderer contract");
             continue;
         }
-        if (!renderer_owned && filter == "inherit") {
+        if (!renderer_owned && *filter == "inherit") {
             add_diagnostic(
                 diagnostics, MaterialDiagnosticCode::UnsupportedSampler, field_path(path, "filter"),
                 "author-owned runtime textures require a concrete nearest or linear filter");
             continue;
         }
-        const auto sampler = material_texture_sampler(address, filter);
+        const auto sampler = material_texture_sampler(*address, *filter);
         if (!sampler) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::UnsupportedSampler, path,
                            "unsupported material texture sampling policy");
             continue;
         }
         assignment.filtering = *sampler;
-        assignment.inherit_filter = filter == "inherit";
+        assignment.inherit_filter = *filter == "inherit";
         material.textures.push_back(std::move(assignment));
     }
 }
 
-void parse_material_definition(std::string_view id, const nlohmann::json& material_json,
+void parse_material_definition(std::string_view id, const jsoncons::json& material_json,
                                ShaderMaterialProject& project,
                                std::vector<MaterialDiagnostic>& diagnostics)
 {
@@ -1298,51 +1298,51 @@ void parse_material_definition(std::string_view id, const nlohmann::json& materi
     material.id = *parsed_id.id;
     const std::string base_path = "/materials/" + material.id.string();
 
-    const auto display_it = material_json.find("display_name");
-    if (display_it != material_json.end()) {
-        if (display_it->is_string())
-            material.display_name = display_it->get<std::string>();
+    if (const auto* display_it = core::json_access::member(material_json, "display_name")) {
+        if (const auto display_name = core::json_access::get<std::string>(*display_it))
+            material.display_name = *display_name;
         else
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                            field_path(base_path, "display_name"),
                            "material display_name must be a string");
     }
 
-    const auto role_it = material_json.find("role");
-    if (role_it == material_json.end()) {
+    const auto* role_it = core::json_access::member(material_json, "role");
+    if (!role_it) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                        field_path(base_path, "role"), "material is missing required role field");
-    } else if (!role_it->is_string()) {
+    } else if (const auto role_text = core::json_access::get<std::string_view>(*role_it);
+               !role_text) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                        field_path(base_path, "role"), "material role must be a string");
-    } else if (const auto role = parse_shader_role(role_it->get<std::string_view>())) {
+    } else if (const auto role = parse_shader_role(*role_text)) {
         material.role = *role;
         if (deferred_shader_role(*role)) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::DeferredShaderRole,
                            field_path(base_path, "role"),
-                           "shader role is recognized but deferred: " +
-                               role_it->get<std::string>());
+                           "shader role is recognized but deferred: " + std::string(*role_text));
         }
     } else {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::UnknownShaderRole,
                        field_path(base_path, "role"),
-                       "unsupported material shader role: " + role_it->get<std::string>());
+                       "unsupported material shader role: " + std::string(*role_text));
     }
 
-    const auto shader_it = material_json.find("shader");
+    const auto* shader_it = core::json_access::member(material_json, "shader");
     const ShaderDefinition* shader = nullptr;
-    if (shader_it == material_json.end()) {
+    if (!shader_it) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::MissingRequiredField,
                        field_path(base_path, "shader"), "material is missing required shader id");
-    } else if (!shader_it->is_string()) {
+    } else if (const auto shader_text = core::json_access::get<std::string_view>(*shader_it);
+               !shader_text) {
         add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                        field_path(base_path, "shader"), "material shader must be a string id");
     } else {
-        const auto parsed_shader_id = parse_shader_id(shader_it->get<std::string_view>());
+        const auto parsed_shader_id = parse_shader_id(*shader_text);
         if (!parsed_shader_id.ok()) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidShaderId,
                            field_path(base_path, "shader"),
-                           "invalid material shader id: " + shader_it->get<std::string>());
+                           "invalid material shader id: " + std::string(*shader_text));
         } else {
             material.shader = *parsed_shader_id.id;
             shader = find_shader(project, material.shader);
@@ -1367,8 +1367,8 @@ void parse_material_definition(std::string_view id, const nlohmann::json& materi
     }
 
     for (const auto* field : {"alphaMode", "alphaCutoff", "doubleSided"}) {
-        const auto it = material_json.find(field);
-        if (it == material_json.end())
+        const auto* it = core::json_access::member(material_json, field);
+        if (!it)
             continue;
         const auto path = field_path(base_path, field);
         if (material.role != ShaderRole::Engine3D) {
@@ -1378,25 +1378,27 @@ void parse_material_definition(std::string_view id, const nlohmann::json& materi
         }
         if (std::string_view(field) == "alphaMode") {
             material.alpha_mode_authored = true;
-            if (*it == "opaque")
+            const auto mode = core::json_access::get<std::string_view>(*it);
+            if (mode == "opaque")
                 material.alpha_mode = MaterialAlphaMode::Opaque;
-            else if (*it == "mask")
+            else if (mode == "mask")
                 material.alpha_mode = MaterialAlphaMode::Mask;
-            else if (*it == "blend")
+            else if (mode == "blend")
                 material.alpha_mode = MaterialAlphaMode::Blend;
             else
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
                                "alphaMode must be opaque, mask, or blend");
         } else if (std::string_view(field) == "alphaCutoff") {
             material.alpha_cutoff_authored = true;
-            if (it->is_number() && it->get<double>() >= 0.0 && it->get<double>() <= 1.0)
-                material.alpha_cutoff = it->get<float>();
+            const auto cutoff = core::json_access::get<double>(*it);
+            if (cutoff && *cutoff >= 0.0 && *cutoff <= 1.0)
+                material.alpha_cutoff = static_cast<float>(*cutoff);
             else
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
                                "alphaCutoff must be a number in [0, 1]");
-        } else if (it->is_boolean()) {
+        } else if (const auto sided = core::json_access::get<bool>(*it)) {
             material.double_sided_authored = true;
-            material.double_sided = it->get<bool>();
+            material.double_sided = *sided;
         } else {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
                            "doubleSided must be a boolean");
@@ -1420,18 +1422,18 @@ void parse_material_definition(std::string_view id, const nlohmann::json& materi
 
 ShaderMaterialProjectParseResult parse_shader_material_project_json(std::string_view source)
 {
-    const auto value = nlohmann::json::parse(source, nullptr, false);
-    if (value.is_discarded()) {
+    const auto value = core::json_access::parse(source);
+    if (!value) {
         ShaderMaterialProjectParseResult result;
         add_diagnostic(result.diagnostics, MaterialDiagnosticCode::InvalidJson, "",
                        "invalid shader/material JSON");
         return result;
     }
-    return parse_shader_material_project_json_value(value);
+    return parse_shader_material_project_json_value(*value);
 }
 
 ShaderMaterialProjectParseResult
-parse_shader_material_project_json_value(const nlohmann::json& value)
+parse_shader_material_project_json_value(const jsoncons::json& value)
 {
     ShaderMaterialProjectParseResult result;
     ShaderMaterialProject project;
@@ -1442,36 +1444,34 @@ parse_shader_material_project_json_value(const nlohmann::json& value)
         return result;
     }
 
-    const auto schema_it = value.find("schema");
-    if (schema_it == value.end()) {
+    const auto* schema_it = core::json_access::member(value, "schema");
+    if (!schema_it) {
         add_diagnostic(result.diagnostics, MaterialDiagnosticCode::MissingRequiredField, "/schema",
                        "shader/material schema is missing required schema field");
-    } else if (!schema_it->is_string() ||
-               schema_it->get<std::string_view>() != shader_material_schema) {
+    } else if (core::json_access::get<std::string_view>(*schema_it) != shader_material_schema) {
         add_diagnostic(result.diagnostics, MaterialDiagnosticCode::InvalidSchema, "/schema",
                        "shader/material schema must be noveltea.shader-materials");
     }
 
-    const auto shaders_it = value.find("shaders");
-    if (shaders_it == value.end()) {
+    const auto* shaders_it = core::json_access::member(value, "shaders");
+    if (!shaders_it) {
         add_diagnostic(result.diagnostics, MaterialDiagnosticCode::MissingRequiredField, "/shaders",
                        "shader/material schema is missing required shaders object");
     } else if (!shaders_it->is_object()) {
         add_diagnostic(result.diagnostics, MaterialDiagnosticCode::InvalidFieldType, "/shaders",
                        "shaders field must be an object");
     } else {
-        for (const auto& [id, shader_json] : shaders_it->items())
-            parse_shader_definition(id, shader_json, project, result.diagnostics);
+        for (const auto& entry : shaders_it->object_range())
+            parse_shader_definition(entry.key(), entry.value(), project, result.diagnostics);
     }
 
-    const auto materials_it = value.find("materials");
-    if (materials_it != value.end()) {
+    if (const auto* materials_it = core::json_access::member(value, "materials")) {
         if (!materials_it->is_object()) {
             add_diagnostic(result.diagnostics, MaterialDiagnosticCode::InvalidFieldType,
                            "/materials", "materials field must be an object");
         } else {
-            for (const auto& [id, material_json] : materials_it->items())
-                parse_material_definition(id, material_json, project, result.diagnostics);
+            for (const auto& entry : materials_it->object_range())
+                parse_material_definition(entry.key(), entry.value(), project, result.diagnostics);
         }
     }
 

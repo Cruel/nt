@@ -6,7 +6,7 @@
 namespace noveltea::core::compiled::wire::detail {
 namespace {
 
-std::optional<MessagePattern> decode_message_pattern(Decoder& decoder, const nlohmann::json& value,
+std::optional<MessagePattern> decode_message_pattern(Decoder& decoder, const jsoncons::json& value,
                                                      std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"nodes", "root"}))
@@ -20,7 +20,7 @@ std::optional<MessagePattern> decode_message_pattern(Decoder& decoder, const nlo
         nodes_value
             ? decoder.array<MessagePatternNode>(
                   *nodes_value, pointer_child(pointer, "nodes"),
-                  [&](const nlohmann::json& node,
+                  [&](const jsoncons::json& node,
                       const std::string& node_pointer) -> std::optional<MessagePatternNode> {
                       const auto* kind_value = decoder.member(node, "kind", node_pointer);
                       auto kind = kind_value ? decoder.string(*kind_value,
@@ -60,7 +60,7 @@ std::optional<MessagePattern> decode_message_pattern(Decoder& decoder, const nlo
                           cases_value
                               ? decoder.array<MessagePatternCase>(
                                     *cases_value, pointer_child(node_pointer, "cases"),
-                                    [&](const nlohmann::json& item, const std::string& item_pointer)
+                                    [&](const jsoncons::json& item, const std::string& item_pointer)
                                         -> std::optional<MessagePatternCase> {
                                         if (!decoder.object(item, item_pointer, {"key", "node"}))
                                             return std::nullopt;
@@ -98,14 +98,14 @@ std::optional<MessagePattern> decode_message_pattern(Decoder& decoder, const nlo
     return MessagePattern{*root, std::move(*nodes)};
 }
 
-std::optional<PropertyValueType> decode_value_type(Decoder& decoder, const nlohmann::json& value,
-                                                   const nlohmann::json& enum_values,
+std::optional<PropertyValueType> decode_value_type(Decoder& decoder, const jsoncons::json& value,
+                                                   const jsoncons::json& enum_values,
                                                    std::string_view pointer,
                                                    std::vector<std::string>& decoded_enum_values)
 {
     auto values = decoder.array<std::string>(
         enum_values, pointer_child(pointer, "enumValues"),
-        [&](const nlohmann::json& item, const std::string& item_pointer) {
+        [&](const jsoncons::json& item, const std::string& item_pointer) {
             return decoder.string(item, item_pointer, true);
         });
     auto type = decoder.string(value, pointer_child(pointer, "type"));
@@ -129,7 +129,7 @@ std::optional<PropertyValueType> decode_value_type(Decoder& decoder, const nlohm
     return std::nullopt;
 }
 
-std::optional<PluralOperand> decode_plural_operand(Decoder& decoder, const nlohmann::json& value,
+std::optional<PluralOperand> decode_plural_operand(Decoder& decoder, const jsoncons::json& value,
                                                    std::string_view pointer)
 {
     auto operand = decoder.string(value, pointer, false, true);
@@ -153,7 +153,7 @@ std::optional<PluralOperand> decode_plural_operand(Decoder& decoder, const nlohm
     return std::nullopt;
 }
 
-std::optional<PluralRange> decode_plural_range(Decoder& decoder, const nlohmann::json& value,
+std::optional<PluralRange> decode_plural_range(Decoder& decoder, const jsoncons::json& value,
                                                std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"maximum", "minimum"}))
@@ -170,7 +170,7 @@ std::optional<PluralRange> decode_plural_range(Decoder& decoder, const nlohmann:
                               : std::nullopt;
 }
 
-std::optional<PluralRelation> decode_plural_relation(Decoder& decoder, const nlohmann::json& value,
+std::optional<PluralRelation> decode_plural_relation(Decoder& decoder, const jsoncons::json& value,
                                                      std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"modulo", "negated", "operand", "ranges"}))
@@ -195,7 +195,7 @@ std::optional<PluralRelation> decode_plural_relation(Decoder& decoder, const nlo
     auto ranges = ranges_value
                       ? decoder.array<PluralRange>(
                             *ranges_value, pointer_child(pointer, "ranges"),
-                            [&](const nlohmann::json& range, const std::string& range_pointer) {
+                            [&](const jsoncons::json& range, const std::string& range_pointer) {
                                 return decode_plural_range(decoder, range, range_pointer);
                             })
                       : std::nullopt;
@@ -205,7 +205,7 @@ std::optional<PluralRelation> decode_plural_relation(Decoder& decoder, const nlo
                : std::nullopt;
 }
 
-std::optional<PluralRule> decode_plural_rule(Decoder& decoder, const nlohmann::json& value,
+std::optional<PluralRule> decode_plural_rule(Decoder& decoder, const jsoncons::json& value,
                                              std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"alternatives", "category"}))
@@ -219,10 +219,10 @@ std::optional<PluralRule> decode_plural_rule(Decoder& decoder, const nlohmann::j
         alternatives_value
             ? decoder.array<std::vector<PluralRelation>>(
                   *alternatives_value, pointer_child(pointer, "alternatives"),
-                  [&](const nlohmann::json& alternative, const std::string& alternative_pointer) {
+                  [&](const jsoncons::json& alternative, const std::string& alternative_pointer) {
                       return decoder.array<PluralRelation>(
                           alternative, alternative_pointer,
-                          [&](const nlohmann::json& relation, const std::string& relation_pointer) {
+                          [&](const jsoncons::json& relation, const std::string& relation_pointer) {
                               return decode_plural_relation(decoder, relation, relation_pointer);
                           });
                   })
@@ -233,7 +233,7 @@ std::optional<PluralRule> decode_plural_rule(Decoder& decoder, const nlohmann::j
 }
 
 std::optional<LocalizedDialogueCuePlacement>
-decode_localized_dialogue_cue_placement(Decoder& decoder, const nlohmann::json& value,
+decode_localized_dialogue_cue_placement(Decoder& decoder, const jsoncons::json& value,
                                         std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"id", "position"}))
@@ -263,7 +263,7 @@ decode_localized_dialogue_cue_placement(Decoder& decoder, const nlohmann::json& 
 } // namespace
 
 std::optional<ProjectIdentity>
-decode_project_identity(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_project_identity(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"author", "description", "id", "name", "version"}))
         return std::nullopt;
@@ -289,7 +289,7 @@ decode_project_identity(Decoder& decoder, const nlohmann::json& value, std::stri
                            std::move(*author), std::move(*description)};
 }
 
-std::optional<Entrypoint> decode_entrypoint(Decoder& decoder, const nlohmann::json& value,
+std::optional<Entrypoint> decode_entrypoint(Decoder& decoder, const jsoncons::json& value,
                                             std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -334,7 +334,7 @@ std::optional<Entrypoint> decode_entrypoint(Decoder& decoder, const nlohmann::js
     return std::nullopt;
 }
 
-std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann::json& value,
+std::optional<Localization> decode_localization(Decoder& decoder, const jsoncons::json& value,
                                                 std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -356,7 +356,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
         locales_value
             ? decoder.array<LocaleDefinition>(
                   *locales_value, pointer_child(pointer, "locales"),
-                  [&](const nlohmann::json& item,
+                  [&](const jsoncons::json& item,
                       const std::string& item_pointer) -> std::optional<LocaleDefinition> {
                       if (!decoder.object(item, item_pointer,
                                           {"catalogPath", "displayName", "fontStack", "locale",
@@ -382,7 +382,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                       const auto* number_format_value =
                           decoder.member(item, "numberFormat", item_pointer);
                       const auto* catalog_path_value =
-                          item.contains("catalogPath")
+                          json_access::member(item, "catalogPath")
                               ? decoder.member(item, "catalogPath", item_pointer)
                               : nullptr;
                       auto locale =
@@ -424,7 +424,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                           font_stack_value
                               ? decoder.array<FontFamilyId>(
                                     *font_stack_value, pointer_child(item_pointer, "fontStack"),
-                                    [&](const nlohmann::json& reference,
+                                    [&](const jsoncons::json& reference,
                                         const std::string& reference_pointer) {
                                         return decoder.id<FontFamilyId>(reference,
                                                                         reference_pointer);
@@ -435,7 +435,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                               ? decoder.array<std::string>(
                                     *plural_categories_value,
                                     pointer_child(item_pointer, "pluralCategories"),
-                                    [&](const nlohmann::json& category,
+                                    [&](const jsoncons::json& category,
                                         const std::string& category_pointer) {
                                         return decoder.string(category, category_pointer, false,
                                                               true);
@@ -445,7 +445,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                           plural_rules_value
                               ? decoder.array<PluralRule>(
                                     *plural_rules_value, pointer_child(item_pointer, "pluralRules"),
-                                    [&](const nlohmann::json& rule,
+                                    [&](const jsoncons::json& rule,
                                         const std::string& rule_pointer) {
                                         return decode_plural_rule(decoder, rule, rule_pointer);
                                     })
@@ -493,7 +493,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                               digits_value
                                   ? decoder.array<std::string>(
                                         *digits_value, pointer_child(number_pointer, "digits"),
-                                        [&](const nlohmann::json& digit,
+                                        [&](const jsoncons::json& digit,
                                             const std::string& digit_pointer) {
                                             return decoder.string(digit, digit_pointer, false,
                                                                   true);
@@ -550,7 +550,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
         catalogs_value
             ? decoder.array<LocalizationCatalog>(
                   *catalogs_value, pointer_child(pointer, "catalogs"),
-                  [&](const nlohmann::json& catalog,
+                  [&](const jsoncons::json& catalog,
                       const std::string& catalog_pointer) -> std::optional<LocalizationCatalog> {
                       if (!decoder.object(catalog, catalog_pointer, {"entries", "locale"}))
                           return std::nullopt;
@@ -566,7 +566,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                           entries_value
                               ? decoder.array<LocalizationEntry>(
                                     *entries_value, pointer_child(catalog_pointer, "entries"),
-                                    [&](const nlohmann::json& entry,
+                                    [&](const jsoncons::json& entry,
                                         const std::string& entry_pointer)
                                         -> std::optional<LocalizationEntry> {
                                         if (!decoder.object(entry, entry_pointer,
@@ -578,15 +578,15 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                                         const auto* text_value =
                                             decoder.member(entry, "value", entry_pointer);
                                         const auto* arguments_value =
-                                            entry.contains("arguments")
+                                            json_access::member(entry, "arguments")
                                                 ? decoder.member(entry, "arguments", entry_pointer)
                                                 : nullptr;
                                         const auto* pattern_value =
-                                            entry.contains("pattern")
+                                            json_access::member(entry, "pattern")
                                                 ? decoder.member(entry, "pattern", entry_pointer)
                                                 : nullptr;
                                         const auto* dialogue_cues_value =
-                                            entry.contains("dialogueCues")
+                                            json_access::member(entry, "dialogueCues")
                                                 ? decoder.member(entry, "dialogueCues",
                                                                  entry_pointer)
                                                 : nullptr;
@@ -606,7 +606,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                                             arguments = decoder.array<MessageArgumentDefinition>(
                                                 *arguments_value,
                                                 pointer_child(entry_pointer, "arguments"),
-                                                [&](const nlohmann::json& argument,
+                                                [&](const jsoncons::json& argument,
                                                     const std::string& argument_pointer)
                                                     -> std::optional<MessageArgumentDefinition> {
                                                     if (!decoder.object(argument, argument_pointer,
@@ -676,7 +676,7 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                                                 LocalizedDialogueCuePlacement>(
                                                 *dialogue_cues_value,
                                                 pointer_child(entry_pointer, "dialogueCues"),
-                                                [&](const nlohmann::json& placement,
+                                                [&](const jsoncons::json& placement,
                                                     const std::string& placement_pointer) {
                                                     return decode_localized_dialogue_cue_placement(
                                                         decoder, placement, placement_pointer);
@@ -721,10 +721,10 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
     if (!source_locale || !default_locale || !locales || !catalogs)
         return std::nullopt;
     std::vector<std::string> audio_locales;
-    if (const auto audio = value.find("audioLocales"); audio != value.end()) {
+    if (const auto* audio = json_access::member(value, "audioLocales")) {
         auto decoded = decoder.array<std::string>(
             *audio, pointer_child(pointer, "audioLocales"),
-            [&](const nlohmann::json& item, const std::string& item_pointer) {
+            [&](const jsoncons::json& item, const std::string& item_pointer) {
                 return decoder.string(item, item_pointer, false, true);
             });
         if (!decoded)
@@ -736,9 +736,9 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
 }
 
 std::optional<LayoutStateShape>
-decode_layout_state_shape(Decoder& decoder, const nlohmann::json& value, std::string_view pointer);
+decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::string_view pointer);
 
-std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann::json& value,
+std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const jsoncons::json& value,
                                                std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -858,7 +858,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
         const auto cursors_pointer = pointer_child(pointer, "cursors");
         const auto* defaults_value = decoder.member(*cursors_value, "defaults", cursors_pointer);
         const auto* named_value = decoder.member(*cursors_value, "named", cursors_pointer);
-        const auto decode_cursor_target = [&](const nlohmann::json& target,
+        const auto decode_cursor_target = [&](const jsoncons::json& target,
                                               const std::string& target_pointer,
                                               bool allow_inherit) -> std::optional<CursorTarget> {
             if (!target.is_object()) {
@@ -957,7 +957,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
             named_value
                 ? decoder.array<NamedCursorDefinition>(
                       *named_value, pointer_child(cursors_pointer, "named"),
-                      [&](const nlohmann::json& item,
+                      [&](const jsoncons::json& item,
                           const std::string& item_pointer) -> std::optional<NamedCursorDefinition> {
                           if (!decoder.object(item, item_pointer,
                                               {"hotspotX", "hotspotY", "id", "image"}))
@@ -1158,7 +1158,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
         layouts_value
             ? decoder.array<SystemLayout>(
                   *layouts_value, pointer_child(pointer, "systemLayouts"),
-                  [&](const nlohmann::json& layout,
+                  [&](const jsoncons::json& layout,
                       const std::string& item_pointer) -> std::optional<SystemLayout> {
                       if (!decoder.object(layout, item_pointer, {"layout", "role"}))
                           return std::nullopt;
@@ -1238,21 +1238,21 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
         !layouts || !title || !transition)
         return std::nullopt;
     std::optional<LayoutStateShape> dialogue_meta_shape;
-    if (const auto it = value.find("dialogueLineMetaShape"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "dialogueLineMetaShape")) {
         dialogue_meta_shape = decode_layout_state_shape(
             decoder, *it, pointer_child(pointer, "dialogueLineMetaShape"));
         if (!dialogue_meta_shape)
             return std::nullopt;
     }
     compiled::RollbackSettings rollback;
-    if (const auto it = value.find("rollback"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "rollback")) {
         const auto path = pointer_child(pointer, "rollback");
         if (!decoder.object(*it, path,
                             {"enabled", "maxSteps", "memoryBudgetBytes", "allowAcrossChoices",
                              "allowAcrossRoomTransitions", "allowAcrossStageActivities"}))
             return std::nullopt;
         const auto boolean = [&](const char* name, bool& target) {
-            if (const auto field = it->find(name); field != it->end()) {
+            if (const auto* field = json_access::member(*it, name)) {
                 const auto parsed = decoder.boolean(*field, pointer_child(path, name));
                 if (!parsed)
                     return false;
@@ -1261,7 +1261,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
             return true;
         };
         const auto bounded = [&](const char* name, std::uint32_t& target, std::uint32_t cap) {
-            if (const auto field = it->find(name); field != it->end()) {
+            if (const auto* field = json_access::member(*it, name)) {
                 const auto field_path = pointer_child(path, name);
                 const auto parsed =
                     decoder.unsigned_integer<std::uint32_t>(*field, field_path, true);
@@ -1299,7 +1299,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
 }
 
 std::optional<PropertyOwnerRef>
-decode_exact_property_owner(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_exact_property_owner(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"character", "interactable", "kind", "room"}))
         return std::nullopt;
@@ -1343,7 +1343,7 @@ decode_exact_property_owner(Decoder& decoder, const nlohmann::json& value, std::
     return std::nullopt;
 }
 
-std::optional<PropertyDeclaration> decode_property(Decoder& decoder, const nlohmann::json& value,
+std::optional<PropertyDeclaration> decode_property(Decoder& decoder, const jsoncons::json& value,
                                                    std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1422,7 +1422,7 @@ std::optional<PropertyDeclaration> decode_property(Decoder& decoder, const nlohm
 }
 
 std::optional<TraitProperty> decode_owner_property_contract(Decoder& decoder,
-                                                            const nlohmann::json& value,
+                                                            const jsoncons::json& value,
                                                             std::string_view pointer)
 {
     if (!decoder.object(
@@ -1465,7 +1465,7 @@ std::optional<TraitProperty> decode_owner_property_contract(Decoder& decoder,
                : std::nullopt;
 }
 
-std::optional<TraitDeclaration> decode_trait(Decoder& decoder, const nlohmann::json& value,
+std::optional<TraitDeclaration> decode_trait(Decoder& decoder, const jsoncons::json& value,
                                              std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"description", "id", "label", "ownerKinds", "properties"}))
@@ -1485,7 +1485,7 @@ std::optional<TraitDeclaration> decode_trait(Decoder& decoder, const nlohmann::j
     auto owners = owners_value
                       ? decoder.array<PropertyOwnerKind>(
                             *owners_value, pointer_child(pointer, "ownerKinds"),
-                            [&](const nlohmann::json& owner, const std::string& owner_pointer) {
+                            [&](const jsoncons::json& owner, const std::string& owner_pointer) {
                                 return decoder.enumeration<PropertyOwnerKind>(
                                     owner, owner_pointer,
                                     {{"room", PropertyOwnerKind::Room},
@@ -1498,7 +1498,7 @@ std::optional<TraitDeclaration> decode_trait(Decoder& decoder, const nlohmann::j
         properties_value
             ? decoder.array<TraitProperty>(
                   *properties_value, pointer_child(pointer, "properties"),
-                  [&](const nlohmann::json& member,
+                  [&](const jsoncons::json& member,
                       const std::string& member_pointer) -> std::optional<TraitProperty> {
                       if (!member.is_object()) {
                           decoder.error(k_code_type, "Expected an object.", member_pointer);
@@ -1580,7 +1580,7 @@ std::optional<TraitDeclaration> decode_trait(Decoder& decoder, const nlohmann::j
                             std::move(*owners), std::move(*properties)};
 }
 
-std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json& value,
+std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json& value,
                                           std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1618,8 +1618,9 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
     const auto* id_value = decoder.member(value, "id", pointer);
     const auto* path_value = decoder.member(value, "path", pointer);
     const auto* aliases_value = decoder.member(value, "aliases", pointer);
-    const auto* localized_value =
-        value.contains("localized") ? decoder.member(value, "localized", pointer) : nullptr;
+    const auto* localized_value = json_access::member(value, "localized")
+                                      ? decoder.member(value, "localized", pointer)
+                                      : nullptr;
     const auto* sampling_value =
         *kind == AssetKind::Image ? decoder.member(value, "sampling", pointer) : nullptr;
     const auto* width_value =
@@ -1638,7 +1639,7 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
     auto aliases = aliases_value
                        ? decoder.array<std::string>(
                              *aliases_value, pointer_child(pointer, "aliases"),
-                             [&](const nlohmann::json& alias, const std::string& alias_pointer) {
+                             [&](const jsoncons::json& alias, const std::string& alias_pointer) {
                                  return decoder.string(alias, alias_pointer, true);
                              })
                        : std::nullopt;
@@ -1646,7 +1647,7 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
         localized_value
             ? decoder.array<LocalizedAssetRealization>(
                   *localized_value, pointer_child(pointer, "localized"),
-                  [&](const nlohmann::json& item,
+                  [&](const jsoncons::json& item,
                       const std::string& item_pointer) -> std::optional<LocalizedAssetRealization> {
                       if (!decoder.object(item, item_pointer, {"asset", "locale", "state"}))
                           return std::nullopt;
@@ -1673,7 +1674,7 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
                               decoder, *asset_value, pointer_child(item_pointer, "asset"), "asset");
                           if (!asset)
                               return std::nullopt;
-                      } else if (item.contains("asset")) {
+                      } else if (json_access::member(item, "asset") != nullptr) {
                           decoder.error(k_code_unknown,
                                         "Source localized Asset realization cannot name an Asset.",
                                         pointer_child(item_pointer, "asset"));
@@ -1748,7 +1749,7 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
                          vrm};
 }
 
-std::optional<Visual> decode_visual(Decoder& decoder, const nlohmann::json& value,
+std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& value,
                                     std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1807,7 +1808,7 @@ std::optional<Visual> decode_visual(Decoder& decoder, const nlohmann::json& valu
     return std::nullopt;
 }
 
-std::optional<AnimationResource> decode_animation(Decoder& decoder, const nlohmann::json& value,
+std::optional<AnimationResource> decode_animation(Decoder& decoder, const jsoncons::json& value,
                                                   std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"canvas", "defaultMotionId", "id", "motions"}))
@@ -1846,7 +1847,7 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const nlohma
         motions_value
             ? decoder.array<SpriteAnimationMotion>(
                   *motions_value, pointer_child(pointer, "motions"),
-                  [&](const nlohmann::json& motion_value,
+                  [&](const jsoncons::json& motion_value,
                       const std::string& motion_pointer) -> std::optional<SpriteAnimationMotion> {
                       if (!decoder.object(
                               motion_value, motion_pointer,
@@ -1879,7 +1880,7 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const nlohma
                           kind && *kind == "sprite-sequence" && frames_value
                               ? decoder.array<SpriteAnimationFrame>(
                                     *frames_value, pointer_child(motion_pointer, "frames"),
-                                    [&](const nlohmann::json& frame_value,
+                                    [&](const jsoncons::json& frame_value,
                                         const std::string& frame_pointer)
                                         -> std::optional<SpriteAnimationFrame> {
                                         if (!decoder.object(frame_value, frame_pointer,
@@ -1973,7 +1974,7 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const nlohma
                           markers_value
                               ? decoder.array<AnimationMarker>(
                                     *markers_value, pointer_child(motion_pointer, "markers"),
-                                    [&](const nlohmann::json& marker,
+                                    [&](const jsoncons::json& marker,
                                         const std::string& marker_pointer)
                                         -> std::optional<AnimationMarker> {
                                         if (!decoder.object(marker, marker_pointer,
@@ -2022,7 +2023,7 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const nlohma
 }
 
 std::optional<LayoutStateShape>
-decode_layout_state_shape(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_layout_state_shape(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Layout State Shape must be an object.", std::string(pointer));
@@ -2112,7 +2113,7 @@ decode_layout_state_shape(Decoder& decoder, const nlohmann::json& value, std::st
             fields_value
                 ? decoder.array<LayoutStateObjectField>(
                       *fields_value, pointer_child(pointer, "fields"),
-                      [&](const nlohmann::json& field, const std::string& field_pointer)
+                      [&](const jsoncons::json& field, const std::string& field_pointer)
                           -> std::optional<LayoutStateObjectField> {
                           if (!decoder.object(field, field_pointer, {"id", "required", "shape"}))
                               return std::nullopt;
@@ -2156,7 +2157,7 @@ decode_layout_state_shape(Decoder& decoder, const nlohmann::json& value, std::st
     return shape;
 }
 
-std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::json& value,
+std::optional<LayoutResource> decode_layout(Decoder& decoder, const jsoncons::json& value,
                                             std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -2219,7 +2220,7 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
         const auto* signals_value = decoder.member(*contract_value, "signals", contract_pointer);
         const auto* state_value = decoder.member(*contract_value, "state", contract_pointer);
         auto decode_shape =
-            [&](const nlohmann::json& item, const std::string& item_pointer,
+            [&](const jsoncons::json& item, const std::string& item_pointer,
                 bool allow_required) -> std::optional<std::pair<LayoutContractValueShape, bool>> {
             if (allow_required) {
                 if (!decoder.object(item, item_pointer, {"id", "nullable", "required", "type"}))
@@ -2260,7 +2261,7 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
         if (inputs_value) {
             inputs = decoder.array<LayoutInputDefinition>(
                 *inputs_value, pointer_child(contract_pointer, "inputs"),
-                [&](const nlohmann::json& item,
+                [&](const jsoncons::json& item,
                     const std::string& item_pointer) -> std::optional<LayoutInputDefinition> {
                     auto shape = decode_shape(item, item_pointer, false);
                     const auto* id_value = decoder.member(item, "id", item_pointer);
@@ -2308,7 +2309,7 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
         if (signals_value) {
             signals = decoder.array<LayoutSignalDefinition>(
                 *signals_value, pointer_child(contract_pointer, "signals"),
-                [&](const nlohmann::json& item,
+                [&](const jsoncons::json& item,
                     const std::string& item_pointer) -> std::optional<LayoutSignalDefinition> {
                     if (!decoder.object(item, item_pointer, {"fields", "id"}))
                         return std::nullopt;
@@ -2321,7 +2322,7 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
                         fields_value
                             ? decoder.array<LayoutSignalFieldDefinition>(
                                   *fields_value, pointer_child(item_pointer, "fields"),
-                                  [&](const nlohmann::json& field, const std::string& field_pointer)
+                                  [&](const jsoncons::json& field, const std::string& field_pointer)
                                       -> std::optional<LayoutSignalFieldDefinition> {
                                       auto shape = decode_shape(field, field_pointer, true);
                                       const auto* field_id_value =
@@ -2376,7 +2377,7 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
             return collection
                        ? decoder.array<AssetId>(
                              *collection, pointer_child(dependency_pointer, key),
-                             [&](const nlohmann::json& reference, const std::string& item_pointer) {
+                             [&](const jsoncons::json& reference, const std::string& item_pointer) {
                                  return decode_reference<AssetId>(decoder, reference, item_pointer,
                                                                   "asset");
                              })
@@ -2389,7 +2390,7 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
         auto scripts = script_collection
                            ? decoder.array<std::string>(
                                  *script_collection, pointer_child(dependency_pointer, "scripts"),
-                                 [&](const nlohmann::json& value, const std::string& item_pointer) {
+                                 [&](const jsoncons::json& value, const std::string& item_pointer) {
                                      return decoder.string(value, item_pointer);
                                  })
                            : std::nullopt;
@@ -2401,7 +2402,7 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
             material_collection
                 ? decoder.array<MaterialApplication>(
                       *material_collection, pointer_child(dependency_pointer, "materials"),
-                      [&](const nlohmann::json& value,
+                      [&](const jsoncons::json& value,
                           const std::string& item_pointer) -> std::optional<MaterialApplication> {
                           if (!decoder.object(
                                   value, item_pointer,
@@ -2412,11 +2413,11 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
                           const auto* textures = json_access::member(value, "materialTextures");
                           if (!material)
                               return std::nullopt;
-                          nlohmann::json application{
+                          auto application = jsoncons::json::object({
                               {"material", *material},
-                              {"parameters", parameters ? *parameters : nlohmann::json::array()},
-                              {"textures", textures ? *textures : nlohmann::json::array()},
-                          };
+                              {"parameters", parameters ? *parameters : jsoncons::json::array()},
+                              {"textures", textures ? *textures : jsoncons::json::array()},
+                          });
                           return decode_material_application(decoder, application, item_pointer);
                       })
                 : std::nullopt;
@@ -2481,7 +2482,7 @@ std::optional<LayoutResource> decode_layout(Decoder& decoder, const nlohmann::js
                           std::move(script_namespace)};
 }
 
-std::optional<ScriptResource> decode_script(Decoder& decoder, const nlohmann::json& value,
+std::optional<ScriptResource> decode_script(Decoder& decoder, const jsoncons::json& value,
                                             std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"id", "source"}))
@@ -2505,37 +2506,47 @@ namespace noveltea::core {
 Result<compiled::LocalizationCatalog, Diagnostics>
 decode_localization_catalog_json(std::string_view text, std::string source_path)
 {
-    auto document = nlohmann::json::parse(text, nullptr, false);
-    std::string locale = "invalid";
-    if (document.is_object()) {
-        const auto found = document.find("locale");
-        if (found != document.end() && found->is_string())
-            locale = found->get<std::string>();
+    std::string error;
+    auto parsed = json_access::parse(text, &error);
+    if (!parsed) {
+        return Result<compiled::LocalizationCatalog, Diagnostics>::failure(Diagnostics{Diagnostic{
+            .code = std::string(compiled::wire::detail::k_code_type),
+            .message = error.empty() ? "Expected an object." : std::move(error),
+            .severity = ErrorSeverity::Error,
+            .source_path = std::move(source_path),
+            .json_pointer = {},
+        }});
     }
-    auto wrapper = nlohmann::json::object(
+    auto document = std::move(*parsed);
+    std::string locale = "invalid";
+    if (const auto* found = json_access::member(document, "locale")) {
+        if (const auto decoded_locale = json_access::get<std::string>(*found))
+            locale = *decoded_locale;
+    }
+    auto wrapper = jsoncons::json::object(
         {{"sourceLocale", locale},
          {"defaultLocale", locale},
          {"locales",
-          nlohmann::json::array({nlohmann::json::object({
+          jsoncons::json::array({jsoncons::json::object({
               {"locale", locale},
-              {"parentLocale", nullptr},
+              {"parentLocale", jsoncons::json::null()},
               {"supported", true},
               {"nativeName", locale},
               {"displayName", locale},
               {"rightToLeft", false},
-              {"fontStack", nlohmann::json::array()},
-              {"pluralCategories", nlohmann::json::array({"other"})},
-              {"pluralRules", nlohmann::json::array()},
-              {"numberFormat", nlohmann::json::object({
+              {"fontStack", jsoncons::json::array()},
+              {"pluralCategories", jsoncons::json::array({"other"})},
+              {"pluralRules", jsoncons::json::array()},
+              {"numberFormat", jsoncons::json::object({
                                    {"decimalSeparator", "."},
                                    {"groupSeparator", ","},
                                    {"primaryGroupSize", 3},
                                    {"secondaryGroupSize", 3},
-                                   {"digits", nlohmann::json::array({"0", "1", "2", "3", "4", "5",
+                                   {"digits", jsoncons::json::array({"0", "1", "2", "3", "4", "5",
                                                                      "6", "7", "8", "9"})},
                                })},
           })})},
-         {"catalogs", nlohmann::json::array({std::move(document)})}});
+         {"catalogs", jsoncons::json::array({std::move(document)})}});
     compiled::wire::detail::Decoder decoder(std::move(source_path));
     auto localization =
         compiled::wire::detail::decode_localization(decoder, wrapper, "/localization");

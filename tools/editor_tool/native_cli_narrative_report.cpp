@@ -1,4 +1,5 @@
 #include "native_cli_narrative_report.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <set>
@@ -7,34 +8,36 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::ordered_json;
+using Json = jsoncons::ojson;
+namespace json_access = core::json_access;
 
 Json sample(const Json& rows)
 {
     Json items = Json::array();
-    for (const auto& row : rows) {
+    for (const auto& row : rows.array_range()) {
         if (items.size() == 8)
             break;
         items.push_back(row);
-        if (items.back().is_object())
-            items.back().erase("witnesses");
+        if (items.at(items.size() - 1).is_object())
+            items.at(items.size() - 1).erase("witnesses");
     }
-    return {{"total", rows.size()}, {"truncated", items.size() < rows.size()}, {"items", items}};
+    return Json::object(
+        {{"total", rows.size()}, {"truncated", items.size() < rows.size()}, {"items", items}});
 }
 
 Json budget_summary(const Json& findings)
 {
     Json by_severity = Json::object(), by_code = Json::object();
-    for (const auto& finding : findings) {
-        const auto severity = finding.at("severity").get<std::string>();
-        const auto code = finding.at("code").get<std::string>();
-        by_severity[severity] = by_severity.value(severity, 0u) + 1;
-        by_code[code] = by_code.value(code, 0u) + 1;
+    for (const auto& finding : findings.array_range()) {
+        const auto severity = finding.at("severity").as<std::string>();
+        const auto code = finding.at("code").as<std::string>();
+        by_severity[severity] = json_access::value_or(by_severity, severity, 0u) + 1;
+        by_code[code] = json_access::value_or(by_code, code, 0u) + 1;
     }
-    return {{"totalCount", findings.size()},
-            {"bySeverity", std::move(by_severity)},
-            {"byCode", std::move(by_code)},
-            {"detailsOmitted", !findings.empty()}};
+    return Json::object({{"totalCount", findings.size()},
+                         {"bySeverity", std::move(by_severity)},
+                         {"byCode", std::move(by_code)},
+                         {"detailsOmitted", !findings.empty()}});
 }
 
 Json coverage_summary(const Json& coverage)
@@ -42,44 +45,44 @@ Json coverage_summary(const Json& coverage)
     Json counts = Json::object();
     auto count = [&](const char* category, const Json& row) {
         auto& group = counts[category];
-        const auto status = row.at("status").get<std::string>();
-        group[status] = group.value(status, 0u) + 1;
+        const auto status = row.at("status").as<std::string>();
+        group[status] = json_access::value_or(group, status, 0u) + 1;
     };
     for (auto key : {"eventProgress", "branchProgress", "routes", "solutions", "clueAccess",
                      "narrativeState", "predicates"})
         counts[key] = Json::object();
     for (auto key : {"eventProgress", "branchProgress"})
-        for (const auto& row : coverage.at(key))
+        for (const auto& row : coverage.at(key).array_range())
             count(key, row);
-    for (const auto& milestone : coverage.at("milestoneRoutes"))
-        for (const auto& route : milestone.at("routes"))
+    for (const auto& milestone : coverage.at("milestoneRoutes").array_range())
+        for (const auto& route : milestone.at("routes").array_range())
             count("routes", route);
-    for (const auto& puzzle : coverage.at("puzzleSolutions"))
-        for (const auto& solution : puzzle.at("solutions")) {
+    for (const auto& puzzle : coverage.at("puzzleSolutions").array_range())
+        for (const auto& solution : puzzle.at("solutions").array_range()) {
             count("solutions", solution);
             count("clueAccess", solution.at("clueAccess"));
         }
-    for (const auto& position : coverage.at("narrativeState")) {
+    for (const auto& position : coverage.at("narrativeState").array_range()) {
         count("narrativeState", position);
-        for (const auto& state : position.at("state"))
+        for (const auto& state : position.at("state").array_range())
             count("predicates", state);
     }
-    return {{"statusCounts", counts},
-            {"minimumProgress", coverage.at("minimumProgress")},
-            {"search", coverage.at("search")},
-            {"unverified", coverage.at("unverified")},
-            {"unverifiedBranches", sample(coverage.at("unverifiedBranches"))}};
+    return Json::object({{"statusCounts", counts},
+                         {"minimumProgress", coverage.at("minimumProgress")},
+                         {"search", coverage.at("search")},
+                         {"unverified", coverage.at("unverified")},
+                         {"unverifiedBranches", sample(coverage.at("unverifiedBranches"))}});
 }
 
 Json readiness_summary(const Json& report)
 {
     Json minima = Json::object();
     for (auto view : {"design", "approved"})
-        for (const auto& [stage, gate] : report.at(view).at("stages").items())
+        for (const auto& [stage, gate] : report.at(view).at("stages").object_range())
             minima[view][stage] = gate.at("minimum");
     Json clusters = Json::array();
-    for (const auto& cluster : report.at("clusters")) {
-        Json row = {{"id", cluster.at("id")}, {"minimum", cluster.at("minimum")}};
+    for (const auto& cluster : report.at("clusters").array_range()) {
+        Json row = Json::object({{"id", cluster.at("id")}, {"minimum", cluster.at("minimum")}});
         if (cluster.contains("diagnostic"))
             row["diagnostic"] = cluster.at("diagnostic");
         else {
@@ -89,16 +92,16 @@ Json readiness_summary(const Json& report)
         clusters.push_back(std::move(row));
     }
     const auto& focus = report.at("focus");
-    return {{"stage", report.at("stage")},
-            {"view", report.at("view")},
-            {"wholeStoryMinima", minima},
-            {"wholeStoryFocus",
-             {{"minimum", focus.at("minimum")},
-              {"blockingGaps", sample(focus.at("blockingGaps"))},
-              {"unverified", focus.at("unverified")}}},
-            {"clusters", clusters},
-            {"outstanding", sample(report.at("outstanding"))},
-            {"qualitative", report.at("qualitative")}};
+    return Json::object(
+        {{"stage", report.at("stage")},
+         {"view", report.at("view")},
+         {"wholeStoryMinima", minima},
+         {"wholeStoryFocus", Json::object({{"minimum", focus.at("minimum")},
+                                           {"blockingGaps", sample(focus.at("blockingGaps"))},
+                                           {"unverified", focus.at("unverified")}})},
+         {"clusters", clusters},
+         {"outstanding", sample(report.at("outstanding"))},
+         {"qualitative", report.at("qualitative")}});
 }
 } // namespace
 
@@ -106,23 +109,26 @@ Json summarize_narrative_position(const Json& coverage, const std::string& id)
 {
     const auto& positions = coverage.at("narrativeState");
     const auto matches = [&](const Json& row) { return row.at("id") == id; };
-    const auto row = std::find_if(positions.begin(), positions.end(), matches);
-    if (row == positions.end() || std::any_of(std::next(row), positions.end(), matches))
+    const auto row =
+        std::find_if(positions.array_range().begin(), positions.array_range().end(), matches);
+    if (row == positions.array_range().end() ||
+        std::any_of(std::next(row), positions.array_range().end(), matches))
         return nullptr;
-    return {{"id", row->at("id")}, {"status", row->at("status")}, {"state", row->at("state")}};
+    return Json::object(
+        {{"id", row->at("id")}, {"status", row->at("status")}, {"state", row->at("state")}});
 }
 
 void compact_narrative_result(Json& result, Json positions)
 {
-    Json summary = {
-        {"fullDetail",
-         result.contains("catalog")
-             ? "Use --position for predicate state; --detail event, milestone-routes or "
-               "puzzle --id <typed-id> for progression evidence; --detail impact-index "
-               "or impact --id <typed-id> with --base (omit --readiness for these detail "
-               "queries); --detail obligations or outstanding with --readiness."
-             : "Use --detail obligations [--id <subject-id>] with optional --milestone "
-               "for blocking gaps; --detail outstanding [--id <record-id>] for planning."}};
+    Json summary = Json::object(
+        {{"fullDetail",
+          result.contains("catalog")
+              ? "Use --position for predicate state; --detail event, milestone-routes or "
+                "puzzle --id <typed-id> for progression evidence; --detail impact-index "
+                "or impact --id <typed-id> with --base (omit --readiness for these detail "
+                "queries); --detail obligations or outstanding with --readiness."
+              : "Use --detail obligations [--id <subject-id>] with optional --milestone "
+                "for blocking gaps; --detail outstanding [--id <record-id>] for planning."}});
     if (result.contains("catalog")) {
         const auto& catalog = result.at("catalog");
         summary["contractRevision"] = catalog.at("contractRevision");
@@ -134,15 +140,15 @@ void compact_narrative_result(Json& result, Json positions)
         if (catalog.contains("protection")) {
             const auto& protection = catalog.at("protection");
             auto& compact = summary["protection"];
-            for (const auto& [key, value] : protection.items()) {
+            for (const auto& [key, value] : protection.object_range()) {
                 if (key != "impact")
                     compact[key] = value;
                 else
-                    compact[key] = {{"changed", sample(value.at("changed"))},
-                                    {"moved", sample(value.at("moved"))},
-                                    {"affectedCount", value.at("affected").size()},
-                                    {"bounded", value.at("bounded")},
-                                    {"unverified", value.at("unverified")}};
+                    compact[key] = Json::object({{"changed", sample(value.at("changed"))},
+                                                 {"moved", sample(value.at("moved"))},
+                                                 {"affectedCount", value.at("affected").size()},
+                                                 {"bounded", value.at("bounded")},
+                                                 {"unverified", value.at("unverified")}});
             }
         }
         result.erase("catalog");
@@ -213,7 +219,7 @@ namespace {
 Json matching_rows(const Json& rows, const std::string& key, const std::string& id)
 {
     Json selected = Json::array();
-    for (const auto& row : rows)
+    for (const auto& row : rows.array_range())
         if (id.empty() || (row.contains(key) && row.at(key) == id))
             selected.push_back(row);
     return selected;
@@ -234,20 +240,22 @@ void select_metrics_detail(Json& detail, const Json& metrics, const NarrativeDet
     const auto& routes = metrics.at("routes");
     detail["selection"]["total"] = request.kind == "budget" ? findings.size() : routes.size();
     if (request.kind == "route-index") {
-        for (const auto& route : routes) {
+        for (const auto& route : routes.array_range()) {
             const auto& events = route.at("completedEvents");
             const auto& branches = route.at("chosenBranches");
             if (!request.id.empty() &&
-                std::find(events.begin(), events.end(), request.id) == events.end() &&
-                std::find(branches.begin(), branches.end(), request.id) == branches.end())
+                std::find(events.array_range().begin(), events.array_range().end(), request.id) ==
+                    events.array_range().end() &&
+                std::find(branches.array_range().begin(), branches.array_range().end(),
+                          request.id) == branches.array_range().end())
                 continue;
             Json row = Json::object();
             for (const auto* key : {"id", "status", "wordCount", "narrativeMinutes",
                                     "explorationMinutes", "totalMinutes"})
                 row[key] = route.at(key);
             std::set<std::string> codes;
-            for (const auto& issue : route.at("durationIssues"))
-                codes.insert(issue.at("code").get<std::string>());
+            for (const auto& issue : route.at("durationIssues").array_range())
+                codes.insert(issue.at("code").as<std::string>());
             row["durationIssueCodes"] = codes;
             detail["items"].push_back(std::move(row));
         }
@@ -256,7 +264,7 @@ void select_metrics_detail(Json& detail, const Json& metrics, const NarrativeDet
         if (detail["items"].size() > 1)
             detail["selection"]["status"] = "ambiguous";
     } else {
-        for (const auto& finding : findings)
+        for (const auto& finding : findings.array_range())
             if (request.id.empty() || finding.at("dimension") == request.id ||
                 (finding.contains("routeId") && finding.at("routeId") == request.id))
                 detail["items"].push_back(finding);
@@ -288,7 +296,7 @@ void select_readiness_detail(Json& detail, const Json& report,
         detail["items"] = matching_rows(focus.at("blockingGaps"), "subjectId", request.id);
         detail["scope"] = "whole-story";
     } else {
-        const auto& cluster = report.at("clusters").front();
+        const auto& cluster = report.at("clusters").at(0);
         detail["scope"] = cluster.at("id");
         detail["minimum"] = cluster.at("minimum");
         if (cluster.contains("diagnostic")) {
@@ -312,25 +320,24 @@ void select_catalog_detail(Json& detail, const Json& catalog, const NarrativeDet
     if (catalog.contains("protection")) {
         const auto& protection = catalog.at("protection");
         auto& retained = detail["protection"];
-        for (const auto& [key, value] : protection.items())
+        for (const auto& [key, value] : protection.object_range())
             if (key != "impact")
                 retained[key] = value;
         if (protection.contains("impact")) {
             const auto& impact = protection.at("impact");
-            retained["impact"] = {{"bounded", impact.at("bounded")},
-                                  {"unverified", impact.at("unverified")},
-                                  {"changedCount", impact.at("changed").size()},
-                                  {"movedCount", impact.at("moved").size()},
-                                  {"affectedCount", impact.at("affected").size()}};
+            retained["impact"] = Json::object({{"bounded", impact.at("bounded")},
+                                               {"unverified", impact.at("unverified")},
+                                               {"changedCount", impact.at("changed").size()},
+                                               {"movedCount", impact.at("moved").size()},
+                                               {"affectedCount", impact.at("affected").size()}});
         }
     }
     if (request.kind == "obligations" || request.kind == "outstanding")
         return;
-    if (!request.id.empty() && std::count_if(catalog.at("records").begin(),
-                                             catalog.at("records").end(), [&](const Json& record) {
-                                                 return record.at("metadata").at("id") ==
-                                                        request.id;
-                                             }) > 1) {
+    if (!request.id.empty() &&
+        std::count_if(
+            catalog.at("records").array_range().begin(), catalog.at("records").array_range().end(),
+            [&](const Json& record) { return record.at("metadata").at("id") == request.id; }) > 1) {
         detail["selection"]["status"] = "ambiguous";
         return;
     }
@@ -342,13 +349,14 @@ void select_catalog_detail(Json& detail, const Json& catalog, const NarrativeDet
         const auto& impact = catalog.at("protection").at("impact");
         detail["selection"]["total"] = impact.at("affected").size();
         detail["changed"] = Json::array();
-        for (const auto& id : impact.at("changed"))
+        for (const auto& id : impact.at("changed").array_range())
             if (request.id.empty() || id == request.id)
                 detail["changed"].push_back(id);
         detail["moved"] = matching_rows(impact.at("moved"), "id", request.id);
-        for (const auto& row : impact.at("affected")) {
+        for (const auto& row : impact.at("affected").array_range()) {
             if (request.kind == "impact-index")
-                detail["items"].push_back({{"id", row.at("id")}, {"reason", row.at("reason")}});
+                detail["items"].push_back(
+                    Json::object({{"id", row.at("id")}, {"reason", row.at("reason")}}));
             else if (row.at("id") == request.id)
                 detail["items"].push_back(row);
         }
@@ -375,13 +383,13 @@ void select_catalog_detail(Json& detail, const Json& catalog, const NarrativeDet
 
 void select_narrative_detail(Json& result, const NarrativeDetailRequest& request)
 {
-    Json detail = {{"selection",
-                    {{"kind", request.kind},
-                     {"id", request.id.empty() ? Json(nullptr) : Json(request.id)},
-                     {"status", "matched"},
-                     {"total", nullptr},
-                     {"truncated", false}}},
-                   {"items", Json::array()}};
+    Json detail = Json::object(
+        {{"selection", Json::object({{"kind", request.kind},
+                                     {"id", request.id.empty() ? Json(nullptr) : Json(request.id)},
+                                     {"status", "matched"},
+                                     {"total", nullptr},
+                                     {"truncated", false}})},
+         {"items", Json::array()}});
     if (result.contains("metrics")) {
         select_metrics_detail(detail, result.at("metrics"), request);
         result.erase("metrics");
@@ -406,14 +414,14 @@ void select_narrative_detail(Json& result, const NarrativeDetailRequest& request
     selection["count"] = detail["items"].size();
     if (selection["status"] != "matched") {
         // Missing witnessed evidence does not establish impossibility or absence from the Story.
-        result["diagnostics"].push_back(
+        result["diagnostics"].push_back(Json::object(
             {{"code", "invalid-detail-selection"},
              {"severity", "error"},
              {"path", "/"},
              {"message", "Narrative detail selection " + request.kind + " " + request.id + " is " +
-                             selection.at("status").get<std::string>() +
+                             selection.at("status").as<std::string>() +
                              "; inspect diagnostics and analysis bounds. No matching evidence "
-                             "does not establish unreachability."}});
+                             "does not establish unreachability."}}));
         result["success"] = false;
         result["exitCode"] = 1;
     }
@@ -426,23 +434,23 @@ std::string narrative_result_message(const Json& result)
     out << "Diagnostics: " << result.at("diagnostics").size();
     if (result.contains("catalog")) {
         const auto& catalog = result.at("catalog");
-        out << "; authorization: " << catalog.at("authorization").at("status").get<std::string>();
+        out << "; authorization: " << catalog.at("authorization").at("status").as<std::string>();
         if (catalog.contains("protection")) {
             const auto& protection = catalog.at("protection");
-            out << "; protection: " << protection.at("status").get<std::string>();
-            for (const auto& f : protection.at("findings"))
-                out << "\n  " << f.at("decisionId").get<std::string>() << ": "
-                    << f.at("category").get<std::string>() << " (approval required)";
+            out << "; protection: " << protection.at("status").as<std::string>();
+            for (const auto& f : protection.at("findings").array_range())
+                out << "\n  " << f.at("decisionId").as<std::string>() << ": "
+                    << f.at("category").as<std::string>() << " (approval required)";
         }
     }
     if (result.contains("readiness")) {
         const auto& r = result.at("readiness");
-        out << "\nReadiness (" << r.at("view").get<std::string>() << ", "
-            << r.at("stage").get<std::string>()
-            << ") whole Story: " << r.at("focus").at("minimum").get<std::string>();
-        for (const auto& cluster : r.at("clusters"))
-            out << "\n  " << cluster.at("id").get<std::string>() << ": "
-                << cluster.at("minimum").get<std::string>();
+        out << "\nReadiness (" << r.at("view").as<std::string>() << ", "
+            << r.at("stage").as<std::string>()
+            << ") whole Story: " << r.at("focus").at("minimum").as<std::string>();
+        for (const auto& cluster : r.at("clusters").array_range())
+            out << "\n  " << cluster.at("id").as<std::string>() << ": "
+                << cluster.at("minimum").as<std::string>();
     }
     return out.str();
 }

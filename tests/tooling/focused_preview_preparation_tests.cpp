@@ -1,4 +1,5 @@
 #include "native_focused_preview_preparation.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "native_focused_room_projection.hpp"
 #include "native_authoring_messages.hpp"
 #include "pseudo_localization.hpp"
@@ -51,7 +52,7 @@ int main(int argc, char** argv)
         if (argc == 3 && std::string_view(argv[1]) == "--model-package-admission") {
             // Exercise the actual exported ZIP through the ordinary player
             // bootstrap boundary, not a synthetic manifest or mocked loader.
-            const auto request = nlohmann::json::parse(std::cin);
+            const auto request = noveltea::core::json_access::parse(std::cin).value();
             const auto read = [](const fs::path& path) {
                 std::ifstream stream(path, std::ios::binary);
                 require(bool(stream), "Could not read " + path.string());
@@ -60,25 +61,30 @@ int main(int argc, char** argv)
             };
             const auto bytes = read(argv[2]);
             const auto package = std::as_bytes(std::span(bytes));
-            const auto features = request.at("features").get<std::vector<std::string>>();
+            const auto features = request.at("features").as<std::vector<std::string>>();
             const auto config =
-                nlohmann::json{
-                    {"format", "noveltea.player-config"},
-                    {"formatVersion", 1},
-                    {"displayName", "Model Reference"},
-                    {"applicationId", "org.noveltea.model-reference"},
-                    {"saveNamespace", "org.noveltea.model-reference"},
-                    {"versionName", "0.1.0"},
-                    {"package", {{"path", "fixture.ntpkg"}, {"sha256", core::sha256_hex(package)}}},
-                    {"capabilities", nlohmann::json::array()},
-                    {"display",
-                     {{"referenceResolution", {{"width", 1280}, {"height", 720}}},
-                      {"worldRasterPolicy", "capped"},
-                      {"barColor", "#000000"}}},
-                    {"accessibility",
-                     {{"uiScale", {{"enabled", true}, {"minimum", 1}, {"maximum", 2}}},
-                      {"textScale", {{"enabled", true}, {"minimum", 1}, {"maximum", 2}}}}}}
-                    .dump();
+                noveltea::core::json_access::dump(jsoncons::json(jsoncons::json::object(
+                    {{"format", "noveltea.player-config"},
+                     {"formatVersion", 1},
+                     {"displayName", "Model Reference"},
+                     {"applicationId", "org.noveltea.model-reference"},
+                     {"saveNamespace", "org.noveltea.model-reference"},
+                     {"versionName", "0.1.0"},
+                     {"package", jsoncons::json::object({{"path", "fixture.ntpkg"},
+                                                         {"sha256", core::sha256_hex(package)}})},
+                     {"capabilities", jsoncons::json::array()},
+                     {"display", jsoncons::json::object(
+                                     {{"referenceResolution",
+                                       jsoncons::json::object({{"width", 1280}, {"height", 720}})},
+                                      {"worldRasterPolicy", "capped"},
+                                      {"barColor", "#000000"}})},
+                     {"accessibility",
+                      jsoncons::json::object(
+                          {{"uiScale", jsoncons::json::object(
+                                           {{"enabled", true}, {"minimum", 1}, {"maximum", 2}})},
+                           {"textScale",
+                            jsoncons::json::object(
+                                {{"enabled", true}, {"minimum", 1}, {"maximum", 2}})}})}})));
             const auto admit = [&](const std::vector<std::string>& available) {
                 return core::verify_player_config_and_package_view(config, package, {}, available);
             };
@@ -104,7 +110,7 @@ int main(int argc, char** argv)
                         "Missing " + feature + " did not fail closed at package admission.");
             }
             if (request.contains("preparedModel")) {
-                const auto source = read(request.at("preparedModel").get<std::string>());
+                const auto source = read(request.at("preparedModel").as<std::string>());
                 const auto artifact = std::as_bytes(std::span(source));
                 const auto decoded = core::decode_prepared_model(artifact);
                 require(bool(decoded), "Exported Prepared Model cannot be decoded.");
@@ -134,12 +140,12 @@ int main(int argc, char** argv)
             const auto root = fixture.directory / "project";
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = nlohmann::json::parse(input);
-            const auto model_owner = "assets/" + request.at("assetId").get<std::string>();
+            const auto request = noveltea::core::json_access::parse(input).value();
+            const auto model_owner = "assets/" + request.at("assetId").as<std::string>();
             const auto image_record = request.at("image");
-            const auto image_owner = "assets/" + image_record.at("id").get<std::string>();
+            const auto image_owner = "assets/" + image_record.at("id").as<std::string>();
             const auto image_path =
-                image_record.at("data").at("source").at("path").get<std::string>();
+                image_record.at("data").at("source").at("path").as<std::string>();
             const auto binding_path = "/" + model_owner + "/data/modelBindings";
             const auto model_file = root / ("records/" + model_owner + ".yaml");
             const auto image_file = root / ("records/" + image_owner + ".yaml");
@@ -151,28 +157,32 @@ int main(int argc, char** argv)
                 return std::string(std::istreambuf_iterator<char>(stream), {});
             };
             const auto original_model = read(model_file);
-            const auto bytes = read(request.at("extractedFile").get<std::string>());
+            const auto bytes = read(request.at("extractedFile").as<std::string>());
             fs::create_directories((root / staged).parent_path());
             std::ofstream(root / staged, std::ios::binary).write(bytes.data(), bytes.size());
             std::string error;
             auto project = authoring::ProjectSession::open_editor(root, error);
             require(project != nullptr, error);
             require(project->inspect_record(model_owner).accepted, "Model record not admitted.");
-            const auto source =
-                nlohmann::json::parse(project->record_snapshots().at(model_owner).source_json);
+            const auto source = noveltea::core::json_access::parse(
+                                    project->record_snapshots().at(model_owner).source_json)
+                                    .value();
             const auto& data = source.at("data");
             const auto had_bindings = data.contains("modelBindings");
-            const auto original_bindings = data.value("modelBindings", nlohmann::json::array());
+            const auto original_bindings = noveltea::core::json_access::value_or(
+                data, "modelBindings", jsoncons::json(jsoncons::json::array()));
             auto bindings = original_bindings;
             bindings.push_back(request.at("binding"));
             using Operation = authoring::RoomPatch::Operation;
             const std::vector<authoring::RoomPatch> forward{
-                {Operation::Add, "/" + image_owner, image_record.dump()},
-                {had_bindings ? Operation::Replace : Operation::Add, binding_path, bindings.dump()},
+                {Operation::Add, "/" + image_owner,
+                 noveltea::core::json_access::dump(image_record)},
+                {had_bindings ? Operation::Replace : Operation::Add, binding_path,
+                 noveltea::core::json_access::dump(bindings)},
             };
             const std::vector<authoring::RoomPatch> inverse{
                 {had_bindings ? Operation::Replace : Operation::Remove, binding_path,
-                 had_bindings ? original_bindings.dump() : ""},
+                 had_bindings ? noveltea::core::json_access::dump(original_bindings) : ""},
                 {Operation::Remove, "/" + image_owner, ""},
             };
             const std::vector<std::string> owners{model_owner, image_owner};
@@ -211,10 +221,12 @@ int main(int argc, char** argv)
             require(!fs::exists(image_file) && !fs::exists(root / image_path) &&
                         read(trash_path) == bytes,
                     "Undo must remove the image record and binary together.");
-            const auto reverted =
-                nlohmann::json::parse(project->record_snapshots().at(model_owner).source_json);
-            require(reverted.at("data").value("modelBindings", nlohmann::json::array()) ==
-                        original_bindings,
+            const auto reverted = noveltea::core::json_access::parse(
+                                      project->record_snapshots().at(model_owner).source_json)
+                                      .value();
+            require(noveltea::core::json_access::value_or(
+                        reverted.at("data"), "modelBindings",
+                        jsoncons::json(jsoncons::json::array())) == original_bindings,
                     "Undo must restore the original bindings.");
             edit(forward);
             authoring::ProjectAssetTransition restore;
@@ -231,12 +243,13 @@ int main(int argc, char** argv)
             require(redone.accepted && fs::exists(image_file) && !fs::exists(trash_path) &&
                         read(root / image_path) == bytes,
                     "Redo must restore exact bytes and both records: " + redone.error);
-            const auto restored =
-                nlohmann::json::parse(project->record_snapshots().at(model_owner).normalized_json);
+            const auto restored = noveltea::core::json_access::parse(
+                                      project->record_snapshots().at(model_owner).normalized_json)
+                                      .value();
             require(restored.at("data").at("modelBindings") == bindings,
                     "Redo must restore the binding key and image reference: " +
-                        restored.at("data").at("modelBindings").dump() + " expected " +
-                        bindings.dump());
+                        noveltea::core::json_access::dump(restored.at("data").at("modelBindings")) +
+                        " expected " + noveltea::core::json_access::dump(bindings));
             std::cout << "{\"ok\":true}";
             return 0;
         }
@@ -247,12 +260,12 @@ int main(int argc, char** argv)
             const auto private_root = root / "private";
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = nlohmann::json::parse(input);
+            const auto request = noveltea::core::json_access::parse(input).value();
             authoring::ProjectSession::FocusedWorkingPreparation snapshot;
             snapshot.accepted = true;
             snapshot.graph_generation = 1;
-            snapshot.project_json = request.at("project").dump();
-            snapshot.locale = request.at("locale").get<std::string>();
+            snapshot.project_json = noveltea::core::json_access::dump(request.at("project"));
+            snapshot.locale = request.at("locale").as<std::string>();
             for (const auto& entry : fs::recursive_directory_iterator(root)) {
                 if (!entry.is_regular_file())
                     continue;
@@ -264,21 +277,23 @@ int main(int argc, char** argv)
                     authoring::exact_source_revision(bytes));
             }
             fs::create_directory(private_root);
-            cli::FocusedStageOptions options{.id = request.at("recordId").get<std::string>(),
+            cli::FocusedStageOptions options{.id = request.at("recordId").as<std::string>(),
                                              .request_id = "detached-test-witness"};
-            options.subject = request.at("subject").get<std::string>();
+            options.subject = request.at("subject").as<std::string>();
             options.locale = snapshot.locale;
             options.context = cli::FocusedPreparationContext::InteractiveEditor;
-            options.inputs = request.value("testInputs", nlohmann::json::object());
-            options.space = request.value("space", std::string("canvas-2d"));
+            options.inputs = noveltea::core::json_access::value_or(
+                request, "testInputs", jsoncons::json(jsoncons::json::object()));
+            options.space =
+                noveltea::core::json_access::value_or(request, "space", std::string("canvas-2d"));
             if (request.contains("sampleTimeMs") && !request.at("sampleTimeMs").is_null())
-                options.editor_sample_time_ms = request.at("sampleTimeMs").get<std::uint64_t>();
+                options.editor_sample_time_ms = request.at("sampleTimeMs").as<std::uint64_t>();
             const auto prepared = cli::prepare_focused_stage(snapshot, root, private_root, options);
             std::string diagnostics;
             for (const auto& item : prepared.diagnostics)
                 diagnostics += item.message + "\n";
             require(prepared.prepared.has_value(), diagnostics);
-            std::cout << prepared.prepared->request_wire.dump();
+            std::cout << noveltea::core::json_access::dump(prepared.prepared->request_wire);
             return 0;
         }
         if ((argc == 6 || argc == 7) && std::string_view(argv[1]) == "--model-audition-witness") {
@@ -286,7 +301,7 @@ int main(int argc, char** argv)
             const auto root = fixture.directory / "project";
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = nlohmann::json::parse(input);
+            const auto request = noveltea::core::json_access::parse(input).value();
             std::string error;
             auto session = authoring::ProjectSession::open_editor(root, error);
             require(session != nullptr, error);
@@ -301,37 +316,38 @@ int main(int argc, char** argv)
             if (options.subject == "composition")
                 options.space = "world-3d";
             if (options.subject == "model") {
-                options.model_scene = request.at("sceneIndex").get<std::uint32_t>();
+                options.model_scene = request.at("sceneIndex").as<std::uint32_t>();
                 if (request.contains("clipIndex") && !request.at("clipIndex").is_null())
-                    options.model_clip = request.at("clipIndex").get<std::uint32_t>();
-                options.model_source_revision = request.at("sourceRevision").get<std::string>();
+                    options.model_clip = request.at("clipIndex").as<std::uint32_t>();
+                options.model_source_revision = request.at("sourceRevision").as<std::string>();
                 for (const auto* key : {"morphWeights", "nodeVisibility", "layers"})
                     if (request.contains(key))
                         options.model_preview_inputs[key] = request.at(key);
             } else if (options.subject == "character") {
-                options.character_profile = request.at("profileId").get<std::string>();
-                options.character_pose = request.at("poseId").get<std::string>();
-                options.character_expression = request.at("expressionId").get<std::string>();
+                options.character_profile = request.at("profileId").as<std::string>();
+                options.character_pose = request.at("poseId").as<std::string>();
+                options.character_expression = request.at("expressionId").as<std::string>();
                 if (request.contains("appearanceId"))
-                    options.character_appearance = request.at("appearanceId").get<std::string>();
+                    options.character_appearance = request.at("appearanceId").as<std::string>();
                 if (request.contains("idleId"))
-                    options.character_idle = request.at("idleId").get<std::string>();
+                    options.character_idle = request.at("idleId").as<std::string>();
                 if (request.contains("gestureId"))
-                    options.character_gesture = request.at("gestureId").get<std::string>();
+                    options.character_gesture = request.at("gestureId").as<std::string>();
                 if (request.contains("sampleTimeMs") && !request.at("sampleTimeMs").is_null())
-                    options.editor_sample_time_ms = request.at("sampleTimeMs").get<std::uint64_t>();
+                    options.editor_sample_time_ms = request.at("sampleTimeMs").as<std::uint64_t>();
                 if (request.contains("speechPreviewLevel"))
                     options.character_speech_preview =
-                        request.at("speechPreviewLevel").get<double>();
+                        request.at("speechPreviewLevel").as<double>();
             } else {
                 options.model_audition = request;
             }
             const auto prepared =
                 cli::prepare_focused_stage(snapshot, root, fixture.directory / "private", options);
-            auto result = nlohmann::json{{"ok", prepared.prepared.has_value()},
-                                         {"diagnostics", nlohmann::json::array()}};
+            auto result = jsoncons::json(jsoncons::json::object(
+                {{"ok", prepared.prepared.has_value()}, {"diagnostics", jsoncons::json::array()}}));
             for (const auto& item : prepared.diagnostics)
-                result["diagnostics"].push_back({{"code", item.code}, {"message", item.message}});
+                result["diagnostics"].push_back(
+                    jsoncons::json::object({{"code", item.code}, {"message", item.message}}));
             if (prepared.prepared) {
                 result["document"] = prepared.prepared->request_wire;
                 if (argc == 7) {
@@ -343,19 +359,20 @@ int main(int argc, char** argv)
                     fs::create_directories(fetch);
                     for (std::size_t i = 0; i < envelope.at("resources").size(); ++i) {
                         const auto logical =
-                            envelope.at("resources").at(i).at("logicalPath").get<std::string>();
+                            envelope.at("resources").at(i).at("logicalPath").as<std::string>();
                         require(logical.starts_with("project:/"), "Invalid Model witness path.");
                         fs::copy_file(prepared.prepared->resource_root / logical.substr(9),
                                       fetch / std::to_string(i));
                     }
-                    std::ofstream(output / "focused-document.json") << envelope.dump();
+                    std::ofstream(output / "focused-document.json")
+                        << noveltea::core::json_access::dump(envelope);
                 }
             }
             const auto after =
                 session->prepare_focused_working(0, argv[3], argv[4], argv[5], {}, true);
             require(after.accepted && snapshot.project_json == after.project_json,
                     "Model audition must not mutate the working source.");
-            std::cout << result.dump();
+            std::cout << noveltea::core::json_access::dump(result);
             return 0;
         }
         if ((argc == 7 || argc == 8 || argc == 9 || argc == 10) &&
@@ -406,12 +423,13 @@ int main(int argc, char** argv)
             fs::create_directories(fetch_root);
             for (std::size_t i = 0; i < envelope.at("resources").size(); ++i) {
                 const auto logical =
-                    envelope.at("resources").at(i).at("logicalPath").get<std::string>();
+                    envelope.at("resources").at(i).at("logicalPath").as<std::string>();
                 require(logical.starts_with("project:/"), "Unexpected witness resource path.");
                 fs::copy_file(prepared.prepared->resource_root / logical.substr(9),
                               fetch_root / std::to_string(i));
             }
-            std::ofstream(output / "focused-document.json") << envelope.dump();
+            std::ofstream(output / "focused-document.json")
+                << noveltea::core::json_access::dump(envelope);
             return 0;
         }
         if (argc == 5 && std::string_view(argv[1]) == "--room-document-witness") {
@@ -433,44 +451,46 @@ int main(int argc, char** argv)
             for (const auto& item : prepared.diagnostics)
                 diagnostics += item.message + "\n";
             require(prepared.prepared.has_value(), diagnostics);
-            std::cout << prepared.prepared->request_wire.dump();
+            std::cout << noveltea::core::json_access::dump(prepared.prepared->request_wire);
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--room-projection-witness") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = nlohmann::json::parse(input);
+            const auto request = noveltea::core::json_access::parse(input).value();
             auto project = request.at("project");
-            if (request.value("managedLua", false))
+            if (noveltea::core::json_access::value_or(request, "managedLua", false))
                 project = cli::lower_focused_room_managed_lua(
                     project, cli::lower_authoring_messages(project, true),
-                    request.at("locale").get<std::string>());
+                    request.at("locale").as<std::string>());
             const auto projected =
-                cli::lower_focused_room_semantics(project, request.at("roomId").get<std::string>(),
-                                                  request.at("locale").get<std::string>());
-            auto result =
-                nlohmann::json{{"room", projected.room},
-                               {"world", projected.world},
-                               {"ui", projected.ui},
-                               {"layoutMounts", projected.layout_mounts},
-                               {"animationIds", projected.animation_ids},
-                               {"conditionVariableIds", projected.condition_variable_ids}};
+                cli::lower_focused_room_semantics(project, request.at("roomId").as<std::string>(),
+                                                  request.at("locale").as<std::string>());
+            auto result = jsoncons::json(jsoncons::json::object(
+                {{"room", projected.room},
+                 {"world", projected.world},
+                 {"ui", projected.ui},
+                 {"layoutMounts", projected.layout_mounts},
+                 {"animationIds", projected.animation_ids},
+                 {"conditionVariableIds", projected.condition_variable_ids}}));
             if (request.contains("layoutDocuments"))
                 result["layouts"] = cli::lower_focused_room_layout_mounts(
                     projected.layout_mounts, request.at("layoutDocuments"),
-                    request.value("executableRmlLayouts", std::set<std::string>{}));
-            if (request.value("execution", false)) {
+                    request.contains("executableRmlLayouts")
+                        ? request.at("executableRmlLayouts").as<std::set<std::string>>()
+                        : std::set<std::string>{});
+            if (noveltea::core::json_access::value_or(request, "execution", false)) {
                 const auto execution = cli::lower_focused_room_execution(
-                    request.at("project"), request.at("roomId").get<std::string>(), projected,
+                    request.at("project"), request.at("roomId").as<std::string>(), projected,
                     [&](const std::string& path) {
-                        return request.at("sources").at(path).get<std::string>();
+                        return request.at("sources").at(path).as<std::string>();
                     });
                 result["luaAdmission"] = execution.admission;
                 result["queryState"] = execution.query_state;
                 result["composition"] = execution.composition;
                 result["executableRmlLayouts"] = execution.executable_rml_layouts;
             }
-            std::cout << result.dump();
+            std::cout << noveltea::core::json_access::dump(result);
             return 0;
         }
         if (argc == 5 && std::string_view(argv[1]) == "--room-semantics-witness") {
@@ -482,33 +502,33 @@ int main(int argc, char** argv)
                 session->prepare_focused_working(0, "room", argv[3], argv[4], {}, true);
             require(snapshot.accepted, snapshot.error);
             const auto projected = cli::lower_focused_room_semantics(
-                nlohmann::json::parse(snapshot.project_json), argv[3], snapshot.locale);
-            std::cout << nlohmann::json{{"room", projected.room},
-                                        {"world", projected.world},
-                                        {"ui", projected.ui},
-                                        {"layoutMounts", projected.layout_mounts},
-                                        {"animationIds", projected.animation_ids},
-                                        {"conditionVariableIds", projected.condition_variable_ids}}
-                             .dump();
+                noveltea::core::json_access::parse(snapshot.project_json).value(), argv[3],
+                snapshot.locale);
+            std::cout << noveltea::core::json_access::dump(jsoncons::json(jsoncons::json::object(
+                {{"room", projected.room},
+                 {"world", projected.world},
+                 {"ui", projected.ui},
+                 {"layoutMounts", projected.layout_mounts},
+                 {"animationIds", projected.animation_ids},
+                 {"conditionVariableIds", projected.condition_variable_ids}})));
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--pseudo-witness") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto witness = nlohmann::json::parse(input);
-            auto results = nlohmann::json::array();
-            for (const auto& source : witness.at("texts")) {
-                const auto result = authoring::pseudo_localize_text(source.get<std::string>());
-                results.push_back(
-                    {{"text", result.text}, {"boundaryOffsets", result.boundary_offsets}});
+            const auto witness = noveltea::core::json_access::parse(input).value();
+            jsoncons::json results = jsoncons::json::array();
+            for (const auto& source : (witness.at("texts")).array_range()) {
+                const auto result = authoring::pseudo_localize_text(source.as<std::string>());
+                results.push_back(jsoncons::json::object(
+                    {{"text", result.text}, {"boundaryOffsets", result.boundary_offsets}}));
             }
-            std::cout << nlohmann::json{{"texts", results},
-                                        {"rml",
-                                         authoring::pseudo_localize_rml_messages(
-                                             witness.at("rml").get<std::string>(),
-                                             witness.at("namedSources")
-                                                 .get<std::map<std::string, std::string>>())}}
-                             .dump();
+            std::cout << noveltea::core::json_access::dump(jsoncons::json(jsoncons::json::object(
+                {{"texts", results},
+                 {"rml",
+                  authoring::pseudo_localize_rml_messages(
+                      witness.at("rml").as<std::string>(),
+                      witness.at("namedSources").as<std::map<std::string, std::string>>())}})));
             return 0;
         }
         if ((argc == 6 || argc == 7) && std::string_view(argv[1]) == "--emit-worker-request") {
@@ -546,23 +566,24 @@ int main(int argc, char** argv)
             require(session->working_revision() == 0 &&
                         cli::verify_focused_source_revisions(snapshot, root),
                     "Worker preparation modified the admitted source.");
-            const nlohmann::json request{{"schema", "noveltea.engine-render-request"},
-                                         {"version", 1},
-                                         {"operation", "render-frame"},
-                                         {"requestId", options.request_id},
-                                         {"backend", "software"},
-                                         {"timeoutMs", 30'000},
-                                         {"sourceRevision", prepared.source_revision},
-                                         {"subject", "stage"},
-                                         {"id", options.id},
-                                         {"locale", prepared.locale},
-                                         {"timeMs", options.time_ms},
-                                         {"width", prepared.width},
-                                         {"height", prepared.height},
-                                         {"document", prepared.request_wire},
-                                         {"resourceRoot", prepared.resource_root.string()}};
+            const jsoncons::json request =
+                jsoncons::json::object({{"schema", "noveltea.engine-render-request"},
+                                        {"version", 1},
+                                        {"operation", "render-frame"},
+                                        {"requestId", options.request_id},
+                                        {"backend", "software"},
+                                        {"timeoutMs", 30'000},
+                                        {"sourceRevision", prepared.source_revision},
+                                        {"subject", "stage"},
+                                        {"id", options.id},
+                                        {"locale", prepared.locale},
+                                        {"timeMs", options.time_ms},
+                                        {"width", prepared.width},
+                                        {"height", prepared.height},
+                                        {"document", prepared.request_wire},
+                                        {"resourceRoot", prepared.resource_root.string()}});
             std::ofstream output(private_root / "request.json", std::ios::binary);
-            output << request.dump();
+            output << noveltea::core::json_access::dump(request);
             output.close();
             require(bool(output), "Could not write worker witness request.");
             return 0;
@@ -712,26 +733,34 @@ int main(int argc, char** argv)
                     admitted.error);
             cli::FocusedStageOptions live{.id = "layered", .request_id = "focus-witness"};
             live.context = cli::FocusedPreparationContext::InteractiveEditor;
-            live.hotspot_focus = {
-                {"nodePath", {"visual"}},
-                {"storage", "named"},
-                {"regions",
-                 nlohmann::json::array(
-                     {{{"id", "triangle"},
+            live.hotspot_focus = jsoncons::json::object(
+                {{"nodePath", jsoncons::json::array({"visual"})},
+                 {"storage", "named"},
+                 {"regions",
+                  jsoncons::json::array({jsoncons::json::object(
+                      {{"id", "triangle"},
                        {"shape", "polygon"},
-                       {"polygon", {{0, 0}, {1, 0}, {0, 1}}},
+                       {"polygon", jsoncons::json::array({jsoncons::json::array({0, 0}),
+                                                          jsoncons::json::array({1, 0}),
+                                                          jsoncons::json::array({0, 1})})},
                        {"hitTolerance", 6},
-                       {"alphaMask", {{"$ref", {{"collection", "assets"}, {"id", "white"}}}}},
+                       {"alphaMask", jsoncons::json::object(
+                                         {{"$ref", jsoncons::json::object({{"collection", "assets"},
+                                                                           {"id", "white"}})}})},
                        {"maskMode", "indexed"},
                        {"maskIndex", 240},
                        {"highlight",
-                        {{"kind", "material"},
-                         {"materialApplication",
-                          {{"material",
-                            {{"$ref", {{"collection", "materials"}, {"id", "board-highlight"}}}}},
-                           {"parameters", nlohmann::json::object()},
-                           {"textures", nlohmann::json::object()}}}}}}})},
-                {"selectedRegion", "triangle"}};
+                        jsoncons::json::object(
+                            {{"kind", "material"},
+                             {"materialApplication",
+                              jsoncons::json::object(
+                                  {{"material", jsoncons::json::object(
+                                                    {{"$ref", jsoncons::json::object(
+                                                                  {{"collection", "materials"},
+                                                                   {"id", "board-highlight"}})}})},
+                                   {"parameters", jsoncons::json::object()},
+                                   {"textures", jsoncons::json::object()}})}})}})})},
+                 {"selectedRegion", "triangle"}});
             const auto focused = cli::prepare_focused_stage(
                 admitted, focus_root, focus_fixture.directory / "private", live);
             require(focused.prepared.has_value(), focused.diagnostics.empty()
@@ -760,7 +789,7 @@ int main(int argc, char** argv)
                     "Focus preparation mutated admitted working or disk source.");
             const auto invalid_dir = focus_fixture.directory / "invalid";
             fs::create_directory(invalid_dir);
-            live.hotspot_focus["nodePath"] = {"camera"};
+            live.hotspot_focus["nodePath"] = jsoncons::json::array({"camera"});
             require(!cli::prepare_focused_stage(admitted, focus_root, invalid_dir, live).prepared,
                     "Focus accepted a non-Visual origin.");
         }
@@ -945,7 +974,7 @@ data:
             const auto owner = styled_session->record_snapshot("typography");
             require(owner && owner->valid && owner->dirty && owner->conflicting_paths.empty(),
                     "Disjoint external Typography edit did not reconcile.");
-            const auto merged = nlohmann::json::parse(owner->source_json);
+            const auto merged = noveltea::core::json_access::parse(owner->source_json).value();
             require(merged.at("styles").at("body").at("size") == 36 &&
                         merged.at("styles").at("body").at("letterSpacing") == 3,
                     "Typography reconciliation lost a working or external edit.");
@@ -985,7 +1014,8 @@ data:
             const auto& data = candidate.prepared->request_wire.at("data");
             require(data.contains("controllerResources") && data.contains("localization"),
                     "Interactive Controller preview omitted its execution catalog.");
-            auto decoded = core::editor::decode_editor_stage_preview_document_text(data.dump());
+            auto decoded = core::editor::decode_editor_stage_preview_document_text(
+                noveltea::core::json_access::dump(data));
             require(decoded && decoded.value().controllers &&
                         decoded.value().controllers->catalog.graph.has_value(),
                     "Controller catalog did not decode into a validated dependency graph.");
@@ -1025,27 +1055,33 @@ data:
                                         }),
                     "Controller Script source was not pinned.");
             auto malformed = data;
-            malformed["controllerResources"]["scripts"] = nlohmann::json::array();
-            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+            malformed["controllerResources"]["scripts"] = jsoncons::json::array();
+            require(!core::editor::decode_editor_stage_preview_document_text(
+                        noveltea::core::json_access::dump(malformed)),
                     "Controller preview admitted a missing Script Module.");
             malformed = data;
-            malformed["controllerResources"]["variables"].push_back(
-                {{"id", "invalid"}, {"type", "unknown"}, {"value", nullptr}});
-            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+            malformed["controllerResources"]["variables"].push_back(jsoncons::json::object(
+                {{"id", "invalid"}, {"type", "unknown"}, {"value", nullptr}}));
+            require(!core::editor::decode_editor_stage_preview_document_text(
+                        noveltea::core::json_access::dump(malformed)),
                     "Controller preview admitted an unknown Global Property type.");
             malformed = data;
             malformed["controllerResources"]["properties"].push_back(
-                malformed["controllerResources"]["properties"].front());
-            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+                (malformed["controllerResources"]["properties"]).at(0));
+            require(!core::editor::decode_editor_stage_preview_document_text(
+                        noveltea::core::json_access::dump(malformed)),
                     "Controller preview admitted a duplicate Property identity.");
             malformed = data;
-            malformed["controllerResources"]["characterLocations"].push_back(
-                {{"characterId", "guide"}, {"location", {{"kind", "unknown"}}}});
-            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+            malformed["controllerResources"]["characterLocations"].push_back(jsoncons::json::object(
+                {{"characterId", "guide"},
+                 {"location", jsoncons::json::object({{"kind", "unknown"}})}}));
+            require(!core::editor::decode_editor_stage_preview_document_text(
+                        noveltea::core::json_access::dump(malformed)),
                     "Controller preview admitted a malformed Character location.");
             malformed = data;
             malformed["controllerResources"]["bootstrap"] = "bootstrap";
-            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+            require(!core::editor::decode_editor_stage_preview_document_text(
+                        noveltea::core::json_access::dump(malformed)),
                     "Controller preview admitted bootstrap execution authority.");
             const auto static_dir = controller_fixture.directory / "static";
             fs::create_directory(static_dir);
@@ -1072,8 +1108,8 @@ data:
             const auto& room_data = room_candidate.prepared->request_wire.at("data");
             require(room_data.at("spatial").contains("controllerResources"),
                     "Interactive Room omitted its mounted Controller execution catalog.");
-            auto decoded_room =
-                core::editor::decode_editor_room_preview_document_text(room_data.dump());
+            auto decoded_room = core::editor::decode_editor_room_preview_document_text(
+                noveltea::core::json_access::dump(room_data));
             require(decoded_room && decoded_room.value().spatial &&
                         decoded_room.value().spatial->controllers &&
                         decoded_room.value().spatial->controllers->catalog.graph.has_value(),
@@ -1166,13 +1202,14 @@ data:
             require(edit.accepted, "Native Activity authoring edit failed: " + edit.error);
             const std::vector<std::string> owners{"project", "stages/activity", "scenes/activity",
                                                   "tests/activity", "rooms/hall"};
-            std::map<std::string, nlohmann::json> working;
+            std::map<std::string, jsoncons::json> working;
             for (const auto& owner : owners) {
                 const auto state = owner == "project" ? std::optional{authoring->snapshot()}
                                                       : authoring->record_snapshot(owner);
                 require(state && state->valid,
                         "Invalid working Activity authoring owner: " + owner);
-                working.emplace(owner, nlohmann::json::parse(state->normalized_json));
+                working.emplace(owner,
+                                noveltea::core::json_access::parse(state->normalized_json).value());
             }
             const auto working_validation = authoring->validate_working_project();
             const auto relevant_diagnostics = [](const auto& validation) {
@@ -1202,7 +1239,8 @@ data:
                 const auto state = owner == "project" ? std::optional{reopened->snapshot()}
                                                       : reopened->record_snapshot(owner);
                 require(state && state->valid && !state->dirty &&
-                            nlohmann::json::parse(state->normalized_json) == working.at(owner),
+                            noveltea::core::json_access::parse(state->normalized_json).value() ==
+                                working.at(owner),
                         "Native Activity authoring round trip changed " + owner);
             }
         }
@@ -1239,36 +1277,43 @@ data:
             const auto private_dir = fixture.directory / "host-operation";
             fs::create_directory(private_dir);
             const std::string proof = "xxh3-128:" + std::string(32, 'a');
-            nlohmann::json request{{"expectedWorkingRevision", admitted.working_revision},
-                                   {"requestId", "detached-host"},
-                                   {"shaderVariant", "glsl-330"},
-                                   {"projectRoot", root.string()},
-                                   {"privateRoot", private_dir.string()},
-                                   {"snapshot",
-                                    {{"accepted", true},
-                                     {"workingRevision", admitted.working_revision},
-                                     {"sourceRevision", proof},
-                                     {"graphGeneration", *admitted.graph_generation},
-                                     {"project", nlohmann::json::parse(admitted.project_json)},
-                                     {"sourceRevisions", admitted.source_revisions},
-                                     {"textOverlays", admitted.text_overlays},
-                                     {"shaderOverlays", admitted.shader_overlays},
-                                     {"localizedAssets", admitted.localized_assets},
-                                     {"owners", admitted.owners},
-                                     {"locale", admitted.locale}}},
-                                   {"request",
-                                    {{"subject", "stage"},
-                                     {"recordId", "layered"},
-                                     {"locale", admitted.locale},
-                                     {"displayPreference", {{"mode", "project"}}},
-                                     {"previewInputs", {{"sampleTimeMs", nullptr}}}}}};
+            jsoncons::json request = jsoncons::json::object(
+                {{"expectedWorkingRevision", admitted.working_revision},
+                 {"requestId", "detached-host"},
+                 {"shaderVariant", "glsl-330"},
+                 {"projectRoot", root.string()},
+                 {"privateRoot", private_dir.string()},
+                 {"snapshot",
+                  jsoncons::json::object(
+                      {{"accepted", true},
+                       {"workingRevision", admitted.working_revision},
+                       {"sourceRevision", proof},
+                       {"graphGeneration", *admitted.graph_generation},
+                       {"project",
+                        noveltea::core::json_access::parse(admitted.project_json).value()},
+                       {"sourceRevisions", admitted.source_revisions},
+                       {"textOverlays", admitted.text_overlays},
+                       {"shaderOverlays", admitted.shader_overlays},
+                       {"localizedAssets", admitted.localized_assets},
+                       {"owners", admitted.owners},
+                       {"locale", admitted.locale}})},
+                 {"request",
+                  jsoncons::json::object(
+                      {{"subject", "stage"},
+                       {"recordId", "layered"},
+                       {"locale", admitted.locale},
+                       {"displayPreference", jsoncons::json::object({{"mode", "project"}})},
+                       {"previewInputs", jsoncons::json::object({{"sampleTimeMs", nullptr}})}})}});
             request["expectedWorkingRevision"] = admitted.working_revision + 1;
-            const auto wrong = cli::prepare_editor_focused_working(request.dump());
+            const auto wrong =
+                cli::prepare_editor_focused_working(noveltea::core::json_access::dump(request));
             require(wrong.at("ok") == false && fs::is_empty(private_dir),
                     "Host operation accepted a mismatched working revision.");
             request["expectedWorkingRevision"] = admitted.working_revision;
-            const auto reply = cli::prepare_editor_focused_working(request.dump());
-            require(reply.at("ok") == true, "Detached host operation failed: " + reply.dump());
+            const auto reply =
+                cli::prepare_editor_focused_working(noveltea::core::json_access::dump(request));
+            require(reply.at("ok") == true,
+                    "Detached host operation failed: " + noveltea::core::json_access::dump(reply));
             require(reply.at("admissionSourceRevision") == proof &&
                         reply.at("document").at("requestId") == "detached-host" &&
                         reply.at("document").at("data").at("sampleTimeMs").is_null(),
@@ -1360,7 +1405,7 @@ data:
                         data.at("stages").at(0).at("space") == "world-3d" &&
                         data.at("layouts").size() == 1 &&
                         data.at("layouts").at(0).at("layoutId") == "monitor" &&
-                        !data.at("layouts").at(0).at("rml").at("text").get<std::string>().empty(),
+                        !data.at("layouts").at(0).at("rml").at("text").as<std::string>().empty(),
                     "World Stage omitted its integral LayoutSurface document.");
             const auto layout_snapshot =
                 world_session->prepare_focused_working(0, "layout", "monitor");
@@ -1404,7 +1449,7 @@ data:
                         live_data.at("script").at("enabled") == true &&
                         live_data.at("sourceUrl") ==
                             "project:/__noveltea_inline_layout_monitor.rml" &&
-                        live_data.at("rml").at("text").get<std::string>().find("onclick") !=
+                        live_data.at("rml").at("text").as<std::string>().find("onclick") !=
                             std::string::npos &&
                         live_data.at("cursors").at("hotspotCursor") == "pointer",
                     "Live Layout lost interactive source, event behavior or cursor settings.");

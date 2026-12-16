@@ -2,7 +2,7 @@
 
 #include "benchmark_options.hpp"
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <optional>
 #include <string>
@@ -14,7 +14,7 @@ namespace noveltea::benchmark {
 // An imported report owns its parsed JSON. A failed import never replaces the
 // prior, successfully validated report.
 struct ImportedReport {
-    nlohmann::json document;
+    jsoncons::json document = jsoncons::json::object();
     std::string source;
 };
 

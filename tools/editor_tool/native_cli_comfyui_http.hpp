@@ -1,13 +1,13 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 #include <string>
 
 namespace noveltea::cli {
 struct ComfyUiHttpResult {
     bool ok = false;
     bool timed_out = false;
-    nlohmann::ordered_json body;
+    jsoncons::ojson body;
     std::string bytes;
 };
 

@@ -1,4 +1,5 @@
 #include <noveltea/core/runtime_user_settings_codec.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -13,7 +14,7 @@ const compiled::AccessibilitySettings kAccessibility{
     .text_scale = {.enabled = true, .minimum = 1.0, .maximum = 2.0},
 };
 
-nlohmann::json default_document()
+jsoncons::json default_document()
 {
     return encode_runtime_user_settings(RuntimeUserSettings::defaults()).value();
 }
@@ -30,15 +31,16 @@ TEST_CASE("runtime user settings defaults and round-trip through the strict curr
     REQUIRE(settings);
     const auto encoded = encode_runtime_user_settings_text(settings.value());
     REQUIRE(encoded);
-    auto expected = nlohmann::json::parse(R"({
+    auto expected = noveltea::core::json_access::parse(R"({
         "schema":"noveltea.runtime.user-settings","schemaVersion":1,
         "textScale":1.5,"uiScale":1.25,
         "volumes":{"master":1.0,"music":1.0,"ambience":1.0,"voice":1.0,"sfx":1.0},
         "textRevealSpeed":1.0,"autoAdvanceDelayMs":1500,"autoWaitForVoice":true,
         "skipUnseen":false,"skipAfterChoices":false,"touchGesturesEnabled":true,
         "textLocale":"en","voiceLocale":null,"inputBindings":{}
-    })");
-    CHECK(nlohmann::json::parse(encoded.value()) == expected);
+    })")
+                        .value();
+    CHECK(noveltea::core::json_access::parse(encoded.value()).value() == expected);
 
     const auto decoded =
         decode_runtime_user_settings_text(encoded.value(), kAccessibility, "settings.json");
@@ -94,17 +96,17 @@ TEST_CASE("live runtime settings commands reject enabled out-of-range values")
 
 TEST_CASE("runtime user settings codec is strict and versioned")
 {
-    const nlohmann::json obsolete = {
+    const jsoncons::json obsolete = jsoncons::json::object({
         {"schema", "noveltea.runtime.user-settings"},
         {"schemaVersion", 1},
         {"uiScale", 1.0},
         {"textScale", 1.0},
-    };
+    });
     REQUIRE_FALSE(decode_runtime_user_settings(obsolete, kAccessibility));
     const auto valid = default_document();
 
     auto unknown = valid;
-    unknown["profiles"] = nlohmann::json::array();
+    unknown["profiles"] = jsoncons::json::array();
     const auto unknown_result =
         decode_runtime_user_settings(unknown, kAccessibility, "settings.json");
     REQUIRE_FALSE(unknown_result);
@@ -127,15 +129,15 @@ TEST_CASE("runtime user settings codec is strict and versioned")
 
 TEST_CASE("runtime user settings codec rejects malformed types and values")
 {
-    const nlohmann::json wrong_root = nlohmann::json::array();
+    const jsoncons::json wrong_root = jsoncons::json::array();
     REQUIRE_FALSE(decode_runtime_user_settings(wrong_root, kAccessibility));
 
-    const nlohmann::json wrong_types = {
+    const jsoncons::json wrong_types = jsoncons::json::object({
         {"schema", true},
         {"schemaVersion", 1.5},
         {"uiScale", "large"},
         {"textScale", false},
-    };
+    });
     REQUIRE_FALSE(decode_runtime_user_settings(wrong_types, kAccessibility));
 
     auto nonpositive = default_document();
@@ -171,8 +173,8 @@ TEST_CASE("runtime user settings codec rejects non-finite JSON DOM numbers")
 TEST_CASE("runtime user settings round-trip complete typed player preferences")
 {
     auto document = default_document();
-    document["volumes"] = {
-        {"master", 0.9}, {"music", 0.8}, {"ambience", 0.7}, {"voice", 0.6}, {"sfx", 0.5}};
+    document["volumes"] = jsoncons::json::object(
+        {{"master", 0.9}, {"music", 0.8}, {"ambience", 0.7}, {"voice", 0.6}, {"sfx", 0.5}});
     document["textRevealSpeed"] = "instant";
     document["autoAdvanceDelayMs"] = 10000;
     document["autoWaitForVoice"] = false;
@@ -181,11 +183,12 @@ TEST_CASE("runtime user settings round-trip complete typed player preferences")
     document["touchGesturesEnabled"] = false;
     document["textLocale"] = "fr";
     document["voiceLocale"] = "ja";
-    document["inputBindings"] = nlohmann::json::parse(R"({
+    document["inputBindings"] = noveltea::core::json_access::parse(R"({
         "rollback":{"keyboard":["page_up","wheel_up"],"gamepad":["gamepad_l1"]},
         "auto_advance":{"keyboard":[],"gamepad":null},
         "custom":{"keyboard":["wheel_down"],"gamepad":[]}
-    })");
+    })")
+                                    .value();
     const auto decoded = decode_runtime_user_settings(document, kAccessibility);
     REQUIRE(decoded);
     const auto& preferences = decoded.value().preferences();
@@ -213,11 +216,12 @@ TEST_CASE("runtime user settings round-trip complete typed player preferences")
 TEST_CASE("runtime user settings reconcile action IDs and normalize inheritance")
 {
     auto document = default_document();
-    document["inputBindings"] = nlohmann::json::parse(R"({
+    document["inputBindings"] = noveltea::core::json_access::parse(R"({
         "rollback":{"keyboard":["wheel_up"]},
         "retired":{"gamepad":[]},
         "inherit":{"gamepad":null}
-    })");
+    })")
+                                    .value();
     const auto decoded = decode_runtime_user_settings(document, kAccessibility);
     REQUIRE(decoded);
     CHECK_FALSE(decoded.value().preferences().input_bindings.contains("inherit"));
@@ -225,7 +229,9 @@ TEST_CASE("runtime user settings reconcile action IDs and normalize inheritance"
     const auto reconciled = decoded.value().reconcile_input_bindings(admitted);
     const auto canonical = encode_runtime_user_settings(reconciled).value();
     CHECK(canonical["inputBindings"] ==
-          nlohmann::json::parse(R"({"rollback":{"keyboard":["wheel_up"],"gamepad":null}})"));
+          noveltea::core::json_access::parse(
+              R"({"rollback":{"keyboard":["wheel_up"],"gamepad":null}})")
+              .value());
 }
 
 TEST_CASE("input action rebinding removes only conflicting tokens in overlapping contexts")
@@ -313,12 +319,12 @@ TEST_CASE("runtime user settings reject invalid player preference wire values")
           R"({"gamepad":["gamepad_l1","gamepad_l1"]})", R"({"keyboard":["unknown"]})",
           R"({"mouse":[]})", R"([])"}) {
         auto document = default_document();
-        document["inputBindings"]["rollback"] = nlohmann::json::parse(binding);
+        document["inputBindings"]["rollback"] = noveltea::core::json_access::parse(binding).value();
         CAPTURE(binding);
         CHECK_FALSE(decode_runtime_user_settings(document, kAccessibility));
     }
     for (const auto& [field, invalid] :
-         std::vector<std::pair<std::string, nlohmann::json>>{{"textRevealSpeed", 0.249},
+         std::vector<std::pair<std::string, jsoncons::json>>{{"textRevealSpeed", 0.249},
                                                              {"textRevealSpeed", 4.01},
                                                              {"textRevealSpeed", "fast"},
                                                              {"autoAdvanceDelayMs", -1},

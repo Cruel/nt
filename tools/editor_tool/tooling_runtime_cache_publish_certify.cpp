@@ -20,7 +20,7 @@
 #include <noveltea/presentation/runtime_presentation_model.hpp>
 #include <noveltea/script/script_runtime.hpp>
 #include "fake_script_source.hpp"
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -33,7 +33,7 @@
 #include <string>
 #include <vector>
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 void require(bool ok, const char* message)
 {
     if (!ok)
@@ -55,12 +55,15 @@ Json invoke(std::uint64_t (*operation)(const std::uint8_t*, std::uint64_t, std::
                                        std::uint64_t),
             const Json& value)
 {
-    const auto input = value.dump();
+    const auto input = noveltea::core::json_access::dump(value);
     std::vector<std::uint8_t> output(32 * 1024 * 1024);
     const auto count = operation(reinterpret_cast<const std::uint8_t*>(input.data()), input.size(),
                                  output.data(), output.size());
     require(count < output.size(), "Runtime cache C ABI response is too large.");
-    return Json::parse(output.begin(), output.begin() + static_cast<std::ptrdiff_t>(count));
+    return noveltea::core::json_access::parse(
+               std::string_view(reinterpret_cast<const char*>(output.data()),
+                                static_cast<std::size_t>(count)))
+        .value();
 }
 
 void certify_working_model_cache(const std::filesystem::path& root,
@@ -83,38 +86,44 @@ void certify_working_model_cache(const std::filesystem::path& root,
         return value;
     };
     const auto json_size = u32(12);
-    auto model = Json::parse(glb.substr(20, json_size));
+    auto model = noveltea::core::json_access::parse(glb.substr(20, json_size)).value();
     const auto bin_offset = 20 + json_size;
     auto buffer = glb.substr(bin_offset + 8, u32(bin_offset));
     const std::string source = "assets/model.gltf";
     const std::string dependency = "assets/geometry.bin";
     model["buffers"][0]["uri"] = "geometry.bin";
-    write(project_root / source, model.dump());
+    write(project_root / source, noveltea::core::json_access::dump(model));
     write(project_root / dependency, buffer);
-    Json admitted{{"project",
-                   {{"settings", Json::object()},
-                    {"assets",
-                     {{"probe",
-                       {{"data",
-                         {{"kind", "model"},
-                          {"source", {{"path", source}}},
-                          {"modelDependencies", Json::array({dependency})}}}}}}}}},
-                  {"sourceRevisions",
-                   {{source, authoring::exact_source_revision(model.dump())},
-                    {dependency, authoring::exact_source_revision(buffer)}}}};
+    Json admitted = Json::object(
+        {{"project",
+          jsoncons::json::object(
+              {{"settings", Json::object()},
+               {"assets",
+                jsoncons::json::object(
+                    {{"probe",
+                      jsoncons::json::object(
+                          {{"data",
+                            jsoncons::json::object(
+                                {{"kind", "model"},
+                                 {"source", jsoncons::json::object({{"path", source}})},
+                                 {"modelDependencies", Json::array({dependency})}})}})}})}})},
+         {"sourceRevisions",
+          Json::array({Json::array({source, authoring::exact_source_revision(
+                                                noveltea::core::json_access::dump(model))}),
+                       Json::array({dependency, authoring::exact_source_revision(buffer)})})}});
     const auto runtime_path = core::prepared_model_path("probe");
-    const Json package_file{{"source", (project_root / source).generic_string()},
-                            {"packagePath", runtime_path},
-                            {"storage", "auto"}};
+    const Json package_file = Json::object({{"source", (project_root / source).generic_string()},
+                                            {"packagePath", runtime_path},
+                                            {"storage", "auto"}});
     auto entry = package_file;
     entry["assetId"] = "probe";
     entry["kind"] = "model";
-    const Json artifact{
-        {"schema", "noveltea.prepared-runtime-artifact"},
-        {"fileEntries", Json::array({entry})},
-        {"packageOptions",
-         {{"fileEntries", Json::array({package_file})}, {"textEntries", Json::array()}}},
-        {"manifestPreview", {{"entryCount", 1}}}};
+    const Json artifact = Json::object(
+        {{"schema", "noveltea.prepared-runtime-artifact"},
+         {"fileEntries", Json::array({entry})},
+         {"packageOptions", jsoncons::json::object({{"fileEntries", Json::array({package_file})},
+                                                    {"textEntries", Json::array()}})},
+         {"manifestPreview", jsoncons::json::object({{"entryCount", 1}})}});
     cli::WorkingRuntimeModelCache cache;
     const std::map<std::string, std::string> overlays;
     std::set<std::string> deletions;
@@ -125,8 +134,10 @@ void certify_working_model_cache(const std::filesystem::path& root,
         cli::RuntimePreparationProfileScope scope(&profile);
         const auto result = cli::prepare_native_runtime_physical(
             artifact, admitted, fs::canonical(project_root).generic_string(), {}, &inputs);
-        if (result.value("status", "") != (valid ? "prepared" : "blocked"))
-            throw std::runtime_error("Model cache preparation: " + result.dump());
+        if (noveltea::core::json_access::value_or(result, "status", std::string("")) !=
+            (valid ? "prepared" : "blocked"))
+            throw std::runtime_error("Model cache preparation: " +
+                                     noveltea::core::json_access::dump(result));
         Json work = Json::object();
         profile.append(work);
         require(work.at("runtimeModelImports") == imports &&
@@ -135,16 +146,17 @@ void certify_working_model_cache(const std::filesystem::path& root,
         return result;
     };
     const auto first = prepare(1, 0);
-    const auto first_file = first.at("artifact").at("fileEntries").front();
-    const auto first_path = first_file.at("source").get<std::string>();
+    const auto first_file = (first.at("artifact").at("fileEntries")).at(0);
+    const auto first_path = first_file.at("source").as<std::string>();
     const auto first_bytes = read(first_path);
     require(prepare(0, 1) == first, "Compatible Model preparation must reuse exact outputs.");
     // Change a position value in the external buffer without changing its
     // topology, so the root glTF and all other dependency keys stay constant.
     const auto& accessor = model.at("accessors").at(0);
-    const auto& view = model.at("bufferViews").at(accessor.at("bufferView").get<std::size_t>());
+    const auto& view = model.at("bufferViews").at(accessor.at("bufferView").as<std::size_t>());
     const auto position =
-        view.value("byteOffset", std::size_t{}) + accessor.value("byteOffset", std::size_t{});
+        noveltea::core::json_access::value_or(view, "byteOffset", std::size_t{}) +
+        noveltea::core::json_access::value_or(accessor, "byteOffset", std::size_t{});
     const auto original_buffer = buffer;
     // IEEE-754 little-endian float 0.25.
     buffer.replace(position, 4, std::string("\0\0\x80\x3e", 4));
@@ -153,7 +165,7 @@ void certify_working_model_cache(const std::filesystem::path& root,
     prepare(0, 0, false);
     admitted["sourceRevisions"][dependency] = authoring::exact_source_revision(buffer);
     const auto changed = prepare(1, 0);
-    require(changed.at("artifact").at("fileEntries").front().at("expectedSha256") !=
+    require((changed.at("artifact").at("fileEntries")).at(0).at("expectedSha256") !=
                     first_file.at("expectedSha256") &&
                 read(first_path) == first_bytes,
             "Changed Model buffer must produce new bytes without replacing older cache content.");
@@ -174,111 +186,120 @@ int main(int argc, char** argv)
         if (argc == 3 && std::string_view(argv[1]) == "--source-revision") {
             const auto path = std::filesystem::path(argv[2]);
             require(std::filesystem::is_regular_file(path), "Expected a fixture source file.");
-            std::cout << Json(noveltea::authoring::exact_source_revision(read(path))).dump()
+            std::cout << noveltea::core::json_access::dump(
+                             Json(noveltea::authoring::exact_source_revision(read(path))))
                       << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--assemble-admitted-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = Json::parse(input);
+            const auto request = noveltea::core::json_access::parse(input).value();
             const auto result = noveltea::cli::prepare_native_runtime_artifact(
                 request.at("project"), request.at("compiledProject"),
                 request.at("referencedAssetIds"), request.at("profile"),
-                request.at("materialEffectiveInputs"), request.value("projectRoot", std::string{}));
-            std::cout << result.dump() << '\n';
+                request.at("materialEffectiveInputs"),
+                noveltea::core::json_access::value_or(request, "projectRoot", std::string{}));
+            std::cout << noveltea::core::json_access::dump(result) << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--prepare-physical-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = Json::parse(input);
+            const auto request = noveltea::core::json_access::parse(input).value();
             const auto started = std::chrono::steady_clock::now();
-            const auto cancel_after = request.value("cancelAfterMs", -1);
+            const auto cancel_after =
+                noveltea::core::json_access::value_or(request, "cancelAfterMs", -1);
             const auto result = noveltea::cli::prepare_native_runtime_physical(
-                request.at("artifact"), request, request.at("projectRoot").get<std::string>(),
+                request.at("artifact"), request, request.at("projectRoot").as<std::string>(),
                 [&]() {
-                    return request.value("cancelled", false) ||
+                    return noveltea::core::json_access::value_or(request, "cancelled", false) ||
                            (cancel_after >= 0 && std::chrono::steady_clock::now() - started >=
                                                      std::chrono::milliseconds(cancel_after));
                 });
-            std::cout << result.dump() << '\n';
+            std::cout << noveltea::core::json_access::dump(result) << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--prepare-native-media-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = Json::parse(input);
-            Json artifact{{"fileEntries", Json::array()},
-                          {"packageOptions",
-                           {{"fileEntries", Json::array()}, {"textEntries", Json::array()}}},
-                          {"manifestPreview", {{"entryCount", 0}, {"assetCount", 0}}}};
+            const auto request = noveltea::core::json_access::parse(input).value();
+            Json artifact = Json::object(
+                {{"fileEntries", Json::array()},
+                 {"packageOptions", jsoncons::json::object({{"fileEntries", Json::array()},
+                                                            {"textEntries", Json::array()}})},
+                 {"manifestPreview",
+                  jsoncons::json::object({{"entryCount", 0}, {"assetCount", 0}})}});
             noveltea::cli::prepare_native_runtime_media(
                 artifact, request.at("project"), request.at("sourceRevisions"),
-                std::filesystem::path(request.at("projectRoot").get<std::string>()), {});
-            std::cout << artifact.dump() << '\n';
+                std::filesystem::path(request.at("projectRoot").as<std::string>()), {});
+            std::cout << noveltea::core::json_access::dump(artifact) << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--write-native-package-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            std::cout << invoke(noveltea_tooling_export_package_json, Json::parse(input)).dump()
+            std::cout << noveltea::core::json_access::dump(
+                             invoke(noveltea_tooling_export_package_json,
+                                    noveltea::core::json_access::parse(input).value()))
                       << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--compile-admitted-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto admitted = Json::parse(input);
+            const auto admitted = noveltea::core::json_access::parse(input).value();
             const auto compiled =
                 admitted.contains("admittedProject")
                     ? noveltea::cli::compile_native_compiled_project(
                           admitted.at("admittedProject"), &admitted.at("sourceRevisions"))
                     : noveltea::cli::compile_native_compiled_project(admitted);
-            std::cout << compiled.dump() << '\n';
+            std::cout << noveltea::core::json_access::dump(compiled) << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--save-contract-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = Json::parse(input);
+            const auto request = noveltea::core::json_access::parse(input).value();
             const auto* revisions =
                 request.contains("sourceRevisions") ? &request.at("sourceRevisions") : nullptr;
-            std::cout << Json(noveltea::cli::compiled_project_save_contract(
-                                  request.at("compiledProject"), revisions))
-                             .dump()
+            std::cout << noveltea::core::json_access::dump(
+                             Json(noveltea::cli::compiled_project_save_contract(
+                                 request.at("compiledProject"), revisions)))
                       << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--message-ids-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto messages = noveltea::cli::lower_authoring_messages(Json::parse(input));
-            std::cout << messages.ids.dump() << '\n';
+            const auto messages = noveltea::cli::lower_authoring_messages(
+                noveltea::core::json_access::parse(input).value());
+            std::cout << noveltea::core::json_access::dump(messages.ids) << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--lower-condition-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            std::cout << noveltea::cli::lower_gameplay_condition(Json::parse(input)).dump() << '\n';
+            std::cout << noveltea::core::json_access::dump(noveltea::cli::lower_gameplay_condition(
+                             noveltea::core::json_access::parse(input).value()))
+                      << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--lower-command-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto request = Json::parse(input);
+            const auto request = noveltea::core::json_access::parse(input).value();
             const auto& project = request.at("project");
             const auto messages = noveltea::cli::lower_authoring_messages(project);
-            std::cout << noveltea::cli::lower_gameplay_command(project, messages,
-                                                               request.at("command"), "/command")
-                             .dump()
+            std::cout << noveltea::core::json_access::dump(noveltea::cli::lower_gameplay_command(
+                             project, messages, request.at("command"), "/command"))
                       << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--exercise-compiled-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto candidate = Json::parse(input);
+            const auto candidate = noveltea::core::json_access::parse(input).value();
             const auto decoded = noveltea::core::decode_compiled_project(
                 candidate, "native-gameplay-execution-parity");
             require(static_cast<bool>(decoded), "Native gameplay candidate could not decode.");
@@ -300,7 +321,7 @@ int main(int argc, char** argv)
                         "Could not advance the initial Room transition.");
             require(static_cast<bool>(executor.flow().complete_room_transition()),
                     "Could not complete the initial Room transition.");
-            const auto room_id = candidate.at("entrypoint").at("room").at("id").get<std::string>();
+            const auto room_id = candidate.at("entrypoint").at("room").at("id").as<std::string>();
             const auto room = noveltea::core::RoomId::create(room_id);
             const auto verb = noveltea::core::VerbId::create("probe");
             const auto slot = noveltea::core::VerbSlotId::create("subject");
@@ -331,8 +352,10 @@ int main(int argc, char** argv)
                     "Native Interaction did not execute set-global-property.");
 
             Json dialogue_wire = candidate;
-            dialogue_wire["entrypoint"] = {
-                {"kind", "dialogue"}, {"dialogue", {{"kind", "dialogue"}, {"id", "active-text"}}}};
+            dialogue_wire["entrypoint"] = jsoncons::json::object(
+                {{"kind", "dialogue"},
+                 {"dialogue",
+                  jsoncons::json::object({{"kind", "dialogue"}, {"id", "active-text"}})}});
             const auto dialogue_decoded = noveltea::core::decode_compiled_project(
                 dialogue_wire, "native-dialogue-execution-parity");
             require(static_cast<bool>(dialogue_decoded), "Native Dialogue wire could not decode.");
@@ -347,28 +370,31 @@ int main(int argc, char** argv)
                         std::holds_alternative<noveltea::core::DialogueFrame>(
                             dialogue_executor.state().flow_stack().back()),
                     "Native Dialogue did not enter the authored Dialogue graph.");
-            std::cout << Json{{"dialogueExecuted", true}, {"interactionExecuted", true}}.dump()
+            std::cout << noveltea::core::json_access::dump(Json(Json::object(
+                             {{"dialogueExecuted", true}, {"interactionExecuted", true}})))
                       << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--verify-compiled-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto project = Json::parse(input);
+            const auto project = noveltea::core::json_access::parse(input).value();
             const auto decoded =
                 noveltea::core::decode_compiled_project(project, "compiled-project-parity");
             if (!decoded) {
                 Json diagnostics = Json::array();
                 for (const auto& item : decoded.error())
-                    diagnostics.push_back({{"code", item.code},
-                                           {"path", item.json_pointer},
-                                           {"message", item.message}});
-                std::cout << Json{{"verified", false}, {"diagnostics", diagnostics}}.dump() << '\n';
+                    diagnostics.push_back(jsoncons::json::object({{"code", item.code},
+                                                                  {"path", item.json_pointer},
+                                                                  {"message", item.message}}));
+                std::cout << noveltea::core::json_access::dump(Json(
+                                 Json::object({{"verified", false}, {"diagnostics", diagnostics}})))
+                          << '\n';
             } else {
-                std::cout << Json{{"verified", true},
+                std::cout << noveltea::core::json_access::dump(Json(Json::object(
+                                 {{"verified", true},
                                   {"saveContract",
-                                   noveltea::cli::compiled_project_save_contract(project)}}
-                                 .dump()
+                                   noveltea::cli::compiled_project_save_contract(project)}})))
                           << '\n';
             }
             return 0;
@@ -376,37 +402,41 @@ int main(int argc, char** argv)
         if (argc == 3 && std::string_view(argv[2]) == "--create-small") {
             const auto root = std::filesystem::absolute(argv[1]).string();
             const auto create = invoke(noveltea_tooling_native_project_commands_json,
-                                       Json{{"action", "project-create"},
-                                            {"projectRoot", root},
-                                            {"name", "Small Parity"}});
-            require(create.value("ok", false), "Could not create native Project fixture.");
+                                       Json(Json::object({{"action", "project-create"},
+                                                          {"projectRoot", root},
+                                                          {"name", "Small Parity"}})));
+            require(noveltea::core::json_access::value_or(create, "ok", false),
+                    "Could not create native Project fixture.");
             for (const auto& [collection, id] :
                  {std::pair{"rooms", "starting-room"}, std::pair{"variables", "zeta"},
                   std::pair{"variables", "alpha"}, std::pair{"maps", "overview"}}) {
                 const auto added = invoke(noveltea_tooling_native_project_commands_json,
-                                          Json{{"action", "entity-create"},
-                                               {"projectRoot", root},
-                                               {"collection", collection},
-                                               {"id", id},
-                                               {"dryRun", false}});
-                require(added.value("ok", false), "Could not add native Project fixture record.");
+                                          Json(Json::object({{"action", "entity-create"},
+                                                             {"projectRoot", root},
+                                                             {"collection", collection},
+                                                             {"id", id},
+                                                             {"dryRun", false}})));
+                require(noveltea::core::json_access::value_or(added, "ok", false),
+                        "Could not add native Project fixture record.");
             }
-            std::cout << Json{{"created", true}}.dump() << '\n';
+            std::cout << noveltea::core::json_access::dump(Json(Json::object({{"created", true}})))
+                      << '\n';
             return 0;
         }
         if (argc == 3 && std::string_view(argv[2]) == "--emit-native-compiled") {
             const auto fixture = std::filesystem::absolute(argv[1]);
             const auto prepare = [&]() {
-                return invoke(
-                    noveltea_tooling_native_project_commands_json,
-                    Json{{"action", "shader-preparation"}, {"projectRoot", fixture.string()}});
+                return invoke(noveltea_tooling_native_project_commands_json,
+                              Json(Json::object({{"action", "shader-preparation"},
+                                                 {"projectRoot", fixture.string()}})));
             };
             const auto source = prepare();
-            if (!source.value("ok", false)) {
-                std::cout << Json{{"ok", false},
+            if (!noveltea::core::json_access::value_or(source, "ok", false)) {
+                std::cout << noveltea::core::json_access::dump(Json(Json::object(
+                                 {{"ok", false},
                                   {"diagnostics",
-                                   source.value("projectDiagnostics", Json::array())}}
-                                 .dump()
+                                   noveltea::core::json_access::value_or(
+                                       source, "projectDiagnostics", Json(Json::array()))}})))
                           << '\n';
                 return 0;
             }
@@ -416,18 +446,18 @@ int main(int argc, char** argv)
                     noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), fixture,
                                                                    source.at("sourceRevisions")));
                 const auto current = prepare();
-                if (!current.value("ok", false) ||
+                if (!noveltea::core::json_access::value_or(current, "ok", false) ||
                     current.at("sourceGeneration") != source.at("sourceGeneration") ||
                     current.at("sourceRevisions") != source.at("sourceRevisions") ||
                     current.at("project") != source.at("project"))
                     throw std::runtime_error("at /sourceGeneration: Native Project generation "
                                              "changed during compilation.");
-                std::cout << Json{{"ok", true},
+                std::cout << noveltea::core::json_access::dump(Json(Json::object(
+                                 {{"ok", true},
                                   {"compiledProject", wire},
-                                  {"canonicalJson", wire.dump()},
+                                  {"canonicalJson", noveltea::core::json_access::dump(wire)},
                                   {"sourceGeneration", source.at("sourceGeneration")},
-                                  {"sourceRevisions", source.at("sourceRevisions")}}
-                                 .dump()
+                                  {"sourceRevisions", source.at("sourceRevisions")}})))
                           << '\n';
             } catch (const std::exception& error) {
                 std::string message = error.what();
@@ -438,12 +468,13 @@ int main(int argc, char** argv)
                         message.erase(0, delimiter + 2);
                     }
                 }
-                std::cout << Json{{"ok", false},
-                                  {"diagnostics", Json::array({{{"code", "native.compiler"},
-                                                                {"severity", "error"},
-                                                                {"path", path},
-                                                                {"message", message}}})}}
-                                 .dump()
+                std::cout << noveltea::core::json_access::dump(Json(
+                                 Json::object({{"ok", false},
+                                               {"diagnostics", Json::array({jsoncons::json::object(
+                                                                   {{"code", "native.compiler"},
+                                                                    {"severity", "error"},
+                                                                    {"path", path},
+                                                                    {"message", message}})})}})))
                           << '\n';
             }
             return 0;
@@ -456,16 +487,19 @@ int main(int argc, char** argv)
             const auto fixture = std::filesystem::absolute(argv[1]);
             const auto prepare = [&]() {
                 return invoke(noveltea_tooling_native_project_commands_json,
-                              Json{{"action", "runtime-package-preparation"},
-                                   {"projectRoot", fixture.string()}});
+                              Json(Json::object({{"action", "runtime-package-preparation"},
+                                                 {"projectRoot", fixture.string()}})));
             };
             const auto source = prepare();
-            if (!source.value("ok", false)) {
-                std::cout << Json{{"status", "blocked"},
+            if (!noveltea::core::json_access::value_or(source, "ok", false)) {
+                std::cout << noveltea::core::json_access::dump(Json(Json::object(
+                                 {{"status", "blocked"},
                                   {"diagnostics",
-                                   source.value("projectDiagnostics", Json::array())},
-                                  {"error", source.value("error", "Native admission failed")}}
-                                 .dump()
+                                   noveltea::core::json_access::value_or(
+                                       source, "projectDiagnostics", Json(Json::array()))},
+                                  {"error",
+                                   noveltea::core::json_access::value_or(
+                                       source, "error", std::string("Native admission failed"))}})))
                           << '\n';
                 return 0;
             }
@@ -481,24 +515,27 @@ int main(int argc, char** argv)
                                   source.at("project"), fixture, source.at("sourceRevisions")));
                 if (semantic) {
                     const auto current = prepare();
-                    require(current.value("ok", false) &&
+                    require(noveltea::core::json_access::value_or(current, "ok", false) &&
                                 current.at("sourceGeneration") == source.at("sourceGeneration") &&
                                 current.at("sourceRevisions") == source.at("sourceRevisions") &&
                                 current.at("project") == source.at("project"),
                             "Native semantic source generation changed.");
-                    std::cout << Json{{"ok", true}, {"compiledProject", compiled}}.dump() << '\n';
+                    std::cout << noveltea::core::json_access::dump(Json(
+                                     Json::object({{"ok", true}, {"compiledProject", compiled}})))
+                              << '\n';
                     return 0;
                 }
                 auto result = noveltea::cli::prepare_native_runtime_artifact(
                     source.at("project"), compiled, source.at("referencedAssetIds"),
                     source.at("profile"), source.at("materialEffectiveInputs"),
                     physical ? fixture.string() : std::string{});
-                if (physical && result.value("status", "") == "prepared") {
+                if (physical && noveltea::core::json_access::value_or(
+                                    result, "status", std::string("")) == "prepared") {
                     result = noveltea::cli::prepare_native_runtime_physical(
                         result.at("artifact"), source, fixture.string());
                 }
                 const auto current = prepare();
-                if (!current.value("ok", false) ||
+                if (!noveltea::core::json_access::value_or(current, "ok", false) ||
                     current.at("sourceGeneration") != source.at("sourceGeneration") ||
                     current.at("sourceRevisions") != source.at("sourceRevisions") ||
                     current.at("project") != source.at("project"))
@@ -509,32 +546,36 @@ int main(int argc, char** argv)
                 result["materialEffectiveInputs"] = source.at("materialEffectiveInputs");
                 if (physical)
                     result["admitted"] = source;
-                std::cout << result.dump() << '\n';
+                std::cout << noveltea::core::json_access::dump(result) << '\n';
             } catch (const std::exception& error) {
-                std::cout << Json{{"status", "blocked"},
-                                  {"diagnostics", Json::array({{{"code", "native.artifact"},
-                                                                {"severity", "error"},
-                                                                {"path", "/artifact"},
-                                                                {"message", error.what()}}})}}
-                                 .dump()
+                std::cout << noveltea::core::json_access::dump(Json(Json::object(
+                                 {{"status", "blocked"},
+                                  {"diagnostics", Json::array({jsoncons::json::object(
+                                                      {{"code", "native.artifact"},
+                                                       {"severity", "error"},
+                                                       {"path", "/artifact"},
+                                                       {"message", error.what()}})})}})))
                           << '\n';
             }
             return 0;
         }
         if (argc == 3 && std::string_view(argv[2]) == "--emit-parity") {
             const auto fixture = std::filesystem::absolute(argv[1]);
-            const auto prepared =
-                invoke(noveltea_tooling_native_project_commands_json,
-                       Json{{"action", "shader-preparation"}, {"projectRoot", fixture.string()}});
-            if (!prepared.value("ok", false)) {
-                Json diagnostics = prepared.value("projectDiagnostics", Json::array());
+            const auto prepared = invoke(noveltea_tooling_native_project_commands_json,
+                                         Json(Json::object({{"action", "shader-preparation"},
+                                                            {"projectRoot", fixture.string()}})));
+            if (!noveltea::core::json_access::value_or(prepared, "ok", false)) {
+                Json diagnostics = noveltea::core::json_access::value_or(
+                    prepared, "projectDiagnostics", Json(Json::array()));
                 if (diagnostics.empty())
-                    diagnostics.push_back(
+                    diagnostics.push_back(jsoncons::json::object(
                         {{"code", "native.project.admission"},
                          {"severity", "error"},
                          {"path", "/"},
-                         {"message", prepared.value("error", "Admission failed")}});
-                std::cout << Json{{"ok", false}, {"diagnostics", std::move(diagnostics)}}.dump()
+                         {"message", noveltea::core::json_access::value_or(
+                                         prepared, "error", std::string("Admission failed"))}}));
+                std::cout << noveltea::core::json_access::dump(Json(Json::object(
+                                 {{"ok", false}, {"diagnostics", std::move(diagnostics)}})))
                           << '\n';
                 return 0;
             }
@@ -547,12 +588,13 @@ int main(int argc, char** argv)
                 identity["globalProperties"] =
                     noveltea::cli::lower_authoring_global_properties(project, messages);
                 identity.erase("unresolvedMessageVariables");
-                identity["messages"] = {{"ids", messages.ids},
-                                        {"sourceEntries", messages.source_entries},
-                                        {"catalogs", messages.translated_entries},
-                                        {"compiledTexts", messages.compiled_texts},
-                                        {"managedSources", messages.rewritten_sources},
-                                        {"rmlSources", messages.rewritten_rml}};
+                identity["messages"] =
+                    jsoncons::json::object({{"ids", messages.ids},
+                                            {"sourceEntries", messages.source_entries},
+                                            {"catalogs", messages.translated_entries},
+                                            {"compiledTexts", messages.compiled_texts},
+                                            {"managedSources", messages.rewritten_sources},
+                                            {"rmlSources", messages.rewritten_rml}});
                 identity["resources"] = resources;
                 identity["shared"] = noveltea::cli::lower_dialogue_interaction_programs(
                     project, messages,
@@ -563,17 +605,18 @@ int main(int argc, char** argv)
                 // agreement: this is not a publishable Compiled Project.
                 static const Json unsupported = Json::array(
                     {"localization.metadata", "flowPrediction", "saveContract-production"});
-                std::cout << Json{{"ok", true},
+                std::cout << noveltea::core::json_access::dump(Json(Json::object(
+                                 {{"ok", true},
                                   {"project", project},
                                   {"sourceGeneration", prepared.at("sourceGeneration")},
                                   {"sourceRevisions", prepared.at("sourceRevisions")},
                                   {"referencedAssetIds", prepared.at("referencedAssetIds")},
                                   {"cliDiagnostics",
-                                   prepared.value("cliDiagnostics", Json::array())},
+                                   noveltea::core::json_access::value_or(prepared, "cliDiagnostics",
+                                                                         Json(Json::array()))},
                                   {"loweringDiagnostics", Json::array()},
                                   {"native", std::move(identity)},
-                                  {"unsupportedFamilies", unsupported}}
-                                 .dump()
+                                  {"unsupportedFamilies", unsupported}})))
                           << '\n';
             } catch (const std::exception& error) {
                 const bool missing_entrypoint =
@@ -589,45 +632,48 @@ int main(int argc, char** argv)
                     }
                 }
                 std::cout
-                    << Json{{"ok", false},
+                    << noveltea::core::json_access::dump(Json(Json::object(
+                           {{"ok", false},
                             {"project", prepared.at("project")},
                             {"diagnostics",
-                             Json::array(
-                                 {{{"code", missing_entrypoint ? "COMPILER_ENTRYPOINT_REQUIRED"
-                                                               : "native.lowering"},
-                                   {"severity", "error"},
-                                   {"path", missing_entrypoint ? "/entrypoint" : pointer},
-                                   {"message", missing_entrypoint
-                                                   ? "A Room, Scene, or Dialogue entrypoint is "
-                                                     "required for compiled gameplay."
-                                                   : message}}})}}
-                           .dump()
+                             Json::array({jsoncons::json::object(
+                                 {{"code", missing_entrypoint ? "COMPILER_ENTRYPOINT_REQUIRED"
+                                                              : "native.lowering"},
+                                  {"severity", "error"},
+                                  {"path", missing_entrypoint ? "/entrypoint" : pointer},
+                                  {"message", missing_entrypoint
+                                                  ? "A Room, Scene, or Dialogue entrypoint is "
+                                                    "required for compiled gameplay."
+                                                  : message}})})}})))
                     << '\n';
             }
             return 0;
         }
         if (argc == 3 && std::string_view(argv[2]) == "--emit-normalized-project") {
-            const auto prepared =
-                invoke(noveltea_tooling_native_project_commands_json,
-                       Json{{"action", "shader-preparation"},
-                            {"projectRoot", std::filesystem::absolute(argv[1]).string()}});
-            require(prepared.value("ok", false), "Native Project admission failed.");
-            std::cout << prepared.at("project").dump() << '\n';
+            const auto prepared = invoke(
+                noveltea_tooling_native_project_commands_json,
+                Json(Json::object({{"action", "shader-preparation"},
+                                   {"projectRoot", std::filesystem::absolute(argv[1]).string()}})));
+            require(noveltea::core::json_access::value_or(prepared, "ok", false),
+                    "Native Project admission failed.");
+            std::cout << noveltea::core::json_access::dump(prepared.at("project")) << '\n';
             return 0;
         }
         if (argc == 3 && std::string_view(argv[2]) == "--certify-resources") {
             const auto fixture = std::filesystem::absolute(argv[1]);
-            const auto source =
-                invoke(noveltea_tooling_native_project_commands_json,
-                       Json{{"action", "shader-preparation"}, {"projectRoot", fixture.string()}});
-            require(source.value("ok", false), "Native Project admission failed.");
+            const auto source = invoke(noveltea_tooling_native_project_commands_json,
+                                       Json(Json::object({{"action", "shader-preparation"},
+                                                          {"projectRoot", fixture.string()}})));
+            require(noveltea::core::json_access::value_or(source, "ok", false),
+                    "Native Project admission failed.");
             const auto partial =
                 noveltea::cli::lower_static_authoring_resources(source.at("project"));
             const auto cache = fixture / ".noveltea/cache/runtime";
             const auto generation = read(cache / "current");
             const auto original =
                 cache / "generations" / generation.substr(0, generation.find_first_of("\r\n"));
-            const auto artifact = Json::parse(read(original / "artifact.json"));
+            const auto artifact =
+                noveltea::core::json_access::parse(read(original / "artifact.json")).value();
             const auto& expected = artifact.at("compiledProject").at("resources");
             const auto identity =
                 noveltea::cli::lower_static_authoring_identity(source.at("project"));
@@ -636,8 +682,10 @@ int main(int argc, char** argv)
                 require(identity.at(key) == artifact.at("compiledProject").at(key),
                         "Native compiled Project identity differs from Feature Lab.");
             Json actual_globals = Json::array();
-            for (const auto& property : artifact.at("compiledProject").at("properties"))
-                if (property.value("scope", "") == "global")
+            for (const auto& property :
+                 (artifact.at("compiledProject").at("properties")).array_range())
+                if (noveltea::core::json_access::value_or(property, "scope", std::string("")) ==
+                    "global")
                     actual_globals.push_back(property);
             require(noveltea::cli::lower_authoring_global_properties(source.at("project"),
                                                                      messages) == actual_globals,
@@ -647,17 +695,18 @@ int main(int argc, char** argv)
             require(partial.at("animations") == expected.at("animations"),
                     "Native Animation resources differ from compiled Feature Lab.");
             const auto& native_assets = partial.at("assets");
-            for (const auto& asset : expected.at("assets")) {
-                auto found =
-                    std::find_if(native_assets.begin(), native_assets.end(),
-                                 [&](const Json& item) { return item.at("id") == asset.at("id"); });
-                require(found != native_assets.end(),
+            for (const auto& asset : (expected.at("assets")).array_range()) {
+                auto found = std::find_if(
+                    (native_assets).array_range().begin(), (native_assets).array_range().end(),
+                    [&](const Json& item) { return item.at("id") == asset.at("id"); });
+                require(found != (native_assets).array_range().end(),
                         "Compiled runtime Asset is absent from native lowering.");
                 for (const auto* key : {"kind", "path", "aliases"}) {
                     require(found->at(key) == asset.at(key),
                             "Native Asset source identity differs from compiled Feature Lab.");
                 }
-                if (asset.value("kind", "") == "image") {
+                if (noveltea::core::json_access::value_or(asset, "kind", std::string("")) ==
+                    "image") {
                     for (const auto* key : {"sampling", "width", "height"})
                         require(found->at(key) == asset.at(key),
                                 "Native image metadata differs from compiled Feature Lab.");
@@ -687,10 +736,10 @@ int main(int argc, char** argv)
         std::filesystem::copy(small_source, root, std::filesystem::copy_options::recursive);
         std::filesystem::remove_all(root / ".noveltea");
         const auto baseline_project_yaml = read(root / "project.yaml");
-        const auto source =
-            invoke(noveltea_tooling_native_project_commands_json,
-                   Json{{"action", "runtime-package-preparation"}, {"projectRoot", root.string()}});
-        require(source.value("ok", false),
+        const auto source = invoke(noveltea_tooling_native_project_commands_json,
+                                   Json(Json::object({{"action", "runtime-package-preparation"},
+                                                      {"projectRoot", root.string()}})));
+        require(noveltea::core::json_access::value_or(source, "ok", false),
                 "Small cache-publish fixture runtime-package-preparation failed.");
         noveltea::cli::NativeMessageWorkflowEvidence workflow;
         const auto compiled = noveltea::cli::compile_native_compiled_project(
@@ -701,7 +750,8 @@ int main(int argc, char** argv)
         auto prepared = noveltea::cli::prepare_native_runtime_artifact(
             source.at("project"), compiled, source.at("referencedAssetIds"), source.at("profile"),
             source.at("materialEffectiveInputs"), root.string());
-        require(prepared.value("status", "") == "prepared",
+        require(noveltea::core::json_access::value_or(prepared, "status", std::string("")) ==
+                    "prepared",
                 "Small cache-publish fixture artifact preparation failed.");
         require(noveltea::cli::prepare_native_runtime_artifact(
                     source.at("project"), compiled, source.at("referencedAssetIds"),
@@ -728,21 +778,22 @@ int main(int argc, char** argv)
                                                                       deletions};
             const auto result = noveltea::cli::prepare_native_runtime_physical(
                 prepared.at("artifact"), working_source, root.string(), {}, &working);
-            if (result.value("status", "") != "prepared")
+            if (noveltea::core::json_access::value_or(result, "status", std::string("")) !=
+                "prepared")
                 throw std::runtime_error(
                     "Working physical preparation must read an admitted unsaved script: " +
-                    result.dump());
+                    noveltea::core::json_access::dump(result));
             std::string pinned_source;
             for (const auto* entries :
                  {&result.at("artifact").at("fileEntries"),
                   &result.at("artifact").at("packageOptions").at("fileEntries")}) {
-                const auto found = std::ranges::find_if(*entries, [&](const Json& entry) {
-                    return entry.at("packagePath") == relative;
-                });
-                require(found != entries->end() &&
+                const auto found = std::find_if(
+                    (*entries).array_range().begin(), (*entries).array_range().end(),
+                    [&](const Json& entry) { return entry.at("packagePath") == relative; });
+                require(found != (*(entries)).array_range().end() &&
                             found->at("expectedSha256") == digest(dirty_bytes),
                         "Both physical manifests must pin the dirty source digest.");
-                const auto path = found->at("source").get<std::string>();
+                const auto path = found->at("source").as<std::string>();
                 require(read(path) == dirty_bytes &&
                             fs::path(path).parent_path() ==
                                 private_cache / ".noveltea/build/working-text",
@@ -763,48 +814,56 @@ int main(int argc, char** argv)
                 }};
             const auto pinned_result = noveltea::cli::prepare_native_runtime_physical(
                 prepared.at("artifact"), working_source, root.string(), {}, &pinning);
-            require(pinned_result.value("status", "") == "prepared" &&
+            require(noveltea::core::json_access::value_or(pinned_result, "status",
+                                                          std::string("")) == "prepared" &&
                         pinned.at(relative) == dirty_bytes,
                     "One-pass working preparation must pin the dirty overlay bytes.");
             pinned.clear();
             overlays[relative] += "-- second edit\n";
-            require(noveltea::cli::prepare_native_runtime_physical(
-                        prepared.at("artifact"), working_source, root.string(), {}, &pinning)
-                            .value("status", "") == "blocked",
+            require(noveltea::core::json_access::value_or(
+                        noveltea::cli::prepare_native_runtime_physical(
+                            prepared.at("artifact"), working_source, root.string(), {}, &pinning),
+                        "status", std::string("")) == "blocked",
                     "One-pass preparation must reject unproved dirty bytes.");
-            require(noveltea::cli::prepare_native_runtime_physical(
-                        prepared.at("artifact"), working_source, root.string(), {}, &working)
-                            .value("status", "") == "blocked",
+            require(noveltea::core::json_access::value_or(
+                        noveltea::cli::prepare_native_runtime_physical(
+                            prepared.at("artifact"), working_source, root.string(), {}, &working),
+                        "status", std::string("")) == "blocked",
                     "Unproved dirty text must not be prepared.");
             working_source["sourceRevisions"][relative] =
                 noveltea::authoring::exact_source_revision(overlays.at(relative));
-            require(noveltea::cli::prepare_native_runtime_physical(
-                        prepared.at("artifact"), working_source, root.string(), {}, &working)
-                                .value("status", "") == "prepared" &&
+            require(noveltea::core::json_access::value_or(
+                        noveltea::cli::prepare_native_runtime_physical(
+                            prepared.at("artifact"), working_source, root.string(), {}, &working),
+                        "status", std::string("")) == "prepared" &&
                         read(pinned_source) == dirty_bytes,
                     "A later overlay must not replace previously prepared source bytes.");
             overlays.clear();
             deletions.insert(relative);
             working_source["sourceRevisions"][relative] = "absent";
             pinned.clear();
-            require(noveltea::cli::prepare_native_runtime_physical(
-                        prepared.at("artifact"), working_source, root.string(), {}, &pinning)
-                            .value("status", "") == "blocked",
+            require(noveltea::core::json_access::value_or(
+                        noveltea::cli::prepare_native_runtime_physical(
+                            prepared.at("artifact"), working_source, root.string(), {}, &pinning),
+                        "status", std::string("")) == "blocked",
                     "One-pass preparation must reject an explicitly deleted source.");
-            require(noveltea::cli::prepare_native_runtime_physical(
-                        prepared.at("artifact"), working_source, root.string(), {}, &working)
-                            .value("status", "") == "blocked",
+            require(noveltea::core::json_access::value_or(
+                        noveltea::cli::prepare_native_runtime_physical(
+                            prepared.at("artifact"), working_source, root.string(), {}, &working),
+                        "status", std::string("")) == "blocked",
                     "A working deletion must not fall back to the saved source.");
-            require(noveltea::cli::prepare_native_runtime_physical(
-                        prepared.at("artifact"), working_source, root.string(), [] { return true; },
-                        &working)
-                            .value("status", "") == "cancelled",
+            require(noveltea::core::json_access::value_or(
+                        noveltea::cli::prepare_native_runtime_physical(
+                            prepared.at("artifact"), working_source, root.string(),
+                            [] { return true; }, &working),
+                        "status", std::string("")) == "cancelled",
                     "Cancelled working preparation must not publish.");
             fs::remove_all(private_cache);
         }
         prepared = noveltea::cli::prepare_native_runtime_physical(prepared.at("artifact"), source,
                                                                   root.string());
-        require(prepared.value("status", "") == "prepared",
+        require(noveltea::core::json_access::value_or(prepared, "status", std::string("")) ==
+                    "prepared",
                 "Small cache-publish fixture physical preparation failed.");
         certify_working_model_cache(root, fixture.parent_path() / "model-reference");
         write(root / "records/scenes/example.yaml", "id: example\n");
@@ -814,11 +873,12 @@ int main(int argc, char** argv)
         if (!artifact.contains("sourceFingerprint") || !artifact["sourceFingerprint"].is_string())
             artifact["sourceFingerprint"] =
                 "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-        Json catalog{{"schema", "noveltea.runtime-test-catalog"}, {"entries", Json::array()}};
+        Json catalog =
+            Json::object({{"schema", "noveltea.runtime-test-catalog"}, {"entries", Json::array()}});
         auto& package_options = artifact["packageOptions"];
         const auto pin_entries = [&](Json& entries) {
-            for (auto& entry : entries) {
-                const auto bytes = read(entry.at("source").get<std::string>());
+            for (auto& entry : (entries).array_range()) {
+                const auto bytes = read(entry.at("source").as<std::string>());
                 entry["expectedSha256"] = "sha256:" + noveltea::core::sha256_hex(std::as_bytes(
                                                           std::span(bytes.data(), bytes.size())));
             }
@@ -826,8 +886,8 @@ int main(int argc, char** argv)
         pin_entries(artifact["fileEntries"]);
         pin_entries(package_options["fileEntries"]);
         std::set<std::string> runtime_path_names{"project.yaml"};
-        for (const auto& entry : artifact.at("fileEntries")) {
-            const auto source = std::filesystem::path(entry.at("source").get<std::string>());
+        for (const auto& entry : (artifact.at("fileEntries")).array_range()) {
+            const auto source = std::filesystem::path(entry.at("source").as<std::string>());
             const auto relative = std::filesystem::relative(source, root).generic_string();
             if (!relative.starts_with(".noveltea/"))
                 runtime_path_names.insert(relative);
@@ -857,46 +917,48 @@ int main(int argc, char** argv)
         // Test the compiler-owned projection against an independently
         // calculated UTF-16/FNV reference rather than recomputing the packaged
         // artifact's retained pre-export Save Contract.
-        Json empty_compiled{{"bootstrapModule", {{"kind", "script"}, {"id", "main"}}},
-                            {"archetypes", Json::array()},
-                            {"definitions",
-                             {{"characters", Json::array()},
-                              {"dialogues", Json::array()},
-                              {"interactables", Json::array()},
-                              {"interactions", Json::array()},
-                              {"maps", Json::array()},
-                              {"rooms", Json::array()},
-                              {"scenes", Json::array()},
-                              {"verbs", Json::array()}}},
-                            {"inventories", Json::array()},
-                            {"interactableInstances", Json::array()},
-                            {"properties", Json::array()},
-                            {"resources",
-                             {{"assets", Json::array()},
-                              {"animations", Json::array()},
-                              {"layouts", Json::array()},
-                              {"materialInterfaces", Json::array()},
-                              {"scripts", Json::array()}}},
-                            {"traits", Json::array()}};
+        Json empty_compiled = Json::object(
+            {{"bootstrapModule", jsoncons::json::object({{"kind", "script"}, {"id", "main"}})},
+             {"archetypes", Json::array()},
+             {"definitions", jsoncons::json::object({{"characters", Json::array()},
+                                                     {"dialogues", Json::array()},
+                                                     {"interactables", Json::array()},
+                                                     {"interactions", Json::array()},
+                                                     {"maps", Json::array()},
+                                                     {"rooms", Json::array()},
+                                                     {"scenes", Json::array()},
+                                                     {"verbs", Json::array()}})},
+             {"inventories", Json::array()},
+             {"interactableInstances", Json::array()},
+             {"properties", Json::array()},
+             {"resources", jsoncons::json::object({{"assets", Json::array()},
+                                                   {"animations", Json::array()},
+                                                   {"layouts", Json::array()},
+                                                   {"materialInterfaces", Json::array()},
+                                                   {"scripts", Json::array()}})},
+             {"traits", Json::array()}});
         require(noveltea::cli::compiled_project_save_contract(empty_compiled) ==
                     "sc2:6d78b64fe43492cdb2bbc17fe4782241",
                 "Native Save Contract must match independently computed canonical hash.");
         auto drop_compiled = empty_compiled;
-        drop_compiled["resources"]["assets"] = Json::parse(R"json([
+        drop_compiled["resources"]["assets"] = noveltea::core::json_access::parse(R"json([
             {"id":"coverage","kind":"image","path":"assets/coverage.png"},
             {"id":"depth","kind":"image","path":"assets/depth.png"},
             {"id":"unrelated","kind":"image","path":"assets/unrelated.png"}
-        ])json");
-        drop_compiled["stages"] = Json::parse(R"json([
+        ])json")
+                                                   .value();
+        drop_compiled["stages"] = noveltea::core::json_access::parse(R"json([
             {"id":"drop-stage","nodes":[{"id":"parent","children":[
                 {"id":"surface","dropSurface":{"kind":"canvas-region",
                     "mask":{"kind":"asset","id":"coverage"},
                     "depthMask":{"image":{"kind":"asset","id":"depth"}}}}
             ]}]}
-        ])json");
-        Json revisions{{"assets/coverage.png", "xxh3-128:11111111111111111111111111111111"},
-                       {"assets/depth.png", "xxh3-128:22222222222222222222222222222222"},
-                       {"assets/unrelated.png", "xxh3-128:33333333333333333333333333333333"}};
+        ])json")
+                                      .value();
+        Json revisions =
+            Json::object({{"assets/coverage.png", "xxh3-128:11111111111111111111111111111111"},
+                          {"assets/depth.png", "xxh3-128:22222222222222222222222222222222"},
+                          {"assets/unrelated.png", "xxh3-128:33333333333333333333333333333333"}});
         const auto drop_contract =
             noveltea::cli::compiled_project_save_contract(drop_compiled, &revisions);
         auto changed_revisions = revisions;
@@ -925,12 +987,13 @@ int main(int argc, char** argv)
         raster[21] = static_cast<char>(255);
         const auto mask_path = "assets/certify-drop-mask.tga";
         write(root / mask_path, raster);
-        auto mask_project = Json::parse(R"json({
+        auto mask_project = noveltea::core::json_access::parse(R"json({
           "assets":{"mask":{"data":{"kind":"image","source":{"path":"assets/certify-drop-mask.tga"}}}},
           "stages":{"stage":{"data":{"nodes":[{"id":"surface","dropSurface":{
             "kind":"canvas-region","mask":{"$ref":{"collection":"assets","id":"mask"}}
           }}]}}}
-        })json");
+        })json")
+                                .value();
         std::map<std::string, std::string> mask_revisions{
             {mask_path, noveltea::authoring::exact_source_revision(raster)}};
         DropMaskInspectionCache mask_cache;
@@ -939,13 +1002,13 @@ int main(int argc, char** argv)
                     .size() == 1,
             "Opaque black coverage must fail static inspection.");
         auto& drop_surface = mask_project["stages"]["stage"]["data"]["nodes"][0]["dropSurface"];
-        drop_surface["depthMask"] = {{"image", drop_surface.at("mask")}};
+        drop_surface["depthMask"] = jsoncons::json::object({{"image", drop_surface.at("mask")}});
         drop_surface.erase("mask");
         require(
             native_project_drop_mask_diagnostics(mask_project, root, mask_revisions, &mask_cache)
                 .empty(),
             "Uniform black depth must remain valid.");
-        drop_surface["mask"] = drop_surface.at("depthMask").at("image");
+        drop_surface["mask"] = Json(drop_surface.at("depthMask").at("image"));
         raster[18] = raster[19] = raster[20] = static_cast<char>(255);
         write(root / mask_path, raster);
         mask_revisions[mask_path] = noveltea::authoring::exact_source_revision(raster);
@@ -956,19 +1019,20 @@ int main(int argc, char** argv)
         // Use the real compiler Save Contract and save decoder on the same
         // compiled gameplay definition with two different admitted mask rasters.
         auto mask_wire = compiled;
-        mask_wire["resources"]["assets"].push_back(Json{{"id", "certify-drop-mask"},
-                                                        {"kind", "image"},
-                                                        {"path", mask_path},
-                                                        {"aliases", Json::array()},
-                                                        {"sampling", "nearest"},
-                                                        {"width", 1},
-                                                        {"height", 1}});
-        mask_wire["stages"].push_back(Json::parse(R"json({
+        mask_wire["resources"]["assets"].push_back(Json(Json::object({{"id", "certify-drop-mask"},
+                                                                      {"kind", "image"},
+                                                                      {"path", mask_path},
+                                                                      {"aliases", Json::array()},
+                                                                      {"sampling", "nearest"},
+                                                                      {"width", 1},
+                                                                      {"height", 1}})));
+        mask_wire["stages"].push_back(noveltea::core::json_access::parse(R"json({
             "id":"certify-drop-stage","space":"canvas-2d","nodes":[
               {"id":"surface","dropSurface":{"kind":"canvas-region",
                 "bounds":{"x":0,"y":0,"width":1,"height":1},
                 "mask":{"kind":"asset","id":"certify-drop-mask"}}}
-            ]})json"));
+            ]})json")
+                                          .value());
         auto pinned = source.at("sourceRevisions");
         pinned[mask_path] = mask_revisions.at(mask_path);
         mask_wire["saveContract"] =
@@ -1005,24 +1069,28 @@ int main(int argc, char** argv)
         changed_presentation["localization"] = Json::object();
         require(noveltea::cli::compiled_project_save_contract(changed_presentation) == retained,
                 "Nonpersistent presentation metadata must not change Save Contract.");
-        Json request{{"projectRoot", root.string()},
-                     {"compilerIdentity", "1.0.0:test-native-cache-publisher"},
-                     {"artifact", artifact},
-                     {"catalog", catalog},
-                     {"runtimeInputPaths", runtime_path_names},
-                     {"testInputPaths", Json::array({"records/tests/example.yaml"})},
-                     {"authoringDiagnostics", Json::array()}};
+        Json request =
+            Json::object({{"projectRoot", root.string()},
+                          {"compilerIdentity", "1.0.0:test-native-cache-publisher"},
+                          {"artifact", artifact},
+                          {"catalog", catalog},
+                          {"runtimeInputPaths", runtime_path_names},
+                          {"testInputPaths", Json::array({"records/tests/example.yaml"})},
+                          {"authoringDiagnostics", Json::array()}});
         const auto snapshot = [&](const Json& paths) {
             Json revisions = Json::array();
-            for (const auto& path : paths) {
-                const auto metadata =
-                    invoke(noveltea_tooling_path_metadata_json,
-                           Json{{"path", (root / path.get<std::string>()).string()}});
-                require(metadata.value("ok", false) && metadata.value("kind", "") == "file",
+            for (const auto& path : (paths).array_range()) {
+                const auto metadata = invoke(
+                    noveltea_tooling_path_metadata_json,
+                    Json(Json::object({{"path", (root / path.as<std::string>()).string()}})));
+                require(noveltea::core::json_access::value_or(metadata, "ok", false) &&
+                            noveltea::core::json_access::value_or(metadata, "kind",
+                                                                  std::string("")) == "file",
                         "Prepared source must have valid physical metadata.");
-                revisions.push_back({{"path", path},
-                                     {"byteSize", metadata.at("byteSize")},
-                                     {"mtimeNanoseconds", metadata.at("mtimeNanoseconds")}});
+                revisions.push_back(jsoncons::json::object(
+                    {{"path", path},
+                     {"byteSize", metadata.at("byteSize")},
+                     {"mtimeNanoseconds", metadata.at("mtimeNanoseconds")}}));
             }
             return revisions;
         };
@@ -1032,9 +1100,10 @@ int main(int argc, char** argv)
             return invoke(noveltea_tooling_publish_runtime_cache_json, input);
         };
         const auto probe = [&]() {
-            return invoke(noveltea_tooling_probe_runtime_cache_json,
-                          Json{{"projectRoot", root.string()},
-                               {"compilerIdentity", request.at("compilerIdentity")}});
+            return invoke(
+                noveltea_tooling_probe_runtime_cache_json,
+                Json(Json::object({{"projectRoot", root.string()},
+                                   {"compilerIdentity", request.at("compilerIdentity")}})));
         };
         require(probe().at("status") == "miss", "Clean fixture must miss cache.");
         auto invalid = request;
@@ -1055,8 +1124,10 @@ int main(int argc, char** argv)
         const auto old_scene = read(root / "records/scenes/example.yaml");
         write(root / "records/scenes/example.yaml", "id: newer\n");
         const auto changed_scene_res = publish(request);
-        if (changed_scene_res.value("reason", "") != "prepared-inputs-changed")
-            std::cerr << "Changed scene publish response: " << changed_scene_res.dump() << '\n';
+        if (noveltea::core::json_access::value_or(changed_scene_res, "reason", std::string("")) !=
+            "prepared-inputs-changed")
+            std::cerr << "Changed scene publish response: "
+                      << noveltea::core::json_access::dump(changed_scene_res) << '\n';
         require(changed_scene_res.at("reason") == "prepared-inputs-changed",
                 "Changed existing runtime source must reject stale artifact publication.");
         write(root / "records/scenes/example.yaml", old_scene);
@@ -1069,8 +1140,9 @@ int main(int argc, char** argv)
         request["expectedTestInputs"] = snapshot(request["testInputPaths"]);
         require(probe().at("status") == "miss", "Failed publication must not install pointer.");
         const auto first_publish = publish(request);
-        if (!first_publish.value("published", false))
-            std::cerr << "Publisher response: " << first_publish.dump() << '\n';
+        if (!noveltea::core::json_access::value_or(first_publish, "published", false))
+            std::cerr << "Publisher response: " << noveltea::core::json_access::dump(first_publish)
+                      << '\n';
         require(first_publish.at("published") == true, "Native cache publication must succeed.");
         const auto hit = probe();
         require(hit.at("status") == "hit" && hit.at("testCatalogStatus") == "hit",
@@ -1079,7 +1151,7 @@ int main(int argc, char** argv)
                 "Published data must match compiler-provided content.");
         if (!package_options.at("requiredShaderBinaryPaths").empty()) {
             const auto binary_name =
-                package_options.at("requiredShaderBinaryPaths")[0].get<std::string>();
+                package_options.at("requiredShaderBinaryPaths")[0].as<std::string>();
             const auto shader_path = root / ".noveltea/build" / binary_name;
             const auto original_binary = read(shader_path);
             write(shader_path, std::string(original_binary.size(), '\x5a'));
@@ -1119,7 +1191,7 @@ int main(int argc, char** argv)
         for (int index = 0; index < 4; ++index)
             writers.push_back(std::async(std::launch::async, publish, request));
         for (auto& writer : writers)
-            require(writer.get().value("published", false),
+            require(noveltea::core::json_access::value_or(writer.get(), "published", false),
                     "Concurrent identical source publications must succeed safely.");
         require(probe().at("status") == "hit" && probe().at("artifact") == artifact,
                 "Concurrent publication must leave a complete, readable generation.");

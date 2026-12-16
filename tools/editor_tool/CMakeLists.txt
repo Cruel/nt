@@ -1,4 +1,3 @@
-find_package(nlohmann_json CONFIG REQUIRED)
 
 include(NovelTeaEmbeddedShaderc)
 noveltea_configure_embedded_shaderc()
@@ -9,7 +8,7 @@ add_library(noveltea_shader_tooling STATIC
 set_target_properties(noveltea_shader_tooling PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(noveltea_shader_tooling PUBLIC noveltea_content PRIVATE
     noveltea_bgfx_shaderc_embedded
-    nlohmann_json::nlohmann_json)
+    noveltea_jsoncons)
 target_include_directories(noveltea_shader_tooling PRIVATE
     "${NOVELTEA_EMBEDDED_SHADERC_INCLUDE_DIR}"
     "${NOVELTEA_EMBEDDED_SHADERC_GENERATED_DIR}")
@@ -18,8 +17,7 @@ target_compile_definitions(noveltea_shader_tooling PRIVATE
     NOVELTEA_BGFX_VERSION_STRING="${NOVELTEA_BGFX_VERSION}"
     # A Debug shaderc build emits BX_TRACE to stdout even for successful
     # compiles, breaking the standalone CLI JSON protocol.
-    BX_CONFIG_DEBUG=0
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    BX_CONFIG_DEBUG=0)
 if(MSVC)
     # bx requires the standards-conforming C++ language-version macro under MSVC.
     target_compile_options(noveltea_shader_tooling PRIVATE /Zc:__cplusplus /Zc:preprocessor)
@@ -123,22 +121,8 @@ target_link_libraries(noveltea_tooling_native PUBLIC
     noveltea_shader_tooling
     noveltea_text_tooling
     PRIVATE noveltea_project_authoring_session noveltea_model_preparation
-            noveltea_bimg_texturec_embedded nlohmann_json::nlohmann_json miniz::miniz
+            noveltea_bimg_texturec_embedded noveltea_jsoncons miniz::miniz
             noveltea_text_freetype)
-target_compile_definitions(noveltea_tooling_native PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
-# The Windows daemon protocol must reject malformed worker JSON without
-# entering nlohmann's MSVC JSON_NOEXCEPTION parser path.
-if(WIN32)
-    include(FetchContent)
-    # Project authoring declares the pinned jsoncons source in a sibling
-    # directory; obtain its populated path from FetchContent's global state.
-    FetchContent_GetProperties(noveltea_jsoncons)
-    if(NOT noveltea_jsoncons_SOURCE_DIR)
-        message(FATAL_ERROR "Pinned jsoncons source is unavailable for Windows daemon parsing")
-    endif()
-    target_include_directories(noveltea_tooling_native SYSTEM PRIVATE
-        "${noveltea_jsoncons_SOURCE_DIR}/include")
-endif()
 if(WIN32)
     target_link_libraries(noveltea_tooling_native PRIVATE advapi32)
 elseif(APPLE)
@@ -190,7 +174,7 @@ target_include_directories(noveltea-engine-worker PRIVATE
 target_link_libraries(noveltea-engine-worker PRIVATE
     noveltea_engine
     RmlUi::Core
-    nlohmann_json::nlohmann_json)
+    noveltea_jsoncons)
 if(WIN32)
     target_link_libraries(noveltea-engine-worker PRIVATE shell32)
 endif()
@@ -200,8 +184,6 @@ endif()
 if(MSVC)
     target_compile_options(noveltea-engine-worker PRIVATE /bigobj)
 endif()
-target_compile_definitions(noveltea-engine-worker PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 noveltea_apply_policy_warnings(noveltea-engine-worker)
 add_custom_command(TARGET noveltea-engine-worker POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
@@ -224,9 +206,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 add_executable(noveltea-tooling-bridge tooling_bridge.cpp)
-target_link_libraries(noveltea-tooling-bridge PRIVATE noveltea_tooling_native nlohmann_json::nlohmann_json)
+target_link_libraries(noveltea-tooling-bridge PRIVATE noveltea_tooling_native noveltea_jsoncons)
 target_compile_definitions(noveltea-tooling-bridge PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
     NOVELTEA_TOOLING_SYSTEM_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}/system")
 noveltea_apply_policy_warnings(noveltea-tooling-bridge)
 # The standalone release executable is direct C++; editor tooling remains a
@@ -337,7 +318,7 @@ add_library(noveltea_narrative STATIC ${noveltea_narrative_sources})
 target_compile_features(noveltea_narrative PUBLIC cxx_std_20)
 target_include_directories(noveltea_narrative PRIVATE "${CMAKE_SOURCE_DIR}/engine/include")
 target_link_libraries(noveltea_narrative PRIVATE
-    fyaml_static noveltea_project_authoring_contracts noveltea_xxhash nlohmann_json::nlohmann_json
+    fyaml_static noveltea_project_authoring_contracts noveltea_xxhash noveltea_jsoncons
     FastFloat::fast_float)
 noveltea_apply_policy_warnings(noveltea_narrative)
 
@@ -360,13 +341,11 @@ target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_SOURCE_DIR}/tool
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_BINARY_DIR}/tools/project_authoring")
 target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native noveltea_native_project_compiler
     noveltea_focused_preview_preparation
-    nlohmann_json::nlohmann_json miniz::miniz noveltea_cli_windows_pe noveltea_narrative)
+    noveltea_jsoncons miniz::miniz noveltea_cli_windows_pe noveltea_narrative)
 add_executable(noveltea-focused-preparation-certify EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tests/tooling/focused_preview_preparation_tests.cpp")
 target_link_libraries(noveltea-focused-preparation-certify PRIVATE
-    noveltea_focused_preview_preparation nlohmann_json::nlohmann_json)
-target_compile_definitions(noveltea-focused-preparation-certify PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    noveltea_focused_preview_preparation noveltea_jsoncons)
 noveltea_apply_policy_warnings(noveltea-focused-preparation-certify)
 if(BUILD_TESTING)
     set_target_properties(noveltea-focused-preparation-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)
@@ -414,7 +393,6 @@ endif()
 if(WIN32)
     target_link_libraries(noveltea-native-cli PRIVATE winhttp advapi32 shell32)
 endif()
-target_compile_definitions(noveltea-native-cli PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 target_compile_definitions(noveltea-native-cli PRIVATE
     NOVELTEA_ENABLE_VALIDATION_COUNTERS=$<BOOL:${NOVELTEA_ENABLE_VALIDATION_COUNTERS}>
     NOVELTEA_NATIVE_CLI_GCOV_PROCESS_ISOLATION=$<BOOL:${NOVELTEA_ENABLE_COVERAGE}>)
@@ -488,7 +466,8 @@ if(BUILD_TESTING)
     target_compile_features(noveltea-cli-render-transport-certify PRIVATE cxx_std_20)
     target_include_directories(noveltea-cli-render-transport-certify PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(noveltea-cli-render-transport-certify PRIVATE nlohmann_json::nlohmann_json)
+    target_link_libraries(noveltea-cli-render-transport-certify PRIVATE noveltea_jsoncons)
+    target_compile_definitions(noveltea-cli-render-transport-certify PRIVATE JSONCONS_NO_EXCEPTIONS=1)
     if(WIN32)
         target_link_libraries(noveltea-cli-render-transport-certify PRIVATE advapi32 shell32)
     endif()
@@ -561,10 +540,8 @@ if(BUILD_TESTING OR NOVELTEA_CLI_CROSS_HOST_EXPORT_CERTIFY)
         "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_platform_publication_tests.cpp"
         native_cli_platform_stage.cpp)
     target_link_libraries(noveltea-cli-platform-publication-certify PRIVATE
-        noveltea_tooling_native noveltea_cli_windows_pe nlohmann_json::nlohmann_json miniz::miniz)
+        noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
     target_include_directories(noveltea-cli-platform-publication-certify PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_definitions(noveltea-cli-platform-publication-certify PRIVATE
-        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
     noveltea_apply_policy_warnings(noveltea-cli-platform-publication-certify)
     add_test(NAME native_cli_platform_publication
         COMMAND noveltea-cli-platform-publication-certify)
@@ -572,10 +549,8 @@ if(BUILD_TESTING OR NOVELTEA_CLI_CROSS_HOST_EXPORT_CERTIFY)
         "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_macos_export_tests.cpp"
         native_cli_platform_stage.cpp)
     target_link_libraries(noveltea-cli-macos-export-certify PRIVATE
-        noveltea_tooling_native noveltea_cli_windows_pe nlohmann_json::nlohmann_json miniz::miniz)
+        noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
     target_include_directories(noveltea-cli-macos-export-certify PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_definitions(noveltea-cli-macos-export-certify PRIVATE
-        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
     noveltea_apply_policy_warnings(noveltea-cli-macos-export-certify)
     add_test(NAME native_cli_macos_export
         COMMAND noveltea-cli-macos-export-certify)
@@ -583,10 +558,8 @@ if(BUILD_TESTING OR NOVELTEA_CLI_CROSS_HOST_EXPORT_CERTIFY)
         "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_android_export_tests.cpp"
         native_cli_platform_stage.cpp)
     target_link_libraries(noveltea-cli-android-export-certify PRIVATE
-        noveltea_tooling_native noveltea_cli_windows_pe nlohmann_json::nlohmann_json miniz::miniz)
+        noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
     target_include_directories(noveltea-cli-android-export-certify PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_definitions(noveltea-cli-android-export-certify PRIVATE
-        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
     noveltea_apply_policy_warnings(noveltea-cli-android-export-certify)
     add_test(NAME native_cli_android_export
         COMMAND noveltea-cli-android-export-certify)
@@ -882,16 +855,15 @@ if(BUILD_TESTING)
     endif()
     add_executable(noveltea-native-test-catalog-certify
         native_cli_test_catalog_certify.cpp native_cli_test_catalog.cpp)
-    target_link_libraries(noveltea-native-test-catalog-certify PRIVATE nlohmann_json::nlohmann_json)
-    target_compile_definitions(noveltea-native-test-catalog-certify PRIVATE
-        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    target_include_directories(noveltea-native-test-catalog-certify PRIVATE "${CMAKE_SOURCE_DIR}/engine/include")
+    target_link_libraries(noveltea-native-test-catalog-certify PRIVATE noveltea_jsoncons)
     add_test(NAME native_cli_test_catalog_certification
         COMMAND "$<TARGET_FILE:noveltea-native-test-catalog-certify>")
     add_executable(noveltea-runtime-cache-publish-certify
         tooling_runtime_cache_publish_certify.cpp)
     target_link_libraries(noveltea-runtime-cache-publish-certify PRIVATE
         noveltea_tooling_native noveltea_native_project_compiler
-        noveltea_script_lua noveltea_presentation nlohmann_json::nlohmann_json)
+        noveltea_script_lua noveltea_presentation noveltea_jsoncons)
     target_include_directories(noveltea-runtime-cache-publish-certify PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_SOURCE_DIR}/tools/project_authoring"
@@ -1001,8 +973,7 @@ if(BUILD_TESTING)
 endif()
 
 add_executable(noveltea-cli-native-certify EXCLUDE_FROM_ALL tooling_native_project_commands_certify.cpp)
-target_link_libraries(noveltea-cli-native-certify PRIVATE noveltea_tooling_native nlohmann_json::nlohmann_json)
-target_compile_definitions(noveltea-cli-native-certify PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+target_link_libraries(noveltea-cli-native-certify PRIVATE noveltea_tooling_native noveltea_jsoncons)
 if(BUILD_TESTING)
     set_target_properties(noveltea-cli-native-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)
     add_test(NAME native_authoring_cli_text_stage

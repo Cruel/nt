@@ -4,12 +4,11 @@
 #include "core/editor_asset_profiler_json.hpp"
 #endif
 #include "noveltea/core/editor_runtime_protocol.hpp"
+#include "noveltea/core/json_access.hpp"
 #include "noveltea/engine_tooling.hpp"
 #include "noveltea/platform.hpp"
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/runtime_preview_controller.hpp"
-
-#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <charconv>
@@ -162,20 +161,22 @@ noveltea::RuntimePreviewController* preview_controller()
 #if NOVELTEA_ENABLE_DEVTOOLS
 void record_debugger_mutation_result(std::string_view mutation_result, std::string fallback_detail)
 {
-    const auto parsed = nlohmann::json::parse(mutation_result, nullptr, false);
-    if (!parsed.is_object())
+    const auto parsed = noveltea::core::json_access::parse(mutation_result);
+    if (!parsed || !parsed->is_object())
         return;
     auto detail = std::move(fallback_detail);
     if (detail.empty())
-        detail = parsed.value("label", std::string{});
-    if (parsed.contains("oldValue"))
-        detail += " · old=" + parsed["oldValue"].dump();
-    if (parsed.contains("newValue"))
-        detail += " · new=" + parsed["newValue"].dump();
-    if (const auto reason = parsed.value("message", std::string{}); !reason.empty())
+        detail = noveltea::core::json_access::value_or(*parsed, "label", std::string{});
+    if (const auto* old_value = noveltea::core::json_access::member(*parsed, "oldValue"))
+        detail += " · old=" + noveltea::core::json_access::dump(*old_value);
+    if (const auto* new_value = noveltea::core::json_access::member(*parsed, "newValue"))
+        detail += " · new=" + noveltea::core::json_access::dump(*new_value);
+    if (const auto reason =
+            noveltea::core::json_access::value_or(*parsed, "message", std::string{});
+        !reason.empty())
         detail += " · " + reason;
     if (auto* engine = preview_engine()) {
-        if (parsed.value("accepted", false)) {
+        if (noveltea::core::json_access::value_or(*parsed, "accepted", false)) {
             noveltea::EngineTooling::record_debugger_mutation(*engine, "editor-react",
                                                               std::move(detail));
         } else {
@@ -185,388 +186,374 @@ void record_debugger_mutation_result(std::string_view mutation_result, std::stri
     }
 }
 
-nlohmann::json spatial_hit_json(const std::optional<noveltea::core::SpatialHitResult>& hit)
+jsoncons::json spatial_hit_json(const std::optional<noveltea::core::SpatialHitResult>& hit)
 {
+    using Json = jsoncons::json;
     if (!hit)
-        return nullptr;
-    const auto vec3 = [](const noveltea::Vec3& v) {
-        return nlohmann::json::array({v.x, v.y, v.z});
-    };
-    return {
-        {"node", std::to_string(hit->node.number())},
-        {"region", hit->region.text()},
-        {"localPosition", vec3(hit->local_position)},
-        {"worldPosition", vec3(hit->world_position)},
-        {"rayDistance",
-         hit->ray_distance ? nlohmann::json(*hit->ray_distance) : nlohmann::json(nullptr)},
-        {"uv", hit->uv ? nlohmann::json::array({hit->uv->x, hit->uv->y}) : nlohmann::json(nullptr)},
-        {"surfaceNormal",
-         hit->surface_normal ? vec3(*hit->surface_normal) : nlohmann::json(nullptr)}};
+        return Json::null();
+    const auto vec3 = [](const noveltea::Vec3& v) -> Json { return Json::array({v.x, v.y, v.z}); };
+    return Json::object(
+        {{"node", std::to_string(hit->node.number())},
+         {"region", hit->region.text()},
+         {"localPosition", vec3(hit->local_position)},
+         {"worldPosition", vec3(hit->world_position)},
+         {"rayDistance", hit->ray_distance ? Json(*hit->ray_distance) : Json::null()},
+         {"uv", hit->uv ? Json::array({hit->uv->x, hit->uv->y}) : Json::null()},
+         {"surfaceNormal", hit->surface_normal ? vec3(*hit->surface_normal) : Json::null()}});
 }
 
-nlohmann::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot& value)
+jsoncons::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot& value)
 {
+    using Json = jsoncons::json;
     const auto& surface = value.host.surface;
-    nlohmann::json runtime = nullptr;
+    Json runtime = Json::null();
     if (value.runtime) {
-        runtime = nlohmann::json::parse(
-            noveltea::RuntimePreviewController::encode_debug_snapshot(*value.runtime), nullptr,
-            false);
-        if (runtime.is_discarded())
-            return nullptr;
+        auto parsed = noveltea::core::json_access::parse(
+            noveltea::RuntimePreviewController::encode_debug_snapshot(*value.runtime));
+        if (!parsed)
+            return Json::null();
+        runtime = std::move(*parsed);
     }
-    const auto encode_element = [](const auto& element) -> nlohmann::json {
+    const auto encode_element = [](const auto& element) -> Json {
         if (!element)
-            return nullptr;
-        return {{"documentId", element->document_id},
-                {"tag", element->tag},
-                {"id", element->id},
-                {"classes", element->classes},
-                {"pointerEvents", element->pointer_events}};
+            return Json::null();
+        return Json::object({{"documentId", element->document_id},
+                             {"tag", element->tag},
+                             {"id", element->id},
+                             {"classes", element->classes},
+                             {"pointerEvents", element->pointer_events}});
     };
-    auto rmlui = nlohmann::json::array();
+    Json rmlui = Json::array();
     for (const auto& context : value.rmlui) {
-        rmlui.push_back({{"name", context.name},
-                         {"label", context.label},
-                         {"lifecycleIdentity", context.lifecycle_identity},
-                         {"plane", context.plane},
-                         {"clock", context.clock},
-                         {"inputMode", context.input_mode},
-                         {"owner", context.owner},
-                         {"scaleDomain", context.scale_domain},
-                         {"compositionGroup", context.composition_group},
-                         {"compatibilityGroup", context.compatibility_group},
-                         {"width", context.width},
-                         {"height", context.height},
-                         {"mediaQueryWidth", context.media_query_width},
-                         {"mediaQueryHeight", context.media_query_height},
-                         {"requestedUiScale", context.requested_ui_scale},
-                         {"textScaleFactor", context.text_scale_factor},
-                         {"referenceToContextScaleX", context.reference_to_context_scale_x},
-                         {"referenceToContextScaleY", context.reference_to_context_scale_y},
-                         {"uiRasterScaleX", context.ui_raster_scale_x},
-                         {"uiRasterScaleY", context.ui_raster_scale_y},
-                         {"fontRasterScale", context.font_raster_scale},
-                         {"hasInspectableDocuments", context.has_inspectable_documents},
-                         {"mouseInteracting", context.mouse_interacting},
-                         {"recentEventProcessed", context.recent_event_processed},
-                         {"recentEventConsumed", context.recent_event_consumed},
-                         {"hover", encode_element(context.hover)},
-                         {"focus", encode_element(context.focus)}});
+        rmlui.push_back(
+            Json::object({{"name", context.name},
+                          {"label", context.label},
+                          {"lifecycleIdentity", context.lifecycle_identity},
+                          {"plane", context.plane},
+                          {"clock", context.clock},
+                          {"inputMode", context.input_mode},
+                          {"owner", context.owner},
+                          {"scaleDomain", context.scale_domain},
+                          {"compositionGroup", context.composition_group},
+                          {"compatibilityGroup", context.compatibility_group},
+                          {"width", context.width},
+                          {"height", context.height},
+                          {"mediaQueryWidth", context.media_query_width},
+                          {"mediaQueryHeight", context.media_query_height},
+                          {"requestedUiScale", context.requested_ui_scale},
+                          {"textScaleFactor", context.text_scale_factor},
+                          {"referenceToContextScaleX", context.reference_to_context_scale_x},
+                          {"referenceToContextScaleY", context.reference_to_context_scale_y},
+                          {"uiRasterScaleX", context.ui_raster_scale_x},
+                          {"uiRasterScaleY", context.ui_raster_scale_y},
+                          {"fontRasterScale", context.font_raster_scale},
+                          {"hasInspectableDocuments", context.has_inspectable_documents},
+                          {"mouseInteracting", context.mouse_interacting},
+                          {"recentEventProcessed", context.recent_event_processed},
+                          {"recentEventConsumed", context.recent_event_consumed},
+                          {"hover", encode_element(context.hover)},
+                          {"focus", encode_element(context.focus)}}));
     }
-    auto hotspots = nlohmann::json::array();
+    Json hotspots = Json::array();
     for (const auto& hotspot : value.stage.hotspots) {
-        hotspots.push_back(
+        hotspots.push_back(Json::object(
             {{"identity", hotspot.identity},
              {"label", hotspot.label},
              {"conditionEligible", hotspot.condition_eligible},
              {"targetAvailable", hotspot.target_available},
              {"target", hotspot.target},
              {"highlight", hotspot.highlight},
-             {"cursor", hotspot.cursor ? nlohmann::json(*hotspot.cursor) : nlohmann::json(nullptr)},
+             {"cursor", hotspot.cursor ? Json(*hotspot.cursor) : Json::null()},
              {"preparedHitTarget", hotspot.prepared_hit_target},
-             {"hitTestOrder", hotspot.hit_test_order ? nlohmann::json(*hotspot.hit_test_order)
-                                                     : nlohmann::json(nullptr)},
-             {"inputOrder",
-              hotspot.input_order ? nlohmann::json(*hotspot.input_order) : nlohmann::json(nullptr)},
+             {"hitTestOrder",
+              hotspot.hit_test_order ? Json(*hotspot.hit_test_order) : Json::null()},
+             {"inputOrder", hotspot.input_order ? Json(*hotspot.input_order) : Json::null()},
              {"hitShape", hotspot.hit_shape},
-             {"hitShapeX",
-              hotspot.hit_shape_x ? nlohmann::json(*hotspot.hit_shape_x) : nlohmann::json(nullptr)},
-             {"hitShapeY",
-              hotspot.hit_shape_y ? nlohmann::json(*hotspot.hit_shape_y) : nlohmann::json(nullptr)},
-             {"hitShapeWidth", hotspot.hit_shape_width ? nlohmann::json(*hotspot.hit_shape_width)
-                                                       : nlohmann::json(nullptr)},
-             {"hitShapeHeight", hotspot.hit_shape_height ? nlohmann::json(*hotspot.hit_shape_height)
-                                                         : nlohmann::json(nullptr)},
-             {"hitBoundsX", hotspot.hit_bounds_x ? nlohmann::json(*hotspot.hit_bounds_x)
-                                                 : nlohmann::json(nullptr)},
-             {"hitBoundsY", hotspot.hit_bounds_y ? nlohmann::json(*hotspot.hit_bounds_y)
-                                                 : nlohmann::json(nullptr)},
-             {"hitBoundsWidth", hotspot.hit_bounds_width ? nlohmann::json(*hotspot.hit_bounds_width)
-                                                         : nlohmann::json(nullptr)},
-             {"hitBoundsHeight", hotspot.hit_bounds_height
-                                     ? nlohmann::json(*hotspot.hit_bounds_height)
-                                     : nlohmann::json(nullptr)},
+             {"hitShapeX", hotspot.hit_shape_x ? Json(*hotspot.hit_shape_x) : Json::null()},
+             {"hitShapeY", hotspot.hit_shape_y ? Json(*hotspot.hit_shape_y) : Json::null()},
+             {"hitShapeWidth",
+              hotspot.hit_shape_width ? Json(*hotspot.hit_shape_width) : Json::null()},
+             {"hitShapeHeight",
+              hotspot.hit_shape_height ? Json(*hotspot.hit_shape_height) : Json::null()},
+             {"hitBoundsX", hotspot.hit_bounds_x ? Json(*hotspot.hit_bounds_x) : Json::null()},
+             {"hitBoundsY", hotspot.hit_bounds_y ? Json(*hotspot.hit_bounds_y) : Json::null()},
+             {"hitBoundsWidth",
+              hotspot.hit_bounds_width ? Json(*hotspot.hit_bounds_width) : Json::null()},
+             {"hitBoundsHeight",
+              hotspot.hit_bounds_height ? Json(*hotspot.hit_bounds_height) : Json::null()},
              {"underPointer", hotspot.under_pointer},
              {"hovered", hotspot.hovered},
-             {"pressed", hotspot.pressed}});
+             {"pressed", hotspot.pressed}}));
     }
     const auto path_json = [](const noveltea::core::StageNodePath& path) {
-        auto result = nlohmann::json::array();
+        Json result = Json::array();
         for (const auto& id : path)
             result.push_back(id.text());
         return result;
     };
     const auto owner_json = [](const noveltea::core::PresentationOwner& owner) {
         return std::visit(
-            [](const auto& value) -> nlohmann::json {
+            [](const auto& value) -> Json {
                 using T = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<T, noveltea::core::ScenePresentationOwner>)
-                    return {{"kind", "scene"},
-                            {"id", value.scene.text()},
-                            {"instance", std::to_string(value.invocation.number())}};
+                    return Json::object({{"kind", "scene"},
+                                         {"id", value.scene.text()},
+                                         {"instance", std::to_string(value.invocation.number())}});
                 else if constexpr (std::is_same_v<T, noveltea::core::DialoguePresentationOwner>)
-                    return {{"kind", "dialogue"},
-                            {"id", value.dialogue.text()},
-                            {"instance", std::to_string(value.invocation.number())}};
+                    return Json::object({{"kind", "dialogue"},
+                                         {"id", value.dialogue.text()},
+                                         {"instance", std::to_string(value.invocation.number())}});
                 else if constexpr (std::is_same_v<T, noveltea::core::CurrentRoomPresentationOwner>)
-                    return {{"kind", "current-room"},
-                            {"id", value.room.text()},
-                            {"instance", std::to_string(value.visit.number())}};
+                    return Json::object({{"kind", "current-room"},
+                                         {"id", value.room.text()},
+                                         {"instance", std::to_string(value.visit.number())}});
                 else if constexpr (std::is_same_v<T, noveltea::core::RoomPresentationOwner>)
-                    return {{"kind", "room"}, {"id", value.room.text()}, {"instance", nullptr}};
+                    return Json::object(
+                        {{"kind", "room"}, {"id", value.room.text()}, {"instance", Json::null()}});
                 else if constexpr (std::is_same_v<T, noveltea::core::SessionPresentationOwner>)
-                    return {{"kind", "session"},
-                            {"id", nullptr},
-                            {"instance", std::to_string(value.session.number())}};
+                    return Json::object({{"kind", "session"},
+                                         {"id", Json::null()},
+                                         {"instance", std::to_string(value.session.number())}});
                 else if constexpr (std::is_same_v<T,
                                                   noveltea::core::ContinuousStagePresentationOwner>)
-                    return {{"kind", "continuous-stage"},
-                            {"id", value.stage.text()},
-                            {"instance", nullptr}};
+                    return Json::object({{"kind", "continuous-stage"},
+                                         {"id", value.stage.text()},
+                                         {"instance", Json::null()}});
                 else
-                    return {{"kind", "shell"},
-                            {"id", nullptr},
-                            {"instance", std::to_string(value.scope.number())}};
+                    return Json::object({{"kind", "shell"},
+                                         {"id", Json::null()},
+                                         {"instance", std::to_string(value.scope.number())}});
             },
             owner);
     };
-    auto nodes = nlohmann::json::array();
+    Json nodes = Json::array();
     for (const auto& node : value.stage.nodes) {
-        auto instances = nlohmann::json::array();
+        Json instances = Json::array();
         for (const auto& path : node.key.address.composition_instances)
             instances.push_back(path_json(path));
-        nodes.push_back(
-            {{"key",
-              {{"owner", owner_json(node.key.mount.owner)},
-               {"slot", node.key.mount.slot.text()},
-               {"compositionInstances", std::move(instances)},
-               {"terminal", path_json(node.key.address.terminal)}}},
+        nodes.push_back(Json::object(
+            {{"key", Json::object({{"owner", owner_json(node.key.mount.owner)},
+                                   {"slot", node.key.mount.slot.text()},
+                                   {"compositionInstances", std::move(instances)},
+                                   {"terminal", path_json(node.key.address.terminal)}})},
              {"authored",
-              {{"kind", std::holds_alternative<noveltea::core::StageId>(node.authored.record)
-                            ? "stage"
-                            : "composition"},
-               {"record",
-                std::visit([](const auto& id) { return id.text(); }, node.authored.record)},
-               {"path", path_json(node.authored.path)}}},
+              Json::object(
+                  {{"kind", std::holds_alternative<noveltea::core::StageId>(node.authored.record)
+                                ? "stage"
+                                : "composition"},
+                   {"record",
+                    std::visit([](const auto& id) { return id.text(); }, node.authored.record)},
+                   {"path", path_json(node.authored.path)}})},
              {"occurrence", std::to_string(node.occurrence.number())},
-             {"parent", node.parent ? nlohmann::json(std::to_string(node.parent->number()))
-                                    : nlohmann::json(nullptr)},
+             {"parent", node.parent ? Json(std::to_string(node.parent->number())) : Json::null()},
              {"visible", node.visible},
              {"transient", node.transient},
-             {"controllerState", node.controller_state ? nlohmann::json(*node.controller_state)
-                                                       : nlohmann::json(nullptr)},
-             {"controllerFault", node.controller_fault ? nlohmann::json(*node.controller_fault)
-                                                       : nlohmann::json(nullptr)},
-             {"attachments", node.attachments}});
+             {"controllerState",
+              node.controller_state ? Json(*node.controller_state) : Json::null()},
+             {"controllerFault",
+              node.controller_fault ? Json(*node.controller_fault) : Json::null()},
+             {"attachments", node.attachments}}));
     }
-    auto outputs = nlohmann::json::array();
+    Json outputs = Json::array();
     for (const auto& output : value.stage.outputs) {
-        auto transforms = nlohmann::json::array();
+        Json transforms = Json::array();
         for (const auto& node : output.transforms)
-            transforms.push_back({{"occurrence", std::to_string(node.occurrence.number())},
-                                  {"world", node.transform.world}});
-        outputs.push_back({{"camera", std::to_string(output.camera.number())},
-                           {"viewport",
-                            {output.viewport.x, output.viewport.y, output.viewport.width,
-                             output.viewport.height}},
-                           {"surface", output.surface ? nlohmann::json(output.surface->text())
-                                                      : nlohmann::json(nullptr)},
-                           {"projection", output.projection},
-                           {"admitsInput", output.admits_input},
-                           {"transforms", std::move(transforms)}});
+            transforms.push_back(
+                Json::object({{"occurrence", std::to_string(node.occurrence.number())},
+                              {"world", node.transform.world}}));
+        outputs.push_back(Json::object(
+            {{"camera", std::to_string(output.camera.number())},
+             {"viewport", Json::array({output.viewport.x, output.viewport.y, output.viewport.width,
+                                       output.viewport.height})},
+             {"surface", output.surface ? Json(output.surface->text()) : Json::null()},
+             {"projection", output.projection},
+             {"admitsInput", output.admits_input},
+             {"transforms", std::move(transforms)}}));
     }
-    auto video_occurrences = nlohmann::json::array();
+    Json video_occurrences = Json::array();
     for (const auto& occurrence : value.host.video_occurrences)
-        video_occurrences.push_back({{"identity", occurrence.identity},
-                                     {"backend", occurrence.backend},
-                                     {"mode", occurrence.mode},
-                                     {"fallbackReason", occurrence.fallback_reason}});
-    return {
-        {"host",
-         {{"platform", value.host.platform},
-          {"renderer", value.host.renderer},
-          {"gpu",
-           {{"vendor", value.host.gpu.vendor},
-            {"device", value.host.gpu.device},
-            {"acceleration", value.host.gpu.acceleration}}},
-          {"videoHardware",
-           {{"backend", value.host.video_hardware.backend},
-            {"status", value.host.video_hardware.status},
-            {"reason", value.host.video_hardware.reason}}},
-          {"videoOccurrences", std::move(video_occurrences)},
-          {"hostGeneration", value.host.host_generation
-                                 ? nlohmann::json(*value.host.host_generation)
-                                 : nlohmann::json(nullptr)},
-          {"surface",
-           {{"logicalWidth", surface.logical_size.width},
-            {"logicalHeight", surface.logical_size.height},
-            {"framebufferWidth", surface.framebuffer_size.width},
-            {"framebufferHeight", surface.framebuffer_size.height},
-            {"framebufferScaleX", surface.logical_to_framebuffer_scale.x},
-            {"framebufferScaleY", surface.logical_to_framebuffer_scale.y}}}}},
-        {"input",
-         {{"referenceX", value.input.reference_pointer.x},
-          {"referenceY", value.input.reference_pointer.y},
-          {"pointerValid", value.input.pointer_valid},
-          {"lastEvent", value.input.last_event},
-          {"debugProcessed", value.input.debug_processed},
-          {"debugConsumed", value.input.debug_consumed},
-          {"runtimeUiProcessed", value.input.runtime_ui_processed},
-          {"runtimeUiConsumed", value.input.runtime_ui_consumed},
-          {"runtimeUiWantsPointer", value.input.runtime_ui_wants_pointer},
-          {"gameplayEvent", value.input.gameplay_event},
-          {"gameplayAdmitted", value.input.gameplay_admitted},
-          {"gameplayBlockReason", value.input.gameplay_block_reason},
-          {"governingLayout", value.input.governing_layout
-                                  ? nlohmann::json(*value.input.governing_layout)
-                                  : nlohmann::json(nullptr)},
-          {"governingLayoutMode", value.input.governing_layout_mode}}},
-        {"rmlui", std::move(rmlui)},
-        {"rmluiDebugger",
-         {{"available", value.rmlui_debugger.available},
-          {"visible", value.rmlui_debugger.visible},
-          {"context", value.rmlui_debugger.context}}},
-        {"stage",
-         {{"referenceX", value.stage.reference_pointer.x},
-          {"referenceY", value.stage.reference_pointer.y},
-          {"pointerValid", value.stage.pointer_valid},
-          {"captureActive", value.stage.capture_active},
-          {"underPointer", value.stage.under_pointer ? nlohmann::json(*value.stage.under_pointer)
-                                                     : nlohmann::json(nullptr)},
-          {"hovered",
-           value.stage.hovered ? nlohmann::json(*value.stage.hovered) : nlohmann::json(nullptr)},
-          {"pressed",
-           value.stage.pressed ? nlohmann::json(*value.stage.pressed) : nlohmann::json(nullptr)},
-          {"hotspots", std::move(hotspots)},
-          {"nodes", std::move(nodes)},
-          {"outputs", std::move(outputs)},
-          {"controllerMode", value.stage.controller_mode
-                                 ? nlohmann::json(*value.stage.controller_mode)
-                                 : nlohmann::json(nullptr)},
-          {"hit", spatial_hit_json(value.stage.hit)}}},
-        {"tooling",
-         {{"previewRunning", value.tooling.preview_running},
-          {"renderPerfLogging", value.tooling.render_perf_logging},
-          {"nativeDebugUiAvailable", value.tooling.native_debug_ui_available},
-          {"nativeDebugUiEnabled", value.tooling.native_debug_ui_enabled}}},
-        {"runtime", std::move(runtime)},
-    };
+        video_occurrences.push_back(Json::object({{"identity", occurrence.identity},
+                                                  {"backend", occurrence.backend},
+                                                  {"mode", occurrence.mode},
+                                                  {"fallbackReason", occurrence.fallback_reason}}));
+    return Json::object(
+        {{"host",
+          Json::object(
+              {{"platform", value.host.platform},
+               {"renderer", value.host.renderer},
+               {"gpu", Json::object({{"vendor", value.host.gpu.vendor},
+                                     {"device", value.host.gpu.device},
+                                     {"acceleration", value.host.gpu.acceleration}})},
+               {"videoHardware", Json::object({{"backend", value.host.video_hardware.backend},
+                                               {"status", value.host.video_hardware.status},
+                                               {"reason", value.host.video_hardware.reason}})},
+               {"videoOccurrences", std::move(video_occurrences)},
+               {"hostGeneration",
+                value.host.host_generation ? Json(*value.host.host_generation) : Json::null()},
+               {"surface",
+                Json::object({{"logicalWidth", surface.logical_size.width},
+                              {"logicalHeight", surface.logical_size.height},
+                              {"framebufferWidth", surface.framebuffer_size.width},
+                              {"framebufferHeight", surface.framebuffer_size.height},
+                              {"framebufferScaleX", surface.logical_to_framebuffer_scale.x},
+                              {"framebufferScaleY", surface.logical_to_framebuffer_scale.y}})}})},
+         {"input", Json::object({{"referenceX", value.input.reference_pointer.x},
+                                 {"referenceY", value.input.reference_pointer.y},
+                                 {"pointerValid", value.input.pointer_valid},
+                                 {"lastEvent", value.input.last_event},
+                                 {"debugProcessed", value.input.debug_processed},
+                                 {"debugConsumed", value.input.debug_consumed},
+                                 {"runtimeUiProcessed", value.input.runtime_ui_processed},
+                                 {"runtimeUiConsumed", value.input.runtime_ui_consumed},
+                                 {"runtimeUiWantsPointer", value.input.runtime_ui_wants_pointer},
+                                 {"gameplayEvent", value.input.gameplay_event},
+                                 {"gameplayAdmitted", value.input.gameplay_admitted},
+                                 {"gameplayBlockReason", value.input.gameplay_block_reason},
+                                 {"governingLayout", value.input.governing_layout
+                                                         ? Json(*value.input.governing_layout)
+                                                         : Json::null()},
+                                 {"governingLayoutMode", value.input.governing_layout_mode}})},
+         {"rmlui", std::move(rmlui)},
+         {"rmluiDebugger", Json::object({{"available", value.rmlui_debugger.available},
+                                         {"visible", value.rmlui_debugger.visible},
+                                         {"context", value.rmlui_debugger.context}})},
+         {"stage",
+          Json::object(
+              {{"referenceX", value.stage.reference_pointer.x},
+               {"referenceY", value.stage.reference_pointer.y},
+               {"pointerValid", value.stage.pointer_valid},
+               {"captureActive", value.stage.capture_active},
+               {"underPointer",
+                value.stage.under_pointer ? Json(*value.stage.under_pointer) : Json::null()},
+               {"hovered", value.stage.hovered ? Json(*value.stage.hovered) : Json::null()},
+               {"pressed", value.stage.pressed ? Json(*value.stage.pressed) : Json::null()},
+               {"hotspots", std::move(hotspots)},
+               {"nodes", std::move(nodes)},
+               {"outputs", std::move(outputs)},
+               {"controllerMode",
+                value.stage.controller_mode ? Json(*value.stage.controller_mode) : Json::null()},
+               {"hit", spatial_hit_json(value.stage.hit)}})},
+         {"tooling",
+          Json::object({{"previewRunning", value.tooling.preview_running},
+                        {"renderPerfLogging", value.tooling.render_perf_logging},
+                        {"nativeDebugUiAvailable", value.tooling.native_debug_ui_available},
+                        {"nativeDebugUiEnabled", value.tooling.native_debug_ui_enabled}})},
+         {"runtime", std::move(runtime)}});
 }
 
-nlohmann::json devtools_console_delta_json(const noveltea::devtools::ConsoleDelta& value)
+jsoncons::json devtools_console_delta_json(const noveltea::devtools::ConsoleDelta& value)
 {
-    auto records = nlohmann::json::array();
+    using Json = jsoncons::json;
+    Json records = Json::array();
     for (const auto& record : value.records) {
-        nlohmann::json source = nullptr;
+        Json source = Json::null();
         if (record.source) {
-            source = {{"chunk", record.source->chunk},
-                      {"line", record.source->line ? nlohmann::json(*record.source->line)
-                                                   : nlohmann::json(nullptr)}};
+            source = Json::object(
+                {{"chunk", record.source->chunk},
+                 {"line", record.source->line ? Json(*record.source->line) : Json::null()}});
         }
-        records.push_back(
+        records.push_back(Json::object(
             {{"sequence", std::to_string(record.sequence)},
              {"globalSequence", std::to_string(record.global_sequence)},
              {"hostGeneration", record.host_generation
-                                    ? nlohmann::json(std::to_string(*record.host_generation))
-                                    : nlohmann::json(nullptr)},
+                                    ? Json(std::to_string(*record.host_generation))
+                                    : Json::null()},
              {"runtimeGeneration", record.runtime_generation
-                                       ? nlohmann::json(std::to_string(*record.runtime_generation))
-                                       : nlohmann::json(nullptr)},
+                                       ? Json(std::to_string(*record.runtime_generation))
+                                       : Json::null()},
              {"frame", std::to_string(record.frame)},
              {"severity", noveltea::devtools::console_severity_name(record.severity)},
              {"category", record.category},
              {"message", record.message},
              {"source", std::move(source)},
-             {"generationMarker", record.generation_marker}});
+             {"generationMarker", record.generation_marker}}));
     }
-    return {{"afterSequence", std::to_string(value.after_sequence)},
-            {"earliestRetainedSequence", std::to_string(value.earliest_retained_sequence)},
-            {"latestSequence", std::to_string(value.latest_sequence)},
-            {"lostRecordCount", std::to_string(value.lost_record_count)},
-            {"historyGap", value.history_gap},
-            {"records", std::move(records)}};
+    return Json::object(
+        {{"afterSequence", std::to_string(value.after_sequence)},
+         {"earliestRetainedSequence", std::to_string(value.earliest_retained_sequence)},
+         {"latestSequence", std::to_string(value.latest_sequence)},
+         {"lostRecordCount", std::to_string(value.lost_record_count)},
+         {"historyGap", value.history_gap},
+         {"records", std::move(records)}});
 }
 
-nlohmann::json devtools_trace_delta_json(const noveltea::devtools::TraceDelta& value)
+jsoncons::json devtools_trace_delta_json(const noveltea::devtools::TraceDelta& value)
 {
-    auto records = nlohmann::json::array();
-    const auto encode_element = [](const auto& element) -> nlohmann::json {
+    using Json = jsoncons::json;
+    Json records = Json::array();
+    const auto encode_element = [](const auto& element) -> Json {
         if (!element)
-            return nullptr;
-        return {{"context", element->context}, {"documentId", element->document_id},
-                {"tag", element->tag},         {"id", element->id},
-                {"classes", element->classes}, {"pointerEvents", element->pointer_events}};
+            return Json::null();
+        return Json::object({{"context", element->context},
+                             {"documentId", element->document_id},
+                             {"tag", element->tag},
+                             {"id", element->id},
+                             {"classes", element->classes},
+                             {"pointerEvents", element->pointer_events}});
     };
     for (const auto& record : value.records) {
-        nlohmann::json input = nullptr;
+        Json input = Json::null();
         if (record.input) {
             const auto& routed = *record.input;
-            input = {
-                {"event", routed.event},
-                {"hostX", routed.host_x ? nlohmann::json(*routed.host_x) : nlohmann::json(nullptr)},
-                {"hostY", routed.host_y ? nlohmann::json(*routed.host_y) : nlohmann::json(nullptr)},
-                {"referenceX", routed.reference_x ? nlohmann::json(*routed.reference_x)
-                                                  : nlohmann::json(nullptr)},
-                {"referenceY", routed.reference_y ? nlohmann::json(*routed.reference_y)
-                                                  : nlohmann::json(nullptr)},
-                {"mouseButton", routed.mouse_button ? nlohmann::json(*routed.mouse_button)
-                                                    : nlohmann::json(nullptr)},
-                {"wheelX",
-                 routed.wheel_x ? nlohmann::json(*routed.wheel_x) : nlohmann::json(nullptr)},
-                {"wheelY",
-                 routed.wheel_y ? nlohmann::json(*routed.wheel_y) : nlohmann::json(nullptr)},
-                {"referenceValid", routed.reference_valid},
-                {"debugProcessed", routed.debug_processed},
-                {"debugConsumed", routed.debug_consumed},
-                {"runtimeUiProcessed", routed.runtime_ui_processed},
-                {"runtimeUiConsumed", routed.runtime_ui_consumed},
-                {"runtimeUiWantsPointer", routed.runtime_ui_wants_pointer},
-                {"gameplayEvent", routed.gameplay_event},
-                {"gameplayAdmitted", routed.gameplay_admitted},
-                {"gameplayBlockReason", routed.gameplay_block_reason},
-                {"governingLayout", routed.governing_layout
-                                        ? nlohmann::json(*routed.governing_layout)
-                                        : nlohmann::json(nullptr)},
-                {"governingLayoutMode", routed.governing_layout_mode},
-                {"rmluiHover", encode_element(routed.rmlui_hover)},
-                {"rmluiFocus", encode_element(routed.rmlui_focus)},
-                {"worldEvaluated", routed.world_evaluated},
-                {"worldConsumed", routed.world_consumed},
-                {"worldHit",
-                 routed.world_hit ? nlohmann::json(*routed.world_hit) : nlohmann::json(nullptr)},
-                {"worldHovered", routed.world_hovered ? nlohmann::json(*routed.world_hovered)
-                                                      : nlohmann::json(nullptr)},
-                {"worldPressed", routed.world_pressed ? nlohmann::json(*routed.world_pressed)
-                                                      : nlohmann::json(nullptr)},
-                {"worldTarget", routed.world_target ? nlohmann::json(*routed.world_target)
-                                                    : nlohmann::json(nullptr)},
-                {"spatial",
-                 {{"evaluated", routed.spatial.evaluated},
-                  {"hit", spatial_hit_json(routed.spatial.hit)},
-                  {"layoutSurfaceCandidate",
-                   routed.spatial.layout_surface_candidate
-                       ? nlohmann::json(*routed.spatial.layout_surface_candidate)
-                       : nlohmann::json(nullptr)},
-                  {"layoutSurfaceDocuments", routed.spatial.layout_surface_documents},
-                  {"layoutSurfaceConsumed", routed.spatial.layout_surface_consumed}}}};
+            input = Json::object(
+                {{"event", routed.event},
+                 {"hostX", routed.host_x ? Json(*routed.host_x) : Json::null()},
+                 {"hostY", routed.host_y ? Json(*routed.host_y) : Json::null()},
+                 {"referenceX", routed.reference_x ? Json(*routed.reference_x) : Json::null()},
+                 {"referenceY", routed.reference_y ? Json(*routed.reference_y) : Json::null()},
+                 {"mouseButton", routed.mouse_button ? Json(*routed.mouse_button) : Json::null()},
+                 {"wheelX", routed.wheel_x ? Json(*routed.wheel_x) : Json::null()},
+                 {"wheelY", routed.wheel_y ? Json(*routed.wheel_y) : Json::null()},
+                 {"referenceValid", routed.reference_valid},
+                 {"debugProcessed", routed.debug_processed},
+                 {"debugConsumed", routed.debug_consumed},
+                 {"runtimeUiProcessed", routed.runtime_ui_processed},
+                 {"runtimeUiConsumed", routed.runtime_ui_consumed},
+                 {"runtimeUiWantsPointer", routed.runtime_ui_wants_pointer},
+                 {"gameplayEvent", routed.gameplay_event},
+                 {"gameplayAdmitted", routed.gameplay_admitted},
+                 {"gameplayBlockReason", routed.gameplay_block_reason},
+                 {"governingLayout",
+                  routed.governing_layout ? Json(*routed.governing_layout) : Json::null()},
+                 {"governingLayoutMode", routed.governing_layout_mode},
+                 {"rmluiHover", encode_element(routed.rmlui_hover)},
+                 {"rmluiFocus", encode_element(routed.rmlui_focus)},
+                 {"worldEvaluated", routed.world_evaluated},
+                 {"worldConsumed", routed.world_consumed},
+                 {"worldHit", routed.world_hit ? Json(*routed.world_hit) : Json::null()},
+                 {"worldHovered",
+                  routed.world_hovered ? Json(*routed.world_hovered) : Json::null()},
+                 {"worldPressed",
+                  routed.world_pressed ? Json(*routed.world_pressed) : Json::null()},
+                 {"worldTarget", routed.world_target ? Json(*routed.world_target) : Json::null()},
+                 {"spatial",
+                  Json::object(
+                      {{"evaluated", routed.spatial.evaluated},
+                       {"hit", spatial_hit_json(routed.spatial.hit)},
+                       {"layoutSurfaceCandidate",
+                        routed.spatial.layout_surface_candidate
+                            ? Json(*routed.spatial.layout_surface_candidate)
+                            : Json::null()},
+                       {"layoutSurfaceDocuments", routed.spatial.layout_surface_documents},
+                       {"layoutSurfaceConsumed", routed.spatial.layout_surface_consumed}})}});
         }
-        nlohmann::json debugger_mutation = nullptr;
+        Json debugger_mutation = Json::null();
         if (record.debugger_mutation) {
-            debugger_mutation = {{"sourceFrontend", record.debugger_mutation->source_frontend},
-                                 {"operation", record.debugger_mutation->operation}};
+            debugger_mutation =
+                Json::object({{"sourceFrontend", record.debugger_mutation->source_frontend},
+                              {"operation", record.debugger_mutation->operation}});
         }
-        records.push_back(
+        records.push_back(Json::object(
             {{"sequence", std::to_string(record.sequence)},
              {"firstSequence", std::to_string(record.first_sequence)},
              {"globalSequence", std::to_string(record.global_sequence)},
              {"firstGlobalSequence", std::to_string(record.first_global_sequence)},
              {"hostGeneration", record.host_generation
-                                    ? nlohmann::json(std::to_string(*record.host_generation))
-                                    : nlohmann::json(nullptr)},
+                                    ? Json(std::to_string(*record.host_generation))
+                                    : Json::null()},
              {"runtimeGeneration", record.runtime_generation
-                                       ? nlohmann::json(std::to_string(*record.runtime_generation))
-                                       : nlohmann::json(nullptr)},
+                                       ? Json(std::to_string(*record.runtime_generation))
+                                       : Json::null()},
              {"kind", noveltea::devtools::trace_record_kind_name(record.kind)},
              {"category", record.category},
              {"repeatCount", record.repeat_count},
@@ -575,14 +562,15 @@ nlohmann::json devtools_trace_delta_json(const noveltea::devtools::TraceDelta& v
              {"input", std::move(input)},
              {"debuggerMutation", std::move(debugger_mutation)},
              {"detail", record.detail},
-             {"generationMarker", record.generation_marker}});
+             {"generationMarker", record.generation_marker}}));
     }
-    return {{"afterSequence", std::to_string(value.after_sequence)},
-            {"earliestRetainedSequence", std::to_string(value.earliest_retained_sequence)},
-            {"latestSequence", std::to_string(value.latest_sequence)},
-            {"lostRecordCount", std::to_string(value.lost_record_count)},
-            {"historyGap", value.history_gap},
-            {"records", std::move(records)}};
+    return Json::object(
+        {{"afterSequence", std::to_string(value.after_sequence)},
+         {"earliestRetainedSequence", std::to_string(value.earliest_retained_sequence)},
+         {"latestSequence", std::to_string(value.latest_sequence)},
+         {"lostRecordCount", std::to_string(value.lost_record_count)},
+         {"historyGap", value.history_gap},
+         {"records", std::move(records)}});
 }
 
 const char* devtools_diagnostic_severity_name(noveltea::core::ErrorSeverity severity)
@@ -600,57 +588,61 @@ const char* devtools_diagnostic_severity_name(noveltea::core::ErrorSeverity seve
     return "error";
 }
 
-nlohmann::json devtools_diagnostic_json(const noveltea::core::Diagnostic& diagnostic)
+jsoncons::json devtools_diagnostic_json(const noveltea::core::Diagnostic& diagnostic)
 {
-    auto causes = nlohmann::json::array();
+    using Json = jsoncons::json;
+    Json causes = Json::array();
     for (const auto& cause : diagnostic.causes)
         causes.push_back(devtools_diagnostic_json(cause));
-    return {{"code", diagnostic.code},
-            {"severity", devtools_diagnostic_severity_name(diagnostic.severity)},
-            {"message", diagnostic.message},
-            {"sourcePath", diagnostic.source_path},
-            {"jsonPointer", diagnostic.json_pointer},
-            {"causes", std::move(causes)}};
+    return Json::object({{"code", diagnostic.code},
+                         {"severity", devtools_diagnostic_severity_name(diagnostic.severity)},
+                         {"message", diagnostic.message},
+                         {"sourcePath", diagnostic.source_path},
+                         {"jsonPointer", diagnostic.json_pointer},
+                         {"causes", std::move(causes)}});
 }
 
-nlohmann::json devtools_debug_report_json(const noveltea::devtools::DevtoolsDebugReport& report)
+jsoncons::json devtools_debug_report_json(const noveltea::devtools::DevtoolsDebugReport& report)
 {
+    using Json = jsoncons::json;
     auto snapshot = devtools_snapshot_json(report.snapshot);
     if (snapshot.is_null())
-        return nullptr;
-    auto diagnostics = nlohmann::json::array();
+        return Json::null();
+    Json diagnostics = Json::array();
     for (const auto& diagnostic : report.diagnostics)
         diagnostics.push_back(devtools_diagnostic_json(diagnostic));
-    auto capabilities = nlohmann::json::array();
+    Json capabilities = Json::array();
     for (const auto& capability : report.capabilities)
         capabilities.push_back(capability);
-    return {
-        {"formatVersion", report.format_version},
-        {"build",
-         {{"engineVersion", report.build.engine_version},
-          {"buildConfiguration", report.build.build_configuration},
-          {"targetPlatform", report.build.target_platform},
-          {"hostPlatform", report.build.host_platform},
-          {"renderer", report.build.renderer}}},
-        {"capabilities", std::move(capabilities)},
-        {"snapshot", snapshot},
-        {"diagnostics", std::move(diagnostics)},
-        {"rmlui", {{"contexts", snapshot["rmlui"]}, {"debugger", snapshot["rmluiDebugger"]}}},
-        {"console", devtools_console_delta_json(report.console)},
-        {"trace", devtools_trace_delta_json(report.trace)},
-    };
+    const auto* rmlui_contexts = noveltea::core::json_access::member(snapshot, "rmlui");
+    const auto* rmlui_debugger = noveltea::core::json_access::member(snapshot, "rmluiDebugger");
+    return Json::object(
+        {{"formatVersion", report.format_version},
+         {"build", Json::object({{"engineVersion", report.build.engine_version},
+                                 {"buildConfiguration", report.build.build_configuration},
+                                 {"targetPlatform", report.build.target_platform},
+                                 {"hostPlatform", report.build.host_platform},
+                                 {"renderer", report.build.renderer}})},
+         {"capabilities", std::move(capabilities)},
+         {"snapshot", snapshot},
+         {"diagnostics", std::move(diagnostics)},
+         {"rmlui", Json::object({{"contexts", rmlui_contexts ? *rmlui_contexts : Json::array()},
+                                 {"debugger", rmlui_debugger ? *rmlui_debugger : Json::object()}})},
+         {"console", devtools_console_delta_json(report.console)},
+         {"trace", devtools_trace_delta_json(report.trace)}});
 }
 #endif
 
 std::string diagnostics_json(const noveltea::core::Diagnostics& diagnostics)
 {
-    auto output = nlohmann::json::array();
+    using Json = jsoncons::json;
+    Json output = Json::array();
     for (const auto& diagnostic : diagnostics) {
         const auto severity = diagnostic.severity == noveltea::core::ErrorSeverity::Info ? "info"
                               : diagnostic.severity == noveltea::core::ErrorSeverity::Warning
                                   ? "warning"
                                   : "error";
-        output.push_back(nlohmann::json::object({
+        output.push_back(Json::object({
             {"severity", severity},
             {"code", diagnostic.code},
             {"message", diagnostic.message},
@@ -658,7 +650,7 @@ std::string diagnostics_json(const noveltea::core::Diagnostics& diagnostics)
             {"sourceUrl", diagnostic.source_path},
         }));
     }
-    return output.dump();
+    return noveltea::core::json_access::dump(output);
 }
 
 std::optional<noveltea::assets::AssetMemoryTarget> asset_memory_target(std::string_view value)
@@ -685,14 +677,11 @@ std::optional<noveltea::assets::AssetMemoryPreset> asset_memory_preset(std::stri
     return std::nullopt;
 }
 
-std::optional<std::uint64_t> policy_bytes(const nlohmann::json& value, std::string_view key,
+std::optional<std::uint64_t> policy_bytes(const jsoncons::json& value, std::string_view key,
                                           bool allow_zero = false)
 {
-    const auto found = value.find(key);
-    if (found == value.end() || !found->is_number_unsigned())
-        return std::nullopt;
-    const auto parsed = found->get<std::uint64_t>();
-    if (!allow_zero && parsed == 0)
+    const auto parsed = noveltea::core::json_access::member_as<std::uint64_t>(value, key);
+    if (!parsed || (!allow_zero && *parsed == 0))
         return std::nullopt;
     return parsed;
 }
@@ -743,23 +732,22 @@ EMSCRIPTEN_KEEPALIVE int noveltea_engine_set_asset_memory_policy(const char* pol
     auto* engine = preview_engine();
     if (!engine || !policy_json)
         return 0;
-    const auto value = nlohmann::json::parse(policy_json, nullptr, false);
-    if (value.is_discarded() || !value.is_object())
+    const auto value = noveltea::core::json_access::parse(policy_json);
+    if (!value || !value->is_object())
         return 0;
-    const auto target_it = value.find("target");
-    const auto preset_it = value.find("preset");
-    if (target_it == value.end() || preset_it == value.end() || !target_it->is_string() ||
-        !preset_it->is_string())
+    const auto target_text = noveltea::core::json_access::member_as<std::string>(*value, "target");
+    const auto preset_text = noveltea::core::json_access::member_as<std::string>(*value, "preset");
+    if (!target_text || !preset_text)
         return 0;
-    const auto target = asset_memory_target(target_it->get<std::string>());
-    const auto preset = asset_memory_preset(preset_it->get<std::string>());
-    const auto prepared_cpu = policy_bytes(value, "preparedCpuBytes");
-    const auto gpu = policy_bytes(value, "gpuBytes");
-    const auto audio = policy_bytes(value, "audioBytes");
-    const auto temporary = policy_bytes(value, "temporaryBytes");
-    const auto warm_prepared_cpu = policy_bytes(value, "warmPreparedCpuBytes", true);
-    const auto warm_gpu = policy_bytes(value, "warmGpuBytes", true);
-    const auto warm_audio = policy_bytes(value, "warmAudioBytes", true);
+    const auto target = asset_memory_target(*target_text);
+    const auto preset = asset_memory_preset(*preset_text);
+    const auto prepared_cpu = policy_bytes(*value, "preparedCpuBytes");
+    const auto gpu = policy_bytes(*value, "gpuBytes");
+    const auto audio = policy_bytes(*value, "audioBytes");
+    const auto temporary = policy_bytes(*value, "temporaryBytes");
+    const auto warm_prepared_cpu = policy_bytes(*value, "warmPreparedCpuBytes", true);
+    const auto warm_gpu = policy_bytes(*value, "warmGpuBytes", true);
+    const auto warm_audio = policy_bytes(*value, "warmAudioBytes", true);
     if (!target || !preset || !prepared_cpu || !gpu || !audio || !temporary || !warm_prepared_cpu ||
         !warm_gpu || !warm_audio)
         return 0;
@@ -828,9 +816,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_preview_player_handle()
     result.clear();
     if (const auto* preview = preview_controller()) {
         const auto handle = preview->runtime_handle();
-        result = nlohmann::json{{"sessionGeneration", handle.session_generation},
-                                {"backendGeneration", handle.backend_generation}}
-                     .dump();
+        result = noveltea::core::json_access::dump(
+            jsoncons::json::object({{"sessionGeneration", handle.session_generation},
+                                    {"backendGeneration", handle.backend_generation}}));
     }
     return result.c_str();
 }
@@ -1085,10 +1073,10 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_runtime_debug_snapshot()
 EMSCRIPTEN_KEEPALIVE const char* noveltea_devtools_capabilities()
 {
     static std::string result;
-    auto capabilities = nlohmann::json::array();
+    jsoncons::json capabilities = jsoncons::json::array();
     for (const auto capability : noveltea::EngineTooling::devtools_capabilities())
         capabilities.push_back(capability);
-    result = capabilities.dump();
+    result = noveltea::core::json_access::dump(capabilities);
     return result.c_str();
 }
 
@@ -1113,7 +1101,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_devtools_snapshot()
     auto encoded = devtools_snapshot_json(*snapshot.value_if());
     if (encoded.is_null())
         return result.c_str();
-    result = encoded.dump();
+    result = noveltea::core::json_access::dump(encoded);
     return result.c_str();
 }
 
@@ -1130,7 +1118,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_devtools_debug_report()
     auto encoded = devtools_debug_report_json(*report.value_if());
     if (encoded.is_null())
         return result.c_str();
-    result = encoded.dump();
+    result = noveltea::core::json_access::dump(encoded);
     return result.c_str();
 }
 
@@ -1152,7 +1140,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_devtools_trace_delta(const char* after
     if (!delta)
         return result.c_str();
 
-    result = devtools_trace_delta_json(*delta.value_if()).dump();
+    result = noveltea::core::json_access::dump(devtools_trace_delta_json(*delta.value_if()));
     return result.c_str();
 }
 
@@ -1161,10 +1149,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_devtools_trace_clear()
     static std::string result;
     result.clear();
     if (auto* engine = preview_engine()) {
-        result =
-            nlohmann::json{{"latestSequence",
-                            std::to_string(noveltea::EngineTooling::clear_devtools_trace(*engine))}}
-                .dump();
+        result = noveltea::core::json_access::dump(jsoncons::json::object(
+            {{"latestSequence",
+              std::to_string(noveltea::EngineTooling::clear_devtools_trace(*engine))}}));
     }
     return result.c_str();
 }
@@ -1187,7 +1174,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_devtools_console_delta(const char* aft
     if (!delta)
         return result.c_str();
 
-    result = devtools_console_delta_json(*delta.value_if()).dump();
+    result = noveltea::core::json_access::dump(devtools_console_delta_json(*delta.value_if()));
     return result.c_str();
 }
 
@@ -1196,11 +1183,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_devtools_console_clear()
     static std::string result;
     result.clear();
     if (auto* engine = preview_engine()) {
-        result =
-            nlohmann::json{
-                {"latestSequence",
-                 std::to_string(noveltea::EngineTooling::clear_devtools_console(*engine))}}
-                .dump();
+        result = noveltea::core::json_access::dump(jsoncons::json::object(
+            {{"latestSequence",
+              std::to_string(noveltea::EngineTooling::clear_devtools_console(*engine))}}));
     }
     return result.c_str();
 }
@@ -1212,13 +1197,15 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_runtime_fast_forward_to_input()
     if (auto* preview = preview_controller()) {
         result = preview->fast_forward_to_input();
         if (auto* engine = preview_engine()) {
-            const auto parsed = nlohmann::json::parse(result, nullptr, false);
+            const auto parsed = noveltea::core::json_access::parse(result);
             std::string operation = "Fast-forward stopped";
             auto severity = noveltea::devtools::ConsoleSeverity::Info;
-            if (parsed.is_object()) {
-                const auto reason = parsed.value("reason", std::string{"unknown"});
+            if (parsed && parsed->is_object()) {
+                const auto reason = noveltea::core::json_access::value_or(*parsed, "reason",
+                                                                          std::string{"unknown"});
                 operation += ": reason=" + reason;
-                operation += " steps=" + std::to_string(parsed.value("stepsApplied", 0));
+                operation += " steps=" + std::to_string(noveltea::core::json_access::value_or(
+                                             *parsed, "stepsApplied", 0));
                 if (reason == "error")
                     severity = noveltea::devtools::ConsoleSeverity::Error;
                 else if (reason == "budget-exhausted" || reason == "stabilization-limit")

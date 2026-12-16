@@ -1,5 +1,6 @@
 #pragma once
 
+#include <noveltea/core/json_access.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 
 #include <algorithm>
@@ -30,28 +31,35 @@ shader_binary_revisions(const Json& metadata, const std::set<std::string>& requi
     std::map<std::string, ShaderBinaryRevision> revisions;
     if (required.empty() && metadata.is_null())
         return revisions;
-    if (!metadata.is_object() || !metadata.contains("shaders") || !metadata["shaders"].is_object())
+    if (!metadata.is_object())
         return std::nullopt;
-    for (const auto& [id, shader] : metadata["shaders"].items()) {
-        (void)id;
-        if (!shader.is_object() || !shader.contains("stages") || !shader["stages"].is_object())
+    const auto* shaders = json_access::member(metadata, "shaders");
+    if (!shaders || !shaders->is_object())
+        return std::nullopt;
+    for (const auto& shader_entry : shaders->object_range()) {
+        const auto& shader = shader_entry.value();
+        const auto* stages = json_access::member(shader, "stages");
+        if (!stages || !stages->is_object())
             return std::nullopt;
-        for (const auto& [stage, value] : shader["stages"].items()) {
-            (void)stage;
-            if (!value.is_object() || !value.contains("compiled") || !value["compiled"].is_object())
+        for (const auto& stage_entry : stages->object_range()) {
+            const auto& stage_value = stage_entry.value();
+            const auto* compiled_map = json_access::member(stage_value, "compiled");
+            if (!compiled_map || !compiled_map->is_object())
                 return std::nullopt;
-            for (const auto& [variant, compiled] : value["compiled"].items()) {
-                (void)variant;
-                if (!compiled.is_object() || !compiled.contains("runtimePath") ||
-                    !compiled["runtimePath"].is_string())
+            for (const auto& compiled_entry : compiled_map->object_range()) {
+                const auto& compiled = compiled_entry.value();
+                const auto* runtime_path_value = json_access::member(compiled, "runtimePath");
+                const auto runtime_path = runtime_path_value
+                                              ? json_access::get<std::string>(*runtime_path_value)
+                                              : std::nullopt;
+                if (!runtime_path)
                     return std::nullopt;
-                const auto runtime_path = compiled["runtimePath"].template get<std::string>();
-                if (!runtime_path.starts_with("project:/")) {
-                    if (!runtime_path.starts_with("system:/"))
+                if (!runtime_path->starts_with("project:/")) {
+                    if (!runtime_path->starts_with("system:/"))
                         return std::nullopt;
                     continue;
                 }
-                const auto relative = runtime_path.substr(std::string_view("project:/").size());
+                const auto relative = runtime_path->substr(std::string_view("project:/").size());
                 const std::filesystem::path path{relative};
                 if ((!relative.starts_with("shaders/derived/") &&
                      !relative.starts_with("shaders/bgfx/")) ||
@@ -60,21 +68,25 @@ shader_binary_revisions(const Json& metadata, const std::set<std::string>& requi
                 for (const auto& segment : path)
                     if (segment.empty() || segment == "." || segment == "..")
                         return std::nullopt;
-                if (!compiled.contains("byteHash") || !compiled["byteHash"].is_string() ||
-                    !compiled.contains("byteSize") || !compiled["byteSize"].is_number_unsigned())
+                const auto* hash_value = json_access::member(compiled, "byteHash");
+                const auto* size_value = json_access::member(compiled, "byteSize");
+                const auto hash =
+                    hash_value ? json_access::get<std::string>(*hash_value) : std::nullopt;
+                const auto size =
+                    size_value ? json_access::get<std::uint64_t>(*size_value) : std::nullopt;
+                if (!hash || !size)
                     return std::nullopt;
-                const auto hash = compiled["byteHash"].template get<std::string>();
-                const auto size = compiled["byteSize"].template get<std::uint64_t>();
-                if (hash.size() != 71 || !hash.starts_with("sha256:") ||
-                    !std::all_of(hash.begin() + 7, hash.end(),
+                if (hash->size() != 71 || !hash->starts_with("sha256:") ||
+                    !std::all_of(hash->begin() + 7, hash->end(),
                                  [](char ch) {
                                      return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
                                  }) ||
-                    size > 64ull * 1024 * 1024)
+                    *size > 64ull * 1024 * 1024)
                     return std::nullopt;
                 auto [found, inserted] =
-                    revisions.emplace(relative, ShaderBinaryRevision{hash, size});
-                if (!inserted && (found->second.sha256 != hash || found->second.byte_size != size))
+                    revisions.emplace(relative, ShaderBinaryRevision{*hash, *size});
+                if (!inserted &&
+                    (found->second.sha256 != *hash || found->second.byte_size != *size))
                     return std::nullopt;
             }
         }

@@ -15,12 +15,12 @@ std::pair<std::string, std::string> human_diagnostic_output(const Json& envelope
                                                             std::string_view message)
 {
     std::ostringstream errors;
-    for (const auto& item : envelope.at("diagnostics")) {
-        errors << '[' << item.at("severity").template get<std::string>() << "] "
-               << item.at("code").template get<std::string>() << ' '
-               << item.at("path").template get<std::string>();
+    for (const auto& item : envelope.at("diagnostics").array_range()) {
+        errors << '[' << item.at("severity").template as<std::string>() << "] "
+               << item.at("code").template as<std::string>() << ' '
+               << item.at("path").template as<std::string>();
         if (item.contains("sourceUrl")) {
-            errors << " (" << item.at("sourceUrl").template get<std::string>();
+            errors << " (" << item.at("sourceUrl").template as<std::string>();
             if (item.contains("line")) {
                 errors << ':' << item.at("line");
                 if (item.contains("column"))
@@ -28,11 +28,11 @@ std::pair<std::string, std::string> human_diagnostic_output(const Json& envelope
             }
             errors << ')';
         }
-        errors << ": " << item.at("message").template get<std::string>() << '\n';
+        errors << ": " << item.at("message").template as<std::string>() << '\n';
     }
     std::string output;
     if (!message.empty()) {
-        if (envelope.at("success").template get<bool>()) {
+        if (envelope.at("success").template as<bool>()) {
             output = message;
             output.push_back('\n');
         } else

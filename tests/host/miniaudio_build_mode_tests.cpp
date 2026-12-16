@@ -36,7 +36,7 @@
 #include <string_view>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 extern "C" int noveltea_phase5b_audio_smoke();
 
@@ -962,7 +962,7 @@ TEST_CASE("Phase 5B idle DSP probe distinguishes bypass from active filter work"
 TEST_CASE("Phase 5B checkpoint reconstruction restores real mixer output and localized loops",
           "[phase5b][rollback][audio]")
 {
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
     using Purpose = core::compiled::AudioPurpose;
     using Range = core::compiled::AudioLoopRange;
     using namespace std::chrono_literals;
@@ -970,49 +970,57 @@ TEST_CASE("Phase 5B checkpoint reconstruction restores real mixer output and loc
         std::string(NOVELTEA_SOURCE_DIR) +
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
-    auto document = Json::parse(input, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(input).value();
+
     auto& asset_records = document["resources"]["assets"];
-    for (auto& asset : asset_records) {
+    for (auto& asset : (asset_records).array_range()) {
         if (asset["id"] != "audio-voice")
             continue;
         asset["path"] = "assets/base.wav";
-        asset["audioLoop"] = {{"startMs", 100}, {"endMs", 400}};
-        asset["localized"] = Json::array({{{"locale", "es"},
-                                           {"state", "variant"},
-                                           {"asset", {{"kind", "asset"}, {"id", "audio-es"}}}}});
+        asset["audioLoop"] = jsoncons::json::object({{"startMs", 100}, {"endMs", 400}});
+        asset["localized"] = Json::array({jsoncons::json::object(
+            {{"locale", "es"},
+             {"state", "variant"},
+             {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-es"}})}})});
     }
-    asset_records.push_back({{"id", "audio-es"},
-                             {"kind", "audio"},
-                             {"path", "assets/es.wav"},
-                             {"aliases", Json::array()},
-                             {"audioLoop", {{"startMs", 350}, {"endMs", 700}}}});
+    asset_records.push_back(jsoncons::json::object(
+        {{"id", "audio-es"},
+         {"kind", "audio"},
+         {"path", "assets/es.wav"},
+         {"aliases", Json::array()},
+         {"audioLoop", jsoncons::json::object({{"startMs", 350}, {"endMs", 700}})}}));
     auto& opening = document["definitions"]["scenes"][1];
     Json events = Json::array();
     const auto append = [&](Json instruction) {
-        events.push_back({{"id", instruction["id"]},
-                          {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-                          {"completionDependencies", Json::array()},
-                          {"instruction", std::move(instruction)}});
+        events.push_back(jsoncons::json::object(
+            {{"id", instruction["id"]},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+             {"completionDependencies", Json::array()},
+             {"instruction", std::move(instruction)}}));
     };
     const auto lua = [&](const char* id, const char* code) {
-        append({{"id", id},
-                {"kind", "run-lua"},
-                {"source", code},
-                {"mayYield", false},
-                {"autosaveSafePoint", false}});
+        append(jsoncons::json::object({{"id", id},
+                                       {"kind", "run-lua"},
+                                       {"source", code},
+                                       {"mayYield", false},
+                                       {"autosaveSafePoint", false}}));
     };
     const auto text = [&](const char* id) {
-        append({{"id", id},
-                {"kind", "show-text"},
-                {"speaker", nullptr},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"autosaveSafePoint", false},
-                {"wait", "input"}});
+        append(jsoncons::json::object(
+            {{"id", id},
+             {"kind", "show-text"},
+             {"speaker", nullptr},
+             {"text", jsoncons::json::object({{"markup", "plain"},
+                                              {"source", jsoncons::json::object({{"kind", "inline"},
+                                                                                 {"text", id}})}})},
+             {"autosaveSafePoint", false},
+             {"wait", "input"}}));
     };
-    append({{"id", "enter-room"},
-            {"kind", "directed-room-change"},
-            {"room", {{"kind", "room"}, {"id", "start"}}}});
+    append(jsoncons::json::object(
+        {{"id", "enter-room"},
+         {"kind", "directed-room-change"},
+         {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}}));
     lua("first-audio", R"(
         assert(audio.set_loop('radio','audio-voice','ambience',{owner='session'}))
         local bus={kind='bus',purpose='ambience'}
@@ -1024,30 +1032,32 @@ TEST_CASE("Phase 5B checkpoint reconstruction restores real mixer output and loc
         assert(audio.set_filter({kind='instance',instance_id='radio',instance_owner='session'},
             {kind='high-pass',cutoff_hz=150},{owner='scene'}))
     )");
-    append({{"id", "dialogue"},
-            {"kind", "call-dialogue"},
-            {"autosaveSafePoint", false},
-            {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}},
-            {"startBlockId", nullptr}});
+    append(jsoncons::json::object(
+        {{"id", "dialogue"},
+         {"kind", "call-dialogue"},
+         {"autosaveSafePoint", false},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})},
+         {"startBlockId", nullptr}}));
     // The first line establishes the Dialogue filter; the next interactive
     // boundary captures it alongside all four lower-priority declarations.
-    for (auto& dialogue : document["definitions"]["dialogues"]) {
+    for (auto& dialogue : (document["definitions"]["dialogues"]).array_range()) {
         if (dialogue["id"] != "intro")
             continue;
-        dialogue["completion"] = {{"kind", "return"}};
+        dialogue["completion"] = jsoncons::json::object({{"kind", "return"}});
         auto& segments = dialogue["program"]["blocks"][0]["segments"];
-        segments[0]["text"] = {{"markup", "plain"},
-                               {"source", {{"kind", "inline"}, {"text", "Muffle"}}}};
-        segments[0]["cues"] =
-            Json::array({{{"id", "dialogue-muffle"},
-                          {"kind", "audio-filter"},
-                          {"position", {{"offset", 1}, {"order", 0}}},
-                          {"action", "upsert"},
-                          {"filterKind", "low-pass"},
-                          {"target", {{"kind", "bus"}, {"purpose", "ambience"}}},
-                          {"params", {{"cutoffHz", 300}, {"order", 2}, {"wet", 1}}},
-                          {"fadeMs", 400}}});
-        auto next = segments[0];
+        segments[0]["text"] = jsoncons::json::object(
+            {{"markup", "plain"},
+             {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Muffle"}})}});
+        segments[0]["cues"] = Json::array({jsoncons::json::object(
+            {{"id", "dialogue-muffle"},
+             {"kind", "audio-filter"},
+             {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+             {"action", "upsert"},
+             {"filterKind", "low-pass"},
+             {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "ambience"}})},
+             {"params", jsoncons::json::object({{"cutoffHz", 300}, {"order", 2}, {"wet", 1}})},
+             {"fadeMs", 400}})});
+        auto next = jsoncons::json(segments[0]);
         next["id"] = "dialogue-checkpoint";
         next["text"]["source"]["text"] = "Radio checkpoint";
         next["cues"] = Json::array();
@@ -1064,15 +1074,16 @@ TEST_CASE("Phase 5B checkpoint reconstruction restores real mixer output and loc
     )");
     lua("second-seek", "assert(audio.seek('radio',500))");
     text("second");
-    append({{"id", "await-voice"},
-            {"kind", "run-lua"},
-            {"source", "local ok, err = audio.play_and_wait('audio-voice','voice',"
-                       "{speaker='hero'}); assert(ok, err); assert(Game.set_prop('count',77))"},
-            {"mayYield", true},
-            {"autosaveSafePoint", false}});
+    append(jsoncons::json::object(
+        {{"id", "await-voice"},
+         {"kind", "run-lua"},
+         {"source", "local ok, err = audio.play_and_wait('audio-voice','voice',"
+                    "{speaker='hero'}); assert(ok, err); assert(Game.set_prop('count',77))"},
+         {"mayYield", true},
+         {"autosaveSafePoint", false}}));
     text("after-causal-voice");
     opening["program"]["events"] = std::move(events);
-    opening["terminal"] = {{"kind", "complete-game"}};
+    opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
     document["flowPrediction"] = nullptr;
     auto decoded = core::decode_compiled_project(document, "phase5b-pcm.json");
     if (!decoded)
@@ -1793,7 +1804,8 @@ TEST_CASE("Fixture G authored radio and speech share the physical mixer", "[.fix
     assets.mount("project", std::make_shared<assets::DirectoryAssetSource>(root));
     std::ifstream input(std::filesystem::path(root) / "game", std::ios::binary);
     REQUIRE(input.good());
-    auto decoded = core::decode_compiled_project(nlohmann::json::parse(input), "fixture-g/game");
+    auto decoded = core::decode_compiled_project(noveltea::core::json_access::parse(input).value(),
+                                                 "fixture-g/game");
     REQUIRE(decoded);
     const auto& project = decoded.value();
     const auto radio = core::AssetId::create("radio").value();

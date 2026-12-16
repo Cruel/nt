@@ -1,7 +1,7 @@
 #include "core/editor_asset_profiler_json.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <cstdint>
 #include <limits>
@@ -12,7 +12,7 @@
 namespace noveltea::tests {
 namespace {
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 constexpr std::uint64_t beyond_javascript_safe_integer = 9'007'199'254'740'993ULL;
 
@@ -270,7 +270,7 @@ void require_decimal_wire_fields(const Json& value)
     };
 
     if (value.is_object()) {
-        for (const auto& [key, child] : value.items()) {
+        for (const auto& [key, child] : value.object_range()) {
             if (decimal_fields.contains(key) && !child.is_null() && !child.is_object() &&
                 !child.is_array()) {
                 INFO("Expected canonical decimal string at field " << key);
@@ -314,8 +314,10 @@ core::AssetProfilerSnapshot full_snapshot()
 TEST_CASE("Editor asset profiler full JSON uses the current wire contract",
           "[assets][telemetry-matrix][profiler][json]")
 {
-    const auto root = Json::parse(core::serialize_asset_profiler_snapshot(full_snapshot()));
-    REQUIRE(root == Json{{"ok", true}, {"payload", root.at("payload")}});
+    const auto root =
+        noveltea::core::json_access::parse(core::serialize_asset_profiler_snapshot(full_snapshot()))
+            .value();
+    REQUIRE(root == Json(Json::object({{"ok", true}, {"payload", root.at("payload")}})));
     const auto& payload = root.at("payload");
     CHECK(payload.at("kind") == "full");
     CHECK_FALSE(payload.contains("schemaVersion"));
@@ -423,7 +425,9 @@ TEST_CASE("Editor asset profiler JSON publishes logical prefetch generation rele
     snapshot.earliest_retained_sequence = {1};
     snapshot.lost_change_count = 0;
 
-    const auto root = Json::parse(core::serialize_asset_profiler_snapshot(snapshot));
+    const auto root =
+        noveltea::core::json_access::parse(core::serialize_asset_profiler_snapshot(snapshot))
+            .value();
     const auto& change = root.at("payload").at("retainedChanges").at(0);
     CHECK(change.at("kind") == "prefetch-generation-released");
     CHECK(change.at("generation") == "9");
@@ -453,7 +457,9 @@ TEST_CASE("Editor asset profiler JSON publishes mandatory lifecycle event names"
             {.sequence = {1}, .timestamp_ns = 1, .payload = std::move(event)}};
         snapshot.latest_sequence = {1};
         const auto payload =
-            Json::parse(core::serialize_asset_profiler_snapshot(snapshot)).at("payload");
+            noveltea::core::json_access::parse(core::serialize_asset_profiler_snapshot(snapshot))
+                .value()
+                .at("payload");
         REQUIRE(payload.at("retainedChanges").size() == 1);
         CHECK(payload.at("retainedChanges").at(0).at("event").at("eventKind") == name);
     }
@@ -481,7 +487,8 @@ TEST_CASE("Editor asset profiler delta JSON preserves cursor and replacement sem
         .history_gap = true,
     };
 
-    const auto root = Json::parse(core::serialize_asset_profiler_delta(delta));
+    const auto root =
+        noveltea::core::json_access::parse(core::serialize_asset_profiler_delta(delta)).value();
     REQUIRE(root.at("ok") == true);
     const auto& payload = root.at("payload");
     CHECK(payload.at("kind") == "delta");
@@ -515,26 +522,36 @@ TEST_CASE("Editor asset profiler JSON preserves complete and partial renderer es
     complete.memory.current.renderer_estimate.render_target_bytes = 200;
     complete.memory.current.total_gpu_resource_bytes = 300;
     const auto complete_payload =
-        Json::parse(core::serialize_asset_profiler_snapshot(complete)).at("payload");
+        noveltea::core::json_access::parse(core::serialize_asset_profiler_snapshot(complete))
+            .value()
+            .at("payload");
     CHECK(complete_payload.at("memory").at("current").at("rendererEstimate") ==
-          Json{{"ordinaryTextureBytes", "100"}, {"renderTargetBytes", "200"}});
+          Json(Json::object({{"ordinaryTextureBytes", "100"}, {"renderTargetBytes", "200"}})));
     CHECK(complete_payload.at("memory").at("current").at("totalGpuResourceBytes") == "300");
 
     const auto partial_payload =
-        Json::parse(core::serialize_asset_profiler_snapshot(full_snapshot())).at("payload");
+        noveltea::core::json_access::parse(core::serialize_asset_profiler_snapshot(full_snapshot()))
+            .value()
+            .at("payload");
     CHECK(partial_payload.at("memory").at("current").at("rendererEstimate") ==
-          Json{{"ordinaryTextureBytes", "9007199254740993"}, {"renderTargetBytes", nullptr}});
+          Json(Json::object(
+              {{"ordinaryTextureBytes", "9007199254740993"}, {"renderTargetBytes", nullptr}})));
     CHECK(partial_payload.at("memory").at("current").at("totalGpuResourceBytes").is_null());
 }
 
 TEST_CASE("Editor asset profiler failure JSON is a stable typed envelope",
           "[assets][telemetry-matrix][profiler][json]")
 {
-    const auto root = Json::parse(core::serialize_asset_profiler_failure(
-        {.code = "assets.editor_profiler_cursor_invalid", .message = "invalid cursor"}));
-    CHECK(root == Json{{"ok", false},
-                       {"error", Json{{"code", "assets.editor_profiler_cursor_invalid"},
-                                      {"message", "invalid cursor"}}}});
+    const auto root =
+        noveltea::core::json_access::parse(
+            core::serialize_asset_profiler_failure(
+                {.code = "assets.editor_profiler_cursor_invalid", .message = "invalid cursor"}))
+            .value();
+    CHECK(root ==
+          Json(Json::object(
+              {{"ok", false},
+               {"error", Json(Json::object({{"code", "assets.editor_profiler_cursor_invalid"},
+                                            {"message", "invalid cursor"}}))}})));
 }
 
 TEST_CASE("Editor asset profiler decimal parser rejects noncanonical and overflowing cursors",

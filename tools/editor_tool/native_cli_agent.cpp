@@ -5,7 +5,7 @@
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <miniz.h>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <array>
@@ -29,7 +29,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 namespace fs = std::filesystem;
 
 constexpr std::string_view marker_start = "<!-- noveltea:managed-agent-bootstrap:start -->";
@@ -157,9 +158,11 @@ bool matches_source_record(const fs::path& file)
     const auto decoded = authoring::open_yaml_source(read_file(file));
     if (!decoded.accepted)
         return false;
-    const auto value = Json::parse(decoded.source_json, nullptr, false);
-    if (!value.is_object() || value.value("id", Json()) != file.stem().string() ||
-        !value.value("label", Json()).is_string() || !value.value("data", Json()).is_object())
+    const auto value = json_access::parse(decoded.source_json).value_or(Json::null());
+    if (!value.is_object() ||
+        json_access::value_or(value, "id", Json::null()) != file.stem().string() ||
+        !json_access::value_or(value, "label", Json::null()).is_string() ||
+        !json_access::value_or(value, "data", Json::null()).is_object())
         return false;
     const auto id = file.stem().string();
     if (id.empty() || !std::all_of(id.begin(), id.end(), [](unsigned char ch) {
@@ -200,27 +203,28 @@ bool matches_context_source(const fs::path& file, std::string_view kind)
     const auto decoded = authoring::open_yaml_source(read_file(file));
     if (!decoded.accepted)
         return false;
-    const auto value = Json::parse(decoded.source_json, nullptr, false);
+    const auto value = json_access::parse(decoded.source_json).value_or(Json::null());
     if (!value.is_object())
         return false;
     if (kind == "i18n")
-        return value.value("sourceLocale", Json()).is_string() &&
-               value.value("defaultLocale", Json()).is_string() &&
-               value.value("locales", Json()).is_object();
+        return json_access::value_or(value, "sourceLocale", Json::null()).is_string() &&
+               json_access::value_or(value, "defaultLocale", Json::null()).is_string() &&
+               json_access::value_or(value, "locales", Json::null()).is_object();
     if (kind == "editor")
-        return value.value("chapters", Json()).is_object() &&
-               value.value("tags", Json()).is_object() &&
-               value.value("recordMetadata", Json()).is_object();
+        return json_access::value_or(value, "chapters", Json::null()).is_object() &&
+               json_access::value_or(value, "tags", Json::null()).is_object() &&
+               json_access::value_or(value, "recordMetadata", Json::null()).is_object();
     if (kind == "typography")
         return !value.empty() &&
-               authoring::validate_yaml_source("WorkspaceTypography", value.dump()).accepted;
+               authoring::validate_yaml_source("WorkspaceTypography", json_access::dump(value))
+                   .accepted;
     if (kind == "traits") {
         if (value.empty())
             return false;
-        for (const auto& [id, trait] : value.items())
-            if (trait.is_object() && trait.value("id", Json()) == id &&
-                trait.value("ownerKinds", Json()).is_array() &&
-                trait.value("properties", Json()).is_array())
+        for (const auto& [id, trait] : value.object_range())
+            if (trait.is_object() && json_access::value_or(trait, "id", Json::null()) == id &&
+                json_access::value_or(trait, "ownerKinds", Json::null()).is_array() &&
+                json_access::value_or(trait, "properties", Json::null()).is_array())
                 return true;
     }
     return false;
@@ -230,11 +234,12 @@ bool recognizable_manifest(const std::string& content, bool& newer)
 {
     const auto parsed = authoring::open_yaml_source(content);
     if (parsed.accepted) {
-        const auto value = Json::parse(parsed.source_json, nullptr, false);
-        if (!value.is_object() || value.value("schema", Json()) != "noveltea.project.workspace")
+        const auto value = json_access::parse(parsed.source_json).value_or(Json::null());
+        if (!value.is_object() ||
+            json_access::value_or(value, "schema", Json::null()) != "noveltea.project.workspace")
             return false;
-        if (value.contains("schemaVersion") && value["schemaVersion"].is_number_integer())
-            newer = value["schemaVersion"].get<std::int64_t>() > 1;
+        if (value.contains("schemaVersion") && value["schemaVersion"].is_int64())
+            newer = value["schemaVersion"].as<std::int64_t>() > 1;
         return true;
     }
     // A damaged document may still have an unambiguous top-level discriminator.
@@ -359,13 +364,13 @@ Json embedded_payload()
                                       static_cast<mz_ulong>(native_agent_kit_deflated.size()));
     if (result != MZ_OK || size != buffer.size())
         throw std::runtime_error("Embedded Agent Kit payload cannot be decompressed.");
-    const auto payload = Json::parse(buffer);
+    const auto payload = json_access::parse(buffer).value();
     const auto& files = payload.at("files");
-    const auto manifest = Json::parse(payload.at("manifestText").get<std::string>());
+    const auto manifest = json_access::parse(payload.at("manifestText").as<std::string>()).value();
     const auto& hashes = manifest.at("files");
     if (!files.is_object() || !hashes.is_object() || files.size() != hashes.size())
         throw std::runtime_error("Embedded Agent Kit manifest has mismatched files.");
-    for (const auto& [path, value] : files.items()) {
+    for (const auto& [path, value] : files.object_range()) {
         const fs::path relative(path);
         if (relative.empty() || relative.is_absolute() || path.find('\\') != std::string::npos ||
             path.find(':') != std::string::npos ||
@@ -373,7 +378,7 @@ Json embedded_payload()
                         [](const fs::path& part) { return part == ".." || part == "."; }) ||
             !value.is_string() || !hashes.contains(path))
             throw std::runtime_error("Embedded Agent Kit contains an invalid document path.");
-        const auto& text = value.get_ref<const std::string&>();
+        const auto& text = value.as_string_view();
         const auto hash = core::sha256_hex(std::as_bytes(std::span(text.data(), text.size())));
         if (hashes.at(path) != "sha256:" + hash)
             throw std::runtime_error("Embedded Agent Kit failed its hash validation.");
@@ -384,7 +389,7 @@ Json embedded_payload()
 bool kit_matches(const fs::path& root, const Json& payload)
 {
     if (!fs::is_directory(safe_status(root)) || !is_file(root / "manifest.json") ||
-        read_file(root / "manifest.json") != payload.at("manifestText").get<std::string>())
+        read_file(root / "manifest.json") != payload.at("manifestText").as<std::string>())
         return false;
     const auto& files = payload.at("files");
     std::size_t seen = 0;
@@ -400,8 +405,8 @@ bool kit_matches(const fs::path& root, const Json& payload)
     }
     if (seen != files.size() + 1)
         return false;
-    for (const auto& [relative, value] : files.items())
-        if (!is_file(root / relative) || read_file(root / relative) != value.get<std::string>())
+    for (const auto& [relative, value] : files.object_range())
+        if (!is_file(root / relative) || read_file(root / relative) != value.as<std::string>())
             return false;
     return true;
 }
@@ -424,9 +429,9 @@ std::optional<std::string> replace_kit(const fs::path& local, const Json& payloa
         throw std::runtime_error("Cannot reserve Agent Kit staging directory.");
     bool backed_up = false, activated = false;
     try {
-        for (const auto& [relative, value] : payload.at("files").items())
-            write_file(stage / relative, value.get<std::string>());
-        write_file(stage / "manifest.json", payload.at("manifestText").get<std::string>());
+        for (const auto& [relative, value] : payload.at("files").object_range())
+            write_file(stage / relative, value.as<std::string>());
+        write_file(stage / "manifest.json", payload.at("manifestText").as<std::string>());
         if (!kit_matches(stage, payload))
             throw std::runtime_error(
                 "Generated NovelTea agent kit failed its embedded hash validation.");

@@ -6,7 +6,7 @@
 namespace noveltea::core::compiled::wire::detail {
 
 namespace {
-std::optional<std::int32_t> decode_order(Decoder& decoder, const nlohmann::json& value,
+std::optional<std::int32_t> decode_order(Decoder& decoder, const jsoncons::json& value,
                                          std::string_view pointer)
 {
     auto number = decoder.finite_number(value, pointer);
@@ -20,7 +20,7 @@ std::optional<std::int32_t> decode_order(Decoder& decoder, const nlohmann::json&
 }
 
 std::optional<LayoutClockDomain>
-decode_presentation_clock(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_presentation_clock(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     return decoder.enumeration<LayoutClockDomain>(
         value, pointer,
@@ -29,7 +29,7 @@ decode_presentation_clock(Decoder& decoder, const nlohmann::json& value, std::st
 }
 
 std::optional<HotspotHighlight>
-decode_hotspot_highlight(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_hotspot_highlight(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected hotspot highlight object.", std::string(pointer));
@@ -51,11 +51,11 @@ decode_hotspot_highlight(Decoder& decoder, const nlohmann::json& value, std::str
         const auto* parameters_value = json_access::member(value, "materialParameters");
         const auto* textures_value = json_access::member(value, "materialTextures");
         if (material_value) {
-            nlohmann::json application{
+            auto application = jsoncons::json::object({
                 {"material", *material_value},
-                {"parameters", parameters_value ? *parameters_value : nlohmann::json::array()},
-                {"textures", textures_value ? *textures_value : nlohmann::json::array()},
-            };
+                {"parameters", parameters_value ? *parameters_value : jsoncons::json::array()},
+                {"textures", textures_value ? *textures_value : jsoncons::json::array()},
+            });
             if (auto decoded = decode_material_application(decoder, application, pointer))
                 return MaterialHotspotHighlight{std::move(decoded->material),
                                                 std::move(decoded->parameters),
@@ -68,7 +68,7 @@ decode_hotspot_highlight(Decoder& decoder, const nlohmann::json& value, std::str
 }
 
 std::optional<CursorTarget> decode_hotspot_cursor_target(Decoder& decoder,
-                                                         const nlohmann::json& target,
+                                                         const jsoncons::json& target,
                                                          std::string_view pointer)
 {
     if (!target.is_object()) {
@@ -130,11 +130,11 @@ struct DecodedHotspotCommon {
 };
 
 std::optional<std::vector<InventoryDefinition>>
-decode_inventories(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_inventories(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     auto inventories = decoder.array<InventoryDefinition>(
         value, pointer,
-        [&](const nlohmann::json& inventory,
+        [&](const jsoncons::json& inventory,
             const std::string& item_pointer) -> std::optional<InventoryDefinition> {
             if (!decoder.object(inventory, item_pointer, {"id", "label"}))
                 return std::nullopt;
@@ -159,17 +159,17 @@ decode_inventories(Decoder& decoder, const nlohmann::json& value, std::string_vi
 }
 
 std::optional<std::vector<TraitProperty>>
-decode_owner_contracts(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_owner_contracts(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     return decoder.array<TraitProperty>(
         value, pointer,
-        [&](const nlohmann::json& property,
+        [&](const jsoncons::json& property,
             const std::string& item_pointer) -> std::optional<TraitProperty> {
             return decode_owner_property_contract(decoder, property, item_pointer);
         });
 }
 
-std::optional<FeatureDefinition> decode_feature(Decoder& decoder, const nlohmann::json& value,
+std::optional<FeatureDefinition> decode_feature(Decoder& decoder, const jsoncons::json& value,
                                                 std::string_view pointer)
 {
     if (!decoder.object(
@@ -196,7 +196,7 @@ std::optional<FeatureDefinition> decode_feature(Decoder& decoder, const nlohmann
 }
 
 std::optional<RoomHotspotTarget>
-decode_room_hotspot_target(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_room_hotspot_target(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected Room hotspot target object.", std::string(pointer));
@@ -239,7 +239,7 @@ decode_room_hotspot_target(Decoder& decoder, const nlohmann::json& value, std::s
 }
 
 std::optional<InteractableHotspotTarget>
-decode_interactable_hotspot_target(Decoder& decoder, const nlohmann::json& value,
+decode_interactable_hotspot_target(Decoder& decoder, const jsoncons::json& value,
                                    std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -278,15 +278,14 @@ decode_interactable_hotspot_target(Decoder& decoder, const nlohmann::json& value
 }
 
 std::optional<DecodedHotspotCommon>
-decode_hotspot_common(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_hotspot_common(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     const auto* id_value = decoder.member(value, "id", pointer);
     const auto* label_value = decoder.member(value, "label", pointer);
     const auto* condition_value = decoder.member(value, "condition", pointer);
     const auto* order_value = decoder.member(value, "inputOrder", pointer);
     const auto* highlight_value = decoder.member(value, "highlight", pointer);
-    const auto cursor_entry = value.find("cursor");
-    const auto* cursor_value = cursor_entry != value.end() ? &*cursor_entry : nullptr;
+    const auto* cursor_value = json_access::member(value, "cursor");
     auto id =
         id_value ? decoder.id<HotspotId>(*id_value, pointer_child(pointer, "id")) : std::nullopt;
     auto label =
@@ -314,7 +313,7 @@ decode_hotspot_common(Decoder& decoder, const nlohmann::json& value, std::string
 }
 
 std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
-                                                          const nlohmann::json& value,
+                                                          const jsoncons::json& value,
                                                           std::string_view pointer,
                                                           bool motion_tracks_required = false)
 {
@@ -342,7 +341,7 @@ std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
         tracks_value
             ? decoder.array<RectHotspotShape::MotionTrack>(
                   *tracks_value, pointer_child(pointer, "motionTracks"),
-                  [&](const nlohmann::json& track, const std::string& track_pointer)
+                  [&](const jsoncons::json& track, const std::string& track_pointer)
                       -> std::optional<RectHotspotShape::MotionTrack> {
                       if (!decoder.object(track, track_pointer, {"keyframes", "motionId"}))
                           return std::nullopt;
@@ -357,7 +356,7 @@ std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
                           keyframes_value
                               ? decoder.array<RectHotspotShape::Keyframe>(
                                     *keyframes_value, pointer_child(track_pointer, "keyframes"),
-                                    [&](const nlohmann::json& keyframe,
+                                    [&](const jsoncons::json& keyframe,
                                         const std::string& keyframe_pointer)
                                         -> std::optional<RectHotspotShape::Keyframe> {
                                         if (!decoder.object(
@@ -432,20 +431,20 @@ std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
 }
 } // namespace
 
-std::optional<CursorTarget> decode_region_cursor(Decoder& decoder, const nlohmann::json& value,
+std::optional<CursorTarget> decode_region_cursor(Decoder& decoder, const jsoncons::json& value,
                                                  std::string_view pointer)
 {
     return decode_hotspot_cursor_target(decoder, value, pointer);
 }
 
 std::optional<RoomHotspotTarget>
-decode_room_region_target(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_room_region_target(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     return decode_room_hotspot_target(decoder, value, pointer);
 }
 
 std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& decoder,
-                                                                     const nlohmann::json& value,
+                                                                     const jsoncons::json& value,
                                                                      std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -487,14 +486,14 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
         return std::nullopt;
     }
     bool reset = false;
-    if (const auto it = value.find("resetContinuous"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "resetContinuous")) {
         const auto parsed = decoder.boolean(*it, pointer_child(pointer, "resetContinuous"));
         if (!parsed)
             return std::nullopt;
         reset = *parsed;
     }
     std::optional<MaterialId> material;
-    if (const auto it = value.find("material"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "material"); it && !it->is_null()) {
         material = decode_reference<MaterialId>(decoder, *it, pointer_child(pointer, "material"),
                                                 "material");
         if (!material)
@@ -506,13 +505,13 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
         return std::nullopt;
     }
     std::optional<StageId> stage;
-    if (const auto it = value.find("stage"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "stage"); it && !it->is_null()) {
         stage = decode_reference<StageId>(decoder, *it, pointer_child(pointer, "stage"), "stage");
         if (!stage)
             return std::nullopt;
     }
     std::optional<MotionTrackId> track;
-    if (const auto it = value.find("track"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "track"); it && !it->is_null()) {
         track = decode_reference<MotionTrackId>(decoder, *it, pointer_child(pointer, "track"),
                                                 "motion-track");
         if (!track)
@@ -526,7 +525,7 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
         return std::nullopt;
     }
     auto easing = std::optional{TransitionEasing::Linear};
-    if (const auto it = value.find("easing"); it != value.end())
+    if (const auto* it = json_access::member(value, "easing"))
         easing =
             decoder.enumeration<TransitionEasing>(*it, pointer_child(pointer, "easing"),
                                                   {{"linear", TransitionEasing::Linear},
@@ -541,13 +540,13 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
 }
 
 std::optional<RectHotspotShape>
-decode_region_envelope(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_region_envelope(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     return decode_rect_hotspot_shape(decoder, value, pointer, true);
 }
 
 std::optional<HotspotHighlight>
-decode_region_highlight(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_region_highlight(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     return decode_hotspot_highlight(decoder, value, pointer);
 }
@@ -557,10 +556,10 @@ namespace {
 // and scene are resolved. The compiled decoder still enforces the strict wire shape.
 struct CharacterModelWireReader {
     Decoder& decoder;
-    const nlohmann::json& value;
+    const jsoncons::json& value;
     std::string path;
 
-    [[nodiscard]] const nlohmann::json* field(const char* name) const
+    [[nodiscard]] const jsoncons::json* field(const char* name) const
     {
         return json_access::member(value, name);
     }
@@ -633,18 +632,19 @@ struct CharacterModelWireReader {
             decoder.error(k_code_type, "Expected a string-keyed object.", map_path);
             return result;
         }
-        for (auto it = raw->begin(); it != raw->end(); ++it) {
-            const auto item_path = pointer_child(map_path, it.key());
-            if (it.key().empty()) {
+        for (const auto& entry : raw->object_range()) {
+            const auto key = std::string(entry.key());
+            const auto item_path = pointer_child(map_path, key);
+            if (key.empty()) {
                 decoder.error(k_code_type, "Model selector must not be empty.", item_path);
                 continue;
             }
-            if (auto decoded = decode(it.value(), item_path))
-                result.emplace(it.key(), std::move(*decoded));
+            if (auto decoded = decode(entry.value(), item_path))
+                result.emplace(key, std::move(*decoded));
         }
         return result;
     }
-    [[nodiscard]] std::optional<std::vector<std::string>> strings(const nlohmann::json& raw,
+    [[nodiscard]] std::optional<std::vector<std::string>> strings(const jsoncons::json& raw,
                                                                   const std::string& where)
     {
         auto result = decoder.array<std::string>(
@@ -772,7 +772,7 @@ std::optional<CharacterModelSpeaking> decode_character_model_speaking(CharacterM
 }
 
 std::optional<CharacterPose>
-decode_character_model_pose(Decoder& decoder, const nlohmann::json& value, const std::string& path)
+decode_character_model_pose(Decoder& decoder, const jsoncons::json& value, const std::string& path)
 {
     if (!decoder.object(
             value, path,
@@ -806,11 +806,11 @@ decode_character_model_pose(Decoder& decoder, const nlohmann::json& value, const
             spatial.erase("mode");
             const auto decoded = decode_spatial_transform(decoder, spatial, p);
             CharacterModelNodeOverride result;
-            if (raw.contains("position"))
+            if (json_access::member(raw, "position"))
                 result.transform.position = decoded.position;
-            if (raw.contains("rotationDeg"))
+            if (json_access::member(raw, "rotationDeg"))
                 result.transform.rotation = decoded.rotation;
-            if (raw.contains("scale"))
+            if (json_access::member(raw, "scale"))
                 result.transform.scale = decoded.scale;
             result.additive =
                 CharacterModelWireReader{decoder, raw, p}.mode("mode", "replace", "additive");
@@ -820,7 +820,7 @@ decode_character_model_pose(Decoder& decoder, const nlohmann::json& value, const
 }
 
 std::optional<CharacterPresentationProfile>
-decode_character_model_profile(Decoder& decoder, const nlohmann::json& value,
+decode_character_model_profile(Decoder& decoder, const jsoncons::json& value,
                                const std::string& path)
 {
     if (!decoder.object(value, path,
@@ -887,7 +887,7 @@ decode_character_model_profile(Decoder& decoder, const nlohmann::json& value,
 }
 } // namespace
 
-std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nlohmann::json& value,
+std::optional<CharacterDefinition> decode_character(Decoder& decoder, const jsoncons::json& value,
                                                     std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -986,19 +986,19 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                          std::move(appearance), std::move(idle)};
     }
     const auto decode_layer_material_application =
-        [&](const nlohmann::json& layer, const std::string& layer_pointer,
-            const nlohmann::json& material_value) -> std::optional<MaterialApplication> {
+        [&](const jsoncons::json& layer, const std::string& layer_pointer,
+            const jsoncons::json& material_value) -> std::optional<MaterialApplication> {
         const auto* parameters_value = json_access::member(layer, "materialParameters");
         const auto* textures_value = json_access::member(layer, "materialTextures");
-        nlohmann::json application{
+        auto application = jsoncons::json::object({
             {"material", material_value},
-            {"parameters", parameters_value ? *parameters_value : nlohmann::json::array()},
-            {"textures", textures_value ? *textures_value : nlohmann::json::array()},
-        };
+            {"parameters", parameters_value ? *parameters_value : jsoncons::json::array()},
+            {"textures", textures_value ? *textures_value : jsoncons::json::array()},
+        });
         return decode_material_application(decoder, application, layer_pointer);
     };
     const auto decode_layer_composition =
-        [&](const nlohmann::json& layer,
+        [&](const jsoncons::json& layer,
             const std::string& layer_pointer) -> std::optional<CharacterLayerComposition> {
         if (!decoder.object(layer, layer_pointer,
                             {"anchor", "layerId", "material", "materialParameters",
@@ -1073,7 +1073,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                          *visible};
     };
     const auto decode_animation_layer =
-        [&](const nlohmann::json& layer,
+        [&](const jsoncons::json& layer,
             const std::string& layer_pointer) -> std::optional<CharacterAnimationLayerFrame> {
         if (!decoder.object(layer, layer_pointer,
                             {"anchor", "layerId", "material", "materialParameters",
@@ -1159,7 +1159,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
         profiles_value
             ? decoder.array<CharacterPresentationProfile>(
                   *profiles_value, pointer_child(pointer, "profiles"),
-                  [&](const nlohmann::json& profile, const std::string& profile_pointer)
+                  [&](const jsoncons::json& profile, const std::string& profile_pointer)
                       -> std::optional<CharacterPresentationProfile> {
                       if (const auto* kind = json_access::member(profile, "kind");
                           kind && *kind == "model-3d")
@@ -1192,7 +1192,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                           layers_value
                               ? decoder.array<CharacterPresentationLayer>(
                                     *layers_value, pointer_child(profile_pointer, "layers"),
-                                    [&](const nlohmann::json& layer,
+                                    [&](const jsoncons::json& layer,
                                         const std::string& layer_pointer)
                                         -> std::optional<CharacterPresentationLayer> {
                                         if (!decoder.object(layer, layer_pointer, {"id", "role"}))
@@ -1229,7 +1229,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                           poses_value
                               ? decoder.array<CharacterPose>(
                                     *poses_value, pointer_child(profile_pointer, "poses"),
-                                    [&](const nlohmann::json& pose, const std::string& pose_pointer)
+                                    [&](const jsoncons::json& pose, const std::string& pose_pointer)
                                         -> std::optional<CharacterPose> {
                                         if (!decoder.object(pose, pose_pointer, {"id", "layers"}))
                                             return std::nullopt;
@@ -1265,7 +1265,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                                      *clips_value,
                                                      pointer_child(profile_pointer,
                                                                    "animationClips"),
-                                                     [&](const nlohmann::json& clip,
+                                                     [&](const jsoncons::json& clip,
                                                          const std::string& clip_pointer)
                                                          -> std::optional<CharacterAnimationClip> {
                                                          if (!decoder.object(
@@ -1303,7 +1303,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                                                                             clip_pointer,
                                                                                             "frame"
                                                                                             "s"),
-                                                                                        [&](const nlohmann::
+                                                                                        [&](const jsoncons::
                                                                                                 json&
                                                                                                     frame,
                                                                                             const std::
@@ -1579,7 +1579,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                   })
             : std::nullopt;
     const auto decode_profile_overrides =
-        [&](const nlohmann::json& profile, const std::string& profile_pointer,
+        [&](const jsoncons::json& profile, const std::string& profile_pointer,
             bool appearance) -> std::optional<CharacterProfileLayerOverrides> {
         if (!json_access::member(profile, "layers")) {
             const bool valid =
@@ -1629,7 +1629,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
             layers_value
                 ? decoder.array<CharacterLayerOverride>(
                       *layers_value, pointer_child(profile_pointer, "layers"),
-                      [&](const nlohmann::json& layer, const std::string& layer_pointer)
+                      [&](const jsoncons::json& layer, const std::string& layer_pointer)
                           -> std::optional<CharacterLayerOverride> {
                           if (!decoder.object(layer, layer_pointer,
                                               {"layerId", "material", "materialParameters",
@@ -1703,7 +1703,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
         expressions_value
             ? decoder.array<CharacterExpression>(
                   *expressions_value, pointer_child(pointer, "expressions"),
-                  [&](const nlohmann::json& expression,
+                  [&](const jsoncons::json& expression,
                       const std::string& expression_pointer) -> std::optional<CharacterExpression> {
                       if (!decoder.object(expression, expression_pointer, {"id", "profiles"}))
                           return std::nullopt;
@@ -1734,7 +1734,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
         appearances_value
             ? decoder.array<CharacterAppearance>(
                   *appearances_value, pointer_child(pointer, "appearances"),
-                  [&](const nlohmann::json& appearance,
+                  [&](const jsoncons::json& appearance,
                       const std::string& appearance_pointer) -> std::optional<CharacterAppearance> {
                       if (!decoder.object(appearance, appearance_pointer, {"id", "profiles"}))
                           return std::nullopt;
@@ -1767,7 +1767,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                 ? decoder
                       .array<CharacterGesture>(
                           *gestures_value, pointer_child(pointer, "gestures"),
-                          [&](const nlohmann::json& gesture, const std::string& gesture_pointer)
+                          [&](const jsoncons::json& gesture, const std::string& gesture_pointer)
                               -> std::optional<CharacterGesture> {
                               if (!decoder.object(gesture, gesture_pointer, {"id", "profiles"}))
                                   return std::nullopt;
@@ -1783,7 +1783,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                       ? decoder.array<CharacterGestureProfile>(
                                             *profiles_value,
                                             pointer_child(gesture_pointer, "profiles"),
-                                            [&](const nlohmann::json& profile,
+                                            [&](const jsoncons::json& profile,
                                                 const std::string& profile_pointer) -> std::
                                                                                         optional<
                                                                                             CharacterGestureProfile> {
@@ -1863,7 +1863,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                                                                                               pointer_child(
                                                                                                                   profile_pointer,
                                                                                                                   "cues"),
-                                                                                                              [&](const nlohmann::
+                                                                                                              [&](const jsoncons::
                                                                                                                       json&
                                                                                                                           cue,
                                                                                                                   const std::
@@ -2209,7 +2209,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
         idles_value
             ? decoder.array<CharacterIdle>(
                   *idles_value, pointer_child(pointer, "idles"),
-                  [&](const nlohmann::json& idle,
+                  [&](const jsoncons::json& idle,
                       const std::string& idle_pointer) -> std::optional<CharacterIdle> {
                       if (!decoder.object(
                               idle, idle_pointer,
@@ -2385,7 +2385,7 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
 }
 
 static std::optional<ReachabilityRule>
-decode_reachability_rule(Decoder& decoder, const nlohmann::json& value, const std::string& pointer)
+decode_reachability_rule(Decoder& decoder, const jsoncons::json& value, const std::string& pointer)
 {
     if (!decoder.object(value, pointer, {"match", "mode", "verbs", "approachExit"}))
         return std::nullopt;
@@ -2426,7 +2426,7 @@ decode_reachability_rule(Decoder& decoder, const nlohmann::json& value, const st
         if (verbs && !exit) {
             auto decoded = decoder.array<VerbId>(
                 *verbs, pointer_child(pointer, "verbs"),
-                [&](const nlohmann::json& verb, const std::string& path) {
+                [&](const jsoncons::json& verb, const std::string& path) {
                     return decode_reference<VerbId>(decoder, verb, path, "verb");
                 });
             if (decoded && !decoded->empty()) {
@@ -2445,7 +2445,7 @@ decode_reachability_rule(Decoder& decoder, const nlohmann::json& value, const st
     return std::nullopt;
 }
 
-std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json& value,
+std::optional<RoomDefinition> decode_room(Decoder& decoder, const jsoncons::json& value,
                                           std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -2544,7 +2544,7 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
         exits_value
             ? decoder.array<RoomExit>(
                   *exits_value, pointer_child(pointer, "exits"),
-                  [&](const nlohmann::json& exit,
+                  [&](const jsoncons::json& exit,
                       const std::string& item_pointer) -> std::optional<RoomExit> {
                       if (!decoder.object(exit, item_pointer,
                                           {"condition", "direction", "id", "label", "onRejected",
@@ -2615,7 +2615,7 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
         features_value
             ? decoder.array<FeatureDefinition>(
                   *features_value, pointer_child(pointer, "features"),
-                  [&](const nlohmann::json& feature,
+                  [&](const jsoncons::json& feature,
                       const std::string& item_pointer) -> std::optional<FeatureDefinition> {
                       return decode_feature(decoder, feature, item_pointer);
                   })
@@ -2624,7 +2624,7 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
         script_hooks_value
             ? decoder.array<RoomScriptHookMapping>(
                   *script_hooks_value, pointer_child(pointer, "scriptHooks"),
-                  [&](const nlohmann::json& mapping,
+                  [&](const jsoncons::json& mapping,
                       const std::string& mapping_pointer) -> std::optional<RoomScriptHookMapping> {
                       if (!decoder.object(mapping, mapping_pointer, {"handler", "hook"}))
                           return std::nullopt;
@@ -2685,7 +2685,7 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
     if (const auto* rules = json_access::member(value, "reachability")) {
         auto decoded = decoder.array<ReachabilityRule>(
             *rules, pointer_child(pointer, "reachability"),
-            [&](const nlohmann::json& rule, const std::string& path) {
+            [&](const jsoncons::json& rule, const std::string& path) {
                 return decode_reachability_rule(decoder, rule, path);
             });
         if (!decoded)
@@ -2698,7 +2698,7 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
 }
 
 std::optional<MaterialParameterType>
-decode_material_application_parameter_type(Decoder& decoder, const nlohmann::json& value,
+decode_material_application_parameter_type(Decoder& decoder, const jsoncons::json& value,
                                            std::string_view pointer)
 {
     return decoder.enumeration<MaterialParameterType>(value, pointer,
@@ -2712,7 +2712,7 @@ decode_material_application_parameter_type(Decoder& decoder, const nlohmann::jso
 }
 
 std::optional<MaterialParameterValue>
-decode_material_application_literal(Decoder& decoder, const nlohmann::json& value,
+decode_material_application_literal(Decoder& decoder, const jsoncons::json& value,
                                     std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"type", "value"}))
@@ -2737,8 +2737,10 @@ decode_material_application_literal(Decoder& decoder, const nlohmann::json& valu
         std::vector<double> result;
         result.reserve(size);
         for (std::size_t index = 0; index < size; ++index) {
-            auto component = decoder.finite_number((*payload)[index],
-                                                   payload_pointer + "/" + std::to_string(index));
+            const auto* elem = json_access::element(*payload, index);
+            auto component =
+                elem ? decoder.finite_number(*elem, payload_pointer + "/" + std::to_string(index))
+                     : std::nullopt;
             if (!component)
                 return std::nullopt;
             result.push_back(*component);
@@ -2780,12 +2782,13 @@ decode_material_application_literal(Decoder& decoder, const nlohmann::json& valu
                    : std::nullopt;
     }
     if (*type == "int") {
-        if (!payload->is_number_integer()) {
+        const auto integer = json_access::get<std::int64_t>(*payload);
+        if (!integer) {
             decoder.error(k_code_number, "Material integer value must be an integer.",
                           payload_pointer);
             return std::nullopt;
         }
-        return MaterialParameterValue{payload->get<std::int64_t>()};
+        return MaterialParameterValue{*integer};
     }
     if (*type == "bool") {
         auto flag = decoder.boolean(*payload, payload_pointer);
@@ -2797,7 +2800,7 @@ decode_material_application_literal(Decoder& decoder, const nlohmann::json& valu
 }
 
 std::optional<MaterialApplication>
-decode_material_application(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_material_application(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"material", "parameters", "textures"}))
         return std::nullopt;
@@ -2813,7 +2816,7 @@ decode_material_application(Decoder& decoder, const nlohmann::json& value, std::
         parameters_value
             ? decoder.array<MaterialApplicationParameterOverride>(
                   *parameters_value, pointer_child(pointer, "parameters"),
-                  [&](const nlohmann::json& item, const std::string& item_pointer)
+                  [&](const jsoncons::json& item, const std::string& item_pointer)
                       -> std::optional<MaterialApplicationParameterOverride> {
                       if (!decoder.object(item, item_pointer, {"name", "source", "type"}))
                           return std::nullopt;
@@ -2900,7 +2903,7 @@ decode_material_application(Decoder& decoder, const nlohmann::json& value, std::
         textures_value
             ? decoder.array<MaterialApplicationTextureOverride>(
                   *textures_value, pointer_child(pointer, "textures"),
-                  [&](const nlohmann::json& item, const std::string& item_pointer)
+                  [&](const jsoncons::json& item, const std::string& item_pointer)
                       -> std::optional<MaterialApplicationTextureOverride> {
                       if (!decoder.object(item, item_pointer, {"name", "source"}))
                           return std::nullopt;
@@ -2926,7 +2929,7 @@ decode_material_application(Decoder& decoder, const nlohmann::json& value, std::
 }
 
 std::optional<InteractableDefinition>
-decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_interactable(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
                         {"displayName", "features", "id", "inventories", "presentation",
@@ -2961,7 +2964,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
         properties_value
             ? decoder.array<TraitProperty>(
                   *properties_value, pointer_child(pointer, "properties"),
-                  [&](const nlohmann::json& property,
+                  [&](const jsoncons::json& property,
                       const std::string& item_pointer) -> std::optional<TraitProperty> {
                       return decode_owner_property_contract(decoder, property, item_pointer);
                   })
@@ -2970,7 +2973,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
         features_value
             ? decoder.array<FeatureDefinition>(
                   *features_value, pointer_child(pointer, "features"),
-                  [&](const nlohmann::json& feature,
+                  [&](const jsoncons::json& feature,
                       const std::string& item_pointer) -> std::optional<FeatureDefinition> {
                       return decode_feature(decoder, feature, item_pointer);
                   })
@@ -2986,30 +2989,24 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
         const auto presentation_pointer = pointer_child(pointer, "presentation");
         const auto* material_value =
             decoder.member(*presentation_value, "material", presentation_pointer);
-        const auto material_parameters_entry = presentation_value->find("materialParameters");
         const auto* material_parameters_value =
-            material_parameters_entry != presentation_value->end() ? &*material_parameters_entry
-                                                                   : nullptr;
-        const auto material_textures_entry = presentation_value->find("materialTextures");
-        const auto* material_textures_value = material_textures_entry != presentation_value->end()
-                                                  ? &*material_textures_entry
-                                                  : nullptr;
+            json_access::member(*presentation_value, "materialParameters");
+        const auto* material_textures_value =
+            json_access::member(*presentation_value, "materialTextures");
         const auto* visual_value =
             decoder.member(*presentation_value, "visual", presentation_pointer);
-        const auto cursor_entry = presentation_value->find("cursor");
-        const auto* cursor_value =
-            cursor_entry != presentation_value->end() ? &*cursor_entry : nullptr;
+        const auto* cursor_value = json_access::member(*presentation_value, "cursor");
         std::optional<MaterialId> material;
         std::vector<MaterialApplicationParameterOverride> material_parameters;
         std::vector<MaterialApplicationTextureOverride> material_textures;
         bool material_application_ok = material_value != nullptr;
         if (material_value && !material_value->is_null()) {
-            nlohmann::json application = nlohmann::json::object();
-            application["material"] = *material_value;
-            application["parameters"] =
-                material_parameters_value ? *material_parameters_value : nlohmann::json::array();
-            application["textures"] =
-                material_textures_value ? *material_textures_value : nlohmann::json::array();
+            auto application = jsoncons::json::object(
+                {{"material", *material_value},
+                 {"parameters",
+                  material_parameters_value ? *material_parameters_value : jsoncons::json::array()},
+                 {"textures",
+                  material_textures_value ? *material_textures_value : jsoncons::json::array()}});
             auto decoded_application =
                 decode_material_application(decoder, application, presentation_pointer);
             material_application_ok = decoded_application.has_value();
@@ -3039,15 +3036,21 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                                                   pointer_child(presentation_pointer, "cursor"));
             cursor_ok = cursor.has_value();
         }
-        const auto decode_vec3 = [&](const nlohmann::json& raw,
+        const auto decode_vec3 = [&](const jsoncons::json& raw,
                                      const std::string& path) -> std::optional<Vec3> {
             if (!raw.is_array() || raw.size() != 3) {
                 decoder.error(k_code_type, "Expected three finite coordinates.", path);
                 return std::nullopt;
             }
-            const auto x = decoder.finite_number(raw[0], pointer_index(path, 0));
-            const auto y = decoder.finite_number(raw[1], pointer_index(path, 1));
-            const auto z = decoder.finite_number(raw[2], pointer_index(path, 2));
+            const auto* x_val = json_access::element(raw, 0);
+            const auto* y_val = json_access::element(raw, 1);
+            const auto* z_val = json_access::element(raw, 2);
+            const auto x =
+                x_val ? decoder.finite_number(*x_val, pointer_index(path, 0)) : std::nullopt;
+            const auto y =
+                y_val ? decoder.finite_number(*y_val, pointer_index(path, 1)) : std::nullopt;
+            const auto z =
+                z_val ? decoder.finite_number(*z_val, pointer_index(path, 2)) : std::nullopt;
             if (!x || !y || !z)
                 return std::nullopt;
             const Vec3 result{static_cast<float>(*x), static_cast<float>(*y),
@@ -3060,11 +3063,10 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
             return result;
         };
         std::optional<InteractableMesh> mesh;
-        if (const auto value = presentation_value->find("mesh");
-            value != presentation_value->end()) {
+        if (const auto* mesh_value = json_access::member(*presentation_value, "mesh")) {
             const auto p = pointer_child(presentation_pointer, "mesh");
-            if (decoder.object(*value, p, {"primitive", "size", "texture", "transparent"})) {
-                const auto* primitive = decoder.member(*value, "primitive", p);
+            if (decoder.object(*mesh_value, p, {"primitive", "size", "texture", "transparent"})) {
+                const auto* primitive = decoder.member(*mesh_value, "primitive", p);
                 const auto kind =
                     primitive ? decoder.enumeration<MeshPrimitive>(
                                     *primitive, pointer_child(p, "primitive"),
@@ -3072,14 +3074,13 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                               : std::nullopt;
                 if (kind) {
                     mesh = InteractableMesh{*kind};
-                    if (const auto size = value->find("size"); size != value->end())
+                    if (const auto* size = json_access::member(*mesh_value, "size"))
                         if (const auto decoded = decode_vec3(*size, pointer_child(p, "size")))
                             mesh->size = *decoded;
-                    if (const auto texture = value->find("texture"); texture != value->end())
+                    if (const auto* texture = json_access::member(*mesh_value, "texture"))
                         mesh->texture = decode_reference<AssetId>(
                             decoder, *texture, pointer_child(p, "texture"), "asset");
-                    if (const auto transparent = value->find("transparent");
-                        transparent != value->end())
+                    if (const auto* transparent = json_access::member(*mesh_value, "transparent"))
                         mesh->transparent =
                             decoder.boolean(*transparent, pointer_child(p, "transparent"))
                                 .value_or(false);
@@ -3093,7 +3094,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
             const auto regions_path = pointer_child(presentation_pointer, "inputRegions");
             auto decoded = decoder.array<InteractableInputRegion>(
                 *regions, regions_path,
-                [&](const nlohmann::json& item,
+                [&](const jsoncons::json& item,
                     const std::string& p) -> std::optional<InteractableInputRegion> {
                     if (!decoder.object(item, p,
                                         {"condition", "cursor", "highlight", "id", "inputOrder",
@@ -3111,8 +3112,11 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                     std::optional<std::variant<RectHotspotShape, InputBox>> shape;
                     if (shape_value) {
                         const auto path = pointer_child(p, "shape");
-                        if (shape_value->is_object() && shape_value->contains("kind") &&
-                            shape_value->at("kind") == "box") {
+                        const auto* shape_kind_value = json_access::member(*shape_value, "kind");
+                        const auto shape_kind =
+                            shape_kind_value ? json_access::get<std::string_view>(*shape_kind_value)
+                                             : std::nullopt;
+                        if (shape_kind && *shape_kind == "box") {
                             if (decoder.object(*shape_value, path,
                                                {"kind", "minimum", "maximum"})) {
                                 const auto* minimum = decoder.member(*shape_value, "minimum", path);
@@ -3138,7 +3142,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                                                     std::move(common->highlight),
                                                     std::move(*target), std::move(common->cursor)},
                                                    std::move(*shape)};
-                    if (const auto points = item.find("polygon"); points != item.end()) {
+                    if (const auto* points = json_access::member(item, "polygon")) {
                         if (!points->is_array() || points->size() < 3 ||
                             points->size() > max_input_region_polygon_vertices) {
                             decoder.error(k_code_variant, "Invalid Input Region polygon size.",
@@ -3147,29 +3151,29 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                         }
                         auto vertices = decoder.array<Vector2>(
                             *points, pointer_child(p, "polygon"),
-                            [&](const nlohmann::json& point, const std::string& path) {
+                            [&](const jsoncons::json& point, const std::string& path) {
                                 return decode_vector2(decoder, point, path);
                             });
                         if (!vertices)
                             return std::nullopt;
                         region.polygon = std::move(*vertices);
                     }
-                    if (const auto mask = item.find("alphaMask"); mask != item.end())
+                    if (const auto* mask = json_access::member(item, "alphaMask"))
                         region.alpha_mask = decode_reference<AssetId>(
                             decoder, *mask, pointer_child(p, "alphaMask"), "asset");
-                    if (const auto threshold = item.find("alphaThreshold"); threshold != item.end())
+                    if (const auto* threshold = json_access::member(item, "alphaThreshold"))
                         region.alpha_threshold =
                             decoder.finite_number(*threshold, pointer_child(p, "alphaThreshold"))
                                 .value_or(-1);
-                    if (const auto tolerance = item.find("hitTolerance"); tolerance != item.end())
+                    if (const auto* tolerance = json_access::member(item, "hitTolerance"))
                         region.hit_tolerance_px =
                             decoder.finite_number(*tolerance, pointer_child(p, "hitTolerance"))
                                 .value_or(-1);
-                    if (const auto sample = item.find("sampleVisualAlpha"); sample != item.end())
+                    if (const auto* sample = json_access::member(item, "sampleVisualAlpha"))
                         region.sample_visual_alpha =
                             decoder.boolean(*sample, pointer_child(p, "sampleVisualAlpha"))
                                 .value_or(false);
-                    if (const auto mode = item.find("maskMode"); mode != item.end())
+                    if (const auto* mode = json_access::member(item, "maskMode"))
                         region.mask_mode =
                             decoder
                                 .enumeration<InputMaskMode>(
@@ -3178,7 +3182,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                                      {"alpha-or-luminance", InputMaskMode::AlphaOrLuminance},
                                      {"indexed", InputMaskMode::Indexed}})
                                 .value_or(InputMaskMode::Alpha);
-                    if (const auto index = item.find("maskIndex"); index != item.end())
+                    if (const auto* index = json_access::member(item, "maskIndex"))
                         region.mask_index = decoder.unsigned_integer<std::uint8_t>(
                             *index, pointer_child(p, "maskIndex"), true);
                     return region;
@@ -3223,7 +3227,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
         std::move(*inventories), std::move(*presentation)};
 }
 
-std::optional<ArchetypeDefinition> decode_archetype(Decoder& decoder, const nlohmann::json& value,
+std::optional<ArchetypeDefinition> decode_archetype(Decoder& decoder, const jsoncons::json& value,
                                                     std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"configuration", "id", "instanceKind"}))
@@ -3253,8 +3257,10 @@ std::optional<ArchetypeDefinition> decode_archetype(Decoder& decoder, const nloh
         return std::nullopt;
     }
     if (*kind == "character") {
-        configuration["initialWorldState"] = {
-            {"enabled", true}, {"location", {{"kind", "unplaced"}}}, {"visible", true}};
+        configuration["initialWorldState"] =
+            jsoncons::json::object({{"enabled", true},
+                                    {"location", jsoncons::json::object({{"kind", "unplaced"}})},
+                                    {"visible", true}});
         auto decoded = decode_character(decoder, configuration, configuration_pointer);
         if (decoded)
             return ArchetypeDefinition{std::move(*id), GameplayInstanceKind::Character,
@@ -3273,7 +3279,7 @@ std::optional<ArchetypeDefinition> decode_archetype(Decoder& decoder, const nloh
     return std::nullopt;
 }
 
-std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& value,
+std::optional<MapDefinition> decode_map(Decoder& decoder, const jsoncons::json& value,
                                         std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"connections", "id", "locations", "presentation"}))
@@ -3282,7 +3288,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
     const auto* connections_value = decoder.member(value, "connections", pointer);
     const auto* locations_value = decoder.member(value, "locations", pointer);
     const auto* presentation_value = decoder.member(value, "presentation", pointer);
-    auto decode_map_point = [&](const nlohmann::json& point,
+    auto decode_map_point = [&](const jsoncons::json& point,
                                 const std::string& point_pointer) -> std::optional<Vector2> {
         auto decoded = decode_vector2(decoder, point, point_pointer);
         if (decoded &&
@@ -3293,7 +3299,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
         }
         return decoded;
     };
-    auto decode_polygon = [&](const nlohmann::json& polygon,
+    auto decode_polygon = [&](const jsoncons::json& polygon,
                               const std::string& polygon_pointer) -> std::optional<MapPolygon> {
         if (!decoder.object(polygon, polygon_pointer, {"points"}))
             return std::nullopt;
@@ -3301,7 +3307,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
         auto points = points_value
                           ? decoder.array<Vector2>(
                                 *points_value, pointer_child(polygon_pointer, "points"),
-                                [&](const nlohmann::json& point, const std::string& point_pointer) {
+                                [&](const jsoncons::json& point, const std::string& point_pointer) {
                                     return decode_map_point(point, point_pointer);
                                 })
                           : std::nullopt;
@@ -3312,7 +3318,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
         }
         return points ? std::optional<MapPolygon>{MapPolygon{std::move(*points)}} : std::nullopt;
     };
-    auto decode_optional_point = [&](const nlohmann::json* point, const std::string& point_pointer,
+    auto decode_optional_point = [&](const jsoncons::json* point, const std::string& point_pointer,
                                      bool& ok) -> std::optional<Vector2> {
         ok = point != nullptr;
         if (point == nullptr || point->is_null())
@@ -3321,7 +3327,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
         ok = decoded.has_value();
         return decoded;
     };
-    auto decode_optional_asset = [&](const nlohmann::json* asset, const std::string& asset_pointer,
+    auto decode_optional_asset = [&](const jsoncons::json* asset, const std::string& asset_pointer,
                                      bool& ok) -> std::optional<AssetId> {
         ok = asset != nullptr;
         if (asset == nullptr || asset->is_null())
@@ -3330,7 +3336,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
         ok = decoded.has_value();
         return decoded;
     };
-    auto decode_optional_style = [&](const nlohmann::json* style, const std::string& style_pointer,
+    auto decode_optional_style = [&](const jsoncons::json* style, const std::string& style_pointer,
                                      bool& ok) -> std::optional<std::string> {
         ok = style != nullptr;
         if (style == nullptr || style->is_null())
@@ -3339,7 +3345,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
         ok = decoded.has_value();
         return decoded;
     };
-    auto decode_order = [&](const nlohmann::json* order,
+    auto decode_order = [&](const jsoncons::json* order,
                             const std::string& order_pointer) -> std::optional<std::int64_t> {
         if (order == nullptr)
             return std::nullopt;
@@ -3352,7 +3358,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
         locations_value
             ? decoder.array<MapLocation>(
                   *locations_value, pointer_child(pointer, "locations"),
-                  [&](const nlohmann::json& location,
+                  [&](const jsoncons::json& location,
                       const std::string& item_pointer) -> std::optional<MapLocation> {
                       if (!decoder.object(location, item_pointer,
                                           {"connectionAnchor", "icon", "id", "label", "labelAnchor",
@@ -3431,7 +3437,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
                   })
             : std::nullopt;
     auto decode_exit_reference =
-        [&](const nlohmann::json& value,
+        [&](const jsoncons::json& value,
             const std::string& item_pointer) -> std::optional<RoomExitRef> {
         if (!decoder.object(value, item_pointer, {"exitId", "room"}))
             return std::nullopt;
@@ -3452,7 +3458,7 @@ std::optional<MapDefinition> decode_map(Decoder& decoder, const nlohmann::json& 
         connections_value
             ? decoder.array<MapConnection>(
                   *connections_value, pointer_child(pointer, "connections"),
-                  [&](const nlohmann::json& connection,
+                  [&](const jsoncons::json& connection,
                       const std::string& item_pointer) -> std::optional<MapConnection> {
                       if (!decoder.object(connection, item_pointer,
                                           {"exits", "hitRegions", "icon", "id", "label",

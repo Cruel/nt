@@ -984,29 +984,23 @@ jobs:
       - name: Install only the existing pinned JSON dependency
         shell: pwsh
         run: |
-          node scripts/ci/pin-vcpkg.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($env:RUNNER_OS -eq 'Windows') {
-            & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
-            $vcpkg = "$env:VCPKG_ROOT/vcpkg.exe"
-            $triplet = 'x64-mingw-static'
-          } else {
-            & "$env:VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-            $vcpkg = "$env:VCPKG_ROOT/vcpkg"
-            $triplet = if ($env:RUNNER_OS -eq 'macOS') { 'arm64-osx' } else { 'x64-linux' }
+          # Match cmake/NovelTeaJsoncons.cmake; do not configure the engine.
+          $archive = Join-Path $env:RUNNER_TEMP 'jsoncons.tar.gz'
+          $directory = Join-Path $env:RUNNER_TEMP 'transport-jsoncons'
+          Invoke-WebRequest -Uri 'https://codeload.github.com/danielaparker/jsoncons/tar.gz/d273865feb0d7e35a757c805dc4d1d9320eb6b72' -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant() -ne '698f41f9f3bd1bdb3127c0548139bb3b68c379fae452c514aec9f0cf92e82b5b') {
+            throw 'Pinned jsoncons archive checksum mismatch.'
           }
+          New-Item -ItemType Directory -Force -Path $directory | Out-Null
+          tar -xzf $archive -C $directory --strip-components=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Push-Location $env:RUNNER_TEMP
-          & $vcpkg install "nlohmann-json:$triplet" --classic
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Pop-Location
-          Add-Content -Path $env:GITHUB_ENV -Value "TRANSPORT_JSON_INCLUDE=$env:VCPKG_ROOT/installed/$triplet/include"
+          Add-Content -Path $env:GITHUB_ENV -Value "TRANSPORT_JSON_INCLUDE=$directory/include"
       - name: Compile and repeat graphics-free transport witness (POSIX)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then test "$(uname -m)" = arm64; fi
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Itools/editor_tool -isystem "$TRANSPORT_JSON_INCLUDE" \
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -DJSONCONS_NO_EXCEPTIONS=1 -pthread -Itools/editor_tool -isystem "$TRANSPORT_JSON_INCLUDE" \
             tests/tooling/native_cli_render_transport_tests.cpp -o transport-test
           ulimit -c 0
           for attempt in 1 2 3; do ./transport-test; done
@@ -1015,7 +1009,7 @@ jobs:
         shell: pwsh
         run: |
           g++ --version
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Itools/editor_tool -isystem "$env:TRANSPORT_JSON_INCLUDE" tests/tooling/native_cli_render_transport_tests.cpp -static -ladvapi32 -lshell32 -o transport-test.exe
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -DJSONCONS_NO_EXCEPTIONS=1 -Itools/editor_tool -isystem "$env:TRANSPORT_JSON_INCLUDE" tests/tooling/native_cli_render_transport_tests.cpp -static -ladvapi32 -lshell32 -o transport-test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($attempt in 1..3) {
             ./transport-test.exe

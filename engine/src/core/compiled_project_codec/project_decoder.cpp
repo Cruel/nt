@@ -4,7 +4,7 @@
 namespace noveltea::core::compiled::wire {
 using namespace detail;
 
-Result<Condition, Diagnostics> decode_condition(const nlohmann::json& value,
+Result<Condition, Diagnostics> decode_condition(const jsoncons::json& value,
                                                 std::string source_path, std::string json_pointer)
 {
     Decoder decoder(std::move(source_path));
@@ -14,7 +14,7 @@ Result<Condition, Diagnostics> decode_condition(const nlohmann::json& value,
     return Result<Condition, Diagnostics>::success(std::move(*result));
 }
 
-Result<Effect, Diagnostics> decode_effect(const nlohmann::json& value, std::string source_path,
+Result<Effect, Diagnostics> decode_effect(const jsoncons::json& value, std::string source_path,
                                           std::string json_pointer)
 {
     Decoder decoder(std::move(source_path));
@@ -25,7 +25,7 @@ Result<Effect, Diagnostics> decode_effect(const nlohmann::json& value, std::stri
 }
 
 Result<FlowTarget, Diagnostics>
-decode_flow_target(const nlohmann::json& value, std::string source_path, std::string json_pointer)
+decode_flow_target(const jsoncons::json& value, std::string source_path, std::string json_pointer)
 {
     Decoder decoder(std::move(source_path));
     auto result = decode_flow_target_impl(decoder, value, json_pointer);
@@ -37,7 +37,7 @@ decode_flow_target(const nlohmann::json& value, std::string source_path, std::st
 namespace {
 
 std::optional<FlowPredictionDependency>
-decode_flow_prediction_dependency(Decoder& decoder, const nlohmann::json& value,
+decode_flow_prediction_dependency(Decoder& decoder, const jsoncons::json& value,
                                   std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -90,7 +90,7 @@ decode_flow_prediction_dependency(Decoder& decoder, const nlohmann::json& value,
                 ? decode_reference<CharacterId>(decoder, *character_value,
                                                 pointer_child(pointer, "character"), "character")
                 : std::nullopt;
-        auto optional_id = [&]<typename Id>(const nlohmann::json* item, std::string_view name,
+        auto optional_id = [&]<typename Id>(const jsoncons::json* item, std::string_view name,
                                             std::optional<Id>& output) -> bool {
             if (item == nullptr)
                 return false;
@@ -149,7 +149,7 @@ decode_flow_prediction_dependency(Decoder& decoder, const nlohmann::json& value,
 }
 
 std::optional<FlowPredictionPoint> decode_flow_prediction_point(Decoder& decoder,
-                                                                const nlohmann::json& value,
+                                                                const jsoncons::json& value,
                                                                 std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -186,10 +186,8 @@ std::optional<FlowPredictionPoint> decode_flow_prediction_point(Decoder& decoder
     if (*kind == "dialogue-position") {
         const auto* dialogue_value = decoder.member(value, "dialogue", pointer);
         const auto* block_value = decoder.member(value, "blockId", pointer);
-        const auto segment_it = value.find("segmentId");
-        const auto edge_it = value.find("edgeId");
-        const auto* segment_value = segment_it == value.end() ? nullptr : &*segment_it;
-        const auto* edge_value = edge_it == value.end() ? nullptr : &*edge_it;
+        const auto* segment_value = json_access::member(value, "segmentId");
+        const auto* edge_value = json_access::member(value, "edgeId");
         const auto* stage_value = decoder.member(value, "stage", pointer);
         const auto* cursor_value = decoder.member(value, "cursor", pointer);
         auto dialogue =
@@ -337,7 +335,7 @@ std::optional<FlowPredictionPoint> decode_flow_prediction_point(Decoder& decoder
 }
 
 std::optional<FlowPredictionCommand> decode_flow_prediction_command(Decoder& decoder,
-                                                                    const nlohmann::json& value,
+                                                                    const jsoncons::json& value,
                                                                     std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -352,7 +350,7 @@ std::optional<FlowPredictionCommand> decode_flow_prediction_command(Decoder& dec
         return std::nullopt;
 
     std::optional<InteractionInstructionId> command_id;
-    if (const auto found = value.find("commandId"); found != value.end()) {
+    if (const auto* found = json_access::member(value, "commandId")) {
         auto parsed =
             decoder.id<InteractionInstructionId>(*found, pointer_child(pointer, "commandId"));
         if (!parsed)
@@ -486,12 +484,12 @@ std::optional<FlowPredictionCommand> decode_flow_prediction_command(Decoder& dec
                                                      pointer_child(pointer, "condition"))
                              : std::nullopt;
         auto decode_commands =
-            [&](const nlohmann::json* commands,
+            [&](const jsoncons::json* commands,
                 std::string_view name) -> std::optional<std::vector<FlowPredictionCommand>> {
             return commands
                        ? decoder.array<FlowPredictionCommand>(
                              *commands, pointer_child(pointer, name),
-                             [&](const nlohmann::json& item, const std::string& item_pointer) {
+                             [&](const jsoncons::json& item, const std::string& item_pointer) {
                                  return decode_flow_prediction_command(decoder, item, item_pointer);
                              })
                        : std::nullopt;
@@ -510,24 +508,24 @@ std::optional<FlowPredictionCommand> decode_flow_prediction_command(Decoder& dec
 }
 
 std::optional<std::vector<std::size_t>> decode_flow_prediction_indexes(Decoder& decoder,
-                                                                       const nlohmann::json& value,
+                                                                       const jsoncons::json& value,
                                                                        std::string_view pointer)
 {
     return decoder.array<std::size_t>(
-        value, pointer, [&](const nlohmann::json& item, const std::string& item_pointer) {
+        value, pointer, [&](const jsoncons::json& item, const std::string& item_pointer) {
             return decoder.unsigned_integer<std::size_t>(item, item_pointer);
         });
 }
 
 std::optional<std::size_t> decode_flow_prediction_target(Decoder& decoder,
-                                                         const nlohmann::json& value,
+                                                         const jsoncons::json& value,
                                                          std::string_view pointer)
 {
     return decoder.unsigned_integer<std::size_t>(value, pointer);
 }
 
 std::optional<FlowPredictionControl> decode_flow_prediction_control(Decoder& decoder,
-                                                                    const nlohmann::json& value,
+                                                                    const jsoncons::json& value,
                                                                     std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"kind", "successor", "branches", "fallback", "options"}))
@@ -557,7 +555,7 @@ std::optional<FlowPredictionControl> decode_flow_prediction_control(Decoder& dec
             branches_value
                 ? decoder.array<FlowPredictionBranchEdge>(
                       *branches_value, pointer_child(pointer, "branches"),
-                      [&](const nlohmann::json& branch, const std::string& branch_pointer)
+                      [&](const jsoncons::json& branch, const std::string& branch_pointer)
                           -> std::optional<FlowPredictionBranchEdge> {
                           if (!decoder.object(branch, branch_pointer, {"condition", "target"}))
                               return std::nullopt;
@@ -593,7 +591,7 @@ std::optional<FlowPredictionControl> decode_flow_prediction_control(Decoder& dec
             options_value
                 ? decoder.array<FlowPredictionChoiceEdge>(
                       *options_value, pointer_child(pointer, "options"),
-                      [&](const nlohmann::json& option, const std::string& option_pointer)
+                      [&](const jsoncons::json& option, const std::string& option_pointer)
                           -> std::optional<FlowPredictionChoiceEdge> {
                           if (!decoder.object(option, option_pointer,
                                               {"optionId", "condition", "programs", "target"}))
@@ -601,10 +599,10 @@ std::optional<FlowPredictionControl> decode_flow_prediction_control(Decoder& dec
                           const auto* option_id_value =
                               decoder.member(option, "optionId", option_pointer);
                           std::optional<Condition> condition;
-                          if (const auto condition_iter = option.find("condition");
-                              condition_iter != option.end()) {
+                          if (const auto* condition_value =
+                                  json_access::member(option, "condition")) {
                               auto parsed =
-                                  decode_condition_impl(decoder, *condition_iter,
+                                  decode_condition_impl(decoder, *condition_value,
                                                         pointer_child(option_pointer, "condition"));
                               if (!parsed)
                                   return std::nullopt;
@@ -623,11 +621,11 @@ std::optional<FlowPredictionControl> decode_flow_prediction_control(Decoder& dec
                               programs_value
                                   ? decoder.array<std::vector<FlowPredictionCommand>>(
                                         *programs_value, pointer_child(option_pointer, "programs"),
-                                        [&](const nlohmann::json& program,
+                                        [&](const jsoncons::json& program,
                                             const std::string& program_pointer) {
                                             return decoder.array<FlowPredictionCommand>(
                                                 program, program_pointer,
-                                                [&](const nlohmann::json& command,
+                                                [&](const jsoncons::json& command,
                                                     const std::string& command_pointer) {
                                                     return decode_flow_prediction_command(
                                                         decoder, command, command_pointer);
@@ -655,7 +653,7 @@ std::optional<FlowPredictionControl> decode_flow_prediction_control(Decoder& dec
 }
 
 std::optional<FlowPredictionFrontier> decode_flow_prediction_frontier(Decoder& decoder,
-                                                                      const nlohmann::json& value,
+                                                                      const jsoncons::json& value,
                                                                       std::string_view pointer)
 {
     auto frontier = decoder.string(value, pointer);
@@ -675,7 +673,7 @@ std::optional<FlowPredictionFrontier> decode_flow_prediction_frontier(Decoder& d
 }
 
 std::optional<FlowPredictionHintTarget>
-decode_flow_prediction_hint_target(Decoder& decoder, const nlohmann::json& value,
+decode_flow_prediction_hint_target(Decoder& decoder, const jsoncons::json& value,
                                    std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"kind", "asset", "scene", "dialogue", "room", "layout"}))
@@ -736,7 +734,7 @@ decode_flow_prediction_hint_target(Decoder& decoder, const nlohmann::json& value
 }
 
 std::optional<FlowPredictionHintAttachment>
-decode_flow_prediction_hint_attachment(Decoder& decoder, const nlohmann::json& value,
+decode_flow_prediction_hint_attachment(Decoder& decoder, const jsoncons::json& value,
                                        std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"kind", "slice", "room", "scope"}))
@@ -778,21 +776,21 @@ decode_flow_prediction_hint_attachment(Decoder& decoder, const nlohmann::json& v
 }
 
 std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder,
-                                                                const nlohmann::json& value,
+                                                                const jsoncons::json& value,
                                                                 std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"dependencyGroups", "supplementalHints", "slices"}))
         return std::nullopt;
     const auto* groups_value = decoder.member(value, "dependencyGroups", pointer);
-    const auto hints_iter = value.find("supplementalHints");
+    const auto* hints_value = json_access::member(value, "supplementalHints");
     const auto* slices_value = decoder.member(value, "slices", pointer);
     auto groups =
         groups_value ? decoder.array<std::vector<FlowPredictionDependency>>(
                            *groups_value, pointer_child(pointer, "dependencyGroups"),
-                           [&](const nlohmann::json& group, const std::string& group_pointer) {
+                           [&](const jsoncons::json& group, const std::string& group_pointer) {
                                return decoder.array<FlowPredictionDependency>(
                                    group, group_pointer,
-                                   [&](const nlohmann::json& dependency,
+                                   [&](const jsoncons::json& dependency,
                                        const std::string& dependency_pointer) {
                                        return decode_flow_prediction_dependency(decoder, dependency,
                                                                                 dependency_pointer);
@@ -801,10 +799,10 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
                      : std::nullopt;
     std::optional<std::vector<FlowPredictionSupplementalHint>> hints =
         std::vector<FlowPredictionSupplementalHint>{};
-    if (hints_iter != value.end()) {
+    if (hints_value) {
         hints = decoder.array<FlowPredictionSupplementalHint>(
-            *hints_iter, pointer_child(pointer, "supplementalHints"),
-            [&](const nlohmann::json& hint,
+            *hints_value, pointer_child(pointer, "supplementalHints"),
+            [&](const jsoncons::json& hint,
                 const std::string& hint_pointer) -> std::optional<FlowPredictionSupplementalHint> {
                 if (!decoder.object(hint, hint_pointer,
                                     {"id", "target", "attachment", "potentialExpansionSlices"}))
@@ -812,7 +810,7 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
                 const auto* id_value = decoder.member(hint, "id", hint_pointer);
                 const auto* target_value = decoder.member(hint, "target", hint_pointer);
                 const auto* attachment_value = decoder.member(hint, "attachment", hint_pointer);
-                const auto expansion_iter = hint.find("potentialExpansionSlices");
+                const auto* expansion_value = json_access::member(hint, "potentialExpansionSlices");
                 auto id = id_value ? decoder.string(*id_value, pointer_child(hint_pointer, "id"))
                                    : std::nullopt;
                 auto target =
@@ -826,9 +824,9 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
                                                    : std::nullopt;
                 std::optional<std::vector<std::size_t>> potential_expansion =
                     std::vector<std::size_t>{};
-                if (expansion_iter != hint.end())
+                if (expansion_value)
                     potential_expansion = decode_flow_prediction_indexes(
-                        decoder, *expansion_iter,
+                        decoder, *expansion_value,
                         pointer_child(hint_pointer, "potentialExpansionSlices"));
                 if (!id || !target || !attachment || !potential_expansion)
                     return std::nullopt;
@@ -841,7 +839,7 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
         slices_value
             ? decoder.array<FlowPredictionSlice>(
                   *slices_value, pointer_child(pointer, "slices"),
-                  [&](const nlohmann::json& slice,
+                  [&](const jsoncons::json& slice,
                       const std::string& slice_pointer) -> std::optional<FlowPredictionSlice> {
                       if (!decoder.object(slice, slice_pointer,
                                           {"point", "resumePoints", "dependencyGroups", "condition",
@@ -849,7 +847,7 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
                                            "program"}))
                           return std::nullopt;
                       const auto* point_value = decoder.member(slice, "point", slice_pointer);
-                      const auto resume_points_iter = slice.find("resumePoints");
+                      const auto* resume_points_value = json_access::member(slice, "resumePoints");
                       const auto* dependency_groups_value =
                           decoder.member(slice, "dependencyGroups", slice_pointer);
                       const auto* false_successor_value =
@@ -864,10 +862,10 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
                               : std::nullopt;
                       std::optional<std::vector<FlowPredictionPoint>> resume_points =
                           std::vector<FlowPredictionPoint>{};
-                      if (resume_points_iter != slice.end()) {
+                      if (resume_points_value) {
                           resume_points = decoder.array<FlowPredictionPoint>(
-                              *resume_points_iter, pointer_child(slice_pointer, "resumePoints"),
-                              [&](const nlohmann::json& resume_point,
+                              *resume_points_value, pointer_child(slice_pointer, "resumePoints"),
+                              [&](const jsoncons::json& resume_point,
                                   const std::string& resume_pointer) {
                                   return decode_flow_prediction_point(decoder, resume_point,
                                                                       resume_pointer);
@@ -880,10 +878,9 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
                                     pointer_child(slice_pointer, "dependencyGroups"))
                               : std::nullopt;
                       std::optional<Condition> condition;
-                      if (const auto condition_iter = slice.find("condition");
-                          condition_iter != slice.end()) {
+                      if (const auto* condition_value = json_access::member(slice, "condition")) {
                           auto parsed = decode_condition_impl(
-                              decoder, *condition_iter, pointer_child(slice_pointer, "condition"));
+                              decoder, *condition_value, pointer_child(slice_pointer, "condition"));
                           if (!parsed)
                               return std::nullopt;
                           condition = std::move(*parsed);
@@ -907,7 +904,7 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
                       auto program = program_value ? decoder.array<FlowPredictionCommand>(
                                                          *program_value,
                                                          pointer_child(slice_pointer, "program"),
-                                                         [&](const nlohmann::json& command,
+                                                         [&](const jsoncons::json& command,
                                                              const std::string& command_pointer) {
                                                              return decode_flow_prediction_command(
                                                                  decoder, command, command_pointer);
@@ -933,26 +930,28 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
 
 } // namespace
 
-ProjectInputActions detail::decode_input_actions(Decoder& decoder, const nlohmann::json& document,
+ProjectInputActions detail::decode_input_actions(Decoder& decoder, const jsoncons::json& document,
                                                  const std::string& parent)
 {
     ProjectInputActions result;
-    const auto declarations = document.find("inputActions");
-    if (declarations == document.end())
+    const auto* declarations = json_access::member(document, "inputActions");
+    if (!declarations)
         return result;
     if (!declarations->is_object()) {
         decoder.error(k_code_type, "Expected Input Actions keyed by ID.",
                       pointer_child(parent, "inputActions"));
         return result;
     }
-    for (const auto& [id, value] : declarations->items()) {
+    for (const auto& entry : declarations->object_range()) {
+        const auto id = std::string(entry.key());
+        const auto& value = entry.value();
         const auto path = pointer_child(pointer_child(parent, "inputActions"), id);
         if (!decoder.object(value, path, {"keyboard", "gamepad"}))
             continue;
         InputBindingOverride defaults;
         for (const auto* device : {"keyboard", "gamepad"}) {
-            const auto tokens = value.find(device);
-            if (tokens == value.end())
+            const auto* tokens = json_access::member(value, device);
+            if (!tokens)
                 continue;
             const auto device_path = pointer_child(path, device);
             if (!tokens->is_array() || tokens->size() > 2) {
@@ -966,11 +965,11 @@ ProjectInputActions detail::decode_input_actions(Decoder& decoder, const nlohman
             else
                 defaults.keyboard.emplace();
             for (std::size_t i = 0; i < tokens->size(); ++i) {
-                const auto& token = (*tokens)[i];
-                const auto key =
-                    token.is_string()
-                        ? stage_controller_key_from_name(token.get_ref<const std::string&>())
-                        : StageControllerKey::Unknown;
+                const auto* token = json_access::element(*tokens, i);
+                const auto token_text =
+                    token ? json_access::get<std::string_view>(*token) : std::nullopt;
+                const auto key = token_text ? stage_controller_key_from_name(*token_text)
+                                            : StageControllerKey::Unknown;
                 if ((gamepad ? !is_gamepad_key(key) : !is_keyboard_key(key)) ||
                     key == StageControllerKey::F10) {
                     decoder.error("input_action.invalid_declaration",
@@ -989,7 +988,7 @@ ProjectInputActions detail::decode_input_actions(Decoder& decoder, const nlohman
     return result;
 }
 std::optional<MaterialInterfaceResource>
-detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
+detail::decode_material_interface(Decoder& decoder, const jsoncons::json& item,
                                   const std::string& pointer)
 {
     if (!decoder.object(item, pointer,
@@ -1017,7 +1016,7 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
         parameters_value
             ? decoder.array<MaterialParameterDeclaration>(
                   *parameters_value, pointer_child(pointer, "parameters"),
-                  [&](const nlohmann::json& parameter, const std::string& parameter_pointer)
+                  [&](const jsoncons::json& parameter, const std::string& parameter_pointer)
                       -> std::optional<MaterialParameterDeclaration> {
                       if (!decoder.object(parameter, parameter_pointer,
                                           {"name", "rendererBinding", "type"}))
@@ -1066,10 +1065,10 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
         }
     }
     std::vector<AssetId> textures;
-    if (const auto it = item.find("textureAssets"); it != item.end()) {
+    if (const auto* it = json_access::member(item, "textureAssets")) {
         auto decoded = decoder.array<AssetId>(
             *it, pointer_child(pointer, "textureAssets"),
-            [&](const nlohmann::json& value, const std::string& path) {
+            [&](const jsoncons::json& value, const std::string& path) {
                 return decode_reference<AssetId>(decoder, value, path, "asset");
             });
         if (!decoded)
@@ -1077,10 +1076,10 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
         textures = std::move(*decoded);
     }
     std::optional<std::vector<ModelTextureChannel>> channels;
-    if (const auto it = item.find("modelTextureChannels"); it != item.end()) {
+    if (const auto* it = json_access::member(item, "modelTextureChannels")) {
         channels = decoder.array<ModelTextureChannel>(
             *it, pointer_child(pointer, "modelTextureChannels"),
-            [&](const nlohmann::json& value, const std::string& path) {
+            [&](const jsoncons::json& value, const std::string& path) {
                 return decoder.enumeration<ModelTextureChannel>(
                     value, path,
                     {{"baseColor", ModelTextureChannel::BaseColor},
@@ -1097,7 +1096,7 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
         }
     }
     bool requires_vrm = false;
-    if (const auto it = item.find("requiresModelVrm"); it != item.end()) {
+    if (const auto* it = json_access::member(item, "requiresModelVrm")) {
         const auto required = decoder.boolean(*it, pointer_child(pointer, "requiresModelVrm"));
         if (!required || !*required || role != MaterialRole::Engine3D) {
             decoder.error(k_code_type, "Invalid Engine3D VRM capability.",
@@ -1114,10 +1113,10 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
 }
 
 namespace {
-ProfileDeclarations decode_profile_declarations(Decoder& decoder, const nlohmann::json& document)
+ProfileDeclarations decode_profile_declarations(Decoder& decoder, const jsoncons::json& document)
 {
     ProfileDeclarations result;
-    if (const auto profiles = document.find("profiles"); profiles != document.end()) {
+    if (const auto* profiles = json_access::member(document, "profiles")) {
         if (decoder.object(*profiles, "/profiles", {"allowMultiple"})) {
             if (const auto* value = decoder.member(*profiles, "allowMultiple", "/profiles")) {
                 if (auto allowed = decoder.boolean(*value, "/profiles/allowMultiple"))
@@ -1125,11 +1124,13 @@ ProfileDeclarations decode_profile_declarations(Decoder& decoder, const nlohmann
             }
         }
     }
-    if (const auto unlocks = document.find("unlocks"); unlocks != document.end()) {
+    if (const auto* unlocks = json_access::member(document, "unlocks")) {
         if (!unlocks->is_object()) {
             decoder.error(k_code_type, "Expected Unlock declarations keyed by ID.", "/unlocks");
         } else {
-            for (const auto& [key, value] : unlocks->items()) {
+            for (const auto& entry : unlocks->object_range()) {
+                const auto key = std::string(entry.key());
+                const auto& value = entry.value();
                 const auto path = pointer_child("/unlocks", key);
                 auto id = UnlockId::create(key);
                 if (!id) {
@@ -1152,8 +1153,8 @@ ProfileDeclarations decode_profile_declarations(Decoder& decoder, const nlohmann
                     continue;
                 UnlockDefinition definition{*kind, {}, {}, {}};
                 const auto decode_message = [&](const char* field, std::optional<MessageRef>& out) {
-                    const auto it = value.find(field);
-                    if (it == value.end())
+                    const auto* it = json_access::member(value, field);
+                    if (!it)
                         return;
                     auto decoded =
                         decode_runtime_value(decoder, *it, pointer_child(path, field), false);
@@ -1166,19 +1167,21 @@ ProfileDeclarations decode_profile_declarations(Decoder& decoder, const nlohmann
                 };
                 decode_message("title", definition.title);
                 decode_message("description", definition.description);
-                if (const auto asset = value.find("asset"); asset != value.end())
+                if (const auto* asset = json_access::member(value, "asset"))
                     definition.asset = decode_reference<AssetId>(
                         decoder, *asset, pointer_child(path, "asset"), "asset");
                 result.unlocks.emplace(std::move(id).value(), std::move(definition));
             }
         }
     }
-    if (const auto properties = document.find("profileProperties"); properties != document.end()) {
+    if (const auto* properties = json_access::member(document, "profileProperties")) {
         if (!properties->is_object()) {
             decoder.error(k_code_type, "Expected Profile Properties keyed by ID.",
                           "/profileProperties");
         } else {
-            for (const auto& [key, value] : properties->items()) {
+            for (const auto& entry : properties->object_range()) {
+                const auto key = std::string(entry.key());
+                const auto& value = entry.value();
                 const auto path = pointer_child("/profileProperties", key);
                 auto id = ProfilePropertyId::create(key);
                 if (!id) {
@@ -1204,7 +1207,7 @@ ProfileDeclarations decode_profile_declarations(Decoder& decoder, const nlohmann
 }
 } // namespace
 
-Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& document,
+Result<SharedProject, Diagnostics> decode_shared_project(const jsoncons::json& document,
                                                          std::string source_path)
 {
     Decoder decoder(source_path);
@@ -1246,9 +1249,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     const auto* project_value = decoder.member(document, "project", "");
     const auto* settings_value = decoder.member(document, "settings", "");
     const auto* entrypoint_value = decoder.member(document, "entrypoint", "");
-    const auto flow_prediction_iter = document.find("flowPrediction");
-    const auto* flow_prediction_value =
-        flow_prediction_iter == document.end() ? nullptr : &*flow_prediction_iter;
+    const auto* flow_prediction_value = json_access::member(document, "flowPrediction");
     const auto* bootstrap_value = decoder.member(document, "bootstrapModule", "");
     const auto* save_contract_value = decoder.member(document, "saveContract", "");
     const auto* localization_value = decoder.member(document, "localization", "");
@@ -1260,9 +1261,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     const auto* archetypes_value = decoder.member(document, "archetypes", "");
     const auto* resources_value = decoder.member(document, "resources", "");
     const auto* definitions_value = decoder.member(document, "definitions", "");
-    const auto undefined_interaction_iter = document.find("undefinedInteractionProgram");
     const auto* undefined_interaction_value =
-        undefined_interaction_iter == document.end() ? nullptr : &*undefined_interaction_iter;
+        json_access::member(document, "undefinedInteractionProgram");
     auto spatial = decode_spatial_definitions(decoder, document);
     auto typography = decode_typography(decoder, document);
     auto profile_declarations = decode_profile_declarations(decoder, document);
@@ -1346,7 +1346,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         inventories_value
             ? decoder.array<InventoryDefinition>(
                   *inventories_value, "/inventories",
-                  [&](const nlohmann::json& item,
+                  [&](const jsoncons::json& item,
                       const std::string& pointer) -> std::optional<InventoryDefinition> {
                       if (!decoder.object(item, pointer, {"id", "label"}))
                           return std::nullopt;
@@ -1366,7 +1366,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     auto properties = properties_value
                           ? decoder.array<PropertyDeclaration>(
                                 *properties_value, "/properties",
-                                [&](const nlohmann::json& item, const std::string& pointer) {
+                                [&](const jsoncons::json& item, const std::string& pointer) {
                                     return decode_property(decoder, item, pointer);
                                 })
                           : std::nullopt;
@@ -1374,7 +1374,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         interactable_instances_value
             ? decoder.array<InteractableInstanceDeclaration>(
                   *interactable_instances_value, "/interactableInstances",
-                  [&](const nlohmann::json& item, const std::string& pointer)
+                  [&](const jsoncons::json& item, const std::string& pointer)
                       -> std::optional<InteractableInstanceDeclaration> {
                       if (!decoder.object(item, pointer,
                                           {"definition", "enabled", "featureOverrides", "id",
@@ -1395,18 +1395,12 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                           decoder.member(item, "propertyOverrides", pointer);
                       const auto* local_properties_value =
                           decoder.member(item, "localProperties", pointer);
-                      const auto material_override_entry = item.find("materialOverride");
-                      const auto* material_override_value = material_override_entry != item.end()
-                                                                ? &*material_override_entry
-                                                                : nullptr;
-                      const auto material_parameters_entry = item.find("materialParameters");
+                      const auto* material_override_value =
+                          json_access::member(item, "materialOverride");
                       const auto* material_parameters_value =
-                          material_parameters_entry != item.end() ? &*material_parameters_entry
-                                                                  : nullptr;
-                      const auto material_textures_entry = item.find("materialTextures");
-                      const auto* material_textures_value = material_textures_entry != item.end()
-                                                                ? &*material_textures_entry
-                                                                : nullptr;
+                          json_access::member(item, "materialParameters");
+                      const auto* material_textures_value =
+                          json_access::member(item, "materialTextures");
                       const auto* feature_overrides_value =
                           decoder.member(item, "featureOverrides", pointer);
                       auto id = id_value ? decoder.id<InteractableInstanceId>(
@@ -1441,13 +1435,13 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                           quantity = std::nullopt;
                       }
                       const auto decode_traits =
-                          [&](const nlohmann::json* value,
+                          [&](const jsoncons::json* value,
                               std::string_view member) -> std::optional<std::vector<TraitId>> {
                           if (!value)
                               return std::nullopt;
                           return decoder.array<TraitId>(
                               *value, pointer_child(pointer, member),
-                              [&](const nlohmann::json& trait,
+                              [&](const jsoncons::json& trait,
                                   const std::string& item_pointer) -> std::optional<TraitId> {
                                   return decoder.id<TraitId>(trait, item_pointer);
                               });
@@ -1458,7 +1452,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                           overrides_value
                               ? decoder.array<PropertyAssignment>(
                                     *overrides_value, pointer_child(pointer, "propertyOverrides"),
-                                    [&](const nlohmann::json& assignment,
+                                    [&](const jsoncons::json& assignment,
                                         const std::string& item_pointer)
                                         -> std::optional<PropertyAssignment> {
                                         if (!decoder.object(assignment, item_pointer,
@@ -1492,7 +1486,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                               ? decoder.array<InstanceLocalProperty>(
                                     *local_properties_value,
                                     pointer_child(pointer, "localProperties"),
-                                    [&](const nlohmann::json& local,
+                                    [&](const jsoncons::json& local,
                                         const std::string& item_pointer)
                                         -> std::optional<InstanceLocalProperty> {
                                         if (!local.is_object())
@@ -1528,14 +1522,16 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                       std::vector<MaterialApplicationTextureOverride> material_textures;
                       bool material_specialization_ok = true;
                       if (material_parameters_value || material_textures_value) {
-                          nlohmann::json application = {
-                              {"material",
-                               {{"kind", "material"}, {"id", "instance-specialization"}}},
+                          auto application = jsoncons::json::object({
+                              {"material", jsoncons::json::object({
+                                               {"kind", "material"},
+                                               {"id", "instance-specialization"},
+                                           })},
                               {"parameters", material_parameters_value ? *material_parameters_value
-                                                                       : nlohmann::json::array()},
+                                                                       : jsoncons::json::array()},
                               {"textures", material_textures_value ? *material_textures_value
-                                                                   : nlohmann::json::array()},
-                          };
+                                                                   : jsoncons::json::array()},
+                          });
                           auto decoded_application =
                               decode_material_application(decoder, application, pointer);
                           material_specialization_ok = decoded_application.has_value();
@@ -1549,7 +1545,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                               ? decoder.array<InteractableFeatureOverride>(
                                     *feature_overrides_value,
                                     pointer_child(pointer, "featureOverrides"),
-                                    [&](const nlohmann::json& override_value,
+                                    [&](const jsoncons::json& override_value,
                                         const std::string& override_pointer)
                                         -> std::optional<InteractableFeatureOverride> {
                                         if (!decoder.object(override_value, override_pointer,
@@ -1571,14 +1567,14 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                                                       pointer_child(override_pointer, "featureId"))
                                                 : std::nullopt;
                                         const auto decode_override_traits =
-                                            [&](const nlohmann::json* values,
+                                            [&](const jsoncons::json* values,
                                                 std::string_view member)
                                             -> std::optional<std::vector<TraitId>> {
                                             if (!values)
                                                 return std::nullopt;
                                             return decoder.array<TraitId>(
                                                 *values, pointer_child(override_pointer, member),
-                                                [&](const nlohmann::json& trait,
+                                                [&](const jsoncons::json& trait,
                                                     const std::string& trait_pointer)
                                                     -> std::optional<TraitId> {
                                                     return decoder.id<TraitId>(trait,
@@ -1595,7 +1591,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                                                       *override_properties,
                                                       pointer_child(override_pointer,
                                                                     "propertyOverrides"),
-                                                      [&](const nlohmann::json& assignment,
+                                                      [&](const jsoncons::json& assignment,
                                                           const std::string& assignment_pointer)
                                                           -> std::optional<PropertyAssignment> {
                                                           if (!decoder.object(
@@ -1666,14 +1662,14 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
             : std::nullopt;
     auto traits = traits_value ? decoder.array<TraitDeclaration>(
                                      *traits_value, "/traits",
-                                     [&](const nlohmann::json& item, const std::string& pointer) {
+                                     [&](const jsoncons::json& item, const std::string& pointer) {
                                          return decode_trait(decoder, item, pointer);
                                      })
                                : std::nullopt;
     auto archetypes = archetypes_value
                           ? decoder.array<ArchetypeDefinition>(
                                 *archetypes_value, "/archetypes",
-                                [&](const nlohmann::json& item, const std::string& pointer) {
+                                [&](const jsoncons::json& item, const std::string& pointer) {
                                     return decode_archetype(decoder, item, pointer);
                                 })
                           : std::nullopt;
@@ -1698,31 +1694,31 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         if (assets_value)
             assets = decoder.array<AssetResource>(
                 *assets_value, "/resources/assets",
-                [&](const nlohmann::json& item, const std::string& pointer) {
+                [&](const jsoncons::json& item, const std::string& pointer) {
                     return decode_asset(decoder, item, pointer);
                 });
         if (animations_value)
             animations = decoder.array<AnimationResource>(
                 *animations_value, "/resources/animations",
-                [&](const nlohmann::json& item, const std::string& pointer) {
+                [&](const jsoncons::json& item, const std::string& pointer) {
                     return decode_animation(decoder, item, pointer);
                 });
         if (layouts_value)
             layouts = decoder.array<LayoutResource>(
                 *layouts_value, "/resources/layouts",
-                [&](const nlohmann::json& item, const std::string& pointer) {
+                [&](const jsoncons::json& item, const std::string& pointer) {
                     return decode_layout(decoder, item, pointer);
                 });
         if (material_interfaces_value)
             material_interfaces = decoder.array<MaterialInterfaceResource>(
                 *material_interfaces_value, "/resources/materialInterfaces",
-                [&](const nlohmann::json& item, const std::string& pointer) {
+                [&](const jsoncons::json& item, const std::string& pointer) {
                     return decode_material_interface(decoder, item, pointer);
                 });
         if (scripts_value)
             scripts = decoder.array<ScriptResource>(
                 *scripts_value, "/resources/scripts",
-                [&](const nlohmann::json& item, const std::string& pointer) {
+                [&](const jsoncons::json& item, const std::string& pointer) {
                     return decode_script(decoder, item, pointer);
                 });
     }
@@ -1742,7 +1738,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     if (const auto* collection = decoder.member(*definitions_value, member_name, "/definitions"))  \
     variable_name =                                                                                \
         decoder.array<type_name>(*collection, "/definitions/" member_name,                         \
-                                 [&](const nlohmann::json& item, const std::string& pointer) {     \
+                                 [&](const jsoncons::json& item, const std::string& pointer) {     \
                                      return function_name(decoder, item, pointer);                 \
                                  })
         NOVELTEA_DECODE_DEFINITION("characters", characters, CharacterDefinition, decode_character);

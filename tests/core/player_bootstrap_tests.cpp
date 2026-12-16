@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/package_export.hpp>
@@ -31,42 +32,51 @@ std::vector<std::byte> package_fixture(std::string version, bool spatial = false
     std::ifstream fixture(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                           "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(fixture.good());
-    auto project = nlohmann::json::parse(fixture, nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
+    auto project = noveltea::core::json_access::parse(fixture).value();
+
     if (spatial || model_clips) {
-        project["stages"] = nlohmann::json::parse(
-            R"([{"id":"world","space":"world-3d","nodes":[
+        project["stages"] = noveltea::core::json_access::parse(
+                                R"([{"id":"world","space":"world-3d","nodes":[
                  {"id":"camera","camera":{"projection":"perspective-3d"}}
-            ]}])");
+            ]}])")
+                                .value();
         project["roomStageMounts"]["start"] =
-            nlohmann::json::parse(R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])");
+            noveltea::core::json_access::parse(
+                R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])")
+                .value();
     }
     if (model_clips) {
         project["resources"]["assets"].push_back(
-            {{"id", "model-prop"},
-             {"kind", "model"},
-             {"aliases", nlohmann::json::array()},
-             {"path", "assets/.prepared-models/model-prop/model.ntpm"}});
+            jsoncons::json::object({{"id", "model-prop"},
+                                    {"kind", "model"},
+                                    {"aliases", jsoncons::json::array()},
+                                    {"path", "assets/.prepared-models/model-prop/model.ntpm"}}));
         if (vrm)
-            project["resources"]["assets"].back()["modelVrm"] = {
-                {"animationOnly", false}, {"hasBoneTracks", *model_clips > 0}};
-        project["stages"][0]["nodes"].push_back(
+            (project["resources"]["assets"])
+                .at((project["resources"]["assets"]).size() - 1)["modelVrm"] =
+                jsoncons::json::object(
+                    {{"animationOnly", false}, {"hasBoneTracks", *model_clips > 0}});
+        project["stages"][0]["nodes"].push_back(jsoncons::json::object(
             {{"id", "prop"},
              {"model",
-              {{"asset", {{"kind", "asset"}, {"id", "model-prop"}}},
-               {"scene", 0},
-               {"structureHash", std::string(64, 'a')},
-               {"ozzClipCount", *model_clips}}}});
+              jsoncons::json::object(
+                  {{"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "model-prop"}})},
+                   {"scene", 0},
+                   {"structureHash", std::string(64, 'a')},
+                   {"ozzClipCount", *model_clips}})}}));
     }
     PackageExportOptions options;
     options.project_name = "Bootstrap Fixture";
     options.project_version = std::move(version);
-    options.display = nlohmann::json{{"reference_resolution", {{"width", 1920}, {"height", 1080}}},
-                                     {"world_raster_policy", "capped"},
-                                     {"bar_color", "#000000"}};
-    options.accessibility =
-        nlohmann::json{{"ui_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}},
-                       {"text_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}}};
+    options.display = jsoncons::json(jsoncons::json::object(
+        {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+         {"world_raster_policy", "capped"},
+         {"bar_color", "#000000"}}));
+    options.accessibility = jsoncons::json(jsoncons::json::object(
+        {{"ui_scale",
+          jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+         {"text_scale",
+          jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}}));
     std::vector<std::byte> bytes;
     REQUIRE(ProjectPackageWriter::write_to_memory(project, options, bytes).success);
     return bytes;
@@ -281,9 +291,9 @@ TEST_CASE("packaged player bootstrap failures have specific actionable diagnosti
 
     SECTION("unsupported player runtime API")
     {
-        auto config = nlohmann::json::parse(valid_config);
+        auto config = noveltea::core::json_access::parse(valid_config).value();
         config["formatVersion"] = 2;
-        write_file(config_path, config.dump());
+        write_file(config_path, noveltea::core::json_access::dump(config));
         const auto result = load_and_verify_player(config_path);
         CHECK(has_diagnostic(result, PlayerBootstrapError::ConfigParse,
                              "unsupported player config format"));
@@ -308,9 +318,9 @@ TEST_CASE("packaged player bootstrap failures have specific actionable diagnosti
 
     SECTION("missing required capability support")
     {
-        auto config = nlohmann::json::parse(valid_config);
-        config["capabilities"] = nlohmann::json::array({"gamepad"});
-        write_file(config_path, config.dump());
+        auto config = noveltea::core::json_access::parse(valid_config).value();
+        config["capabilities"] = jsoncons::json::array({"gamepad"});
+        write_file(config_path, noveltea::core::json_access::dump(config));
         write_file(package_path, package);
         const auto result = load_and_verify_player(config_path);
         CHECK(has_diagnostic(result, PlayerBootstrapError::Capability,

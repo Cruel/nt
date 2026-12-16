@@ -16,7 +16,7 @@
 #include "host/project_audio_asset_resolver.hpp"
 #include "host/vn_playback_controller.hpp"
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <bit>
 #include <fstream>
@@ -56,22 +56,23 @@ core::CompiledProject load_project(bool localized_voice = false)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     if (localized_voice) {
         auto& assets = document["resources"]["assets"];
-        for (auto& asset : assets) {
+        for (auto& asset : (assets).array_range()) {
             if (asset["id"] == "audio-voice") {
-                asset["localized"] = nlohmann::json::parse(R"([
+                asset["localized"] = noveltea::core::json_access::parse(R"([
                     {"locale":"es","state":"variant","asset":{"kind":"asset","id":"audio-voice-es"}}
-                ])");
+                ])")
+                                         .value();
                 break;
             }
         }
-        assets.push_back({{"id", "audio-voice-es"},
-                          {"kind", "audio"},
-                          {"path", "assets/audio/voice-es.ogg"},
-                          {"aliases", nlohmann::json::array()}});
+        assets.push_back(jsoncons::json::object({{"id", "audio-voice-es"},
+                                                 {"kind", "audio"},
+                                                 {"path", "assets/audio/voice-es.ogg"},
+                                                 {"aliases", jsoncons::json::array()}}));
     }
     auto decoded = core::decode_compiled_project(document, path);
     REQUIRE(decoded);
@@ -1983,12 +1984,13 @@ TEST_CASE("rejected deferred operation publication also fails companion accepted
     REQUIRE(minimal_input.good());
     const std::string minimal_source((std::istreambuf_iterator<char>(minimal_input)),
                                      std::istreambuf_iterator<char>());
-    auto minimal_doc = nlohmann::json::parse(minimal_source, nullptr, false);
-    REQUIRE_FALSE(minimal_doc.is_discarded());
-    minimal_doc["resources"]["assets"].push_back({{"id", "audio-voice"},
-                                                  {"kind", "audio"},
-                                                  {"path", "assets/audio/voice.ogg"},
-                                                  {"aliases", nlohmann::json::array()}});
+    auto minimal_doc = noveltea::core::json_access::parse(minimal_source).value();
+
+    minimal_doc["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "audio-voice"},
+                                {"kind", "audio"},
+                                {"path", "assets/audio/voice.ogg"},
+                                {"aliases", jsoncons::json::array()}}));
     auto decoded_minimal = core::decode_compiled_project(minimal_doc, minimal_path);
     REQUIRE(decoded_minimal);
     const auto project = std::move(decoded_minimal).value();

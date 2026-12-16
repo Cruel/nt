@@ -1,7 +1,7 @@
 #include "tooling_native_c.h"
 
 #include <miniz/miniz.h>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <array>
@@ -27,6 +27,8 @@
 #endif
 
 namespace {
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 constexpr std::size_t kIoBufferSize = 64u * 1024u;
 constexpr std::uint64_t kZip32Maximum = 0xffffffffull;
@@ -110,9 +112,9 @@ std::optional<std::string> normalize_archive_path(std::string_view value)
     return normalized;
 }
 
-bool parse_request(const nlohmann::json& request, std::filesystem::path& output_path,
-                   ArchiveFormat& format, ArchiveCompression& compression,
-                   std::vector<ArchiveEntry>& entries, std::string& error)
+bool parse_request(const Json& request, std::filesystem::path& output_path, ArchiveFormat& format,
+                   ArchiveCompression& compression, std::vector<ArchiveEntry>& entries,
+                   std::string& error)
 {
     if (!request.contains("outputPath") || !request["outputPath"].is_string() ||
         !request.contains("format") || !request["format"].is_string() ||
@@ -122,14 +124,14 @@ bool parse_request(const nlohmann::json& request, std::filesystem::path& output_
         return false;
     }
 
-    const std::string output_text = request["outputPath"].get<std::string>();
+    const std::string output_text = request["outputPath"].as<std::string>();
     output_path = filesystem_path_from_utf8(output_text);
     if (output_text.empty() || output_path.empty()) {
         error = "Archive request has an invalid outputPath.";
         return false;
     }
 
-    const std::string format_text = request["format"].get<std::string>();
+    const std::string format_text = request["format"].as<std::string>();
     if (format_text == "zip")
         format = ArchiveFormat::Zip;
     else if (format_text == "tar.gz")
@@ -139,7 +141,7 @@ bool parse_request(const nlohmann::json& request, std::filesystem::path& output_
         return false;
     }
 
-    const std::string compression_text = request["compression"].get<std::string>();
+    const std::string compression_text = request["compression"].as<std::string>();
     if (compression_text == "store")
         compression = ArchiveCompression::Store;
     else if (compression_text == "default")
@@ -153,22 +155,22 @@ bool parse_request(const nlohmann::json& request, std::filesystem::path& output_
 
     entries.clear();
     entries.reserve(request["entries"].size());
-    for (const auto& item : request["entries"]) {
+    for (const auto& item : request["entries"].array_range()) {
         if (!item.is_object() || !item.contains("sourcePath") || !item["sourcePath"].is_string() ||
             !item.contains("archivePath") || !item["archivePath"].is_string() ||
-            !item.contains("size") || !item["size"].is_number_integer() || !item.contains("mode") ||
-            !item["mode"].is_number_integer()) {
+            !json_access::member_as<std::int64_t>(item, "size") ||
+            !json_access::member_as<std::int64_t>(item, "mode")) {
             error = "Archive entries require sourcePath, archivePath, size, and mode.";
             return false;
         }
-        const auto size_value = item["size"].get<std::int64_t>();
-        const auto mode_value = item["mode"].get<std::int64_t>();
+        const auto size_value = item["size"].as<std::int64_t>();
+        const auto mode_value = item["mode"].as<std::int64_t>();
         if (size_value < 0 || mode_value < 0 || mode_value > 0777) {
             error = "Archive entry size or mode is invalid.";
             return false;
         }
-        const std::string source_text = item["sourcePath"].get<std::string>();
-        auto archive_path = normalize_archive_path(item["archivePath"].get<std::string>());
+        const std::string source_text = item["sourcePath"].as<std::string>();
+        auto archive_path = normalize_archive_path(item["archivePath"].as<std::string>());
         if (source_text.empty() || !archive_path) {
             error = "Archive entry contains an invalid source or archive path.";
             return false;
@@ -784,10 +786,10 @@ bool create_tar_gz(const std::filesystem::path& output_path,
     return writer.finish(error);
 }
 
-std::uint64_t write_response(const nlohmann::json& result, std::uint8_t* response,
+std::uint64_t write_response(const Json& result, std::uint8_t* response,
                              std::uint64_t response_capacity)
 {
-    const std::string text = result.dump();
+    const std::string text = json_access::dump(result);
     const auto required = static_cast<std::uint64_t>(text.size());
     if (response != nullptr && response_capacity >= required)
         std::memcpy(response, text.data(), static_cast<std::size_t>(required));
@@ -805,25 +807,26 @@ extern "C" std::uint64_t noveltea_tooling_create_archive_json(const std::uint8_t
                            ? std::string_view{}
                            : std::string_view(reinterpret_cast<const char*>(request),
                                               static_cast<std::size_t>(request_size));
-    const auto parsed = nlohmann::json::parse(input, nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_object())
-        return write_response({{"ok", false}, {"error", "Malformed archive request JSON."}},
-                              response, response_capacity);
+    const auto parsed = json_access::parse(input);
+    if (!parsed || !parsed->is_object())
+        return write_response(
+            Json::object({{"ok", false}, {"error", "Malformed archive request JSON."}}), response,
+            response_capacity);
 
     std::filesystem::path output_path;
     ArchiveFormat format = ArchiveFormat::Zip;
     ArchiveCompression compression = ArchiveCompression::Default;
     std::vector<ArchiveEntry> entries;
     std::string error;
-    if (!parse_request(parsed, output_path, format, compression, entries, error))
-        return write_response({{"ok", false}, {"error", std::move(error)}}, response,
+    if (!parse_request(*parsed, output_path, format, compression, entries, error))
+        return write_response(Json::object({{"ok", false}, {"error", std::move(error)}}), response,
                               response_capacity);
 
     const bool ok = format == ArchiveFormat::Zip
                         ? create_zip(output_path, entries, compression, error)
                         : create_tar_gz(output_path, entries, compression, error);
     if (!ok)
-        return write_response({{"ok", false}, {"error", std::move(error)}}, response,
+        return write_response(Json::object({{"ok", false}, {"error", std::move(error)}}), response,
                               response_capacity);
-    return write_response({{"ok", true}}, response, response_capacity);
+    return write_response(Json::object({{"ok", true}}), response, response_capacity);
 }

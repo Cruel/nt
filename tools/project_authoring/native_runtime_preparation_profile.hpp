@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -72,7 +72,7 @@ enum class RuntimePreparationMetric : std::size_t {
 struct RuntimePreparationProfile {
     std::array<std::uint64_t, static_cast<std::size_t>(RuntimePreparationMetric::count)> values{};
 
-    void append(nlohmann::json& work) const
+    void append(jsoncons::json& work) const
     {
         std::size_t index = 0;
 #define NOVELTEA_RUNTIME_APPEND(name) work[#name] = values[index++];

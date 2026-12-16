@@ -46,7 +46,9 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include "noveltea/core/json_access.hpp"
+
+#include <jsoncons/json.hpp>
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
@@ -5983,7 +5985,10 @@ bool EngineTooling::observe_smoke_stage_resources(
 
 bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tick)
 {
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
+    const auto arr = [](const auto& values) {
+        return Json(jsoncons::json_array_arg, values.begin(), values.end());
+    };
     const auto& backend = engine.m_impl->m_stage_presentation;
     const auto* frame = backend.input_resource_frame();
     if (!frame || !frame->snapshot)
@@ -5998,9 +6003,12 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
             snapshot.stages, [&](const auto& item) { return item.key == world.stage; });
         if (stage == snapshot.stages.end())
             return false;
-        Json result = {{"stage", stage->stage.text()}, {"cameraWorld", world.camera_world},
-                       {"view", world.matrices.view},  {"projection", world.matrices.projection},
-                       {"models", Json::array()},      {"regions", Json::array()}};
+        Json result = Json::object({{"stage", stage->stage.text()},
+                                    {"cameraWorld", arr(world.camera_world)},
+                                    {"view", arr(world.matrices.view)},
+                                    {"projection", arr(world.matrices.projection)},
+                                    {"models", Json::array()},
+                                    {"regions", Json::array()}});
         for (const auto& node : stage->nodes) {
             const auto resource = frame->models.find(node.occurrence);
             const auto pose = world.model_poses.find(node.occurrence);
@@ -6011,20 +6019,20 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                                                      &core::EvaluatedStageNode::occurrence);
             if (transform == world.evaluated_nodes.end())
                 return false;
-            Json model = {{"node", node.key.address.terminal.back().text()},
-                          {"occurrence", node.occurrence.number()},
-                          {"transient", node.transient},
-                          {"stageWorld", transform->transform.world},
-                          {"asset", asset.path},
-                          {"geometry", reinterpret_cast<std::uintptr_t>(&asset)},
-                          {"pose", Json::object()},
-                          {"draws", Json::array()},
-                          {"textures", Json::array()},
-                          {"clips", Json::array()}};
+            Json model = Json::object({{"node", node.key.address.terminal.back().text()},
+                                       {"occurrence", node.occurrence.number()},
+                                       {"transient", node.transient},
+                                       {"stageWorld", arr(transform->transform.world)},
+                                       {"asset", asset.path},
+                                       {"geometry", reinterpret_cast<std::uintptr_t>(&asset)},
+                                       {"pose", Json::object()},
+                                       {"draws", Json::array()},
+                                       {"textures", Json::array()},
+                                       {"clips", Json::array()}});
             for (const auto& sample : pose->second.nodes) {
                 if (sample.node >= asset.model.nodes.size())
                     return false;
-                model["pose"][asset.model.nodes[sample.node].name] = sample.world;
+                model["pose"][asset.model.nodes[sample.node].name] = arr(sample.world);
             }
             for (const auto& draw : world.draws) {
                 if (draw.node != node.occurrence)
@@ -6040,21 +6048,23 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                 Json morphs = Json::object();
                 for (const auto& [target, weight] : part->morph_weights)
                     morphs[std::to_string(target)] = weight;
-                model["draws"].push_back(
+                model["draws"].push_back(Json::object(
                     {{"node", asset.model.nodes[part->node].name},
-                     {"world", draw.world},
+                     {"world", arr(draw.world)},
                      {"vertices", buffers.vertices},
                      {"indices", buffers.indices},
                      {"morphs", std::move(morphs)},
-                     {"bounds", {{"min", part->bounds.min}, {"max", part->bounds.max}}},
-                     {"skinJointCount", part->skin_matrices ? part->skin_matrices->size() : 0}});
+                     {"bounds", Json::object({{"min", arr(part->bounds.min)},
+                                              {"max", arr(part->bounds.max)}})},
+                     {"skinJointCount", part->skin_matrices ? part->skin_matrices->size() : 0}}));
             }
             for (const auto& [slot, texture] : resource->second.textures) {
                 const auto& paint = texture.asset();
-                Json item = {{"slot", slot.material},
-                             {"channel", core::model_texture_channel_name(slot.channel)},
-                             {"path", paint.path},
-                             {"handle", paint.handle}};
+                Json item =
+                    Json::object({{"slot", slot.material},
+                                  {"channel", core::model_texture_channel_name(slot.channel)},
+                                  {"path", paint.path},
+                                  {"handle", paint.handle}});
                 if (paint.model_sampling) {
                     item["wrapU"] = static_cast<unsigned>(paint.model_sampling->wrap_u);
                     item["colorSpace"] = static_cast<unsigned>(paint.model_sampling->color_space);
@@ -6064,13 +6074,13 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
             if (const auto playback = snapshot.model_playback.find(node.key);
                 playback != snapshot.model_playback.end()) {
                 for (const auto& [id, entry] : playback->second.entries())
-                    model["clips"].push_back(
+                    model["clips"].push_back(Json::object(
                         {{"clip", entry.request.clip},
                          {"layer", entry.request.layer},
                          {"clock", entry.request.clock == core::ModelClock::Gameplay ? "gameplay"
                                                                                      : "ambient"},
                          {"elapsed", entry.elapsed},
-                         {"sample", playback->second.time(id).value_or(-1)}});
+                         {"sample", playback->second.time(id).value_or(-1)}}));
             }
             if (const auto motion = snapshot.model_motion_phases.find(node.key);
                 motion != snapshot.model_motion_phases.end())
@@ -6101,12 +6111,12 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                 std::ranges::find(stage->nodes, region.node, &core::MountedStageNode::occurrence);
             if (owner == stage->nodes.end())
                 return false;
-            result["regions"].push_back(
+            result["regions"].push_back(Json::object(
                 {{"node", owner->key.address.terminal.back().text()},
                  {"id", region.region.id.text()},
-                 {"world", region.world},
-                 {"pointer", {pointer.x, pointer.y}},
-                 {"hit", hit && hit->node == region.node && hit->region == region.region.id}});
+                 {"world", arr(region.world)},
+                 {"pointer", Json::array({pointer.x, pointer.y})},
+                 {"hit", hit && hit->node == region.node && hit->region == region.region.id}}));
         }
         outputs.push_back(std::move(result));
     }
@@ -6116,36 +6126,37 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
     for (const auto& [occurrence, sample] : engine.m_impl->m_game_host.stage_controller_samples()) {
         Json writes = Json::array();
         for (const auto& [index, channels] : sample.model_nodes) {
-            Json item = {{"index", index}};
+            Json item = Json::object({{"index", index}});
             if (channels.position)
-                item["position"] = {channels.position->x, channels.position->y,
-                                    channels.position->z};
+                item["position"] =
+                    Json::array({channels.position->x, channels.position->y, channels.position->z});
             writes.push_back(std::move(item));
         }
-        controllers.push_back({{"occurrence", occurrence.number()}, {"modelNodes", writes}});
+        controllers.push_back(
+            Json::object({{"occurrence", occurrence.number()}, {"modelNodes", writes}}));
     }
     Json diagnostics = Json::array();
     for (const auto& diagnostic : engine.m_impl->m_game_host.runtime_diagnostics())
-        diagnostics.push_back({{"code", diagnostic.code}, {"message", diagnostic.message}});
+        diagnostics.push_back(
+            Json::object({{"code", diagnostic.code}, {"message", diagnostic.message}}));
     const auto& clock = engine.m_impl->m_runtime_clock.current();
     const auto counters = engine.m_impl->m_renderer.spatial_render_counters();
-    const auto report =
-        Json{{"frame", tick},
-             {"gameplayUs", clock.gameplay_time.count()},
-             {"unscaledUs", clock.unscaled_presentation_time.count()},
-             {"paused", clock.gameplay_paused},
-             {"dynamicMorphAllocations", counters.dynamic_morph_vertex_buffer_allocations},
-             {"outputs", std::move(outputs)},
-             {"controllers", std::move(controllers)},
-             {"diagnostics", std::move(diagnostics)}}
-            .dump();
+    const auto report = core::json_access::dump(
+        Json::object({{"frame", tick},
+                      {"gameplayUs", clock.gameplay_time.count()},
+                      {"unscaledUs", clock.unscaled_presentation_time.count()},
+                      {"paused", clock.gameplay_paused},
+                      {"dynamicMorphAllocations", counters.dynamic_morph_vertex_buffer_allocations},
+                      {"outputs", std::move(outputs)},
+                      {"controllers", std::move(controllers)},
+                      {"diagnostics", std::move(diagnostics)}}));
     std::fprintf(stderr, "NOVELTEA_SMOKE_MODELS %s\n", report.c_str());
     return true;
 }
 
 bool EngineTooling::observe_smoke_lights(const Engine& engine, std::uint32_t tick)
 {
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
     const auto& impl = *engine.m_impl;
     const auto& backend = impl.m_stage_presentation;
     const auto* frame = backend.input_resource_frame();
@@ -6186,23 +6197,27 @@ bool EngineTooling::observe_smoke_lights(const Engine& engine, std::uint32_t tic
         if (!batch)
             return false;
         const auto& lighting = batch->lighting;
-        Json result = {{"stage", stage->stage.text()},   {"sky", vec(lighting.sky)},
-                       {"ground", vec(lighting.ground)}, {"capExceeded", lighting.cap_exceeded},
-                       {"lights", Json::array()},        {"desired", Json::object()},
-                       {"disposable", Json::object()}};
+        Json result = Json::object({{"stage", stage->stage.text()},
+                                    {"sky", vec(lighting.sky)},
+                                    {"ground", vec(lighting.ground)},
+                                    {"capExceeded", lighting.cap_exceeded},
+                                    {"lights", Json::array()},
+                                    {"desired", Json::object()},
+                                    {"disposable", Json::object()}});
         for (const auto& light : lighting.direct) {
             const auto node = std::ranges::find(stage->nodes, light.occurrence,
                                                 &core::MountedStageNode::occurrence);
             if (node == stage->nodes.end())
                 return false;
-            result["lights"].push_back({{"node", node->key.address.terminal.back().text()},
-                                        {"intensity", light.light.intensity},
-                                        {"color", color(light.light.color)},
-                                        {"linearRgb", vec(light.linear_rgb)},
-                                        {"range", light.light.range},
-                                        {"position", vec(light.position)},
-                                        {"direction", vec(light.direction)},
-                                        {"castShadows", light.light.cast_shadows}});
+            result["lights"].push_back(
+                Json::object({{"node", node->key.address.terminal.back().text()},
+                              {"intensity", light.light.intensity},
+                              {"color", color(light.light.color)},
+                              {"linearRgb", vec(light.linear_rgb)},
+                              {"range", light.light.range},
+                              {"position", vec(light.position)},
+                              {"direction", vec(light.direction)},
+                              {"castShadows", light.light.cast_shadows}}));
         }
         for (const auto& node : stage->nodes) {
             const auto& name = node.key.address.terminal.back().text();
@@ -6220,14 +6235,14 @@ bool EngineTooling::observe_smoke_lights(const Engine& engine, std::uint32_t tic
     const auto& clock = impl.m_runtime_clock.current();
     Json diagnostics = Json::array();
     for (const auto& item : impl.m_game_host.runtime_diagnostics())
-        diagnostics.push_back({{"code", item.code}, {"message", item.message}});
-    const auto report = Json{{"frame", tick},
-                             {"gameplayUs", clock.gameplay_time.count()},
-                             {"unscaledUs", clock.unscaled_presentation_time.count()},
-                             {"paused", clock.gameplay_paused},
-                             {"outputs", std::move(outputs)},
-                             {"diagnostics", std::move(diagnostics)}}
-                            .dump();
+        diagnostics.push_back(Json::object({{"code", item.code}, {"message", item.message}}));
+    const auto report = core::json_access::dump(
+        Json::object({{"frame", tick},
+                      {"gameplayUs", clock.gameplay_time.count()},
+                      {"unscaledUs", clock.unscaled_presentation_time.count()},
+                      {"paused", clock.gameplay_paused},
+                      {"outputs", std::move(outputs)},
+                      {"diagnostics", std::move(diagnostics)}}));
     std::fprintf(stderr, "NOVELTEA_SMOKE_LIGHTS %s\n", report.c_str());
     return true;
 }

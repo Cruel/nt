@@ -1,4 +1,6 @@
 #include "tooling_native_project_sync.hpp"
+#include <noveltea/core/json_access.hpp>
+#include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
 
 #include "../project_authoring/localization_semantics.hpp"
 #include "../project_authoring/room_session.hpp"
@@ -17,7 +19,8 @@
 #include <vector>
 
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 using namespace noveltea::authoring;
 
 struct Current {
@@ -34,11 +37,14 @@ struct Previous {
     bool valuable = false;
     std::string identity() const
     {
-        return key + "#" + occurrence.at("messageId").get<std::string>();
+        return key + "#" + occurrence.at("messageId").as<std::string>();
     }
 };
 
-Json failure(std::string message) { return {{"ok", false}, {"error", std::move(message)}}; }
+Json failure(std::string message)
+{
+    return Json::object({{"ok", false}, {"error", std::move(message)}});
+}
 
 std::string bytes_at(const std::filesystem::path& path)
 {
@@ -57,7 +63,7 @@ Json source_mapping(const std::filesystem::path& path)
     const auto opened = open_yaml_source(bytes_at(path));
     if (!opened.accepted)
         throw std::runtime_error("Cannot decode native localization source: " + path.string());
-    auto parsed = Json::parse(opened.source_json);
+    auto parsed = json_access::parse(opened.source_json).value();
     if (!parsed.is_object())
         throw std::runtime_error("Native localization source must be a mapping: " + path.string());
     return parsed;
@@ -65,9 +71,10 @@ Json source_mapping(const std::filesystem::path& path)
 
 Json localization_from_physical_sources(const std::filesystem::path& root)
 {
-    Json model{{"sourceMessageTracking", source_mapping(root / "i18n/tracking.yaml")},
-               {"orphanedMessages", source_mapping(root / "i18n/orphans.yaml")},
-               {"translations", Json::object()}};
+    Json model =
+        Json::object({{"sourceMessageTracking", source_mapping(root / "i18n/tracking.yaml")},
+                      {"orphanedMessages", source_mapping(root / "i18n/orphans.yaml")},
+                      {"translations", Json::object()}});
     const auto locales = root / "i18n/locales";
     const auto kind = std::filesystem::symlink_status(locales).type();
     if (kind != std::filesystem::file_type::not_found &&
@@ -98,12 +105,12 @@ std::string source_key(const NativeLocalizationTrackingSource& source)
 Json occurrence_json(const Current& current, std::string_view message_id)
 {
     const auto& occurrence = current.occurrence;
-    Json value{{"messageId", message_id},
-               {"ordinal", occurrence.ordinal},
-               {"structuralFingerprint", occurrence.structural_fingerprint},
-               {"anchorFingerprint", occurrence.anchor_fingerprint},
-               {"sourceFingerprint", occurrence.source_fingerprint},
-               {"sourceSnapshot", occurrence.source_snapshot}};
+    Json value = Json::object({{"messageId", message_id},
+                               {"ordinal", occurrence.ordinal},
+                               {"structuralFingerprint", occurrence.structural_fingerprint},
+                               {"anchorFingerprint", occurrence.anchor_fingerprint},
+                               {"sourceFingerprint", occurrence.source_fingerprint},
+                               {"sourceSnapshot", occurrence.source_snapshot}});
     if (occurrence.context_snapshot)
         value["contextSnapshot"] = *occurrence.context_snapshot;
     if (occurrence.translator_note_snapshot)
@@ -113,16 +120,16 @@ Json occurrence_json(const Current& current, std::string_view message_id)
 
 Json entry_json(const NativeLocalizationTrackingSource& source)
 {
-    return {{"family", source.family},
-            {"ownerKey", source.owner_key},
-            {"sourcePath", source.source_path},
-            {"sourceSnapshotFingerprint", source.source_snapshot_fingerprint},
-            {"occurrences", Json::array()}};
+    return Json::object({{"family", source.family},
+                         {"ownerKey", source.owner_key},
+                         {"sourcePath", source.source_path},
+                         {"sourceSnapshotFingerprint", source.source_snapshot_fingerprint},
+                         {"occurrences", Json::array()}});
 }
 
 const Json& field(const Json& value, std::string_view key)
 {
-    static const Json absent;
+    static const Json absent = Json::null();
     return value.is_object() && value.contains(std::string(key)) ? value.at(std::string(key))
                                                                  : absent;
 }
@@ -343,7 +350,7 @@ std::vector<NativeLocalizationTrackingSource> current_sources(ProjectSession& se
             continue;
         const auto family = owner.substr(0, slash);
         const auto id = owner.substr(slash + 1);
-        const auto record = Json::parse(snapshot.normalized_json);
+        const auto record = json_access::parse(snapshot.normalized_json).value();
         std::set<std::string> owner_paths;
         register_source_fields(family, id, field(record, "data"), owner_paths);
         session.store_localization_source_paths(owner, snapshot.normalized_json, owner_paths);
@@ -375,16 +382,15 @@ std::vector<NativeLocalizationTrackingSource> current_sources(ProjectSession& se
     for (const auto& [owner, snapshot] : session.reconciliation_disk_record_snapshots()) {
         if (!owner.starts_with("layouts/") || !snapshot.valid || snapshot.normalized_json.empty())
             continue;
-        const auto data = Json::parse(snapshot.normalized_json).at("data");
+        const auto data = json_access::parse(snapshot.normalized_json).value().at("data");
         const auto id = owner.substr(sizeof("layouts/") - 1);
         if (data.contains("lua") && data.at("lua").is_object()) {
             const auto& lua = data.at("lua");
-            if (lua.value("sourceMode", std::string{}) == "inline" && lua.contains("sourceText") &&
-                lua.at("sourceText").is_string()) {
+            if (json_access::value_or(lua, "sourceMode", std::string{}) == "inline" &&
+                lua.contains("sourceText") && lua.at("sourceText").is_string()) {
                 const auto path = "/layouts/" + id + "/data/lua/sourceText";
                 const auto& analysis = session.localization_inline_analysis(
-                    "inline/" + path.substr(1) + ".lua",
-                    lua.at("sourceText").get_ref<const std::string&>());
+                    "inline/" + path.substr(1) + ".lua", lua.at("sourceText").as_string_view());
                 auto source = native_localization_tracking_source(analysis, "lua",
                                                                   "record:layouts:" + id, path);
                 const auto key = source_key(source);
@@ -395,13 +401,12 @@ std::vector<NativeLocalizationTrackingSource> current_sources(ProjectSession& se
         if (!data.contains("rml") || !data.at("rml").is_object())
             continue;
         const auto& rml = data.at("rml");
-        if (rml.value("sourceMode", std::string{}) != "inline" || !rml.contains("sourceText") ||
-            !rml.at("sourceText").is_string())
+        if (json_access::value_or(rml, "sourceMode", std::string{}) != "inline" ||
+            !rml.contains("sourceText") || !rml.at("sourceText").is_string())
             continue;
         const auto path = "/layouts/" + id + "/data/rml/sourceText";
         const auto& analysis = session.localization_inline_analysis(
-            "inline/" + path.substr(1) + ".rml",
-            rml.at("sourceText").get_ref<const std::string&>());
+            "inline/" + path.substr(1) + ".rml", rml.at("sourceText").as_string_view());
         auto source =
             native_localization_tracking_source(analysis, "rml", "record:layouts:" + id, path);
         const auto key = source_key(source);
@@ -436,25 +441,25 @@ std::string new_message_id(const Current& current)
 
 bool relevant(const Current& current, const Previous& prior)
 {
-    if (current.source.family != prior.entry.at("family").get<std::string>())
+    if (current.source.family != prior.entry.at("family").as<std::string>())
         return false;
     return current.key == prior.key ||
-           current.source.owner_key == prior.entry.at("ownerKey").get<std::string>() ||
+           current.source.owner_key == prior.entry.at("ownerKey").as<std::string>() ||
            current.occurrence.structural_fingerprint ==
-               prior.occurrence.at("structuralFingerprint").get<std::string>() ||
+               prior.occurrence.at("structuralFingerprint").as<std::string>() ||
            current.occurrence.anchor_fingerprint ==
-               prior.occurrence.at("anchorFingerprint").get<std::string>();
+               prior.occurrence.at("anchorFingerprint").as<std::string>();
 }
 
 bool match_phase(const Current& current, const Previous& prior, int phase)
 {
     const bool source = current.key == prior.key;
     const bool structure = current.occurrence.structural_fingerprint ==
-                           prior.occurrence.at("structuralFingerprint").get<std::string>();
+                           prior.occurrence.at("structuralFingerprint").as<std::string>();
     const bool anchor = current.occurrence.anchor_fingerprint ==
-                        prior.occurrence.at("anchorFingerprint").get<std::string>();
-    const bool family = current.source.family == prior.entry.at("family").get<std::string>();
-    const bool owner = current.source.owner_key == prior.entry.at("ownerKey").get<std::string>();
+                        prior.occurrence.at("anchorFingerprint").as<std::string>();
+    const bool family = current.source.family == prior.entry.at("family").as<std::string>();
+    const bool owner = current.source.owner_key == prior.entry.at("ownerKey").as<std::string>();
     switch (phase) {
     case 0:
         return source && structure && anchor;
@@ -490,14 +495,14 @@ Synchronization synchronize(const Json& localization,
         for (const auto& occurrence : source.occurrences)
             currents.push_back({source_key(source), source, occurrence});
     std::vector<Previous> previous;
-    for (const auto& [key, entry] : prior_tracking.items())
-        for (const auto& occurrence : entry.at("occurrences")) {
-            const auto id = occurrence.at("messageId").get<std::string>();
+    for (const auto& [key, entry] : prior_tracking.object_range())
+        for (const auto& occurrence : entry.at("occurrences").array_range()) {
+            const auto id = occurrence.at("messageId").as<std::string>();
             bool valuable = (occurrence.contains("contextSnapshot") &&
-                             !occurrence.at("contextSnapshot").get<std::string>().empty()) ||
+                             !occurrence.at("contextSnapshot").as<std::string>().empty()) ||
                             (occurrence.contains("translatorNoteSnapshot") &&
-                             !occurrence.at("translatorNoteSnapshot").get<std::string>().empty());
-            for (const auto& [_, translations] : localization.at("translations").items())
+                             !occurrence.at("translatorNoteSnapshot").as<std::string>().empty());
+            for (const auto& [_, translations] : localization.at("translations").object_range())
                 valuable |= translations.contains(id);
             previous.push_back({key, entry, occurrence, valuable});
         }
@@ -535,7 +540,7 @@ Synchronization synchronize(const Json& localization,
     }
     Synchronization result;
     result.tracking = Json::object();
-    for (const auto& [key, entry] : prior_tracking.items()) {
+    for (const auto& [key, entry] : prior_tracking.object_range()) {
         Json retained = Json::array();
         for (std::size_t index = 0; index < previous.size(); ++index) {
             const auto& prior = previous[index];
@@ -557,7 +562,7 @@ Synchronization synchronize(const Json& localization,
         const auto& current = currents[index];
         std::string id;
         if (const auto found = matches.find(index); found != matches.end()) {
-            id = previous[found->second].occurrence.at("messageId").get<std::string>();
+            id = previous[found->second].occurrence.at("messageId").as<std::string>();
             result.preserved.push_back(id);
         } else {
             const bool plausible =
@@ -567,10 +572,11 @@ Synchronization synchronize(const Json& localization,
                            prior.valuable && relevant(current, prior);
                 });
             if (plausible) {
-                result.unresolved.push_back({{"family", current.source.family},
-                                             {"ownerKey", current.source.owner_key},
-                                             {"sourcePath", current.source.source_path},
-                                             {"ordinal", current.occurrence.ordinal}});
+                result.unresolved.push_back(
+                    Json::object({{"family", current.source.family},
+                                  {"ownerKey", current.source.owner_key},
+                                  {"sourcePath", current.source.source_path},
+                                  {"ordinal", current.occurrence.ordinal}}));
                 continue;
             }
             id = new_message_id(current);
@@ -584,19 +590,21 @@ Synchronization synchronize(const Json& localization,
         entry["sourceSnapshotFingerprint"] = current.source.source_snapshot_fingerprint;
         auto& entries = entry["occurrences"];
         Json next = Json::array();
-        for (const auto& occurrence : entries)
+        for (const auto& occurrence : entries.array_range())
             if (occurrence.at("messageId") != id)
                 next.push_back(occurrence);
         next.push_back(occurrence_json(current, id));
-        std::sort(next.begin(), next.end(), [](const auto& a, const auto& b) {
-            return a.at("ordinal") < b.at("ordinal") ||
-                   (a.at("ordinal") == b.at("ordinal") && a.at("messageId") < b.at("messageId"));
-        });
+        std::sort(
+            next.array_range().begin(), next.array_range().end(), [](const auto& a, const auto& b) {
+                return a.at("ordinal") < b.at("ordinal") || (a.at("ordinal") == b.at("ordinal") &&
+                                                             a.at("messageId") < b.at("messageId"));
+            });
         entry["occurrences"] = std::move(next);
         result.tracking[current.key] = std::move(entry);
     }
     const auto sort_by_string = [](Json& values) {
-        std::sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a < b; });
+        std::sort(values.array_range().begin(), values.array_range().end(),
+                  [](const auto& a, const auto& b) { return a < b; });
     };
     sort_by_string(result.materialized);
     sort_by_string(result.preserved);
@@ -604,14 +612,14 @@ Synchronization synchronize(const Json& localization,
     return result;
 }
 
-using Ordered = nlohmann::ordered_json;
+using Ordered = jsoncons::ojson;
 
 Ordered ordered_fields(const Json& entry, std::initializer_list<const char*> fields)
 {
     Ordered result = Ordered::object();
     for (const char* field : fields)
         if (entry.contains(field))
-            result[field] = Ordered::parse(entry.at(field).dump());
+            result[field] = json_access::to_ordered(entry.at(field));
     return result;
 }
 
@@ -627,7 +635,7 @@ Ordered ordered_entry(const Json& entry)
     auto result =
         ordered_fields(entry, {"family", "ownerKey", "sourcePath", "sourceSnapshotFingerprint"});
     result["occurrences"] = Ordered::array();
-    for (const auto& occurrence : entry.at("occurrences"))
+    for (const auto& occurrence : entry.at("occurrences").array_range())
         result["occurrences"].push_back(ordered_occurrence(occurrence));
     return result;
 }
@@ -637,7 +645,7 @@ Ordered ordered_pattern(const Json& pattern)
     auto result = ordered_fields(pattern, {"kind", "text", "argument"});
     if (pattern.contains("cases")) {
         result["cases"] = Ordered::object();
-        for (const auto& [name, child] : pattern.at("cases").items())
+        for (const auto& [name, child] : pattern.at("cases").object_range())
             result["cases"][name] = ordered_pattern(child);
     }
     return result;
@@ -660,7 +668,7 @@ Ordered ordered_orphan(const Json& orphan)
         ordered_fields(orphan, {"family", "ownerKey", "sourcePath", "sourceSnapshotFingerprint"});
     result["occurrence"] = ordered_occurrence(orphan.at("occurrence"));
     result["translations"] = Ordered::object();
-    for (const auto& [locale, translation] : orphan.at("translations").items())
+    for (const auto& [locale, translation] : orphan.at("translations").object_range())
         result["translations"][locale] = ordered_translation(translation);
     return result;
 }
@@ -671,33 +679,34 @@ std::string reconciliation_fingerprint(const Json& localization,
     Ordered document;
     document["sources"] = Ordered::array();
     for (const auto& source : sources) {
-        Ordered item{{"family", source.family},
-                     {"ownerKey", source.owner_key},
-                     {"sourcePath", source.source_path},
-                     {"sourceSnapshotFingerprint", source.source_snapshot_fingerprint},
-                     {"occurrences", Ordered::array()}};
+        Ordered item =
+            Ordered::object({{"family", source.family},
+                             {"ownerKey", source.owner_key},
+                             {"sourcePath", source.source_path},
+                             {"sourceSnapshotFingerprint", source.source_snapshot_fingerprint},
+                             {"occurrences", Ordered::array()}});
         for (const auto& occurrence : source.occurrences)
             item["occurrences"].push_back(
-                Ordered{{"ordinal", occurrence.ordinal},
-                        {"structuralFingerprint", occurrence.structural_fingerprint},
-                        {"anchorFingerprint", occurrence.anchor_fingerprint},
-                        {"sourceFingerprint", occurrence.source_fingerprint}});
+                Ordered::object({{"ordinal", occurrence.ordinal},
+                                 {"structuralFingerprint", occurrence.structural_fingerprint},
+                                 {"anchorFingerprint", occurrence.anchor_fingerprint},
+                                 {"sourceFingerprint", occurrence.source_fingerprint}}));
         document["sources"].push_back(std::move(item));
     }
     document["tracking"] = Ordered::array();
-    for (const auto& [key, entry] : localization.at("sourceMessageTracking").items())
+    for (const auto& [key, entry] : localization.at("sourceMessageTracking").object_range())
         document["tracking"].push_back(Ordered::array({key, ordered_entry(entry)}));
     document["orphans"] = Ordered::array();
-    for (const auto& [key, entry] : localization.at("orphanedMessages").items())
+    for (const auto& [key, entry] : localization.at("orphanedMessages").object_range())
         document["orphans"].push_back(Ordered::array({key, ordered_orphan(entry)}));
     document["translationIds"] = Ordered::array();
-    for (const auto& [locale, entries] : localization.at("translations").items()) {
+    for (const auto& [locale, entries] : localization.at("translations").object_range()) {
         Ordered ids = Ordered::array();
-        for (const auto& [id, _] : entries.items())
+        for (const auto& [id, _] : entries.object_range())
             ids.push_back(id);
         document["translationIds"].push_back(Ordered::array({locale, ids}));
     }
-    return native_localization_tracking_fingerprint(document.dump());
+    return native_localization_tracking_fingerprint(json_access::dump(document));
 }
 
 struct ReconcilePrevious {
@@ -715,26 +724,27 @@ struct ReconcilePrevious {
 std::vector<ReconcilePrevious> reconcile_previous(const Json& localization)
 {
     std::vector<ReconcilePrevious> result;
-    for (const auto& [key, entry] : localization.at("sourceMessageTracking").items()) {
-        for (const auto& occurrence : entry.at("occurrences")) {
-            const auto message_id = occurrence.at("messageId").get<std::string>();
-            bool valuable = occurrence.value("contextSnapshot", std::string{}) != "" ||
-                            occurrence.value("translatorNoteSnapshot", std::string{}) != "";
-            for (const auto& [_, translations] : localization.at("translations").items())
+    for (const auto& [key, entry] : localization.at("sourceMessageTracking").object_range()) {
+        for (const auto& occurrence : entry.at("occurrences").array_range()) {
+            const auto message_id = occurrence.at("messageId").as<std::string>();
+            bool valuable =
+                json_access::value_or(occurrence, "contextSnapshot", std::string{}) != "" ||
+                json_access::value_or(occurrence, "translatorNoteSnapshot", std::string{}) != "";
+            for (const auto& [_, translations] : localization.at("translations").object_range())
                 valuable |= translations.contains(message_id);
             result.push_back(
                 {"tracked:" + key + "#" + message_id, key, "tracked",
-                 entry.at("family").get<std::string>(), entry.at("ownerKey").get<std::string>(),
-                 entry.at("sourcePath").get<std::string>(),
-                 entry.at("sourceSnapshotFingerprint").get<std::string>(), occurrence, valuable});
+                 entry.at("family").as<std::string>(), entry.at("ownerKey").as<std::string>(),
+                 entry.at("sourcePath").as<std::string>(),
+                 entry.at("sourceSnapshotFingerprint").as<std::string>(), occurrence, valuable});
         }
     }
-    for (const auto& [id, orphan] : localization.at("orphanedMessages").items()) {
-        const auto family = orphan.at("family").get<std::string>();
-        const auto owner = orphan.at("ownerKey").get<std::string>();
-        const auto source = orphan.at("sourcePath").get<std::string>();
+    for (const auto& [id, orphan] : localization.at("orphanedMessages").object_range()) {
+        const auto family = orphan.at("family").as<std::string>();
+        const auto owner = orphan.at("ownerKey").as<std::string>();
+        const auto source = orphan.at("sourcePath").as<std::string>();
         result.push_back({"orphan:" + id, family + ":" + owner + ":" + source, "orphan", family,
-                          owner, source, orphan.at("sourceSnapshotFingerprint").get<std::string>(),
+                          owner, source, orphan.at("sourceSnapshotFingerprint").as<std::string>(),
                           orphan.at("occurrence"), true});
     }
     return result;
@@ -745,9 +755,9 @@ bool weakly_related(const Current& current, const ReconcilePrevious& prior)
     return current.source.family == prior.family &&
            (current.key == prior.source_key || current.source.owner_key == prior.owner_key ||
             current.occurrence.structural_fingerprint ==
-                prior.occurrence.at("structuralFingerprint").get<std::string>() ||
+                prior.occurrence.at("structuralFingerprint").as<std::string>() ||
             current.occurrence.anchor_fingerprint ==
-                prior.occurrence.at("anchorFingerprint").get<std::string>());
+                prior.occurrence.at("anchorFingerprint").as<std::string>());
 }
 
 std::vector<Current> flatten_current(const std::vector<NativeLocalizationTrackingSource>& sources)
@@ -767,7 +777,7 @@ bool freshly_tracked(const Current& current, const Json& localization)
     const auto& entry = tracking.at(current.key);
     if (entry.at("sourceSnapshotFingerprint") != current.source.source_snapshot_fingerprint)
         return false;
-    for (const auto& occurrence : entry.at("occurrences"))
+    for (const auto& occurrence : entry.at("occurrences").array_range())
         if (occurrence.at("ordinal") == current.occurrence.ordinal &&
             occurrence.at("structuralFingerprint") == current.occurrence.structural_fingerprint &&
             occurrence.at("anchorFingerprint") == current.occurrence.anchor_fingerprint &&
@@ -797,10 +807,12 @@ Json reconciliation_plan(const Json& original,
     for (const auto& current : all) {
         const bool fresh = freshly_tracked(current, localization);
         if (fresh) {
-            for (const auto& occurrence :
-                 localization.at("sourceMessageTracking").at(current.key).at("occurrences"))
+            for (const auto& occurrence : localization.at("sourceMessageTracking")
+                                              .at(current.key)
+                                              .at("occurrences")
+                                              .array_range())
                 if (occurrence.at("ordinal") == current.occurrence.ordinal)
-                    fresh_message_ids.insert(occurrence.at("messageId").get<std::string>());
+                    fresh_message_ids.insert(occurrence.at("messageId").as<std::string>());
         }
         if (!fresh || related_orphan_occurrences.contains(current.identity()))
             currents.push_back(current);
@@ -808,7 +820,7 @@ Json reconciliation_plan(const Json& original,
     std::vector<ReconcilePrevious> previous;
     for (const auto& item : reconcile_previous(localization))
         if (item.origin == "orphan" ||
-            !fresh_message_ids.contains(item.occurrence.at("messageId").get<std::string>()))
+            !fresh_message_ids.contains(item.occurrence.at("messageId").as<std::string>()))
             previous.push_back(item);
 
     std::vector<bool> current_seen(currents.size(), false);
@@ -850,68 +862,71 @@ Json reconciliation_plan(const Json& original,
         bool valuable = false;
         for (const auto index : current_indices) {
             const auto& item = currents[index];
-            public_current.push_back({{"id", item.identity()},
-                                      {"family", item.source.family},
-                                      {"ownerKey", item.source.owner_key},
-                                      {"sourcePath", item.source.source_path},
-                                      {"ordinal", item.occurrence.ordinal},
-                                      {"sourceSnapshot", item.occurrence.source_snapshot}});
+            public_current.push_back(
+                Json::object({{"id", item.identity()},
+                              {"family", item.source.family},
+                              {"ownerKey", item.source.owner_key},
+                              {"sourcePath", item.source.source_path},
+                              {"ordinal", item.occurrence.ordinal},
+                              {"sourceSnapshot", item.occurrence.source_snapshot}}));
         }
         for (const auto index : previous_indices) {
             const auto& item = previous[index];
-            const auto id = item.occurrence.at("messageId").get<std::string>();
+            const auto id = item.occurrence.at("messageId").as<std::string>();
             ids.insert(id);
             valuable |= item.valuable;
-            Json view{{"messageId", id},
-                      {"origin", item.origin},
-                      {"family", item.family},
-                      {"ownerKey", item.owner_key},
-                      {"sourcePath", item.source_path},
-                      {"ordinal", item.occurrence.at("ordinal")},
-                      {"sourceSnapshot", item.occurrence.at("sourceSnapshot")},
-                      {"valuable", item.valuable}};
+            Json view = Json::object({{"messageId", id},
+                                      {"origin", item.origin},
+                                      {"family", item.family},
+                                      {"ownerKey", item.owner_key},
+                                      {"sourcePath", item.source_path},
+                                      {"ordinal", item.occurrence.at("ordinal")},
+                                      {"sourceSnapshot", item.occurrence.at("sourceSnapshot")},
+                                      {"valuable", item.valuable}});
             for (const char* field : {"contextSnapshot", "translatorNoteSnapshot"})
                 if (item.occurrence.contains(field))
                     view[field] = item.occurrence.at(field);
             public_previous.push_back(std::move(view));
         }
         const auto sort_ids = [](Json& values, const char* key) {
-            std::sort(values.begin(), values.end(), [key](const auto& a, const auto& b) {
-                return a.at(key).template get<std::string>() <
-                       b.at(key).template get<std::string>();
-            });
+            std::sort(values.array_range().begin(), values.array_range().end(),
+                      [key](const auto& a, const auto& b) {
+                          return a.at(key).template as<std::string>() <
+                                 b.at(key).template as<std::string>();
+                      });
         };
         sort_ids(public_current, "id");
         sort_ids(public_previous, "messageId");
         std::string group_seed;
-        for (const auto& item : public_current) {
+        for (const auto& item : public_current.array_range()) {
             if (!group_seed.empty())
                 group_seed += '|';
-            group_seed += item.at("id").get<std::string>();
+            group_seed += item.at("id").as<std::string>();
         }
-        for (const auto& item : public_previous) {
+        for (const auto& item : public_previous.array_range()) {
             if (!group_seed.empty())
                 group_seed += '|';
-            group_seed += item.at("messageId").get<std::string>();
+            group_seed += item.at("messageId").as<std::string>();
         }
         Json prior_ids = Json::array();
         for (const auto& id : ids)
             prior_ids.push_back(id);
-        groups.push_back(
+        groups.push_back(Json::object(
             {{"id", native_localization_tracking_fingerprint(group_seed)},
              {"currentOccurrences", std::move(public_current)},
              {"previousOccurrences", std::move(public_previous)},
              {"previousMessageIds", std::move(prior_ids)},
              {"requiresDecision", !current_indices.empty() && valuable &&
                                       !(current_indices.size() > 1 && previous_indices.size() > 1)},
-             {"defaultResolution", current_indices.empty() ? "orphan-or-garbage-collect" : "new"}});
+             {"defaultResolution",
+              current_indices.empty() ? "orphan-or-garbage-collect" : "new"}}));
     }
-    std::sort(groups.begin(), groups.end(),
+    std::sort(groups.array_range().begin(), groups.array_range().end(),
               [](const auto& a, const auto& b) { return a.at("id") < b.at("id"); });
-    return {{"expectedWorkspaceRevision", workspace_revision},
-            {"expectedFingerprint", reconciliation_fingerprint(original, sources)},
-            {"deterministicChanged", synced.changed},
-            {"groups", groups}};
+    return Json::object({{"expectedWorkspaceRevision", workspace_revision},
+                         {"expectedFingerprint", reconciliation_fingerprint(original, sources)},
+                         {"deterministicChanged", synced.changed},
+                         {"groups", groups}});
 }
 
 } // namespace
@@ -940,12 +955,13 @@ native_working_localization_sources_for_record(const std::string& family, const 
     for (const auto& path : paths) {
         if (!path.starts_with(prefix))
             continue;
-        const auto& source = record.at(Json::json_pointer(path.substr(prefix.size())));
+        const auto& source = jsoncons::jsonpointer::get(
+            record, jsoncons::jsonpointer::json_pointer(path.substr(prefix.size())));
         const auto language = path.ends_with("/rml/sourceText") ? "rml" : "lua";
-        const auto analysis = analyze_project_text(
-            "inline/" + path.substr(1) + "." + language, source.get<std::string>());
-        current.push_back(native_localization_tracking_source(
-            analysis, language, "record:" + family + ":" + id, path));
+        const auto analysis = analyze_project_text("inline/" + path.substr(1) + "." + language,
+                                                   source.as<std::string>());
+        current.push_back(native_localization_tracking_source(analysis, language,
+                                                              "record:" + family + ":" + id, path));
     }
     return current;
 }
@@ -954,10 +970,10 @@ std::vector<NativeLocalizationTrackingSource>
 native_working_localization_sources(const Json& project)
 {
     std::vector<NativeLocalizationTrackingSource> current;
-    for (const auto& [family, records] : project.items()) {
+    for (const auto& [family, records] : project.object_range()) {
         if (!records.is_object())
             continue;
-        for (const auto& [id, record] : records.items()) {
+        for (const auto& [id, record] : records.object_range()) {
             auto sources = native_working_localization_sources_for_record(family, id, record);
             for (auto& source : sources)
                 current.push_back(std::move(source));
@@ -971,25 +987,26 @@ native_working_localization_sources(const Json& project)
 Json native_project_localization_sync(const Json& request, ProjectSession& session,
                                       const std::filesystem::path& root)
 {
-    if ((request.contains("dryRun") && !request.at("dryRun").is_boolean()) ||
+    if ((request.contains("dryRun") && !request.at("dryRun").is_bool()) ||
         (request.contains("sourceRevision") && !request.at("sourceRevision").is_string()))
         return failure("Native localization sync options are malformed.");
-    const bool dry_run = request.value("dryRun", true);
+    const bool dry_run = json_access::value_or(request, "dryRun", true);
     const auto generation = native_project_source_generation(session, root);
     const auto source_revision = exact_source_revision(bytes_at(root / "i18n/tracking.yaml"));
     const auto sources = current_sources(session);
     const auto localization = localization_from_physical_sources(root);
     const auto synchronized = synchronize(localization, sources);
-    Json result{{"ok", true},
-                {"dryRun", dry_run},
-                {"sourceGeneration", generation},
-                {"sourceRevision", source_revision},
-                {"changed", synchronized.changed},
-                {"materializedMessageIds", synchronized.materialized},
-                {"preservedMessageIds", synchronized.preserved},
-                {"unresolved", synchronized.unresolved},
-                {"structuredMessageCount", native_localization_structured_message_count(root)},
-                {"writes", Json::array()}};
+    Json result = Json::object(
+        {{"ok", true},
+         {"dryRun", dry_run},
+         {"sourceGeneration", generation},
+         {"sourceRevision", source_revision},
+         {"changed", synchronized.changed},
+         {"materializedMessageIds", synchronized.materialized},
+         {"preservedMessageIds", synchronized.preserved},
+         {"unresolved", synchronized.unresolved},
+         {"structuredMessageCount", native_localization_structured_message_count(root)},
+         {"writes", Json::array()}});
     if (dry_run || !synchronized.changed)
         return result;
     if (!request.contains("expectedSourceGeneration") ||
@@ -1003,16 +1020,16 @@ Json native_project_localization_sync(const Json& request, ProjectSession& sessi
             "Native localization sync requires an exact current tracking source revision.");
     std::vector<RoomPatch> edits;
     const auto& before = localization.at("sourceMessageTracking");
-    for (const auto& [key, entry] : before.items())
+    for (const auto& [key, entry] : before.object_range())
         if (!synchronized.tracking.contains(key))
             edits.push_back({RoomPatch::Operation::Remove,
                              "/localization/sourceMessageTracking/" + escape_pointer(key), ""});
-    for (const auto& [key, entry] : synchronized.tracking.items()) {
+    for (const auto& [key, entry] : synchronized.tracking.object_range()) {
         const bool prior = before.contains(key);
         if (!prior || before.at(key) != entry)
             edits.push_back({prior ? RoomPatch::Operation::Replace : RoomPatch::Operation::Add,
                              "/localization/sourceMessageTracking/" + escape_pointer(key),
-                             entry.dump()});
+                             json_access::dump(entry)});
     }
     const auto patched =
         session.patch(session.snapshot().working_revision, edits, {{path, physical_revision}});
@@ -1032,16 +1049,16 @@ Json native_project_localization_sync(const Json& request, ProjectSession& sessi
 Json native_project_localization_reconcile(const Json& request, ProjectSession& session,
                                            const std::filesystem::path& root)
 {
-    if ((request.contains("dryRun") && !request.at("dryRun").is_boolean()) ||
+    if ((request.contains("dryRun") && !request.at("dryRun").is_bool()) ||
         (request.contains("workspaceRevision") && !request.at("workspaceRevision").is_string()))
         return failure("Native localization reconciliation options are malformed.");
-    const bool dry_run = request.value("dryRun", true);
+    const bool dry_run = json_access::value_or(request, "dryRun", true);
     const auto sources = current_sources(session);
     const auto original = localization_from_physical_sources(root);
     const auto generation = native_project_source_generation(session, root);
     // A native source generation is an opaque, disk-authoritative Project
     // revision token. The client must not synthesize it from TypeScript state.
-    const auto revision = request.value("workspaceRevision", generation);
+    const auto revision = json_access::value_or(request, "workspaceRevision", generation);
     const auto plan = reconciliation_plan(original, sources, revision);
     if (dry_run) {
         Json preconditions = Json::object();
@@ -1051,11 +1068,11 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
                 continue;
             preconditions[file.path] = exact_source_revision(bytes_at(root / file.path));
         }
-        return {{"ok", true},
-                {"plan", plan},
-                {"sourceGeneration", generation},
-                {"diskPreconditions", std::move(preconditions)},
-                {"writes", Json::array()}};
+        return Json::object({{"ok", true},
+                             {"plan", plan},
+                             {"sourceGeneration", generation},
+                             {"diskPreconditions", std::move(preconditions)},
+                             {"writes", Json::array()}});
     }
     if (!request.contains("expectedWorkspaceRevision") ||
         !request.at("expectedWorkspaceRevision").is_string() || revision.empty() ||
@@ -1071,25 +1088,25 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
         !request.contains("diskPreconditions") || !request.at("diskPreconditions").is_object())
         return failure("Native reconciliation apply requires resolutions and disk preconditions.");
     const auto& decisions = request.at("resolutions");
-    for (const auto& [_, decision] : decisions.items())
-        if (!decision.is_string() || decision.get<std::string>().empty())
+    for (const auto& [_, decision] : decisions.object_range())
+        if (!decision.is_string() || decision.as<std::string>().empty())
             return failure("Native reconciliation decisions must be nonempty strings.");
     Json missing = Json::array();
-    for (const auto& group : plan.at("groups")) {
-        if (!group.at("requiresDecision").get<bool>())
+    for (const auto& group : plan.at("groups").array_range()) {
+        if (!group.at("requiresDecision").as<bool>())
             continue;
-        for (const auto& occurrence : group.at("currentOccurrences")) {
-            const auto id = occurrence.at("id").get<std::string>();
+        for (const auto& occurrence : group.at("currentOccurrences").array_range()) {
+            const auto id = occurrence.at("id").as<std::string>();
             if (!decisions.contains(id))
                 missing.push_back(id);
         }
     }
     if (!missing.empty()) {
-        std::sort(missing.begin(), missing.end());
-        return {{"ok", false},
-                {"status", "needs-decision"},
-                {"plan", plan},
-                {"occurrenceIds", missing}};
+        std::sort(missing.array_range().begin(), missing.array_range().end());
+        return Json::object({{"ok", false},
+                             {"status", "needs-decision"},
+                             {"plan", plan},
+                             {"occurrenceIds", missing}});
     }
     const auto synced = synchronize(original, sources);
     Json next = original;
@@ -1100,22 +1117,23 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
         by_current.emplace(current.identity(), current);
     std::map<std::string, ReconcilePrevious> by_previous;
     for (const auto& previous : reconcile_previous(next))
-        by_previous.emplace(previous.occurrence.at("messageId").get<std::string>(), previous);
+        by_previous.emplace(previous.occurrence.at("messageId").as<std::string>(), previous);
     std::set<std::string> used_previous;
     std::set<std::string> relinked;
     std::set<std::string> materialized;
     std::set<std::string> orphaned;
     std::set<std::string> collected;
-    for (const auto& group : plan.at("groups")) {
-        const std::set<std::string> allowed(group.at("previousMessageIds").begin(),
-                                            group.at("previousMessageIds").end());
-        for (const auto& occurrence : group.at("currentOccurrences")) {
-            const auto current_id = occurrence.at("id").get<std::string>();
+    for (const auto& group : plan.at("groups").array_range()) {
+        std::set<std::string> allowed;
+        for (const auto& id : group.at("previousMessageIds").array_range())
+            allowed.insert(id.as<std::string>());
+        for (const auto& occurrence : group.at("currentOccurrences").array_range()) {
+            const auto current_id = occurrence.at("id").as<std::string>();
             const auto found = by_current.find(current_id);
             if (found == by_current.end())
                 return failure("Current Message identity changed during reconciliation.");
             const auto& current = found->second;
-            const auto selection = decisions.value(current_id, std::string("new"));
+            const auto selection = json_access::value_or(decisions, current_id, std::string("new"));
             std::string message_id;
             if (selection == "new") {
                 message_id = new_message_id(current);
@@ -1127,7 +1145,8 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
                 relinked.insert(message_id);
                 if (next.at("orphanedMessages").contains(message_id)) {
                     const auto& source = next.at("orphanedMessages").at(message_id);
-                    for (const auto& [locale, translation] : source.at("translations").items())
+                    for (const auto& [locale, translation] :
+                         source.at("translations").object_range())
                         next["translations"][locale][message_id] = translation;
                     next["orphanedMessages"].erase(message_id);
                 }
@@ -1136,12 +1155,12 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
                              ? next.at("sourceMessageTracking").at(current.key)
                              : entry_json(current.source);
             Json occurrences = Json::array();
-            for (const auto& prior : entry.at("occurrences"))
+            for (const auto& prior : entry.at("occurrences").array_range())
                 if (prior.at("messageId") != message_id &&
                     prior.at("ordinal") != current.occurrence.ordinal)
                     occurrences.push_back(prior);
             occurrences.push_back(occurrence_json(current, message_id));
-            std::sort(occurrences.begin(), occurrences.end(),
+            std::sort(occurrences.array_range().begin(), occurrences.array_range().end(),
                       [](const auto& left, const auto& right) {
                           if (left.at("ordinal") != right.at("ordinal"))
                               return left.at("ordinal") < right.at("ordinal");
@@ -1151,9 +1170,9 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
             next["sourceMessageTracking"][current.key] = std::move(entry);
         }
     }
-    for (const auto& group : plan.at("groups")) {
-        for (const auto& prior_view : group.at("previousOccurrences")) {
-            const auto message_id = prior_view.at("messageId").get<std::string>();
+    for (const auto& group : plan.at("groups").array_range()) {
+        for (const auto& prior_view : group.at("previousOccurrences").array_range()) {
+            const auto message_id = prior_view.at("messageId").as<std::string>();
             if (used_previous.contains(message_id))
                 continue;
             const auto found = by_previous.find(message_id);
@@ -1164,7 +1183,7 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
                 next.at("sourceMessageTracking").contains(previous.source_key)) {
                 auto& entry = next["sourceMessageTracking"][previous.source_key];
                 Json kept = Json::array();
-                for (const auto& occurrence : entry.at("occurrences"))
+                for (const auto& occurrence : entry.at("occurrences").array_range())
                     if (occurrence.at("messageId") != message_id)
                         kept.push_back(occurrence);
                 if (kept.empty())
@@ -1180,28 +1199,29 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
             }
             if (previous.origin == "tracked") {
                 Json translations = Json::object();
-                for (auto it = next["translations"].begin(); it != next["translations"].end();) {
-                    if (it.value().contains(message_id)) {
-                        translations[it.key()] = it.value().at(message_id);
-                        it.value().erase(message_id);
+                for (auto it = next["translations"].object_range().begin();
+                     it != next["translations"].object_range().end();) {
+                    if (it->value().contains(message_id)) {
+                        translations[it->key()] = it->value().at(message_id);
+                        it->value().erase(message_id);
                     }
-                    if (it.value().empty())
+                    if (it->value().empty())
                         it = next["translations"].erase(it);
                     else
                         ++it;
                 }
-                next["orphanedMessages"][message_id] = {
-                    {"family", previous.family},
-                    {"ownerKey", previous.owner_key},
-                    {"sourcePath", previous.source_path},
-                    {"sourceSnapshotFingerprint", previous.source_snapshot_fingerprint},
-                    {"occurrence", previous.occurrence},
-                    {"translations", translations}};
+                next["orphanedMessages"][message_id] = Json::object(
+                    {{"family", previous.family},
+                     {"ownerKey", previous.owner_key},
+                     {"sourcePath", previous.source_path},
+                     {"sourceSnapshotFingerprint", previous.source_snapshot_fingerprint},
+                     {"occurrence", previous.occurrence},
+                     {"translations", translations}});
             }
             orphaned.insert(message_id);
         }
     }
-    Json result{{"ok", true}, {"status", "applied"}, {"writes", Json::array()}};
+    Json result = Json::object({{"ok", true}, {"status", "applied"}, {"writes", Json::array()}});
     const auto add_ids = [&](const char* key, const auto& ids) {
         result[key] = Json::array();
         for (const auto& id : ids)
@@ -1217,18 +1237,18 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
     std::set<std::string> affected;
     auto compare_records = [&](const Json& before, const Json& after, std::string pointer,
                                auto owner) {
-        for (const auto& [key, value] : before.items())
+        for (const auto& [key, value] : before.object_range())
             if (!after.contains(key)) {
                 patches.push_back(
                     {RoomPatch::Operation::Remove, pointer + escape_pointer(key), ""});
                 affected.insert(owner(key));
             }
-        for (const auto& [key, value] : after.items()) {
+        for (const auto& [key, value] : after.object_range()) {
             const bool existing = before.contains(key);
             if (!existing || before.at(key) != value) {
                 patches.push_back(
                     {existing ? RoomPatch::Operation::Replace : RoomPatch::Operation::Add,
-                     pointer + escape_pointer(key), value.dump()});
+                     pointer + escape_pointer(key), json_access::dump(value)});
                 affected.insert(owner(key));
             }
         }
@@ -1240,12 +1260,12 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
                     "/localization/orphanedMessages/",
                     [](const std::string&) { return std::string("i18n/orphans.yaml"); });
     std::set<std::string> locales;
-    for (const auto& [locale, _] : original.at("translations").items())
+    for (const auto& [locale, _] : original.at("translations").object_range())
         locales.insert(locale);
-    for (const auto& [locale, _] : next.at("translations").items())
+    for (const auto& [locale, _] : next.at("translations").object_range())
         locales.insert(locale);
     for (const auto& locale : locales) {
-        const auto empty = Json::object();
+        const Json empty = Json::object();
         const auto& before = original.at("translations").contains(locale)
                                  ? original.at("translations").at(locale)
                                  : empty;
@@ -1260,7 +1280,7 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
         if (!request.at("diskPreconditions").contains(owner) ||
             !request.at("diskPreconditions").at(owner).is_string())
             return failure("Missing source revision for reconciliation owner: " + owner);
-        const auto expected = request.at("diskPreconditions").at(owner).get<std::string>();
+        const auto expected = request.at("diskPreconditions").at(owner).as<std::string>();
         const auto observed = std::filesystem::is_regular_file(root / owner)
                                   ? exact_source_revision(bytes_at(root / owner))
                                   : std::string("absent");
@@ -1274,15 +1294,16 @@ Json native_project_localization_reconcile(const Json& request, ProjectSession& 
     if (!patched.snapshot.valid) {
         Json diagnostics = Json::array();
         for (const auto& issue : patched.snapshot.diagnostics) {
-            diagnostics.push_back(
-                {{"code", issue.code}, {"path", issue.path}, {"message", issue.message}});
+            diagnostics.push_back(Json::object(
+                {{"code", issue.code}, {"path", issue.path}, {"message", issue.message}}));
             if (diagnostics.size() == 12)
                 break;
         }
-        return {{"ok", false},
-                {"error", "Native reconciliation would leave an invalid dependent Project; "
-                          "no localization source was written."},
-                {"diagnostics", diagnostics}};
+        return Json::object(
+            {{"ok", false},
+             {"error", "Native reconciliation would leave an invalid dependent Project; "
+                       "no localization source was written."},
+             {"diagnostics", diagnostics}});
     }
     std::vector<std::string> owners(affected.begin(), affected.end());
     if (!native_project_source_generation_is_current(root, generation))

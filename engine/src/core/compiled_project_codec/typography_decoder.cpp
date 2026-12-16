@@ -6,12 +6,12 @@
 namespace noveltea::core::compiled::wire::detail {
 namespace {
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 template<class F>
 void optional_field(const Json& object, const char* key, const std::string& path, F decode)
 {
-    if (const auto found = object.find(key); found != object.end())
+    if (const auto* found = json_access::member(object, key))
         decode(*found, pointer_child(path, key));
 }
 
@@ -22,8 +22,8 @@ void record(Decoder& decoder, const Json& value, const std::string& path, F deco
         decoder.error(k_code_type, "Expected an object.", path);
         return;
     }
-    for (const auto& [key, item] : value.items())
-        decode(key, item, pointer_child(path, key));
+    for (const auto& entry : value.object_range())
+        decode(std::string(entry.key()), entry.value(), pointer_child(path, entry.key()));
 }
 
 std::optional<MaterialColorValue> color(Decoder& decoder, const Json& value,
@@ -181,8 +181,8 @@ TextStyleDefinition style(Decoder& decoder, const Json& value, const std::string
 Typography decode_typography(Decoder& decoder, const Json& document)
 {
     Typography result;
-    const auto found = document.find("typography");
-    if (found == document.end())
+    const auto* found = json_access::member(document, "typography");
+    if (!found)
         return result;
     const auto& value = *found;
     const std::string path = "/typography";
@@ -224,7 +224,7 @@ Typography decode_typography(Decoder& decoder, const Json& document)
 
 namespace noveltea::core {
 
-Result<compiled::Typography, Diagnostics> decode_compiled_typography(const nlohmann::json& document,
+Result<compiled::Typography, Diagnostics> decode_compiled_typography(const jsoncons::json& document,
                                                                      std::string source_path)
 {
     compiled::wire::detail::Decoder decoder(std::move(source_path));

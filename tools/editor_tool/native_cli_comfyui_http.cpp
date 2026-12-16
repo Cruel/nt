@@ -1,4 +1,5 @@
 #include "native_cli_comfyui_http.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <array>
@@ -34,7 +35,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::ordered_json;
+using Json = jsoncons::ojson;
+namespace json_access = noveltea::core::json_access;
 constexpr std::size_t max_response = 1024 * 1024;
 
 struct Url {
@@ -82,11 +84,11 @@ ComfyUiHttpResult parse_json_response(const std::string& text, bool timed_out = 
 {
     if (text.empty() || text.size() > max_response)
         return {.timed_out = timed_out};
-    // JSON_NOEXCEPTION=1 makes throwing JSON::parse abort the entire CLI.
-    auto parsed = Json::parse(text, nullptr, false);
-    if (parsed.is_discarded())
+    // Decode the bounded HTTP response without throwing.
+    auto parsed = json_access::parse_ordered(text);
+    if (!parsed)
         return {};
-    return {.ok = true, .body = std::move(parsed)};
+    return {.ok = true, .body = std::move(*parsed)};
 }
 
 #if defined(_WIN32)

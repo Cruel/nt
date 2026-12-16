@@ -4,11 +4,12 @@
 #include "host/screenshot_capture.hpp"
 
 #include "noveltea/core/editor_runtime_protocol.hpp"
+#include "noveltea/core/json_access.hpp"
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -1097,16 +1098,16 @@ void PreviewHost::complete_focused_request(
         if (status == "applied")
             m_tracked_apply->committed_revision = focused_content_owner().revision;
     }
-    nlohmann::json encoded = nlohmann::json::array();
+    jsoncons::json encoded = jsoncons::json::array();
     for (const auto& diagnostic : diagnostics) {
         const auto severity = diagnostic.severity == core::ErrorSeverity::Info      ? "info"
                               : diagnostic.severity == core::ErrorSeverity::Warning ? "warning"
                                                                                     : "error";
-        encoded.push_back(nlohmann::json{{"severity", severity},
-                                         {"code", diagnostic.code},
-                                         {"message", diagnostic.message},
-                                         {"path", diagnostic.json_pointer},
-                                         {"sourcePath", diagnostic.source_path}});
+        encoded.push_back(jsoncons::json::object({{"severity", severity},
+                                                  {"code", diagnostic.code},
+                                                  {"message", diagnostic.message},
+                                                  {"path", diagnostic.json_pointer},
+                                                  {"sourcePath", diagnostic.source_path}}));
     }
     const auto kind =
         request.kind == core::editor::FocusedEditorDocumentKind::Layout   ? "layout-preview"
@@ -1117,7 +1118,7 @@ void PreviewHost::complete_focused_request(
         : request.character_adapter                                       ? "character-preview"
         : request.material_adapter                                        ? "material-preview"
                                                                           : "stage-preview";
-    const auto encoded_text = encoded.dump();
+    const auto encoded_text = core::json_access::dump(encoded);
     const auto status_text = std::string(status);
     preview_bridge::emit_focused_document_applied(
         request.request_id.c_str(), host_generation(), request.apply_sequence,

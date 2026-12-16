@@ -22,8 +22,9 @@
 #include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/render/material_contract.hpp"
 #include "../support/json_test_utils.hpp"
+#include "../support/json_catch_string_makers.hpp"
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <array>
@@ -58,7 +59,7 @@ bool has_code(const core::Diagnostics& diagnostics, std::string_view code)
         [code](const core::Diagnostic& diagnostic) { return diagnostic.code == code; });
 }
 
-nlohmann::json read_compiled_project_golden(std::string_view name)
+jsoncons::json read_compiled_project_golden(std::string_view name)
 {
     const std::string path = std::string(NOVELTEA_SOURCE_DIR) +
                              "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -67,46 +68,46 @@ nlohmann::json read_compiled_project_golden(std::string_view name)
     REQUIRE(file.good());
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
-    auto value = nlohmann::json::parse(text, nullptr, false);
-    REQUIRE_FALSE(value.is_discarded());
+    auto value = noveltea::core::json_access::parse(text).value();
+
     return value;
 }
 
-nlohmann::json read_comprehensive_project()
+jsoncons::json read_comprehensive_project()
 {
     return read_compiled_project_golden("comprehensive");
 }
 
-nlohmann::json scene_prediction_test_document()
+jsoncons::json scene_prediction_test_document()
 {
     auto document = read_compiled_project_golden("scene-program");
     const auto asset_ref = [](std::string_view value) {
-        return nlohmann::json{{"kind", "asset"}, {"id", value}};
+        return jsoncons::json(jsoncons::json::object({{"kind", "asset"}, {"id", value}}));
     };
     const auto scene_ref = [](std::string_view value) {
-        return nlohmann::json{{"kind", "scene"}, {"id", value}};
+        return jsoncons::json(jsoncons::json::object({{"kind", "scene"}, {"id", value}}));
     };
     const auto point = [&](std::string_view scene,
                            std::optional<std::string_view> step = std::nullopt,
                            bool terminal = false) {
         if (step)
-            return nlohmann::json{
-                {"kind", "scene-step"}, {"scene", scene_ref(scene)}, {"stepId", *step}};
-        return nlohmann::json{{"kind", terminal ? "scene-terminal" : "scene-entry"},
-                              {"scene", scene_ref(scene)}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"kind", "scene-step"}, {"scene", scene_ref(scene)}, {"stepId", *step}}));
+        return jsoncons::json(jsoncons::json::object(
+            {{"kind", terminal ? "scene-terminal" : "scene-entry"}, {"scene", scene_ref(scene)}}));
     };
     const auto sequential = [](std::optional<std::size_t> successor) {
-        return nlohmann::json{
-            {"kind", "sequential"},
-            {"successor", successor ? nlohmann::json(*successor) : nlohmann::json(nullptr)}};
+        return jsoncons::json(jsoncons::json::object(
+            {{"kind", "sequential"},
+             {"successor", successor ? jsoncons::json(*successor) : jsoncons::json(nullptr)}}));
     };
 
     for (const auto scene_id :
          {"prediction-child", "prediction-detached", "prediction-horizon", "prediction-decision"}) {
-        auto scene = document["definitions"]["scenes"][0];
+        auto scene = jsoncons::json(document["definitions"]["scenes"][0]);
         scene["id"] = scene_id;
-        scene["program"]["events"] = nlohmann::json::array();
-        scene["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+        scene["program"]["events"] = jsoncons::json::array();
+        scene["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
         document["definitions"]["scenes"].push_back(std::move(scene));
     }
 
@@ -118,35 +119,37 @@ nlohmann::json scene_prediction_test_document()
         "image-prediction-after-strong",       "image-prediction-branch-expected",
         "image-prediction-branch-alternative", "image-prediction-choice-a",
         "image-prediction-choice-b",           "image-prediction-after-lua"};
-    nlohmann::json dependency_groups = nlohmann::json::array();
+    jsoncons::json dependency_groups = jsoncons::json::array();
     for (const auto& asset : assets) {
-        document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                                   {"id", asset},
-                                                   {"kind", "image"},
-                                                   {"path", "assets/images/" + asset + ".png"},
-                                                   {"sampling", "linear"},
-                                                   {"width", 64},
-                                                   {"height", 64}});
-        dependency_groups.push_back(
-            nlohmann::json::array({{{"kind", "asset"}, {"asset", asset_ref(asset)}}}));
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                    {"id", asset},
+                                    {"kind", "image"},
+                                    {"path", "assets/images/" + asset + ".png"},
+                                    {"sampling", "linear"},
+                                    {"width", 64},
+                                    {"height", 64}}));
+        dependency_groups.push_back(jsoncons::json::array(
+            {jsoncons::json::object({{"kind", "asset"}, {"asset", asset_ref(asset)}})}));
     }
     const auto group = [&](std::string_view asset) {
         return static_cast<std::size_t>(
             std::distance(assets.begin(), std::find(assets.begin(), assets.end(), asset)));
     };
-    const auto slice = [&](nlohmann::json prediction_point, std::optional<std::string_view> asset,
-                           nlohmann::json control, std::string_view frontier = "normal",
-                           nlohmann::json program = nlohmann::json::array()) {
-        return nlohmann::json{{"point", std::move(prediction_point)},
-                              {"dependencyGroups", asset ? nlohmann::json::array({group(*asset)})
-                                                         : nlohmann::json::array()},
-                              {"conditionFalseSuccessor", nullptr},
-                              {"control", std::move(control)},
-                              {"frontier", frontier},
-                              {"program", std::move(program)}};
+    const auto slice = [&](jsoncons::json prediction_point, std::optional<std::string_view> asset,
+                           jsoncons::json control, std::string_view frontier = "normal",
+                           jsoncons::json program = jsoncons::json::array()) {
+        return jsoncons::json(jsoncons::json::object(
+            {{"point", std::move(prediction_point)},
+             {"dependencyGroups",
+              asset ? jsoncons::json::array({group(*asset)}) : jsoncons::json::array()},
+             {"conditionFalseSuccessor", nullptr},
+             {"control", std::move(control)},
+             {"frontier", frontier},
+             {"program", std::move(program)}}));
     };
 
-    nlohmann::json slices = nlohmann::json::array();
+    jsoncons::json slices = jsoncons::json::array();
     slices.push_back(
         slice(point("prediction-child"), "image-prediction-child-stage", sequential(1)));
     slices.push_back(slice(point("prediction-child", "child-late"), "image-prediction-child-late",
@@ -163,18 +166,18 @@ nlohmann::json scene_prediction_test_document()
         slice(point("prediction-horizon"), "image-prediction-parent-stage", sequential(7)));
     slices.push_back(
         slice(point("prediction-horizon", "await-child"), std::nullopt, sequential(8), "normal",
-              nlohmann::json::array(
-                  {{{"kind", "call-scene"}, {"scene", scene_ref("prediction-child")}}})));
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"kind", "call-scene"}, {"scene", scene_ref("prediction-child")}})})));
     slices.push_back(slice(point("prediction-horizon", "caller-after"),
                            "image-prediction-caller-after", sequential(9)));
     slices.push_back(slice(point("prediction-horizon", "short-wait"), std::nullopt, sequential(10),
                            "short-wait"));
     slices.push_back(slice(point("prediction-horizon", "after-short"),
                            "image-prediction-after-short", sequential(11)));
-    slices.push_back(slice(point("prediction-horizon", "start-detached"), std::nullopt,
-                           sequential(12), "normal",
-                           nlohmann::json::array({{{"kind", "start-detached-scene"},
-                                                   {"scene", scene_ref("prediction-detached")}}})));
+    slices.push_back(slice(
+        point("prediction-horizon", "start-detached"), std::nullopt, sequential(12), "normal",
+        jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "start-detached-scene"}, {"scene", scene_ref("prediction-detached")}})})));
     slices.push_back(slice(point("prediction-horizon", "foreground-after-detached"),
                            "image-prediction-foreground", sequential(13)));
     slices.push_back(slice(point("prediction-horizon", "strong-wait"), std::nullopt, sequential(14),
@@ -184,57 +187,65 @@ nlohmann::json scene_prediction_test_document()
     slices.push_back(slice(point("prediction-horizon", std::nullopt, true), std::nullopt,
                            sequential(std::nullopt)));
     slices.push_back(slice(point("prediction-decision"), std::nullopt, sequential(17)));
-    const auto count_condition =
-        nlohmann::json{{"kind", "global-property-comparison"},
-                       {"property", {{"kind", "property"}, {"id", "count"}}},
-                       {"operator", "greater-equal"},
-                       {"value", 2}};
-    const auto lua_condition =
-        nlohmann::json{{"kind", "lua-predicate"}, {"source", "prediction_branch()"}};
-    slices.push_back(slice(
-        point("prediction-decision", "decision-branch"), std::nullopt,
-        {{"kind", "branch"},
-         {"branches", nlohmann::json::array({{{"condition", count_condition}, {"target", 19}},
-                                             {{"condition", lua_condition}, {"target", 18}}})},
-         {"fallback", 19}}));
+    const auto count_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "global-property-comparison"},
+         {"property", jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+         {"operator", "greater-equal"},
+         {"value", 2}}));
+    const auto lua_condition = jsoncons::json(
+        jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "prediction_branch()"}}));
+    slices.push_back(
+        slice(point("prediction-decision", "decision-branch"), std::nullopt,
+              jsoncons::json::object(
+                  {{"kind", "branch"},
+                   {"branches",
+                    jsoncons::json::array(
+                        {jsoncons::json::object({{"condition", count_condition}, {"target", 19}}),
+                         jsoncons::json::object({{"condition", lua_condition}, {"target", 18}})})},
+                   {"fallback", 19}})));
     slices.push_back(slice(point("prediction-decision", "branch-alternative"),
                            "image-prediction-branch-alternative", sequential(19)));
     slices.push_back(slice(point("prediction-decision", "branch-expected"),
                            "image-prediction-branch-expected", sequential(20)));
-    const auto flag_condition = nlohmann::json{{"kind", "global-property-comparison"},
-                                               {"property", {{"kind", "property"}, {"id", "flag"}}},
-                                               {"operator", "truthy"}};
+    const auto flag_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "global-property-comparison"},
+         {"property", jsoncons::json::object({{"kind", "property"}, {"id", "flag"}})},
+         {"operator", "truthy"}}));
     slices.push_back(slice(
         point("prediction-decision", "decision-choice"), std::nullopt,
-        {{"kind", "choice"},
-         {"options",
-          nlohmann::json::array(
-              {{{"optionId", "choice-a"},
-                {"condition", flag_condition},
-                {"programs", nlohmann::json::array()},
-                {"target", 21}},
-               {{"optionId", "choice-b"},
-                {"condition", {{"kind", "lua-predicate"}, {"source", "prediction_choice_b()"}}},
-                {"programs", nlohmann::json::array()},
-                {"target", 22}}})}},
+        jsoncons::json::object(
+            {{"kind", "choice"},
+             {"options",
+              jsoncons::json::array({jsoncons::json::object({{"optionId", "choice-a"},
+                                                             {"condition", flag_condition},
+                                                             {"programs", jsoncons::json::array()},
+                                                             {"target", 21}}),
+                                     jsoncons::json::object(
+                                         {{"optionId", "choice-b"},
+                                          {"condition", jsoncons::json::object(
+                                                            {{"kind", "lua-predicate"},
+                                                             {"source", "prediction_choice_b()"}})},
+                                          {"programs", jsoncons::json::array()},
+                                          {"target", 22}})})}}),
         "decision"));
     slices.push_back(slice(point("prediction-decision", "choice-a-target"),
                            "image-prediction-choice-a", sequential(23)));
     slices.push_back(slice(point("prediction-decision", "choice-b-target"),
                            "image-prediction-choice-b", sequential(23)));
     slices.push_back(slice(point("prediction-decision", "opaque-lua"), std::nullopt, sequential(24),
-                           "normal", nlohmann::json::array({{{"kind", "opaque"}}})));
+                           "normal",
+                           jsoncons::json::array({jsoncons::json::object({{"kind", "opaque"}})})));
     slices.push_back(slice(point("prediction-decision", "after-lua"), "image-prediction-after-lua",
                            sequential(25)));
     slices.push_back(slice(point("prediction-decision", std::nullopt, true), std::nullopt,
                            sequential(std::nullopt)));
 
-    document["flowPrediction"] = {{"dependencyGroups", std::move(dependency_groups)},
-                                  {"slices", std::move(slices)}};
+    document["flowPrediction"] = jsoncons::json::object(
+        {{"dependencyGroups", std::move(dependency_groups)}, {"slices", std::move(slices)}});
     return document;
 }
 
-nlohmann::json dialogue_prediction_test_document()
+jsoncons::json dialogue_prediction_test_document()
 {
     auto document = read_compiled_project_golden("dialogue-program");
     auto& groups = document["flowPrediction"]["dependencyGroups"];
@@ -242,31 +253,38 @@ nlohmann::json dialogue_prediction_test_document()
 
     const auto add_marker = [&](std::string_view name) {
         const std::string asset{name};
-        document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                                   {"id", asset},
-                                                   {"kind", "image"},
-                                                   {"path", "assets/images/" + asset + ".png"},
-                                                   {"sampling", "linear"},
-                                                   {"width", 64},
-                                                   {"height", 64}});
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                    {"id", asset},
+                                    {"kind", "image"},
+                                    {"path", "assets/images/" + asset + ".png"},
+                                    {"sampling", "linear"},
+                                    {"width", 64},
+                                    {"height", 64}}));
         const auto index = groups.size();
-        groups.push_back(nlohmann::json::array(
-            {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", asset}}}}}));
+        groups.push_back(jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "asset"},
+             {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", asset}})}})}));
         return index;
     };
     const auto attach = [&](std::string_view stage, std::optional<std::string_view> segment,
                             std::optional<std::string_view> edge, std::size_t cursor,
                             std::string_view marker) {
         const auto group = add_marker(marker);
-        for (auto& slice : slices) {
+        for (auto& slice : (slices).array_range()) {
             const auto& point = slice["point"];
-            if (point.value("kind", "") != "dialogue-position" ||
-                point["dialogue"].value("id", "") != "intro" || point.value("stage", "") != stage ||
-                point.value("cursor", 0U) != cursor)
+            if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                    "dialogue-position" ||
+                noveltea::core::json_access::value_or(point["dialogue"], "id", std::string("")) !=
+                    "intro" ||
+                noveltea::core::json_access::value_or(point, "stage", std::string("")) != stage ||
+                noveltea::core::json_access::value_or(point, "cursor", 0U) != cursor)
                 continue;
-            if (segment && point.value("segmentId", "") != *segment)
+            if (segment && noveltea::core::json_access::value_or(point, "segmentId",
+                                                                 std::string("")) != *segment)
                 continue;
-            if (edge && point.value("edgeId", "") != *edge)
+            if (edge &&
+                noveltea::core::json_access::value_or(point, "edgeId", std::string("")) != *edge)
                 continue;
             slice["dependencyGroups"].push_back(group);
             return;
@@ -285,32 +303,42 @@ nlohmann::json dialogue_prediction_test_document()
     attach("follow-edge", std::nullopt, "start-choice", 0, "image-dialogue-continuation");
 
     const auto child_group = add_marker("image-dialogue-child");
-    for (auto& slice : slices) {
+    for (auto& slice : (slices).array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-entry" &&
-            point["scene"].value("id", "") == "opening") {
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-entry" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "opening") {
             slice["dependencyGroups"].push_back(child_group);
             break;
         }
     }
     const auto room_completion_group = add_marker("image-dialogue-room-completion");
-    for (auto& slice : slices) {
+    for (auto& slice : (slices).array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "room-lifecycle" &&
-            point["room"].value("id", "") == "start" &&
-            point.value("stage", "") == "presentation") {
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "room-lifecycle" &&
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) ==
+                "start" &&
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) ==
+                "presentation") {
             slice["dependencyGroups"].push_back(room_completion_group);
             break;
         }
     }
-    for (auto& slice : slices) {
+    for (auto& slice : (slices).array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "dialogue-position" &&
-            point["dialogue"].value("id", "") == "intro" &&
-            point.value("stage", "") == "present-segment" &&
-            point.value("segmentId", "") == "dialogue-lua") {
-            slice["program"] = nlohmann::json::array(
-                {{{"kind", "call-scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}}});
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "dialogue-position" &&
+            noveltea::core::json_access::value_or(point["dialogue"], "id", std::string("")) ==
+                "intro" &&
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) ==
+                "present-segment" &&
+            noveltea::core::json_access::value_or(point, "segmentId", std::string("")) ==
+                "dialogue-lua") {
+            slice["program"] = jsoncons::json::array({jsoncons::json::object(
+                {{"kind", "call-scene"},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}})});
             slice["frontier"] = "normal";
             break;
         }
@@ -318,9 +346,9 @@ nlohmann::json dialogue_prediction_test_document()
     return document;
 }
 
-nlohmann::json shader_material_manifest()
+jsoncons::json shader_material_manifest()
 {
-    return nlohmann::json::parse(R"json({
+    return noveltea::core::json_access::parse(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
         "sprite-shader":{
@@ -378,37 +406,45 @@ nlohmann::json shader_material_manifest()
           "textures":{}
         }
       }
-    })json");
+    })json")
+        .value();
 }
 
-nlohmann::json package_manifest_for(const core::CompiledProject& project)
+jsoncons::json package_manifest_for(const core::CompiledProject& project)
 {
-    nlohmann::json entries = nlohmann::json::array({{{"path", "game"}, {"size", 10}}});
+    jsoncons::json entries =
+        jsoncons::json::array({jsoncons::json::object({{"path", "game"}, {"size", 10}})});
     for (const auto& asset : project.assets())
-        entries.push_back({{"path", asset.path}, {"size", 10}});
-    entries.push_back({{"path", "shader-materials.json"}, {"size", 10}});
-    entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}});
-    entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.fs.bin"}, {"size", 10}});
-    nlohmann::json manifest = {
+        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 10}}));
+    entries.push_back(jsoncons::json::object({{"path", "shader-materials.json"}, {"size", 10}}));
+    entries.push_back(
+        jsoncons::json::object({{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}}));
+    entries.push_back(
+        jsoncons::json::object({{"path", "shaders/bgfx/glsl-330/sprite.fs.bin"}, {"size", 10}}));
+    jsoncons::json manifest = jsoncons::json::object({
         {"format", "noveltea.runtime-package"},
         {"runtime_api_version", noveltea::core::player_runtime_api_version},
         {"kind", "runtime"},
         {"created_by", "structured-prefetch-test"},
-        {"project", {{"name", project.identity().name}, {"version", project.identity().version}}},
+        {"project", jsoncons::json::object({{"name", project.identity().name},
+                                            {"version", project.identity().version}})},
         {"display",
-         {{"reference_resolution", {{"width", 1920}, {"height", 1080}}},
-          {"world_raster_policy", "capped"},
-          {"bar_color", "#000000"}}},
+         jsoncons::json::object(
+             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", "#000000"}})},
         {"accessibility",
-         {{"ui_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}},
-          {"text_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}}}},
-        {"shader_variants", nlohmann::json::array({"glsl-330"})},
-        {"shader_materials",
-         {{"entry", "shader-materials.json"},
-          {"schema", "noveltea.shader-materials"},
-          {"sources_stripped", true}}},
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
+        {"shader_variants", jsoncons::json::array({"glsl-330"})},
+        {"shader_materials", jsoncons::json::object({{"entry", "shader-materials.json"},
+                                                     {"schema", "noveltea.shader-materials"},
+                                                     {"sources_stripped", true}})},
         {"entries", std::move(entries)},
-    };
+    });
     if (!project.required_features().empty())
         manifest["required_features"] = project.required_features();
     return manifest;
@@ -422,7 +458,7 @@ std::vector<core::RuntimePackageFile> inventory_for(const core::RuntimePackageMa
     return files;
 }
 
-core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::string source_path,
+core::LoadedCompiledPackage package_from_document(jsoncons::json document, std::string source_path,
                                                   bool include_active_text = false,
                                                   bool include_text_sampler = false)
 {
@@ -438,26 +474,28 @@ core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::
     if (include_active_text) {
         const auto* preset = material_preset_contract("active-text");
         REQUIRE(preset);
-        auto shader = material_manifest["shaders"]["sprite-shader"];
+        auto shader = jsoncons::json(material_manifest["shaders"]["sprite-shader"]);
         shader["interface_contract"] = preset->contract_identity;
         shader["interface_fingerprint"] = preset->contract_fingerprint;
-        shader["roles"] = nlohmann::json::array({"active-text"});
-        shader["samplers"] = {
-            {"s_textAtlas", {{"type", "texture2d"}, {"stage", 0u}, {"binding", nullptr}}}};
+        shader["roles"] = jsoncons::json::array({"active-text"});
+        shader["samplers"] = jsoncons::json::object(
+            {{"s_textAtlas", jsoncons::json::object(
+                                 {{"type", "texture2d"}, {"stage", 0u}, {"binding", nullptr}})}});
         if (include_text_sampler)
-            shader["samplers"]["s_pattern"] = {
-                {"type", "texture2d"}, {"stage", 1u}, {"binding", nullptr}};
+            shader["samplers"]["s_pattern"] = jsoncons::json::object(
+                {{"type", "texture2d"}, {"stage", 1u}, {"binding", nullptr}});
         material_manifest["shaders"]["text-shader"] = std::move(shader);
-        material_manifest["materials"]["text-material"] = {{"display_name", "Text"},
-                                                           {"role", "active-text"},
-                                                           {"shader", "text-shader"},
-                                                           {"uniforms", nlohmann::json::object()},
-                                                           {"textures", nlohmann::json::object()}};
+        material_manifest["materials"]["text-material"] =
+            jsoncons::json::object({{"display_name", "Text"},
+                                    {"role", "active-text"},
+                                    {"shader", "text-shader"},
+                                    {"uniforms", jsoncons::json::object()},
+                                    {"textures", jsoncons::json::object()}});
         if (include_text_sampler)
-            material_manifest["materials"]["text-material"]["textures"]["s_pattern"] = {
-                {"source", "project:/assets/images/main.png"},
-                {"address", "clamp"},
-                {"filter", "linear"}};
+            material_manifest["materials"]["text-material"]["textures"]["s_pattern"] =
+                jsoncons::json::object({{"source", "project:/assets/images/main.png"},
+                                        {"address", "clamp"},
+                                        {"filter", "linear"}});
     }
     auto shader_materials = core::decode_shader_material_manifest(material_manifest);
     if (!shader_materials) {
@@ -481,93 +519,109 @@ core::LoadedCompiledPackage collector_package(bool include_text_style = false,
                                               bool include_stage = false)
 {
     auto document = read_comprehensive_project();
-    auto french_locale = document["localization"]["locales"].front();
+    auto french_locale = (document["localization"]["locales"]).at(0);
     french_locale["locale"] = "fr";
     french_locale["parentLocale"] = nullptr;
     french_locale["supported"] = true;
     french_locale["nativeName"] = "français";
     french_locale["displayName"] = "français";
-    french_locale["fontStack"] = nlohmann::json::array();
+    french_locale["fontStack"] = jsoncons::json::array();
     document["localization"]["locales"].push_back(std::move(french_locale));
     document["localization"]["catalogs"].push_back(
-        {{"locale", "fr"}, {"entries", nlohmann::json::array()}});
-    document["resources"]["assets"].push_back(
-        {{"aliases", nlohmann::json::array()},
+        jsoncons::json::object({{"locale", "fr"}, {"entries", jsoncons::json::array()}}));
+    document["resources"]["assets"].push_back(jsoncons::json::object(
+        {{"aliases", jsoncons::json::array()},
          {"id", "image-current"},
          {"kind", "image"},
          {"path", "assets/images/current.png"},
          {"sampling", "linear"},
          {"width", 64},
          {"height", 64},
-         {"localized", nlohmann::json::array({
-                           {{"locale", "fr"},
-                            {"state", "variant"},
-                            {"asset", {{"kind", "asset"}, {"id", "image-current-fr"}}}},
-                       })}});
-    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                               {"id", "image-current-fr"},
-                                               {"kind", "image"},
-                                               {"path", "assets/images/current-fr.png"},
-                                               {"sampling", "linear"},
-                                               {"width", 64},
-                                               {"height", 64}});
-    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                               {"id", "image-alt"},
-                                               {"kind", "image"},
-                                               {"path", "assets/images/alt.png"},
-                                               {"sampling", "nearest"},
-                                               {"width", 64},
-                                               {"height", 64}});
+         {"localized", jsoncons::json::array({
+                           jsoncons::json::object(
+                               {{"locale", "fr"},
+                                {"state", "variant"},
+                                {"asset", jsoncons::json::object(
+                                              {{"kind", "asset"}, {"id", "image-current-fr"}})}}),
+                       })}}));
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"id", "image-current-fr"},
+                                {"kind", "image"},
+                                {"path", "assets/images/current-fr.png"},
+                                {"sampling", "linear"},
+                                {"width", 64},
+                                {"height", 64}}));
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"id", "image-alt"},
+                                {"kind", "image"},
+                                {"path", "assets/images/alt.png"},
+                                {"sampling", "nearest"},
+                                {"width", 64},
+                                {"height", 64}}));
     auto* tower = test_support::json_object_by_id(document["stages"], "room:tower:default");
     REQUIRE(tower);
-    (*tower)["nodes"].push_back(nlohmann::json::parse(R"({
+    (*tower)["nodes"].push_back(noveltea::core::json_access::parse(R"({
         "id":"background","plane":"world-background",
         "bounds":{"x":0,"y":0,"width":1920,"height":1080},
         "visual":{"kind":"image","image":{"kind":"asset","id":"image-alt"}}
-    })"));
-    document["definitions"]["scenes"][0]["stage"]["background"]["asset"] = {{"id", "image-main"},
-                                                                            {"kind", "asset"}};
-    document["definitions"]["scenes"][0]["terminal"] = {
-        {"kind", "continue-dialogue"}, {"dialogue", {{"id", "intro"}, {"kind", "dialogue"}}}};
-    document["definitions"]["dialogues"][0]["completion"] = {
-        {"kind", "scene"}, {"scene", {{"id", "opening"}, {"kind", "scene"}}}};
-    auto use_verb = document["definitions"]["verbs"][0];
+    })")
+                                    .value());
+    document["definitions"]["scenes"][0]["stage"]["background"]["asset"] =
+        jsoncons::json::object({{"id", "image-main"}, {"kind", "asset"}});
+    document["definitions"]["scenes"][0]["terminal"] = jsoncons::json::object(
+        {{"kind", "continue-dialogue"},
+         {"dialogue", jsoncons::json::object({{"id", "intro"}, {"kind", "dialogue"}})}});
+    document["definitions"]["dialogues"][0]["completion"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"id", "opening"}, {"kind", "scene"}})}});
+    auto use_verb = jsoncons::json(document["definitions"]["verbs"][0]);
     use_verb["id"] = "use";
-    use_verb["slots"] = nlohmann::json::array(
-        {{{"id", "target"},
-          {"label", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Target"}}}}},
-          {"prompt", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Target"}}}}},
-          {"selectors", nlohmann::json::array({{{"kind", "any-subject"}}})}}});
-    use_verb["bindingOrder"] = nlohmann::json::array({"target"});
-    use_verb["offers"] = nlohmann::json::array();
+    use_verb["slots"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "target"},
+         {"label",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Target"}})}})},
+         {"prompt",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Target"}})}})},
+         {"selectors",
+          jsoncons::json::array({jsoncons::json::object({{"kind", "any-subject"}})})}})});
+    use_verb["bindingOrder"] = jsoncons::json::array({"target"});
+    use_verb["offers"] = jsoncons::json::array();
     document["definitions"]["verbs"].push_back(std::move(use_verb));
-    const auto alpha_hotspot =
-        nlohmann::json::array({{{"target", {{"kind", "owner"}}},
-                                {"condition", {{"kind", "always"}}},
-                                {"highlight", {{"kind", "default"}}},
-                                {"id", "shared-alpha"},
-                                {"inputOrder", 0},
-                                {"label", "Shared alpha"},
-                                {"cursor", nullptr},
-                                {"sampleVisualAlpha", true},
-                                {"shape",
-                                 {{"kind", "rect"},
-                                  {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
-                                  {"motionTracks", nlohmann::json::array()}}}}});
+    const auto alpha_hotspot = jsoncons::json::array({jsoncons::json::object(
+        {{"target", jsoncons::json::object({{"kind", "owner"}})},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
+         {"highlight", jsoncons::json::object({{"kind", "default"}})},
+         {"id", "shared-alpha"},
+         {"inputOrder", 0},
+         {"label", "Shared alpha"},
+         {"cursor", nullptr},
+         {"sampleVisualAlpha", true},
+         {"shape", jsoncons::json::object(
+                       {{"kind", "rect"},
+                        {"bounds",
+                         jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}})},
+                        {"motionTracks", jsoncons::json::array()}})}})});
     auto* coin = test_support::json_object_by_id(document["definitions"]["interactables"], "coin");
     REQUIRE(coin != nullptr);
-    (*coin)["presentation"]["inputRegions"] = nlohmann::json::array(
-        {{{"target", {{"kind", "owner"}}},
-          {"condition", {{"kind", "always"}}},
-          {"highlight", {{"kind", "none"}}},
-          {"id", "coin-none"},
-          {"inputOrder", 0},
-          {"label", "Coin none"},
-          {"cursor", nullptr},
-          {"shape",
-           {{"kind", "rect"},
-            {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-            {"motionTracks", nlohmann::json::array()}}}}});
+    (*coin)["presentation"]["inputRegions"] = jsoncons::json::array({jsoncons::json::object(
+        {{"target", jsoncons::json::object({{"kind", "owner"}})},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
+         {"highlight", jsoncons::json::object({{"kind", "none"}})},
+         {"id", "coin-none"},
+         {"inputOrder", 0},
+         {"label", "Coin none"},
+         {"cursor", nullptr},
+         {"shape", jsoncons::json::object(
+                       {{"kind", "rect"},
+                        {"bounds", jsoncons::json::object(
+                                       {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}})},
+                        {"motionTracks", jsoncons::json::array()}})}})});
     auto* key = test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(key != nullptr);
     (*key)["presentation"]["inputRegions"] = alpha_hotspot;
@@ -575,48 +629,58 @@ core::LoadedCompiledPackage collector_package(bool include_text_style = false,
     REQUIRE(hall);
     auto* background = test_support::json_object_by_id((*hall)["nodes"], "background");
     REQUIRE(background);
-    (*background)["inputRegions"] = nlohmann::json::parse(R"([
+    (*background)["inputRegions"] = noveltea::core::json_access::parse(R"([
         {"id":"hall-door","shape":"normalized-rect",
          "rect":{"x":0.25,"y":0.25,"width":0.5,"height":0.5},
          "alphaMask":{"kind":"asset","id":"image-main"},
          "highlight":{"kind":"default"}}
-    ])");
-    document["roomStageMounts"]["hall"][0]["regionBindings"] = nlohmann::json::parse(R"([
+    ])")
+                                        .value();
+    document["roomStageMounts"]["hall"][0]["regionBindings"] =
+        noveltea::core::json_access::parse(R"([
         {"node":{"compositionInstances":[],"terminal":["background"]},"regionId":"hall-door",
          "target":{"kind":"exit","exitId":"south-exit"}}
-    ])");
+    ])")
+            .value();
 
     if (include_text_style) {
         document["resources"]["materialInterfaces"].push_back(
-            {{"id", "text-material"},
-             {"role", "active-text"},
-             {"parameters", nlohmann::json::array()}});
-        document["typography"]["styles"]["pattern"] = {
-            {"localeOverrides", nlohmann::json::object()},
-            {"material",
-             {{"material", {{"kind", "material"}, {"id", "text-material"}}},
-              {"parameters", nlohmann::json::array()},
-              {"textures", nlohmann::json::array(
-                               {{{"name", "s_pattern"},
-                                 {"source", {{"kind", "asset"}, {"id", "image-current"}}}}})}}}};
+            jsoncons::json::object({{"id", "text-material"},
+                                    {"role", "active-text"},
+                                    {"parameters", jsoncons::json::array()}}));
+        document["typography"]["styles"]["pattern"] = jsoncons::json::object(
+            {{"localeOverrides", jsoncons::json::object()},
+             {"material",
+              jsoncons::json::object(
+                  {{"material",
+                    jsoncons::json::object({{"kind", "material"}, {"id", "text-material"}})},
+                   {"parameters", jsoncons::json::array()},
+                   {"textures",
+                    jsoncons::json::array({jsoncons::json::object(
+                        {{"name", "s_pattern"},
+                         {"source", jsoncons::json::object(
+                                        {{"kind", "asset"}, {"id", "image-current"}})}})})}})}});
         document["typography"]["defaultStyle"] = "pattern";
     }
     if (include_stage) {
-        document["roomStageMounts"]["start"] = nlohmann::json::parse(
-            R"([{"slotId":"stage","stage":{"kind":"stage","id":"stage"},"regionBindings":[{"node":{"compositionInstances":[],"terminal":["sprite"]},"regionId":"hit","target":{"kind":"exit","exitId":"north-exit"}}]}])");
+        document["roomStageMounts"]["start"] =
+            noveltea::core::json_access::parse(
+                R"([{"slotId":"stage","stage":{"kind":"stage","id":"stage"},"regionBindings":[{"node":{"compositionInstances":[],"terminal":["sprite"]},"regionId":"hit","target":{"kind":"exit","exitId":"north-exit"}}]}])")
+                .value();
         auto& stages = document["stages"];
         stages.erase(
-            std::remove_if(stages.begin(), stages.end(),
+            std::remove_if((stages).array_range().begin(), (stages).array_range().end(),
                            [](const auto& stage) { return stage["id"] == "room:start:default"; }),
-            stages.end());
-        document["stages"].push_back(nlohmann::json::parse(R"(
+            (stages).array_range().end());
+        document["stages"].push_back(noveltea::core::json_access::parse(R"(
           {"id":"stage","space":"canvas-2d","nodes":[
             {"id":"camera","camera":{"projection":"canvas-2d"}},
             {"id":"sprite","bounds":{"x":0,"y":0,"width":1,"height":1},
              "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
              "inputRegions":[{"id":"hit","shape":"bounds",
                  "alphaMask":{"kind":"asset","id":"image-current"}}]}]}
-        )"));
+        )")
+                                         .value());
     }
     return package_from_document(std::move(document), "structured-prefetch-project.json",
                                  include_text_style, include_text_style);
@@ -627,36 +691,46 @@ core::LoadedCompiledPackage animation_collector_package()
     auto document = read_comprehensive_project();
     for (const auto& id : {"animation-frame-a", "animation-frame-b", "animation-frame-c"})
         document["resources"]["assets"].push_back(
-            {{"aliases", nlohmann::json::array()},
-             {"id", id},
-             {"kind", "image"},
-             {"path", std::string("assets/images/") + id + ".png"},
-             {"sampling", "linear"},
-             {"width", 32},
-             {"height", 32}});
-    document["resources"]["animations"] = nlohmann::json::array(
-        {{{"id", "rain-loop"},
-          {"canvas", {{"width", 64}, {"height", 32}}},
-          {"defaultMotionId", "fall"},
-          {"motions",
-           nlohmann::json::array(
-               {{{"id", "fall"},
-                 {"kind", "sprite-sequence"},
-                 {"markers", nlohmann::json::array({{{"id", "quarter"}, {"timeMs", 25}}})},
-                 {"frames", nlohmann::json::array(
-                                {{{"image", {{"kind", "asset"}, {"id", "animation-frame-a"}}},
-                                  {"durationMs", 50}},
-                                 {{"image", {{"kind", "asset"}, {"id", "animation-frame-b"}}},
-                                  {"durationMs", 100}}})}},
-                {{"id", "inspect"},
-                 {"kind", "sprite-sequence"},
-                 {"markers", nlohmann::json::array()},
-                 {"frames", nlohmann::json::array(
-                                {{{"image", {{"kind", "asset"}, {"id", "animation-frame-c"}}},
-                                  {"durationMs", 100}}})}}})}}});
+            jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                    {"id", id},
+                                    {"kind", "image"},
+                                    {"path", std::string("assets/images/") + id + ".png"},
+                                    {"sampling", "linear"},
+                                    {"width", 32},
+                                    {"height", 32}}));
+    document["resources"]["animations"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "rain-loop"},
+         {"canvas", jsoncons::json::object({{"width", 64}, {"height", 32}})},
+         {"defaultMotionId", "fall"},
+         {"motions",
+          jsoncons::json::array(
+              {jsoncons::json::object(
+                   {{"id", "fall"},
+                    {"kind", "sprite-sequence"},
+                    {"markers", jsoncons::json::array(
+                                    {jsoncons::json::object({{"id", "quarter"}, {"timeMs", 25}})})},
+                    {"frames",
+                     jsoncons::json::array(
+                         {jsoncons::json::object(
+                              {{"image", jsoncons::json::object(
+                                             {{"kind", "asset"}, {"id", "animation-frame-a"}})},
+                               {"durationMs", 50}}),
+                          jsoncons::json::object(
+                              {{"image", jsoncons::json::object(
+                                             {{"kind", "asset"}, {"id", "animation-frame-b"}})},
+                               {"durationMs", 100}})})}}),
+               jsoncons::json::object(
+                   {{"id", "inspect"},
+                    {"kind", "sprite-sequence"},
+                    {"markers", jsoncons::json::array()},
+                    {"frames",
+                     jsoncons::json::array({jsoncons::json::object(
+                         {{"image", jsoncons::json::object(
+                                        {{"kind", "asset"}, {"id", "animation-frame-c"}})},
+                          {"durationMs", 100}})})}})})}})});
     auto* hall = test_support::json_object_by_id(document["stages"], "room:hall:default");
     REQUIRE(hall);
-    (*hall)["nodes"].push_back(nlohmann::json::parse(R"({
+    (*hall)["nodes"].push_back(noveltea::core::json_access::parse(R"({
         "id":"rain","plane":"world-background",
         "bounds":{"x":0,"y":0,"width":1920,"height":1080},
         "visual":{"kind":"animation","animation":{"kind":"animation","id":"rain-loop"},
@@ -664,48 +738,53 @@ core::LoadedCompiledPackage animation_collector_package()
         "materialApplication":{"material":{"kind":"material","id":"sprite-material"},
                                "parameters":[],"textures":[]},
         "visualClock":"gameplay"
-    })"));
+    })")
+                                   .value());
     auto* key = test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(key != nullptr);
-    (*key)["presentation"]["visual"] = {{"kind", "animation"},
-                                        {"animation", {{"kind", "animation"}, {"id", "rain-loop"}}},
-                                        {"motionId", nullptr},
-                                        {"playback", nullptr}};
-    (*key)["presentation"]["inputRegions"] =
-        nlohmann::json::array({{{"id", "alpha"},
-                                {"label", "Key"},
-                                {"condition", {{"kind", "always"}}},
-                                {"inputOrder", 0},
-                                {"highlight", {{"kind", "none"}}},
-                                {"target", {{"kind", "owner"}}},
-                                {"cursor", nullptr},
-                                {"sampleVisualAlpha", true},
-                                {"shape",
-                                 {{"kind", "rect"},
-                                  {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
-                                  {"motionTracks", nlohmann::json::array()}}}}});
+    (*key)["presentation"]["visual"] = jsoncons::json::object(
+        {{"kind", "animation"},
+         {"animation", jsoncons::json::object({{"kind", "animation"}, {"id", "rain-loop"}})},
+         {"motionId", nullptr},
+         {"playback", nullptr}});
+    (*key)["presentation"]["inputRegions"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "alpha"},
+         {"label", "Key"},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
+         {"inputOrder", 0},
+         {"highlight", jsoncons::json::object({{"kind", "none"}})},
+         {"target", jsoncons::json::object({{"kind", "owner"}})},
+         {"cursor", nullptr},
+         {"sampleVisualAlpha", true},
+         {"shape", jsoncons::json::object(
+                       {{"kind", "rect"},
+                        {"bounds",
+                         jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}})},
+                        {"motionTracks", jsoncons::json::array()}})}})});
     return package_from_document(std::move(document), "structured-prefetch-animation-project.json");
 }
 
 core::LoadedCompiledPackage video_animation_collector_package()
 {
     auto document = read_comprehensive_project();
-    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                               {"id", "video-source"},
-                                               {"kind", "video"},
-                                               {"path", "assets/video/source.mov"}});
-    nlohmann::json video_motion = {
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"id", "video-source"},
+                                {"kind", "video"},
+                                {"path", "assets/video/source.mov"}}));
+    jsoncons::json video_motion = jsoncons::json::object({
         {"id", "idle"},
         {"kind", "video"},
-        {"video", {{"kind", "asset"}, {"id", "video-source"}}},
-        {"sourceRange", {{"startMs", 0}, {"endMs", 150}}},
-        {"markers", nlohmann::json::array({{{"id", "middle"}, {"timeMs", 50}}})},
-    };
-    document["resources"]["animations"] = nlohmann::json::array({
-        {{"id", "video-loop"},
-         {"canvas", {{"width", 64}, {"height", 32}}},
-         {"defaultMotionId", "idle"},
-         {"motions", nlohmann::json::array({std::move(video_motion)})}},
+        {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video-source"}})},
+        {"sourceRange", jsoncons::json::object({{"startMs", 0}, {"endMs", 150}})},
+        {"markers",
+         jsoncons::json::array({jsoncons::json::object({{"id", "middle"}, {"timeMs", 50}})})},
+    });
+    document["resources"]["animations"] = jsoncons::json::array({
+        jsoncons::json::object({{"id", "video-loop"},
+                                {"canvas", jsoncons::json::object({{"width", 64}, {"height", 32}})},
+                                {"defaultMotionId", "idle"},
+                                {"motions", jsoncons::json::array({std::move(video_motion)})}}),
     });
     auto project =
         core::decode_compiled_project(document, "structured-prefetch-video-project.json");
@@ -713,7 +792,8 @@ core::LoadedCompiledPackage video_animation_collector_package()
     auto manifest_json = package_manifest_for(project.value());
     constexpr std::string_view video_path =
         "assets/.prepared-media/video-loop/idle/aaaaaaaaaaaaaaaa/opaque.webm";
-    manifest_json["entries"].push_back({{"path", video_path}, {"size", 10}});
+    manifest_json["entries"].push_back(
+        jsoncons::json::object({{"path", video_path}, {"size", 10}}));
     auto manifest = core::decode_runtime_package_manifest(manifest_json);
     REQUIRE(manifest);
     auto shader_materials = core::decode_shader_material_manifest(shader_material_manifest());
@@ -1198,10 +1278,11 @@ TEST_CASE("ActiveText mandatory admission collects explicit Materials and preser
     auto late_font = *font;
     late_font["id"] = "late-font";
     late_font["path"] = "assets/fonts/late-font.ttf";
-    late_font["aliases"] = nlohmann::json::array();
+    late_font["aliases"] = jsoncons::json::array();
     document["resources"]["assets"].push_back(std::move(late_font));
-    document["typography"]["fontFamilies"]["late-font"] = {
-        {"regular", {{"kind", "asset"}, {"id", "late-font"}}}, {"syntheticStyles", true}};
+    document["typography"]["fontFamilies"]["late-font"] = jsoncons::json::object(
+        {{"regular", jsoncons::json::object({{"kind", "asset"}, {"id", "late-font"}})},
+         {"syntheticStyles", true}});
     auto package = package_from_document(std::move(document), "active-text-admission.json", true);
     PlannerFixture fixture;
     const auto generation = fixture.manager.source_generation_on_owner();
@@ -2195,15 +2276,17 @@ TEST_CASE("Model geometry participates in mounted readiness and speculative pref
 {
     auto document = read_comprehensive_project();
     for (const auto* asset : {"prop", "unused-model"}) {
-        document["resources"]["assets"].push_back(
-            {{"aliases", nlohmann::json::array()},
+        document["resources"]["assets"].push_back(jsoncons::json::object(
+            {{"aliases", jsoncons::json::array()},
              {"id", asset},
              {"kind", "model"},
-             {"path", "assets/.prepared-models/" + std::string(asset) + "/model.ntpm"}});
+             {"path", "assets/.prepared-models/" + std::string(asset) + "/model.ntpm"}}));
     }
-    document["roomStageMounts"] = nlohmann::json::parse(
-        R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["roomStageMounts"] =
+        noveltea::core::json_access::parse(
+            R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})")
+            .value();
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"world","space":"world-3d","nodes":[
         {"id":"cam","camera":{"projection":"perspective-3d"}},
         {"id":"first","model":{"asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0,
@@ -2211,7 +2294,8 @@ TEST_CASE("Model geometry participates in mounted readiness and speculative pref
         {"id":"second","model":{"asset":{"kind":"asset","id":"prop"},"scene":1,"ozzClipCount":0,
           "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
       ]}
-    ])");
+    ])")
+                             .value();
     auto package = package_from_document(std::move(document), "model-admission.json");
     const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
     const assets::MandatoryAssetDependencyCollector collector(index);
@@ -2292,16 +2376,19 @@ TEST_CASE("Input Region exact mask realizations participate in readiness, prefet
           "[assets][structured-prefetch][spatial][input-region]")
 {
     auto document = read_comprehensive_project();
-    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                               {"id", "region-mask"},
-                                               {"kind", "image"},
-                                               {"path", "assets/images/region-mask.png"},
-                                               {"sampling", "nearest"},
-                                               {"width", 32},
-                                               {"height", 32}});
-    document["roomStageMounts"] = nlohmann::json::parse(
-        R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"id", "region-mask"},
+                                {"kind", "image"},
+                                {"path", "assets/images/region-mask.png"},
+                                {"sampling", "nearest"},
+                                {"width", 32},
+                                {"height", 32}}));
+    document["roomStageMounts"] =
+        noveltea::core::json_access::parse(
+            R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})")
+            .value();
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"cam","camera":{"projection":"canvas-2d"}},
         {"id":"sprite","bounds":{"x":0,"y":0,"width":100,"height":100},
@@ -2312,7 +2399,8 @@ TEST_CASE("Input Region exact mask realizations participate in readiness, prefet
            {"id":"second","shape":"bounds","alphaMask":{"kind":"asset","id":"region-mask"},
             "maskMode":"indexed","maskIndex":3,"highlight":{"kind":"default"}}
          ]}]}
-    ])");
+    ])")
+                             .value();
     auto package = package_from_document(std::move(document), "region-mask-admission.json");
     const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
     const assets::MandatoryAssetDependencyCollector collector(index);
@@ -2367,27 +2455,31 @@ TEST_CASE("Stage readiness and Room prefetch use mounted nested Composition depe
     auto document = read_comprehensive_project();
     for (const auto* asset : {"nested", "unmounted"}) {
         document["resources"]["assets"].push_back(
-            {{"aliases", nlohmann::json::array()},
-             {"id", asset},
-             {"kind", "image"},
-             {"path", "assets/images/" + std::string(asset) + ".png"},
-             {"sampling", "nearest"},
-             {"width", 16},
-             {"height", 16}});
+            jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                    {"id", asset},
+                                    {"kind", "image"},
+                                    {"path", "assets/images/" + std::string(asset) + ".png"},
+                                    {"sampling", "nearest"},
+                                    {"width", 16},
+                                    {"height", 16}}));
     }
-    document["roomStageMounts"] = nlohmann::json::parse(
-        R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["roomStageMounts"] =
+        noveltea::core::json_access::parse(
+            R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})")
+            .value();
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"outer","composition":{"kind":"composition","id":"outer"}}]},
       {"id":"unmounted","space":"canvas-2d","nodes":[
         {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"unmounted"}}}]}
-    ])");
-    document["compositions"] = nlohmann::json::parse(R"([
+    ])")
+                             .value();
+    document["compositions"] = noveltea::core::json_access::parse(R"([
       {"id":"outer","nodes":[{"id":"inner","composition":{"kind":"composition","id":"inner"}}]},
       {"id":"inner","nodes":[
         {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"nested"}}}]}
-    ])");
+    ])")
+                                   .value();
     auto package = package_from_document(std::move(document), "nested-stage-test");
     const auto index = assets::StructuredAssetDependencyIndex::build(
         package, "glsl-330", assets::AssetSourceGeneration{42});
@@ -2466,39 +2558,48 @@ TEST_CASE(
     auto document = read_comprehensive_project();
     for (const auto* asset : {"composition-default", "composition-cue", "composition-outside"}) {
         document["resources"]["assets"].push_back(
-            {{"aliases", nlohmann::json::array()},
-             {"id", asset},
-             {"kind", "image"},
-             {"path", "assets/images/" + std::string(asset) + ".png"},
-             {"sampling", "nearest"},
-             {"width", 16},
-             {"height", 16}});
+            jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                    {"id", asset},
+                                    {"kind", "image"},
+                                    {"path", "assets/images/" + std::string(asset) + ".png"},
+                                    {"sampling", "nearest"},
+                                    {"width", 16},
+                                    {"height", 16}}));
     }
-    document["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
     auto& scene = document["definitions"]["scenes"][0];
-    scene["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
-    auto cue = scene["program"]["events"][0];
+    scene["stage"] = jsoncons::json::object(
+        {{"kind", "staged-room"},
+         {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
+    auto cue = jsoncons::json(scene["program"]["events"][0]);
     cue["id"] = "composition-cue";
-    cue["instruction"] = nlohmann::json::parse(R"json({
+    cue["instruction"] = noveltea::core::json_access::parse(R"json({
         "id":"composition-cue","kind":"set-composition-inputs","owner":"invocation",
         "target":{"slotId":"mounted","address":{"compositionInstances":[],"terminal":["instance"]}},
         "set":{"image":{"kind":"asset","id":"composition-cue"}},"clear":[],"resetAll":false
-    })json");
-    scene["program"]["events"].insert(scene["program"]["events"].begin(), cue);
-    document["roomStageMounts"] = nlohmann::json::parse(
-        R"json({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})json");
-    document["stages"] = nlohmann::json::parse(R"json([{
+    })json")
+                             .value();
+    scene["program"]["events"].insert((scene["program"]["events"]).array_range().begin(), cue);
+    document["roomStageMounts"] =
+        noveltea::core::json_access::parse(
+            R"json({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})json")
+            .value();
+    document["stages"] = noveltea::core::json_access::parse(R"json([{
         "id":"world","space":"world-3d","nodes":[
             {"id":"camera","camera":{"projection":"perspective-3d"}},
             {"id":"instance","composition":{"kind":"composition","id":"portrait"}}
         ]
-    }])json");
-    document["compositions"] = nlohmann::json::parse(R"json([{
+    }])json")
+                             .value();
+    document["compositions"] = noveltea::core::json_access::parse(R"json([{
         "id":"portrait","inputs":{"image":{"type":"asset","allowedKinds":["image"],
             "default":{"kind":"asset","id":"composition-default"}}},
         "nodes":[{"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"composition-default"}},
             "bindings":{"visual.source":"image"}}]
-    }])json");
+    }])json")
+                                   .value();
     auto package = package_from_document(std::move(document), "composition-gate.json");
     const auto& project = package.project();
     REQUIRE(project.required_features().contains("spatial-3d"));
@@ -2797,7 +2898,7 @@ TEST_CASE("mandatory package binding submits compiled Scene-entry prediction thr
 {
     PlannerFixture fixture;
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : (document["settings"]["systemLayouts"]).array_range())
         system_layout["layout"] = nullptr;
     auto package = package_from_document(std::move(document), "scene-program.json");
     const auto generation = fixture.manager.source_generation_on_owner();
@@ -2830,7 +2931,7 @@ TEST_CASE(
 {
     PlannerFixture fixture;
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : (document["settings"]["systemLayouts"]).array_range())
         system_layout["layout"] = nullptr;
     auto package = package_from_document(std::move(document), "scene-program.json");
     const auto generation = fixture.manager.source_generation_on_owner();
@@ -2870,33 +2971,41 @@ TEST_CASE("resident Room actions are excluded prospectively and admitted only af
 {
     PlannerFixture fixture;
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                               {"height", 64},
-                                               {"id", "resident-image"},
-                                               {"kind", "image"},
-                                               {"path", "assets/images/resident.png"},
-                                               {"sampling", "linear"},
-                                               {"width", 64}});
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"height", 64},
+                                {"id", "resident-image"},
+                                {"kind", "image"},
+                                {"path", "assets/images/resident.png"},
+                                {"sampling", "linear"},
+                                {"width", 64}}));
     const auto dependency_group = document["flowPrediction"]["dependencyGroups"].size();
-    document["flowPrediction"]["dependencyGroups"].push_back(nlohmann::json::array(
-        {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "resident-image"}}}}}));
+    document["flowPrediction"]["dependencyGroups"].push_back(
+        jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "asset"},
+             {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "resident-image"}})}})}));
     const auto interaction_slice = document["flowPrediction"]["slices"].size();
-    document["flowPrediction"]["slices"].push_back(
+    document["flowPrediction"]["slices"].push_back(jsoncons::json::object(
         {{"conditionFalseSuccessor", nullptr},
-         {"control", {{"kind", "sequential"}, {"successor", nullptr}}},
-         {"dependencyGroups", nlohmann::json::array({dependency_group})},
+         {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
+         {"dependencyGroups", jsoncons::json::array({dependency_group})},
          {"frontier", "normal"},
          {"point",
-          {{"kind", "interaction-rule"},
-           {"interaction", {{"kind", "interaction"}, {"id", "look"}}},
-           {"ruleId", "resident-click"}}},
-         {"program", nlohmann::json::array()}});
-    document["flowPrediction"]["supplementalHints"] = nlohmann::json::array(
-        {{{"id", "resident-click-hint"},
-          {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "resident-image"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", interaction_slice}}}}});
+          jsoncons::json::object(
+              {{"kind", "interaction-rule"},
+               {"interaction", jsoncons::json::object({{"kind", "interaction"}, {"id", "look"}})},
+               {"ruleId", "resident-click"}})},
+         {"program", jsoncons::json::array()}}));
+    document["flowPrediction"]["supplementalHints"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "resident-click-hint"},
+         {"target",
+          jsoncons::json::object(
+              {{"kind", "asset"},
+               {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "resident-image"}})}})},
+         {"attachment",
+          jsoncons::json::object({{"kind", "point"}, {"slice", interaction_slice}})}})});
     auto package = package_from_document(std::move(document), "resident-room-prediction.json");
 
     runtime::FlowPredictor predictor(package.project());
@@ -3292,19 +3401,21 @@ TEST_CASE("mandatory gate advances speculative Scene prediction from the live ex
 {
     PlannerFixture fixture;
     auto document = scene_prediction_test_document();
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    for (auto& scene : document["definitions"]["scenes"]) {
+    for (auto& scene : document["definitions"]["scenes"].array_range()) {
         if (scene["id"] == "prediction-horizon") {
-            scene["terminal"] = {{"kind", "continue-scene"},
-                                 {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-                                 {"inputs", nlohmann::json::array()}};
+            scene["terminal"] = jsoncons::json::object(
+                {{"kind", "continue-scene"},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+                 {"inputs", jsoncons::json::array()}});
             break;
         }
     }
-    document["entrypoint"] = {{"kind", "scene"},
-                              {"scene", {{"kind", "scene"}, {"id", "prediction-horizon"}}}};
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "prediction-horizon"}})}});
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         if (slice["point"]["kind"] == "scene-entry" &&
             slice["point"]["scene"]["id"] == "prediction-horizon") {
             slice["control"]["successor"] = nullptr;
@@ -3360,19 +3471,21 @@ TEST_CASE("mandatory gate includes live detached Flow positions in the speculati
     PrefetchGenerationCaptureSink sink;
     PlannerFixture fixture(&sink);
     auto document = scene_prediction_test_document();
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    for (auto& scene : document["definitions"]["scenes"]) {
+    for (auto& scene : document["definitions"]["scenes"].array_range()) {
         if (scene["id"] == "prediction-horizon") {
-            scene["terminal"] = {{"kind", "continue-scene"},
-                                 {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-                                 {"inputs", nlohmann::json::array()}};
+            scene["terminal"] = jsoncons::json::object(
+                {{"kind", "continue-scene"},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+                 {"inputs", jsoncons::json::array()}});
             break;
         }
     }
-    document["entrypoint"] = {{"kind", "scene"},
-                              {"scene", {{"kind", "scene"}, {"id", "prediction-horizon"}}}};
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "prediction-horizon"}})}});
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         if (slice["point"]["kind"] == "scene-entry" &&
             slice["point"]["scene"]["id"] == "prediction-horizon") {
             slice["control"]["successor"] = nullptr;
@@ -3484,21 +3597,27 @@ TEST_CASE(
 {
     PlannerFixture fixture;
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-entry" &&
-            point["scene"].value("id", "") == "opening") {
-            slice["dependencyGroups"] = nlohmann::json::array();
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-entry" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "opening") {
+            slice["dependencyGroups"] = jsoncons::json::array();
             slice["control"]["successor"] = nullptr;
-        } else if (point.value("kind", "") == "room-lifecycle" &&
-                   point["room"].value("id", "") == "tower" &&
-                   point.value("stage", "") == "after-enter") {
-            slice["program"] =
-                nlohmann::json::array({{{"commandId", "active-dialogue"},
-                                        {"kind", "call-dialogue"},
-                                        {"dialogue", {{"kind", "dialogue"}, {"id", "arrival"}}}}});
+        } else if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                       "room-lifecycle" &&
+                   noveltea::core::json_access::value_or(point["room"], "id", std::string("")) ==
+                       "tower" &&
+                   noveltea::core::json_access::value_or(point, "stage", std::string("")) ==
+                       "after-enter") {
+            slice["program"] = jsoncons::json::array({jsoncons::json::object(
+                {{"commandId", "active-dialogue"},
+                 {"kind", "call-dialogue"},
+                 {"dialogue",
+                  jsoncons::json::object({{"kind", "dialogue"}, {"id", "arrival"}})}})});
         }
     }
 
@@ -3545,41 +3664,54 @@ TEST_CASE(
 {
     PlannerFixture fixture;
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                               {"height", 64},
-                                               {"id", "resident-image"},
-                                               {"kind", "image"},
-                                               {"path", "assets/images/resident.png"},
-                                               {"sampling", "linear"},
-                                               {"width", 64}});
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"height", 64},
+                                {"id", "resident-image"},
+                                {"kind", "image"},
+                                {"path", "assets/images/resident.png"},
+                                {"sampling", "linear"},
+                                {"width", 64}}));
     const auto dependency_group = document["flowPrediction"]["dependencyGroups"].size();
-    document["flowPrediction"]["dependencyGroups"].push_back(nlohmann::json::array(
-        {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "resident-image"}}}}}));
+    document["flowPrediction"]["dependencyGroups"].push_back(
+        jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "asset"},
+             {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "resident-image"}})}})}));
     const auto interaction_slice = document["flowPrediction"]["slices"].size();
-    document["flowPrediction"]["slices"].push_back(
+    document["flowPrediction"]["slices"].push_back(jsoncons::json::object(
         {{"conditionFalseSuccessor", nullptr},
-         {"control", {{"kind", "sequential"}, {"successor", nullptr}}},
-         {"dependencyGroups", nlohmann::json::array({dependency_group})},
+         {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
+         {"dependencyGroups", jsoncons::json::array({dependency_group})},
          {"frontier", "normal"},
          {"point",
-          {{"kind", "interaction-rule"},
-           {"interaction", {{"kind", "interaction"}, {"id", "look"}}},
-           {"ruleId", "resident-click"}}},
-         {"program", nlohmann::json::array()}});
-    document["flowPrediction"]["supplementalHints"].push_back(
+          jsoncons::json::object(
+              {{"kind", "interaction-rule"},
+               {"interaction", jsoncons::json::object({{"kind", "interaction"}, {"id", "look"}})},
+               {"ruleId", "resident-click"}})},
+         {"program", jsoncons::json::array()}}));
+    document["flowPrediction"]["supplementalHints"].push_back(jsoncons::json::object(
         {{"id", "resident-click-hint"},
-         {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "resident-image"}}}}},
-         {"attachment", {{"kind", "point"}, {"slice", interaction_slice}}}});
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+         {"target",
+          jsoncons::json::object(
+              {{"kind", "asset"},
+               {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "resident-image"}})}})},
+         {"attachment",
+          jsoncons::json::object({{"kind", "point"}, {"slice", interaction_slice}})}}));
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "room-lifecycle" &&
-            point["room"].value("id", "") == "tower" && point.value("stage", "") == "after-enter") {
-            slice["program"] =
-                nlohmann::json::array({{{"commandId", "active-dialogue"},
-                                        {"kind", "call-dialogue"},
-                                        {"dialogue", {{"kind", "dialogue"}, {"id", "arrival"}}}}});
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "room-lifecycle" &&
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) ==
+                "tower" &&
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) ==
+                "after-enter") {
+            slice["program"] = jsoncons::json::array({jsoncons::json::object(
+                {{"commandId", "active-dialogue"},
+                 {"kind", "call-dialogue"},
+                 {"dialogue",
+                  jsoncons::json::object({{"kind", "dialogue"}, {"id", "arrival"}})}})});
         }
     }
 
@@ -3643,21 +3775,27 @@ TEST_CASE(
     PrefetchGenerationCaptureSink sink;
     PlannerFixture fixture(&sink);
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-step" &&
-            point["scene"].value("id", "") == "opening" &&
-            point.value("stepId", "") == "background") {
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) == "scene-step" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "opening" &&
+            noveltea::core::json_access::value_or(point, "stepId", std::string("")) ==
+                "background") {
             slice["control"]["successor"] = nullptr;
-        } else if (point.value("kind", "") == "room-lifecycle" &&
-                   point["room"].value("id", "") == "tower" &&
-                   point.value("stage", "") == "after-enter") {
-            slice["program"] =
-                nlohmann::json::array({{{"commandId", "suspended-dialogue"},
-                                        {"kind", "call-dialogue"},
-                                        {"dialogue", {{"kind", "dialogue"}, {"id", "arrival"}}}}});
+        } else if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                       "room-lifecycle" &&
+                   noveltea::core::json_access::value_or(point["room"], "id", std::string("")) ==
+                       "tower" &&
+                   noveltea::core::json_access::value_or(point, "stage", std::string("")) ==
+                       "after-enter") {
+            slice["program"] = jsoncons::json::array({jsoncons::json::object(
+                {{"commandId", "suspended-dialogue"},
+                 {"kind", "call-dialogue"},
+                 {"dialogue",
+                  jsoncons::json::object({{"kind", "dialogue"}, {"id", "arrival"}})}})});
         }
     }
 
@@ -3746,19 +3884,21 @@ TEST_CASE("mandatory gate refreshes the same live prediction root when typed sta
 {
     PlannerFixture fixture;
     auto document = scene_prediction_test_document();
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    for (auto& scene : document["definitions"]["scenes"]) {
+    for (auto& scene : document["definitions"]["scenes"].array_range()) {
         if (scene["id"] == "prediction-decision") {
-            scene["terminal"] = {{"kind", "continue-scene"},
-                                 {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-                                 {"inputs", nlohmann::json::array()}};
+            scene["terminal"] = jsoncons::json::object(
+                {{"kind", "continue-scene"},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+                 {"inputs", jsoncons::json::array()}});
             break;
         }
     }
-    document["entrypoint"] = {{"kind", "scene"},
-                              {"scene", {{"kind", "scene"}, {"id", "prediction-decision"}}}};
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "prediction-decision"}})}});
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         if (slice["point"]["kind"] == "scene-entry" &&
             slice["point"]["scene"]["id"] == "prediction-decision") {
             slice["control"]["successor"] = nullptr;
@@ -3826,10 +3966,11 @@ TEST_CASE("mandatory gate ignores Dialogue reveal microstate when reconciling pr
 {
     PlannerFixture fixture;
     auto document = dialogue_prediction_test_document();
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    document["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
     auto package = package_from_document(std::move(document), "dialogue-prediction-gate.json");
     const auto generation = fixture.manager.source_generation_on_owner();
     assets::MandatoryAssetGate gate(fixture.manager);
@@ -3923,35 +4064,41 @@ TEST_CASE("mandatory gate profiler advances logical Flow generations while retai
     PrefetchGenerationCaptureSink sink;
     PlannerFixture fixture(&sink);
     auto document = scene_prediction_test_document();
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    for (auto& scene : document["definitions"]["scenes"]) {
+    for (auto& scene : document["definitions"]["scenes"].array_range()) {
         if (scene["id"] == "prediction-horizon") {
-            scene["terminal"] = {{"kind", "continue-scene"},
-                                 {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-                                 {"inputs", nlohmann::json::array()}};
+            scene["terminal"] = jsoncons::json::object(
+                {{"kind", "continue-scene"},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+                 {"inputs", jsoncons::json::array()}});
             break;
         }
     }
-    document["entrypoint"] = {{"kind", "scene"},
-                              {"scene", {{"kind", "scene"}, {"id", "prediction-horizon"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "prediction-horizon"}})}});
 
     std::optional<std::size_t> shared_group;
-    for (const auto& slice : document["flowPrediction"]["slices"]) {
+    for (const auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-entry" &&
-            point["scene"].value("id", "") == "prediction-horizon") {
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-entry" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "prediction-horizon") {
             REQUIRE(slice["dependencyGroups"].size() == 1);
-            shared_group = slice["dependencyGroups"][0].get<std::size_t>();
+            shared_group = slice["dependencyGroups"][0].as<std::size_t>();
             break;
         }
     }
     REQUIRE(shared_group);
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-step" &&
-            point["scene"].value("id", "") == "prediction-horizon" &&
-            point.value("stepId", "") == "after-short") {
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) == "scene-step" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "prediction-horizon" &&
+            noveltea::core::json_access::value_or(point, "stepId", std::string("")) ==
+                "after-short") {
             slice["dependencyGroups"].push_back(*shared_group);
             break;
         }
@@ -4023,18 +4170,20 @@ TEST_CASE("mandatory gate profiler reports planner Warm admission rejection",
     budget.warm_gpu_bytes = 1;
     PlannerFixture fixture(&sink, budget);
     auto document = scene_prediction_test_document();
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    for (auto& scene : document["definitions"]["scenes"]) {
+    for (auto& scene : document["definitions"]["scenes"].array_range()) {
         if (scene["id"] == "prediction-horizon") {
-            scene["terminal"] = {{"kind", "continue-scene"},
-                                 {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-                                 {"inputs", nlohmann::json::array()}};
+            scene["terminal"] = jsoncons::json::object(
+                {{"kind", "continue-scene"},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+                 {"inputs", jsoncons::json::array()}});
             break;
         }
     }
-    document["entrypoint"] = {{"kind", "scene"},
-                              {"scene", {{"kind", "scene"}, {"id", "prediction-horizon"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "prediction-horizon"}})}});
     auto package = package_from_document(std::move(document), "profiler-budget.json");
     const auto generation = fixture.manager.source_generation_on_owner();
     assets::MandatoryAssetGate gate(fixture.manager);
@@ -4256,13 +4405,21 @@ TEST_CASE(
 {
     PlannerFixture fixture;
     auto document = read_compiled_project_golden("scene-program");
-    document["flowPrediction"]["supplementalHints"] = nlohmann::json::array(
-        {{{"id", "opening-image"},
-          {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-main"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", 3}}}},
-         {{"id", "opening-closing-scene"},
-          {"target", {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "closing"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", 3}}}}});
+    document["flowPrediction"]["supplementalHints"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "opening-image"},
+              {"target",
+               jsoncons::json::object(
+                   {{"kind", "asset"},
+                    {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})},
+              {"attachment", jsoncons::json::object({{"kind", "point"}, {"slice", 3}})}}),
+         jsoncons::json::object(
+             {{"id", "opening-closing-scene"},
+              {"target",
+               jsoncons::json::object(
+                   {{"kind", "scene"},
+                    {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})}})},
+              {"attachment", jsoncons::json::object({{"kind", "point"}, {"slice", 3}})}})});
     auto package = package_from_document(document, "scene-program-with-hints.json");
 
     runtime::FlowPredictor predictor(package.project());
@@ -4324,19 +4481,31 @@ TEST_CASE("explicit Asset hints remain speculative and obey Warm admission",
     std::size_t opening_entry = 0;
     for (std::size_t index = 0; index < prediction["slices"].size(); ++index) {
         const auto& point = prediction["slices"][index]["point"];
-        if (point.value("kind", "") == "scene-entry" &&
-            point["scene"].value("id", "") == "opening") {
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-entry" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "opening") {
             opening_entry = index;
             break;
         }
     }
-    prediction["supplementalHints"] = nlohmann::json::array(
-        {{{"id", "budgeted-explicit-image"},
-          {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-main"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", opening_entry}}}},
-         {{"id", "budgeted-explicit-audio"},
-          {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", opening_entry}}}}});
+    prediction["supplementalHints"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "budgeted-explicit-image"},
+              {"target",
+               jsoncons::json::object(
+                   {{"kind", "asset"},
+                    {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})},
+              {"attachment",
+               jsoncons::json::object({{"kind", "point"}, {"slice", opening_entry}})}}),
+         jsoncons::json::object(
+             {{"id", "budgeted-explicit-audio"},
+              {"target", jsoncons::json::object(
+                             {{"kind", "asset"},
+                              {"asset", jsoncons::json::object(
+                                            {{"kind", "asset"}, {"id", "audio-voice"}})}})},
+              {"attachment",
+               jsoncons::json::object({{"kind", "point"}, {"slice", opening_entry}})}})});
     auto package = package_from_document(std::move(document), "explicit-hint-warm-budget.json");
 
     const auto projection = runtime::FlowPredictor(package.project())
@@ -4378,11 +4547,13 @@ TEST_CASE("semantic Scene hints enter ordinary prediction horizons instead of ea
           "[assets][structured-prefetch][flow-prediction][prefetch-hint][scene][horizon]")
 {
     auto document = scene_prediction_test_document();
-    document["flowPrediction"]["supplementalHints"] = nlohmann::json::array(
-        {{{"id", "decision-prefetch-horizon"},
-          {"target",
-           {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "prediction-horizon"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", 16}}}}});
+    document["flowPrediction"]["supplementalHints"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "decision-prefetch-horizon"},
+         {"target", jsoncons::json::object(
+                        {{"kind", "scene"},
+                         {"scene", jsoncons::json::object(
+                                       {{"kind", "scene"}, {"id", "prediction-horizon"}})}})},
+         {"attachment", jsoncons::json::object({{"kind", "point"}, {"slice", 16}})}})});
     auto package = package_from_document(std::move(document), "scene-hint-horizon.json");
     runtime::FlowPredictor predictor(package.project());
     const auto projection = predictor.predict(
@@ -4422,30 +4593,48 @@ TEST_CASE("semantic Room hints compose Current Room lifecycle and entry-path hin
     auto document = read_compiled_project_golden("scene-program");
     auto& prediction = document["flowPrediction"];
     const auto source_group = prediction["dependencyGroups"].size();
-    prediction["dependencyGroups"].push_back(nlohmann::json::array(
-        {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-arrival-dialogue"}}}}}));
+    prediction["dependencyGroups"].push_back(jsoncons::json::array({jsoncons::json::object(
+        {{"kind", "asset"},
+         {"asset",
+          jsoncons::json::object({{"kind", "asset"}, {"id", "image-arrival-dialogue"}})}})}));
     std::optional<std::size_t> opening_entry;
     for (std::size_t index = 0; index < prediction["slices"].size(); ++index) {
         auto& slice = prediction["slices"][index];
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-entry" && point["scene"].value("id", "") == "opening")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-entry" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "opening")
             opening_entry = index;
-        if (point.value("kind", "") == "room-lifecycle" &&
-            point["room"].value("id", "") == "hall" && point.value("stage", "") == "before-leave") {
-            slice["dependencyGroups"] = nlohmann::json::array({source_group});
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "room-lifecycle" &&
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) == "hall" &&
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) ==
+                "before-leave") {
+            slice["dependencyGroups"] = jsoncons::json::array({source_group});
         }
     }
     REQUIRE(opening_entry);
-    prediction["supplementalHints"] = nlohmann::json::array(
-        {{{"id", "decision-enter-tower"},
-          {"target", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "tower"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", *opening_entry}}}},
-         {{"id", "tower-entry-extra"},
-          {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-main"}}}}},
-          {"attachment",
-           {{"kind", "room"},
-            {"room", {{"kind", "room"}, {"id", "tower"}}},
-            {"scope", "entry-path"}}}}});
+    prediction["supplementalHints"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "decision-enter-tower"},
+              {"target",
+               jsoncons::json::object(
+                   {{"kind", "room"},
+                    {"room", jsoncons::json::object({{"kind", "room"}, {"id", "tower"}})}})},
+              {"attachment",
+               jsoncons::json::object({{"kind", "point"}, {"slice", *opening_entry}})}}),
+         jsoncons::json::object(
+             {{"id", "tower-entry-extra"},
+              {"target",
+               jsoncons::json::object(
+                   {{"kind", "asset"},
+                    {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})},
+              {"attachment",
+               jsoncons::json::object(
+                   {{"kind", "room"},
+                    {"room", jsoncons::json::object({{"kind", "room"}, {"id", "tower"}})},
+                    {"scope", "entry-path"}})}})});
     auto package = package_from_document(std::move(document), "room-hint-current-room.json");
     runtime::FlowPredictor predictor(package.project());
     const auto projection = predictor.predict(
@@ -4488,18 +4677,24 @@ TEST_CASE("prospective after-enter opacity can be covered by a semantic Scene hi
     for (std::size_t index = 0; index < prediction["slices"].size(); ++index) {
         auto& slice = prediction["slices"][index];
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "room-lifecycle" ||
-            point["room"].value("id", "") != "tower" || point.value("stage", "") != "after-enter")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "room-lifecycle" ||
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) !=
+                "tower" ||
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) != "after-enter")
             continue;
         after_enter = index;
-        slice["program"] = nlohmann::json::array({{{"kind", "opaque"}}});
+        slice["program"] = jsoncons::json::array({jsoncons::json::object({{"kind", "opaque"}})});
         break;
     }
     REQUIRE(after_enter);
-    prediction["supplementalHints"] = nlohmann::json::array(
-        {{{"id", "tower-after-enter-closing"},
-          {"target", {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "closing"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", *after_enter}}}}});
+    prediction["supplementalHints"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "tower-after-enter-closing"},
+         {"target",
+          jsoncons::json::object(
+              {{"kind", "scene"},
+               {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})}})},
+         {"attachment", jsoncons::json::object({{"kind", "point"}, {"slice", *after_enter}})}})});
     auto package = package_from_document(std::move(document), "room-after-enter-opaque-hint.json");
 
     const auto projection =
@@ -4527,19 +4722,29 @@ TEST_CASE("broad Room supplemental hints honor entry and resident scopes",
           "[assets][structured-prefetch][flow-prediction][prefetch-hint][room]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    document["flowPrediction"]["supplementalHints"] = nlohmann::json::array(
-        {{{"id", "tower-entry-image"},
-          {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-main"}}}}},
-          {"attachment",
-           {{"kind", "room"},
-            {"room", {{"kind", "room"}, {"id", "tower"}}},
-            {"scope", "entry-path"}}}},
-         {{"id", "tower-resident-image"},
-          {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-main"}}}}},
-          {"attachment",
-           {{"kind", "room"},
-            {"room", {{"kind", "room"}, {"id", "tower"}}},
-            {"scope", "resident"}}}}});
+    document["flowPrediction"]["supplementalHints"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "tower-entry-image"},
+              {"target",
+               jsoncons::json::object(
+                   {{"kind", "asset"},
+                    {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})},
+              {"attachment",
+               jsoncons::json::object(
+                   {{"kind", "room"},
+                    {"room", jsoncons::json::object({{"kind", "room"}, {"id", "tower"}})},
+                    {"scope", "entry-path"}})}}),
+         jsoncons::json::object(
+             {{"id", "tower-resident-image"},
+              {"target",
+               jsoncons::json::object(
+                   {{"kind", "asset"},
+                    {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})},
+              {"attachment",
+               jsoncons::json::object(
+                   {{"kind", "room"},
+                    {"room", jsoncons::json::object({{"kind", "room"}, {"id", "tower"}})},
+                    {"scope", "resident"}})}})});
     auto package = package_from_document(document, "scene-program-with-room-hints.json");
     runtime::FlowPredictor predictor(package.project());
 
@@ -4659,18 +4864,23 @@ TEST_CASE("active Room transition prediction resumes the exact lifecycle command
           "[assets][structured-prefetch][flow-prediction][room-lifecycle][active]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "room-lifecycle" ||
-            point["room"].value("id", "") != "tower" || point.value("stage", "") != "after-enter")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "room-lifecycle" ||
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) !=
+                "tower" ||
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) != "after-enter")
             continue;
-        slice["program"] =
-            nlohmann::json::array({{{"kind", "call-dialogue"},
-                                    {"commandId", "already-consumed-dialogue"},
-                                    {"dialogue", {{"kind", "dialogue"}, {"id", "arrival"}}}},
-                                   {{"kind", "call-scene"},
-                                    {"commandId", "next-scene"},
-                                    {"scene", {{"kind", "scene"}, {"id", "closing"}}}}});
+        slice["program"] = jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"kind", "call-dialogue"},
+                  {"commandId", "already-consumed-dialogue"},
+                  {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "arrival"}})}}),
+             jsoncons::json::object(
+                 {{"kind", "call-scene"},
+                  {"commandId", "next-scene"},
+                  {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})}})});
         break;
     }
     auto package = package_from_document(std::move(document), "active-room-transition.json");
@@ -4709,30 +4919,36 @@ TEST_CASE("committed Room transition wait retains authoritative typed facts for 
           "[assets][structured-prefetch][flow-prediction][room-lifecycle][condition][active]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    const auto trait_condition =
-        nlohmann::json{{"kind", "trait-presence"},
-                       {"owner",
-                        {{"kind", "interactable"},
-                         {"interactable", {{"kind", "interactable"}, {"id", "wallet"}}}}},
-                       {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-                       {"present", true}};
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    const auto trait_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "trait-presence"},
+         {"owner", jsoncons::json::object(
+                       {{"kind", "interactable"},
+                        {"interactable",
+                         jsoncons::json::object({{"kind", "interactable"}, {"id", "wallet"}})}})},
+         {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+         {"present", true}}));
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "room-lifecycle" ||
-            point["room"].value("id", "") != "tower" || point.value("stage", "") != "after-enter")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "room-lifecycle" ||
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) !=
+                "tower" ||
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) != "after-enter")
             continue;
-        slice["program"] = nlohmann::json::array(
-            {{{"commandId", "post-commit-branch"},
-              {"kind", "if"},
-              {"condition", trait_condition},
-              {"thenCommands",
-               nlohmann::json::array({{{"commandId", "post-commit-dialogue"},
-                                       {"kind", "call-dialogue"},
-                                       {"dialogue", {{"kind", "dialogue"}, {"id", "arrival"}}}}})},
-              {"elseCommands",
-               nlohmann::json::array({{{"commandId", "post-commit-scene"},
-                                       {"kind", "call-scene"},
-                                       {"scene", {{"kind", "scene"}, {"id", "closing"}}}}})}}});
+        slice["program"] = jsoncons::json::array({jsoncons::json::object(
+            {{"commandId", "post-commit-branch"},
+             {"kind", "if"},
+             {"condition", trait_condition},
+             {"thenCommands", jsoncons::json::array({jsoncons::json::object(
+                                  {{"commandId", "post-commit-dialogue"},
+                                   {"kind", "call-dialogue"},
+                                   {"dialogue", jsoncons::json::object({{"kind", "dialogue"},
+                                                                        {"id", "arrival"}})}})})},
+             {"elseCommands", jsoncons::json::array({jsoncons::json::object(
+                                  {{"commandId", "post-commit-scene"},
+                                   {"kind", "call-scene"},
+                                   {"scene", jsoncons::json::object(
+                                                 {{"kind", "scene"}, {"id", "closing"}})}})})}})});
         break;
     }
     auto package = package_from_document(std::move(document), "active-room-transition-facts.json");
@@ -4837,14 +5053,14 @@ TEST_CASE("Room entrypoint prediction honors the target can-enter guard",
           "[assets][structured-prefetch][flow-prediction][room-lifecycle][entrypoint][guard]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& room : document["definitions"]["rooms"]) {
+    for (auto& room : document["definitions"]["rooms"].array_range()) {
         if (room["id"] != "start")
             continue;
-        room["lifecycle"]["canEnter"] = {
+        room["lifecycle"]["canEnter"] = jsoncons::json::object({
             {"kind", "global-property-comparison"},
-            {"property", {{"kind", "property"}, {"id", "flag"}}},
+            {"property", jsoncons::json::object({{"kind", "property"}, {"id", "flag"}})},
             {"operator", "truthy"},
-        };
+        });
         break;
     }
     auto package = package_from_document(std::move(document), "room-entrypoint-guard.json");
@@ -4870,25 +5086,30 @@ TEST_CASE("opaque prospective Room guards invalidate projected facts before life
           "[assets][structured-prefetch][flow-prediction][room-lifecycle][guard][opaque]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    const auto player_name_condition =
-        nlohmann::json{{"kind", "global-property-comparison"},
-                       {"property", {{"kind", "property"}, {"id", "player-name"}}},
-                       {"operator", "equal"},
-                       {"value", "Ada"}};
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    const auto player_name_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "global-property-comparison"},
+         {"property", jsoncons::json::object({{"kind", "property"}, {"id", "player-name"}})},
+         {"operator", "equal"},
+         {"value", "Ada"}}));
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "room-lifecycle" ||
-            point["room"].value("id", "") != "tower" || point.value("stage", "") != "after-enter")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "room-lifecycle" ||
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) !=
+                "tower" ||
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) != "after-enter")
             continue;
-        slice["program"] = nlohmann::json::array(
-            {{{"kind", "if"},
-              {"condition", player_name_condition},
-              {"thenCommands",
-               nlohmann::json::array({{{"kind", "call-dialogue"},
-                                       {"dialogue", {{"kind", "dialogue"}, {"id", "arrival"}}}}})},
-              {"elseCommands",
-               nlohmann::json::array({{{"kind", "call-scene"},
-                                       {"scene", {{"kind", "scene"}, {"id", "closing"}}}}})}}});
+        slice["program"] = jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "if"},
+             {"condition", player_name_condition},
+             {"thenCommands", jsoncons::json::array({jsoncons::json::object(
+                                  {{"kind", "call-dialogue"},
+                                   {"dialogue", jsoncons::json::object({{"kind", "dialogue"},
+                                                                        {"id", "arrival"}})}})})},
+             {"elseCommands", jsoncons::json::array({jsoncons::json::object(
+                                  {{"kind", "call-scene"},
+                                   {"scene", jsoncons::json::object(
+                                                 {{"kind", "scene"}, {"id", "closing"}})}})})}})});
         break;
     }
     auto package = package_from_document(std::move(document), "room-opaque-guard-facts.json");
@@ -4933,34 +5154,43 @@ TEST_CASE("opaque compound Conditions invalidate facts even when their final tru
           "[assets][structured-prefetch][flow-prediction][condition][opaque]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    const auto player_name_condition =
-        nlohmann::json{{"kind", "global-property-comparison"},
-                       {"property", {{"kind", "property"}, {"id", "player-name"}}},
-                       {"operator", "equal"},
-                       {"value", "Ada"}};
-    const auto opaque_but_true = nlohmann::json{
-        {"kind", "any"},
-        {"conditions",
-         nlohmann::json::array(
-             {{{"kind", "lua-predicate"}, {"source", "mutating_probe()"}}, {{"kind", "always"}}})}};
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    const auto player_name_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "global-property-comparison"},
+         {"property", jsoncons::json::object({{"kind", "property"}, {"id", "player-name"}})},
+         {"operator", "equal"},
+         {"value", "Ada"}}));
+    const auto opaque_but_true = jsoncons::json(jsoncons::json::object(
+        {{"kind", "any"},
+         {"conditions",
+          jsoncons::json::array(
+              {jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "mutating_probe()"}}),
+               jsoncons::json::object({{"kind", "always"}})})}}));
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "room-lifecycle" ||
-            point["room"].value("id", "") != "tower" || point.value("stage", "") != "after-enter")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "room-lifecycle" ||
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) !=
+                "tower" ||
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) != "after-enter")
             continue;
-        slice["program"] = nlohmann::json::array(
-            {{{"kind", "if"},
-              {"condition", opaque_but_true},
-              {"thenCommands", nlohmann::json::array()},
-              {"elseCommands", nlohmann::json::array()}},
-             {{"kind", "if"},
-              {"condition", player_name_condition},
-              {"thenCommands",
-               nlohmann::json::array({{{"kind", "call-dialogue"},
-                                       {"dialogue", {{"kind", "dialogue"}, {"id", "arrival"}}}}})},
-              {"elseCommands",
-               nlohmann::json::array({{{"kind", "call-scene"},
-                                       {"scene", {{"kind", "scene"}, {"id", "closing"}}}}})}}});
+        slice["program"] = jsoncons::json::array(
+            {jsoncons::json::object({{"kind", "if"},
+                                     {"condition", opaque_but_true},
+                                     {"thenCommands", jsoncons::json::array()},
+                                     {"elseCommands", jsoncons::json::array()}}),
+             jsoncons::json::object(
+                 {{"kind", "if"},
+                  {"condition", player_name_condition},
+                  {"thenCommands",
+                   jsoncons::json::array({jsoncons::json::object(
+                       {{"kind", "call-dialogue"},
+                        {"dialogue",
+                         jsoncons::json::object({{"kind", "dialogue"}, {"id", "arrival"}})}})})},
+                  {"elseCommands",
+                   jsoncons::json::array({jsoncons::json::object(
+                       {{"kind", "call-scene"},
+                        {"scene",
+                         jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})}})})}})});
         break;
     }
     auto package = package_from_document(std::move(document), "opaque-known-condition-facts.json");
@@ -4996,25 +5226,30 @@ TEST_CASE("prospective Room commit invalidates source-context typed facts before
           "[assets][structured-prefetch][flow-prediction][room-lifecycle][condition]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    const auto trait_condition =
-        nlohmann::json{{"kind", "trait-presence"},
-                       {"owner",
-                        {{"kind", "interactable"},
-                         {"interactable", {{"kind", "interactable"}, {"id", "wallet"}}}}},
-                       {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-                       {"present", true}};
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    const auto trait_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "trait-presence"},
+         {"owner", jsoncons::json::object(
+                       {{"kind", "interactable"},
+                        {"interactable",
+                         jsoncons::json::object({{"kind", "interactable"}, {"id", "wallet"}})}})},
+         {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+         {"present", true}}));
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "room-lifecycle" ||
-            point["room"].value("id", "") != "tower" || point.value("stage", "") != "after-enter")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "room-lifecycle" ||
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) !=
+                "tower" ||
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) != "after-enter")
             continue;
-        slice["program"] = nlohmann::json::array(
-            {{{"kind", "if"},
-              {"condition", trait_condition},
-              {"thenCommands",
-               nlohmann::json::array({{{"kind", "call-dialogue"},
-                                       {"dialogue", {{"kind", "dialogue"}, {"id", "arrival"}}}}})},
-              {"elseCommands", nlohmann::json::array()}}});
+        slice["program"] = jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "if"},
+             {"condition", trait_condition},
+             {"thenCommands", jsoncons::json::array({jsoncons::json::object(
+                                  {{"kind", "call-dialogue"},
+                                   {"dialogue", jsoncons::json::object({{"kind", "dialogue"},
+                                                                        {"id", "arrival"}})}})})},
+             {"elseCommands", jsoncons::json::array()}})});
         break;
     }
     auto package = package_from_document(std::move(document), "room-post-commit-facts.json");
@@ -5054,19 +5289,27 @@ TEST_CASE("typed EnterRoom prediction composes source and target lifecycle from 
           "[assets][structured-prefetch][flow-prediction][room-lifecycle][current-room]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-entry" &&
-            point["scene"].value("id", "") == "opening") {
-            slice["dependencyGroups"] = nlohmann::json::array();
-            slice["program"] = nlohmann::json::array(
-                {{{"kind", "enter-room"}, {"room", {{"kind", "room"}, {"id", "tower"}}}}});
-            slice["control"] = {{"kind", "sequential"}, {"successor", nullptr}};
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-entry" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "opening") {
+            slice["dependencyGroups"] = jsoncons::json::array();
+            slice["program"] = jsoncons::json::array({jsoncons::json::object(
+                {{"kind", "enter-room"},
+                 {"room", jsoncons::json::object({{"kind", "room"}, {"id", "tower"}})}})});
+            slice["control"] =
+                jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}});
         }
-        if (point.value("kind", "") == "room-lifecycle" &&
-            point["room"].value("id", "") == "hall" && point.value("stage", "") == "before-leave") {
-            slice["program"].push_back(
-                {{"kind", "call-scene"}, {"scene", {{"kind", "scene"}, {"id", "closing"}}}});
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "room-lifecycle" &&
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) == "hall" &&
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) ==
+                "before-leave") {
+            slice["program"].push_back(jsoncons::json::object(
+                {{"kind", "call-scene"},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})}}));
         }
     }
 
@@ -5105,18 +5348,24 @@ TEST_CASE(
     "[assets][structured-prefetch][flow-prediction][room-lifecycle][current-room][projection]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "room-lifecycle" ||
-            point["room"].value("id", "") != "tower" || point.value("stage", "") != "after-enter")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "room-lifecycle" ||
+            noveltea::core::json_access::value_or(point["room"], "id", std::string("")) !=
+                "tower" ||
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) != "after-enter")
             continue;
         // This regression isolates Room-commit projection. The shared golden also exercises an
         // opaque Lua predicate in tower.after_enter; that opacity is allowed to mutate arbitrary
         // gameplay state and therefore correctly invalidates the projected facts asserted here.
         auto& program = slice["program"];
-        for (auto command = program.begin(); command != program.end();) {
-            if (command->value("kind", "") == "if" && command->contains("condition") &&
-                (*command)["condition"].value("kind", "") == "lua-predicate")
+        for (auto command = program.array_range().begin();
+             command != program.array_range().end();) {
+            if (noveltea::core::json_access::value_or(*command, "kind", std::string("")) == "if" &&
+                command->contains("condition") &&
+                noveltea::core::json_access::value_or((*command)["condition"], "kind",
+                                                      std::string("")) == "lua-predicate")
                 command = program.erase(command);
             else
                 ++command;
@@ -5124,77 +5373,104 @@ TEST_CASE(
         break;
     }
     const auto scene_ref = [](std::string_view value) {
-        return nlohmann::json{{"kind", "scene"}, {"id", value}};
+        return jsoncons::json(jsoncons::json::object({{"kind", "scene"}, {"id", value}}));
     };
     const auto room_ref = [](std::string_view value) {
-        return nlohmann::json{{"kind", "room"}, {"id", value}};
+        return jsoncons::json(jsoncons::json::object({{"kind", "room"}, {"id", value}}));
     };
     for (const auto [scene_id, asset_id] : {std::pair{"location-true", "image-location-true"},
                                             std::pair{"location-false", "image-location-false"}}) {
-        auto scene = document["definitions"]["scenes"][0];
+        auto scene = jsoncons::json(document["definitions"]["scenes"][0]);
         scene["id"] = scene_id;
-        scene["program"]["events"] = nlohmann::json::array();
-        scene["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+        scene["program"]["events"] = jsoncons::json::array();
+        scene["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
         document["definitions"]["scenes"].push_back(std::move(scene));
         document["resources"]["assets"].push_back(
-            {{"aliases", nlohmann::json::array()},
-             {"id", asset_id},
-             {"kind", "image"},
-             {"path", "assets/images/" + std::string(asset_id) + ".png"},
-             {"sampling", "linear"},
-             {"width", 64},
-             {"height", 64}});
+            jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                    {"id", asset_id},
+                                    {"kind", "image"},
+                                    {"path", "assets/images/" + std::string(asset_id) + ".png"},
+                                    {"sampling", "linear"},
+                                    {"width", 64},
+                                    {"height", 64}}));
         const auto group = document["flowPrediction"]["dependencyGroups"].size();
-        document["flowPrediction"]["dependencyGroups"].push_back(nlohmann::json::array(
-            {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", asset_id}}}}}));
-        document["flowPrediction"]["slices"].push_back(
-            {{"point", {{"kind", "scene-entry"}, {"scene", scene_ref(scene_id)}}},
-             {"dependencyGroups", nlohmann::json::array({group})},
+        document["flowPrediction"]["dependencyGroups"].push_back(
+            jsoncons::json::array({jsoncons::json::object(
+                {{"kind", "asset"},
+                 {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", asset_id}})}})}));
+        document["flowPrediction"]["slices"].push_back(jsoncons::json::object(
+            {{"point",
+              jsoncons::json::object({{"kind", "scene-entry"}, {"scene", scene_ref(scene_id)}})},
+             {"dependencyGroups", jsoncons::json::array({group})},
              {"conditionFalseSuccessor", nullptr},
-             {"control", {{"kind", "sequential"}, {"successor", nullptr}}},
+             {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
              {"frontier", "normal"},
-             {"program", nlohmann::json::array()}});
+             {"program", jsoncons::json::array()}}));
     }
 
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "scene-entry" || point["scene"].value("id", "") != "opening")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "scene-entry" ||
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) !=
+                "opening")
             continue;
-        slice["dependencyGroups"] = nlohmann::json::array();
-        slice["program"] = nlohmann::json::array(
-            {{{"kind", "set-identity-property"},
-              {"owner", {{"kind", "current-room"}}},
-              {"property", {{"kind", "property"}, {"id", "visit-count"}}},
-              {"value", 9}},
-             {{"kind", "set-location"},
-              {"subject",
-               {{"kind", "interactable"},
-                {"interactable", {{"kind", "interactable"}, {"id", "wallet"}}}}},
-              {"location",
-               {{"kind", "room"}, {"room", {{"kind", "room"}, {"room", room_ref("tower")}}}}}},
-             {{"kind", "enter-room"}, {"room", room_ref("tower")}},
-             {{"kind", "if"},
-              {"condition",
-               {{"kind", "all"},
-                {"conditions",
-                 nlohmann::json::array(
-                     {{{"kind", "location-comparison"},
-                       {"subject",
-                        {{"kind", "interactable"},
-                         {"interactable", {{"kind", "interactable"}, {"id", "wallet"}}}}},
-                       {"operator", "equal"},
-                       {"location", {{"kind", "room"}, {"room", {{"kind", "current-room"}}}}}},
-                      {{"kind", "property-comparison"},
-                       {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "hall"}}}}},
-                       {"propertyId", "visit-count"},
-                       {"operator", "equal"},
-                       {"value", 9}}})}}},
-              {"thenCommands", nlohmann::json::array({{{"kind", "call-scene"},
-                                                       {"scene", scene_ref("location-true")}}})},
-              {"elseCommands",
-               nlohmann::json::array(
-                   {{{"kind", "call-scene"}, {"scene", scene_ref("location-false")}}})}}});
-        slice["control"] = {{"kind", "sequential"}, {"successor", nullptr}};
+        slice["dependencyGroups"] = jsoncons::json::array();
+        slice["program"] = jsoncons::json::array(
+            {jsoncons::json::object({{"kind", "set-identity-property"},
+                                     {"owner", jsoncons::json::object({{"kind", "current-room"}})},
+                                     {"property", jsoncons::json::object({{"kind", "property"},
+                                                                          {"id", "visit-count"}})},
+                                     {"value", 9}}),
+             jsoncons::json::object(
+                 {{"kind", "set-location"},
+                  {"subject",
+                   jsoncons::json::object(
+                       {{"kind", "interactable"},
+                        {"interactable",
+                         jsoncons::json::object({{"kind", "interactable"}, {"id", "wallet"}})}})},
+                  {"location",
+                   jsoncons::json::object(
+                       {{"kind", "room"},
+                        {"room", jsoncons::json::object(
+                                     {{"kind", "room"}, {"room", room_ref("tower")}})}})}}),
+             jsoncons::json::object({{"kind", "enter-room"}, {"room", room_ref("tower")}}),
+             jsoncons::json::object(
+                 {{"kind", "if"},
+                  {"condition",
+                   jsoncons::json::object(
+                       {{"kind", "all"},
+                        {"conditions",
+                         jsoncons::json::array(
+                             {jsoncons::json::object(
+                                  {{"kind", "location-comparison"},
+                                   {"subject", jsoncons::json::object(
+                                                   {{"kind", "interactable"},
+                                                    {"interactable", jsoncons::json::object(
+                                                                         {{"kind", "interactable"},
+                                                                          {"id", "wallet"}})}})},
+                                   {"operator", "equal"},
+                                   {"location", jsoncons::json::object(
+                                                    {{"kind", "room"},
+                                                     {"room", jsoncons::json::object(
+                                                                  {{"kind", "current-room"}})}})}}),
+                              jsoncons::json::object(
+                                  {{"kind", "property-comparison"},
+                                   {"owner",
+                                    jsoncons::json::object(
+                                        {{"kind", "room"},
+                                         {"room", jsoncons::json::object(
+                                                      {{"kind", "room"}, {"id", "hall"}})}})},
+                                   {"propertyId", "visit-count"},
+                                   {"operator", "equal"},
+                                   {"value", 9}})})}})},
+                  {"thenCommands",
+                   jsoncons::json::array({jsoncons::json::object(
+                       {{"kind", "call-scene"}, {"scene", scene_ref("location-true")}})})},
+                  {"elseCommands",
+                   jsoncons::json::array({jsoncons::json::object(
+                       {{"kind", "call-scene"}, {"scene", scene_ref("location-false")}})})}})});
+        slice["control"] = jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}});
         break;
     }
 
@@ -5288,13 +5564,14 @@ TEST_CASE("awaited child Flow returns deterministic projected state to caller co
 {
     auto document = scene_prediction_test_document();
     auto& slices = document["flowPrediction"]["slices"];
-    slices[2]["program"] =
-        nlohmann::json::array({{{"kind", "set-global-property"},
-                                {"property", {{"kind", "property"}, {"id", "flag"}}},
-                                {"value", true}}});
-    slices[8]["condition"] = nlohmann::json{{"kind", "global-property-comparison"},
-                                            {"property", {{"kind", "property"}, {"id", "flag"}}},
-                                            {"operator", "truthy"}};
+    slices[2]["program"] = jsoncons::json::array({jsoncons::json::object(
+        {{"kind", "set-global-property"},
+         {"property", jsoncons::json::object({{"kind", "property"}, {"id", "flag"}})},
+         {"value", true}})});
+    slices[8]["condition"] = jsoncons::json(jsoncons::json::object(
+        {{"kind", "global-property-comparison"},
+         {"property", jsoncons::json::object({{"kind", "property"}, {"id", "flag"}})},
+         {"operator", "truthy"}}));
     slices[8]["conditionFalseSuccessor"] = 18;
 
     auto package = package_from_document(std::move(document), "scene-child-projection.json");
@@ -5320,9 +5597,10 @@ TEST_CASE("active Scene prediction preserves an aliased resume point in provenan
 {
     auto document = scene_prediction_test_document();
     document["flowPrediction"]["slices"][8]["resumePoints"] =
-        nlohmann::json::array({{{"kind", "scene-step"},
-                                {"scene", {{"kind", "scene"}, {"id", "prediction-horizon"}}},
-                                {"stepId", "caller-after-resume"}}});
+        jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "scene-step"},
+             {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "prediction-horizon"}})},
+             {"stepId", "caller-after-resume"}})});
     auto package = package_from_document(std::move(document), "scene-resume-provenance.json");
     runtime::FlowPredictor predictor(package.project());
 
@@ -5408,12 +5686,15 @@ TEST_CASE("Scene prediction selects known branches, widens choices, and continue
           opaque_root.entries.end());
 
     auto hinted_document = scene_prediction_test_document();
-    hinted_document["flowPrediction"]["supplementalHints"] = nlohmann::json::array(
-        {{{"id", "opaque-dynamic-image"},
-          {"target",
-           {{"kind", "asset"},
-            {"asset", {{"kind", "asset"}, {"id", "image-prediction-branch-alternative"}}}}},
-          {"attachment", {{"kind", "point"}, {"slice", 23}}}}});
+    hinted_document["flowPrediction"]["supplementalHints"] =
+        jsoncons::json::array({jsoncons::json::object(
+            {{"id", "opaque-dynamic-image"},
+             {"target", jsoncons::json::object(
+                            {{"kind", "asset"},
+                             {"asset", jsoncons::json::object(
+                                           {{"kind", "asset"},
+                                            {"id", "image-prediction-branch-alternative"}})}})},
+             {"attachment", jsoncons::json::object({{"kind", "point"}, {"slice", 23}})}})});
     auto hinted_package =
         package_from_document(hinted_document, "scene-prediction-test-with-opaque-hint.json");
     runtime::FlowPredictor hinted_predictor(hinted_package.project());
@@ -5432,22 +5713,25 @@ TEST_CASE("Lua predicates in Flow Conditions publish opaque frontiers without ex
 {
     auto document = scene_prediction_test_document();
     auto& slices = document["flowPrediction"]["slices"];
-    auto decision = std::ranges::find_if(slices, [](const auto& slice) {
-        return slice["point"]["kind"] == "scene-step" &&
-               slice["point"]["scene"]["id"] == "prediction-decision" &&
-               slice["point"]["stepId"] == "decision-branch";
-    });
-    REQUIRE(decision != slices.end());
-    (*decision)["condition"] = {
+    auto decision = std::ranges::find_if(
+        slices.array_range().begin(), slices.array_range().end(), [](const auto& slice) {
+            return slice["point"]["kind"] == "scene-step" &&
+                   slice["point"]["scene"]["id"] == "prediction-decision" &&
+                   slice["point"]["stepId"] == "decision-branch";
+        });
+    REQUIRE(decision != slices.array_range().end());
+    (*decision)["condition"] = jsoncons::json::object({
         {"kind", "not"},
-        {"condition", {{"kind", "lua-predicate"}, {"source", "dynamic_slice_gate()"}}},
-    };
-    (*decision)["control"]["branches"][0]["condition"] = {
+        {"condition",
+         jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "dynamic_slice_gate()"}})},
+    });
+    (*decision)["control"]["branches"][0]["condition"] = jsoncons::json::object({
         {"kind", "all"},
         {"conditions",
-         nlohmann::json::array({{{"kind", "always"}},
-                                {{"kind", "lua-predicate"}, {"source", "dynamic_branch_gate()"}}})},
-    };
+         jsoncons::json::array({jsoncons::json::object({{"kind", "always"}}),
+                                jsoncons::json::object({{"kind", "lua-predicate"},
+                                                        {"source", "dynamic_branch_gate()"}})})},
+    });
 
     auto package = package_from_document(std::move(document), "scene-lua-condition-opacity.json");
     runtime::FlowPredictor predictor(package.project());
@@ -5470,7 +5754,8 @@ TEST_CASE("active Scene choice prediction resumes after an awaited effect fronti
 {
     auto document = scene_prediction_test_document();
     auto& option = document["flowPrediction"]["slices"][20]["control"]["options"][0];
-    option["programs"] = nlohmann::json::array({nlohmann::json::array({{{"kind", "opaque"}}})});
+    option["programs"] = jsoncons::json::array(
+        {jsoncons::json::array({jsoncons::json::object({{"kind", "opaque"}})})});
     auto package = package_from_document(std::move(document), "scene-choice-wait-prediction.json");
     runtime::FlowPredictor predictor(package.project());
 
@@ -5511,23 +5796,25 @@ TEST_CASE(
     "typed gameplay mutations invalidate non-global prediction facts before downstream branches",
     "[assets][structured-prefetch][flow-prediction][condition][projection]")
 {
-    const auto trait_condition =
-        nlohmann::json{{"kind", "trait-presence"},
-                       {"owner",
-                        {{"kind", "interactable"},
-                         {"interactable", {{"kind", "interactable"}, {"id", "wallet"}}}}},
-                       {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-                       {"present", true}};
-    const auto amend_branch = [&](nlohmann::json& document, bool invalidate) {
-        for (auto& slice : document["flowPrediction"]["slices"]) {
+    const auto trait_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "trait-presence"},
+         {"owner", jsoncons::json::object(
+                       {{"kind", "interactable"},
+                        {"interactable",
+                         jsoncons::json::object({{"kind", "interactable"}, {"id", "wallet"}})}})},
+         {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+         {"present", true}}));
+    const auto amend_branch = [&](jsoncons::json& document, bool invalidate) {
+        for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
             if (slice["point"]["kind"] != "scene-step" ||
                 slice["point"]["scene"]["id"] != "prediction-decision" ||
                 slice["point"]["stepId"] != "decision-branch")
                 continue;
             slice["control"]["branches"][0]["condition"] = trait_condition;
             slice["program"] =
-                invalidate ? nlohmann::json::array({{{"kind", "invalidate-condition-facts"}}})
-                           : nlohmann::json::array();
+                invalidate ? jsoncons::json::array(
+                                 {jsoncons::json::object({{"kind", "invalidate-condition-facts"}})})
+                           : jsoncons::json::array();
             return;
         }
         FAIL("prediction decision branch slice is missing");
@@ -5591,27 +5878,29 @@ TEST_CASE(
 TEST_CASE("deterministic typed mutation projects a changed non-global fact into a later branch",
           "[assets][structured-prefetch][flow-prediction][condition][projection][typed]")
 {
-    const auto trait_condition =
-        nlohmann::json{{"kind", "trait-presence"},
-                       {"owner",
-                        {{"kind", "interactable"},
-                         {"interactable", {{"kind", "interactable"}, {"id", "wallet"}}}}},
-                       {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-                       {"present", true}};
+    const auto trait_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "trait-presence"},
+         {"owner", jsoncons::json::object(
+                       {{"kind", "interactable"},
+                        {"interactable",
+                         jsoncons::json::object({{"kind", "interactable"}, {"id", "wallet"}})}})},
+         {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+         {"present", true}}));
     auto document = scene_prediction_test_document();
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         if (slice["point"]["kind"] != "scene-step" ||
             slice["point"]["scene"]["id"] != "prediction-decision" ||
             slice["point"]["stepId"] != "decision-branch")
             continue;
         slice["control"]["branches"][0]["condition"] = trait_condition;
-        slice["program"] = nlohmann::json::array(
-            {{{"kind", "set-trait-presence"},
-              {"owner",
-               {{"kind", "interactable"},
-                {"interactable", {{"kind", "interactable"}, {"id", "wallet"}}}}},
-              {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-              {"present", true}}});
+        slice["program"] = jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "set-trait-presence"},
+             {"owner", jsoncons::json::object(
+                           {{"kind", "interactable"},
+                            {"interactable", jsoncons::json::object(
+                                                 {{"kind", "interactable"}, {"id", "wallet"}})}})},
+             {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+             {"present", true}})});
         break;
     }
 
@@ -5650,23 +5939,28 @@ TEST_CASE("deterministic typed mutation projects a changed non-global fact into 
 TEST_CASE("context-bound typed mutation operands widen without a binding environment",
           "[assets][structured-prefetch][flow-prediction][condition][projection][binding]")
 {
-    const auto slot_owner = nlohmann::json{{"kind", "interaction-slot"}, {"slotId", "target"}};
-    const auto trait_condition = nlohmann::json{{"kind", "trait-presence"},
-                                                {"owner", slot_owner},
-                                                {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-                                                {"present", true}};
+    const auto slot_owner = jsoncons::json(
+        jsoncons::json::object({{"kind", "interaction-slot"}, {"slotId", "target"}}));
+    const auto trait_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "trait-presence"},
+         {"owner", slot_owner},
+         {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+         {"present", true}}));
     auto document = scene_prediction_test_document();
-    for (auto& slice : document["flowPrediction"]["slices"]) {
-        if (slice["point"].value("kind", "") != "scene-step" ||
-            slice["point"]["scene"].value("id", "") != "prediction-decision" ||
-            slice["point"].value("stepId", "") != "decision-branch")
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
+        if (noveltea::core::json_access::value_or(slice["point"], "kind", std::string("")) !=
+                "scene-step" ||
+            noveltea::core::json_access::value_or(slice["point"]["scene"], "id", std::string("")) !=
+                "prediction-decision" ||
+            noveltea::core::json_access::value_or(slice["point"], "stepId", std::string("")) !=
+                "decision-branch")
             continue;
         slice["control"]["branches"][0]["condition"] = trait_condition;
-        slice["program"] =
-            nlohmann::json::array({{{"kind", "set-trait-presence"},
-                                    {"owner", slot_owner},
-                                    {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-                                    {"present", true}}});
+        slice["program"] = jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "set-trait-presence"},
+             {"owner", slot_owner},
+             {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+             {"present", true}})});
         break;
     }
 
@@ -5698,65 +5992,85 @@ TEST_CASE("active Interaction bindings project slot-targeted mutations into late
           "[assets][structured-prefetch][flow-prediction][condition][projection][binding]")
 {
     auto document = read_compiled_project_golden("interaction-program");
-    const auto slot_owner = nlohmann::json{{"kind", "interaction-slot"}, {"slotId", "target"}};
-    const auto trait_condition = nlohmann::json{{"kind", "trait-presence"},
-                                                {"owner", slot_owner},
-                                                {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-                                                {"present", true}};
+    const auto slot_owner = jsoncons::json(
+        jsoncons::json::object({{"kind", "interaction-slot"}, {"slotId", "target"}}));
+    const auto trait_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "trait-presence"},
+         {"owner", slot_owner},
+         {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+         {"present", true}}));
     auto& groups = document["flowPrediction"]["dependencyGroups"];
     const auto scene_group = groups.size();
-    groups.push_back(nlohmann::json::array(
-        {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-main"}}}}}));
+    groups.push_back(jsoncons::json::array({jsoncons::json::object(
+        {{"kind", "asset"},
+         {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})}));
     const auto dialogue_group = groups.size();
-    groups.push_back(nlohmann::json::array(
-        {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}}}}));
+    groups.push_back(jsoncons::json::array({jsoncons::json::object(
+        {{"kind", "asset"},
+         {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})}})}));
 
-    for (auto& verb : document["definitions"]["verbs"]) {
+    for (auto& verb : document["definitions"]["verbs"].array_range()) {
         if (verb["id"] != "unlock")
             continue;
-        verb["defaultProgram"]["instructions"] = nlohmann::json::array(
-            {{{"id", "slot-trait"},
-              {"kind", "add-trait"},
-              {"owner", slot_owner},
-              {"trait", {{"kind", "trait"}, {"id", "currency"}}}},
-             {{"id", "slot-branch"},
-              {"kind", "if"},
-              {"condition", trait_condition},
-              {"then",
-               nlohmann::json::array({{{"id", "slot-true"},
-                                       {"kind", "call-scene"},
-                                       {"scene", {{"kind", "scene"}, {"id", "opening"}}}}})},
-              {"else",
-               nlohmann::json::array({{{"id", "slot-false"},
-                                       {"kind", "call-dialogue"},
-                                       {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}}})}}});
-    }
-
-    for (auto& slice : document["flowPrediction"]["slices"]) {
-        const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-entry" && point["scene"].value("id", "") == "opening")
-            slice["dependencyGroups"] = nlohmann::json::array({scene_group});
-        else if (point.value("kind", "") == "dialogue-entry" &&
-                 point["dialogue"].value("id", "") == "intro")
-            slice["dependencyGroups"] = nlohmann::json::array({dialogue_group});
-        else if (point.value("kind", "") == "verb-default" &&
-                 point["verb"].value("id", "") == "unlock") {
-            slice["program"] = nlohmann::json::array(
-                {{{"commandId", "slot-trait"},
-                  {"kind", "set-trait-presence"},
+        verb["defaultProgram"]["instructions"] = jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "slot-trait"},
+                  {"kind", "add-trait"},
                   {"owner", slot_owner},
-                  {"trait", {{"kind", "trait"}, {"id", "currency"}}},
-                  {"present", true}},
-                 {{"commandId", "slot-branch"},
+                  {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})}}),
+             jsoncons::json::object(
+                 {{"id", "slot-branch"},
                   {"kind", "if"},
                   {"condition", trait_condition},
-                  {"thenCommands",
-                   nlohmann::json::array({{{"kind", "call-scene"},
-                                           {"scene", {{"kind", "scene"}, {"id", "opening"}}}}})},
-                  {"elseCommands",
-                   nlohmann::json::array(
-                       {{{"kind", "call-dialogue"},
-                         {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}}})}}});
+                  {"then", jsoncons::json::array({jsoncons::json::object(
+                               {{"id", "slot-true"},
+                                {"kind", "call-scene"},
+                                {"scene", jsoncons::json::object(
+                                              {{"kind", "scene"}, {"id", "opening"}})}})})},
+                  {"else", jsoncons::json::array({jsoncons::json::object(
+                               {{"id", "slot-false"},
+                                {"kind", "call-dialogue"},
+                                {"dialogue", jsoncons::json::object(
+                                                 {{"kind", "dialogue"}, {"id", "intro"}})}})})}})});
+    }
+
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
+        const auto& point = slice["point"];
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-entry" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "opening")
+            slice["dependencyGroups"] = jsoncons::json::array({scene_group});
+        else if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                     "dialogue-entry" &&
+                 noveltea::core::json_access::value_or(point["dialogue"], "id", std::string("")) ==
+                     "intro")
+            slice["dependencyGroups"] = jsoncons::json::array({dialogue_group});
+        else if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                     "verb-default" &&
+                 noveltea::core::json_access::value_or(point["verb"], "id", std::string("")) ==
+                     "unlock") {
+            slice["program"] = jsoncons::json::array(
+                {jsoncons::json::object(
+                     {{"commandId", "slot-trait"},
+                      {"kind", "set-trait-presence"},
+                      {"owner", slot_owner},
+                      {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
+                      {"present", true}}),
+                 jsoncons::json::object(
+                     {{"commandId", "slot-branch"},
+                      {"kind", "if"},
+                      {"condition", trait_condition},
+                      {"thenCommands",
+                       jsoncons::json::array({jsoncons::json::object(
+                           {{"kind", "call-scene"},
+                            {"scene",
+                             jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}})})},
+                      {"elseCommands",
+                       jsoncons::json::array({jsoncons::json::object(
+                           {{"kind", "call-dialogue"},
+                            {"dialogue", jsoncons::json::object(
+                                             {{"kind", "dialogue"}, {"id", "intro"}})}})})}})});
         }
     }
 
@@ -5795,33 +6109,46 @@ TEST_CASE("typed identity mutations invalidate inventory quantity facts they may
           "[assets][structured-prefetch][flow-prediction][condition][projection][inventory]")
 {
     auto document = scene_prediction_test_document();
-    const auto inventory_condition = nlohmann::json{
-        {"kind", "inventory-quantity-comparison"},
-        {"inventory",
-         {{"kind", "inventory"},
-          {"inventory", {{"owner", {{"kind", "project"}}}, {"inventoryId", "player"}}}}},
-        {"matcher",
-         {{"traits", nlohmann::json::array()},
-          {"properties", nlohmann::json::array()},
-          {"exact",
-           {{"kind", "interactable"},
-            {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}}}},
-        {"operator", "greater-equal"},
-        {"quantity", 1}};
-    for (auto& slice : document["flowPrediction"]["slices"]) {
-        if (slice["point"].value("kind", "") != "scene-step" ||
-            slice["point"]["scene"].value("id", "") != "prediction-decision" ||
-            slice["point"].value("stepId", "") != "decision-branch")
+    const auto inventory_condition = jsoncons::json(jsoncons::json::object(
+        {{"kind", "inventory-quantity-comparison"},
+         {"inventory",
+          jsoncons::json::object(
+              {{"kind", "inventory"},
+               {"inventory",
+                jsoncons::json::object({{"owner", jsoncons::json::object({{"kind", "project"}})},
+                                        {"inventoryId", "player"}})}})},
+         {"matcher",
+          jsoncons::json::object(
+              {{"traits", jsoncons::json::array()},
+               {"properties", jsoncons::json::array()},
+               {"exact", jsoncons::json::object(
+                             {{"kind", "interactable"},
+                              {"interactable", jsoncons::json::object({{"kind", "interactable"},
+                                                                       {"id", "key"}})}})}})},
+         {"operator", "greater-equal"},
+         {"quantity", 1}}));
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
+        if (noveltea::core::json_access::value_or(slice["point"], "kind", std::string("")) !=
+                "scene-step" ||
+            noveltea::core::json_access::value_or(slice["point"]["scene"], "id", std::string("")) !=
+                "prediction-decision" ||
+            noveltea::core::json_access::value_or(slice["point"], "stepId", std::string("")) !=
+                "decision-branch")
             continue;
         slice["control"]["branches"][0]["condition"] = inventory_condition;
-        slice["program"] = nlohmann::json::array(
-            {{{"kind", "set-location"},
-              {"subject",
-               {{"kind", "interactable"},
-                {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}},
-              {"location",
-               {{"kind", "room"},
-                {"room", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}}}}}});
+        slice["program"] = jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "set-location"},
+             {"subject", jsoncons::json::object(
+                             {{"kind", "interactable"},
+                              {"interactable", jsoncons::json::object(
+                                                   {{"kind", "interactable"}, {"id", "key"}})}})},
+             {"location",
+              jsoncons::json::object(
+                  {{"kind", "room"},
+                   {"room", jsoncons::json::object(
+                                {{"kind", "room"},
+                                 {"room", jsoncons::json::object(
+                                              {{"kind", "room"}, {"id", "start"}})}})}})}})});
         break;
     }
     auto package = package_from_document(std::move(document), "inventory-fact-invalidation.json");
@@ -5866,10 +6193,13 @@ TEST_CASE("Ordered prediction branches do not retain fallback after a definitely
 {
     auto document = scene_prediction_test_document();
     auto& control = document["flowPrediction"]["slices"][17]["control"];
-    control["branches"] = nlohmann::json::array(
-        {{{"condition", {{"kind", "lua-predicate"}, {"source", "unknown_first()"}}},
-          {"target", 18}},
-         {{"condition", {{"kind", "always"}}}, {"target", 19}}});
+    control["branches"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"condition",
+               jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "unknown_first()"}})},
+              {"target", 18}}),
+         jsoncons::json::object(
+             {{"condition", jsoncons::json::object({{"kind", "always"}})}, {"target", 19}})});
     // Slice 0 has a unique child-stage dependency. It is impossible once the second ordered branch
     // is statically true, even though the first branch remains an alternative.
     control["fallback"] = 0;
@@ -5896,31 +6226,36 @@ TEST_CASE("Flow prediction bounds pathological acyclic expansion before planner 
           "[assets][structured-prefetch][flow-prediction][ceiling]")
 {
     auto document = read_compiled_project_golden("scene-program");
-    nlohmann::json slices = nlohmann::json::array();
+    jsoncons::json slices = jsoncons::json::array();
     constexpr std::size_t slice_count = 4100;
     for (std::size_t index = 0; index < slice_count; ++index) {
-        nlohmann::json point =
-            index == 0 ? nlohmann::json{{"kind", "scene-entry"},
-                                        {"scene", {{"kind", "scene"}, {"id", "opening"}}}}
-                       : nlohmann::json{{"kind", "scene-step"},
-                                        {"scene", {{"kind", "scene"}, {"id", "opening"}}},
-                                        {"stepId", "bounded-" + std::to_string(index)}};
-        slices.push_back({{"point", std::move(point)},
-                          {"dependencyGroups", nlohmann::json::array({0})},
-                          {"conditionFalseSuccessor", nullptr},
-                          {"control",
-                           {{"kind", "sequential"},
-                            {"successor", index + 1 < slice_count ? nlohmann::json(index + 1)
-                                                                  : nlohmann::json(nullptr)}}},
-                          {"frontier", "normal"},
-                          {"program", nlohmann::json::array()}});
+        jsoncons::json point =
+            index == 0
+                ? jsoncons::json(jsoncons::json::object(
+                      {{"kind", "scene-entry"},
+                       {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}}))
+                : jsoncons::json(jsoncons::json::object(
+                      {{"kind", "scene-step"},
+                       {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})},
+                       {"stepId", "bounded-" + std::to_string(index)}}));
+        slices.push_back(jsoncons::json::object(
+            {{"point", std::move(point)},
+             {"dependencyGroups", jsoncons::json::array({0})},
+             {"conditionFalseSuccessor", nullptr},
+             {"control", jsoncons::json::object(
+                             {{"kind", "sequential"},
+                              {"successor", index + 1 < slice_count ? jsoncons::json(index + 1)
+                                                                    : jsoncons::json(nullptr)}})},
+             {"frontier", "normal"},
+             {"program", jsoncons::json::array()}}));
     }
-    document["flowPrediction"] = {
+    document["flowPrediction"] = jsoncons::json::object({
         {"dependencyGroups",
-         nlohmann::json::array({nlohmann::json::array(
-             {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-main"}}}}})})},
+         jsoncons::json::array({jsoncons::json::array({jsoncons::json::object(
+             {{"kind", "asset"},
+              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})})})},
         {"slices", std::move(slices)},
-    };
+    });
 
     auto package = package_from_document(std::move(document), "bounded-flow-prediction.json");
     runtime::FlowPredictor predictor(package.project());
@@ -5992,22 +6327,30 @@ TEST_CASE("Dialogue nested effect prediction resumes from the exact generated co
           "[assets][structured-prefetch][flow-prediction][dialogue][effects]")
 {
     auto document = dialogue_prediction_test_document();
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") != "dialogue-position" ||
-            point["dialogue"].value("id", "") != "intro" ||
-            point.value("stage", "") != "apply-segment-effects" ||
-            point.value("segmentId", "") != "inline-line" || point.value("cursor", 0U) != 0U)
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) !=
+                "dialogue-position" ||
+            noveltea::core::json_access::value_or(point["dialogue"], "id", std::string("")) !=
+                "intro" ||
+            noveltea::core::json_access::value_or(point, "stage", std::string("")) !=
+                "apply-segment-effects" ||
+            noveltea::core::json_access::value_or(point, "segmentId", std::string("")) !=
+                "inline-line" ||
+            noveltea::core::json_access::value_or(point, "cursor", 0U) != 0U)
             continue;
-        slice["program"] = nlohmann::json::array({
-            {{"commandId", "outer-if"},
-             {"kind", "if"},
-             {"condition", {{"kind", "lua-predicate"}, {"source", "unknown_branch()"}}},
-             {"thenCommands",
-              nlohmann::json::array({{{"commandId", "nested-call"},
-                                      {"kind", "call-scene"},
-                                      {"scene", {{"kind", "scene"}, {"id", "opening"}}}}})},
-             {"elseCommands", nlohmann::json::array()}},
+        slice["program"] = jsoncons::json::array({
+            jsoncons::json::object(
+                {{"commandId", "outer-if"},
+                 {"kind", "if"},
+                 {"condition", jsoncons::json::object(
+                                   {{"kind", "lua-predicate"}, {"source", "unknown_branch()"}})},
+                 {"thenCommands", jsoncons::json::array({jsoncons::json::object(
+                                      {{"commandId", "nested-call"},
+                                       {"kind", "call-scene"},
+                                       {"scene", jsoncons::json::object(
+                                                     {{"kind", "scene"}, {"id", "opening"}})}})})},
+                 {"elseCommands", jsoncons::json::array()}}),
         });
         break;
     }
@@ -6077,13 +6420,15 @@ TEST_CASE(
     "[assets][structured-prefetch][flow-prediction][dialogue][cycle]")
 {
     auto document = dialogue_prediction_test_document();
-    for (auto& slice : document["flowPrediction"]["slices"]) {
+    for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
         const auto& point = slice["point"];
-        if (point.value("kind", "") == "scene-terminal" &&
-            point["scene"].value("id", "") == "opening") {
-            slice["program"] =
-                nlohmann::json::array({{{"kind", "call-dialogue"},
-                                        {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}}});
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-terminal" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "opening") {
+            slice["program"] = jsoncons::json::array({jsoncons::json::object(
+                {{"kind", "call-dialogue"},
+                 {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}})});
             break;
         }
     }
@@ -6155,17 +6500,21 @@ TEST_CASE("Scene prediction terminates cyclic generated topology without executi
     std::optional<std::size_t> terminal_index;
     for (std::size_t index = 0; index < slices.size(); ++index) {
         const auto& point = slices[index]["point"];
-        if (point.value("kind", "") == "scene-entry" &&
-            point["scene"].value("id", "") == "prediction-horizon")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-entry" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "prediction-horizon")
             entry_index = index;
-        if (point.value("kind", "") == "scene-terminal" &&
-            point["scene"].value("id", "") == "prediction-horizon")
+        if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
+                "scene-terminal" &&
+            noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
+                "prediction-horizon")
             terminal_index = index;
     }
     REQUIRE(entry_index);
     REQUIRE(terminal_index);
-    slices[*terminal_index]["control"] =
-        nlohmann::json{{"kind", "sequential"}, {"successor", *entry_index}};
+    slices[*terminal_index]["control"] = jsoncons::json(
+        jsoncons::json::object({{"kind", "sequential"}, {"successor", *entry_index}}));
 
     auto package = package_from_document(std::move(document), "scene-program-cycle.json");
     runtime::FlowPredictor predictor(package.project());
@@ -6356,36 +6705,39 @@ TEST_CASE("mandatory gate expands Flow prediction in Warm-budget-aware waves",
 {
     const auto make_document = [] {
         auto document = scene_prediction_test_document();
-        for (auto& system_layout : document["settings"]["systemLayouts"])
+        for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
             system_layout["layout"] = nullptr;
 
-        auto idle = document["definitions"]["scenes"][0];
+        auto idle = jsoncons::json(document["definitions"]["scenes"][0]);
         idle["id"] = "prediction-idle";
-        idle["program"]["events"] = nlohmann::json::array();
-        idle["terminal"] = {{"kind", "continue-dialogue"},
-                            {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+        idle["program"]["events"] = jsoncons::json::array();
+        idle["terminal"] = jsoncons::json::object(
+            {{"kind", "continue-dialogue"},
+             {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
         document["definitions"]["scenes"].push_back(std::move(idle));
 
-        auto wave = document["definitions"]["scenes"][0];
+        auto wave = jsoncons::json(document["definitions"]["scenes"][0]);
         wave["id"] = "prediction-wave";
-        wave["program"]["events"] = nlohmann::json::array();
-        wave["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+        wave["program"]["events"] = jsoncons::json::array();
+        wave["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
         document["definitions"]["scenes"].push_back(std::move(wave));
-        document["entrypoint"] = {
+        document["entrypoint"] = jsoncons::json::object({
             {"kind", "scene"},
-            {"scene", {{"kind", "scene"}, {"id", "prediction-idle"}}},
-        };
+            {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "prediction-idle"}})},
+        });
 
         auto& prediction = document["flowPrediction"];
         const auto idle_slice = prediction["slices"].size();
-        prediction["slices"].push_back(
-            {{"point",
-              {{"kind", "scene-entry"}, {"scene", {{"kind", "scene"}, {"id", "prediction-idle"}}}}},
-             {"dependencyGroups", nlohmann::json::array()},
+        prediction["slices"].push_back(jsoncons::json::object(
+            {{"point", jsoncons::json::object(
+                           {{"kind", "scene-entry"},
+                            {"scene", jsoncons::json::object(
+                                          {{"kind", "scene"}, {"id", "prediction-idle"}})}})},
+             {"dependencyGroups", jsoncons::json::array()},
              {"conditionFalseSuccessor", nullptr},
-             {"control", {{"kind", "sequential"}, {"successor", nullptr}}},
+             {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
              {"frontier", "normal"},
-             {"program", nlohmann::json::array()}});
+             {"program", jsoncons::json::array()}}));
         (void)idle_slice;
 
         constexpr std::size_t candidate_count = 80;
@@ -6393,34 +6745,40 @@ TEST_CASE("mandatory gate expands Flow prediction in Warm-budget-aware waves",
         const auto first_slice = prediction["slices"].size();
         for (std::size_t index = 0; index < candidate_count; ++index) {
             const auto id = "prediction-wave-" + std::to_string(index);
-            document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                                       {"id", id},
-                                                       {"kind", "image"},
-                                                       {"path", "assets/images/" + id + ".png"},
-                                                       {"sampling", "linear"},
-                                                       {"width", 64},
-                                                       {"height", 64}});
-            prediction["dependencyGroups"].push_back(nlohmann::json::array(
-                {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", id}}}}}));
+            document["resources"]["assets"].push_back(
+                jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                        {"id", id},
+                                        {"kind", "image"},
+                                        {"path", "assets/images/" + id + ".png"},
+                                        {"sampling", "linear"},
+                                        {"width", 64},
+                                        {"height", 64}}));
+            prediction["dependencyGroups"].push_back(jsoncons::json::array({jsoncons::json::object(
+                {{"kind", "asset"},
+                 {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", id}})}})}));
 
-            nlohmann::json point =
+            jsoncons::json point =
                 index == 0
-                    ? nlohmann::json{{"kind", "scene-entry"},
-                                     {"scene", {{"kind", "scene"}, {"id", "prediction-wave"}}}}
-                    : nlohmann::json{{"kind", "scene-step"},
-                                     {"scene", {{"kind", "scene"}, {"id", "prediction-wave"}}},
-                                     {"stepId", "wave-" + std::to_string(index)}};
-            prediction["slices"].push_back(
+                    ? jsoncons::json(jsoncons::json::object(
+                          {{"kind", "scene-entry"},
+                           {"scene", jsoncons::json::object(
+                                         {{"kind", "scene"}, {"id", "prediction-wave"}})}}))
+                    : jsoncons::json(jsoncons::json::object(
+                          {{"kind", "scene-step"},
+                           {"scene",
+                            jsoncons::json::object({{"kind", "scene"}, {"id", "prediction-wave"}})},
+                           {"stepId", "wave-" + std::to_string(index)}}));
+            prediction["slices"].push_back(jsoncons::json::object(
                 {{"point", std::move(point)},
-                 {"dependencyGroups", nlohmann::json::array({first_group + index})},
+                 {"dependencyGroups", jsoncons::json::array({first_group + index})},
                  {"conditionFalseSuccessor", nullptr},
-                 {"control",
-                  {{"kind", "sequential"},
-                   {"successor", index + 1 < candidate_count
-                                     ? nlohmann::json(first_slice + index + 1)
-                                     : nlohmann::json(nullptr)}}},
+                 {"control", jsoncons::json::object(
+                                 {{"kind", "sequential"},
+                                  {"successor", index + 1 < candidate_count
+                                                    ? jsoncons::json(first_slice + index + 1)
+                                                    : jsoncons::json(nullptr)}})},
                  {"frontier", "normal"},
-                 {"program", nlohmann::json::array()}});
+                 {"program", jsoncons::json::array()}}));
         }
         return document;
     };
@@ -6479,14 +6837,15 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
 {
     const auto make_document = [] {
         auto document = read_compiled_project_golden("interaction-program");
-        for (auto& system_layout : document["settings"]["systemLayouts"])
+        for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
             system_layout["layout"] = nullptr;
-        for (auto& interactable : document["definitions"]["interactables"]) {
-            for (auto& region : interactable["presentation"]["inputRegions"])
-                region["highlight"] = {{"kind", "none"}};
+        for (auto& interactable : document["definitions"]["interactables"].array_range()) {
+            for (auto& region : interactable["presentation"]["inputRegions"].array_range())
+                region["highlight"] = jsoncons::json::object({{"kind", "none"}});
         }
 
-        const auto room_template = document["definitions"]["rooms"].back();
+        const auto room_template =
+            document["definitions"]["rooms"][document["definitions"]["rooms"].size() - 1];
         auto& prediction = document["flowPrediction"];
 
         constexpr std::size_t room_count = 70;
@@ -6494,59 +6853,71 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
             const auto room_id = "topology-room-" + std::to_string(index);
             const auto asset_id = "topology-image-" + std::to_string(index);
             document["resources"]["assets"].push_back(
-                {{"aliases", nlohmann::json::array()},
-                 {"id", asset_id},
-                 {"kind", "image"},
-                 {"path", "assets/images/" + asset_id + ".png"},
-                 {"sampling", "linear"},
-                 {"width", 64},
-                 {"height", 64}});
+                jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                        {"id", asset_id},
+                                        {"kind", "image"},
+                                        {"path", "assets/images/" + asset_id + ".png"},
+                                        {"sampling", "linear"},
+                                        {"width", 64},
+                                        {"height", 64}}));
 
             auto room = room_template;
             room["id"] = room_id;
-            document["roomStageMounts"][room_id] = nlohmann::json::array();
+            document["roomStageMounts"][room_id] = jsoncons::json::array();
             const auto exit_condition =
-                index == 2 ? nlohmann::json{{"kind", "global-property-comparison"},
-                                            {"operator", "truthy"},
-                                            {"property", {{"kind", "property"}, {"id", "flag"}}}}
-                           : nlohmann::json{{"kind", "always"}};
-            room["exits"] = nlohmann::json::array(
-                {{{"condition", std::move(exit_condition)},
-                  {"direction", "east"},
-                  {"id", "next-exit"},
-                  {"label",
-                   {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Next"}}}}},
-                  {"onRejected", nlohmann::json::array()},
-                  {"target",
-                   {{"kind", "room"},
-                    {"id", "topology-room-" + std::to_string((index + 1) % room_count)}}},
-                  {"transition", nullptr}}});
+                index == 2
+                    ? jsoncons::json(jsoncons::json::object(
+                          {{"kind", "global-property-comparison"},
+                           {"operator", "truthy"},
+                           {"property",
+                            jsoncons::json::object({{"kind", "property"}, {"id", "flag"}})}}))
+                    : jsoncons::json(jsoncons::json::object({{"kind", "always"}}));
+            room["exits"] = jsoncons::json::array({jsoncons::json::object(
+                {{"condition", std::move(exit_condition)},
+                 {"direction", "east"},
+                 {"id", "next-exit"},
+                 {"label", jsoncons::json::object(
+                               {{"markup", "plain"},
+                                {"source",
+                                 jsoncons::json::object({{"kind", "inline"}, {"text", "Next"}})}})},
+                 {"onRejected", jsoncons::json::array()},
+                 {"target",
+                  jsoncons::json::object(
+                      {{"kind", "room"},
+                       {"id", "topology-room-" + std::to_string((index + 1) % room_count)}})},
+                 {"transition", nullptr}})});
             if (index == 1) {
-                room["exits"].push_back(
-                    {{"condition", {{"kind", "always"}}},
+                room["exits"].push_back(jsoncons::json::object(
+                    {{"condition", jsoncons::json::object({{"kind", "always"}})},
                      {"direction", "west"},
                      {"id", "sibling-exit"},
-                     {"label",
-                      {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Sibling"}}}}},
-                     {"onRejected", nlohmann::json::array()},
-                     {"target", {{"kind", "room"}, {"id", "topology-room-0"}}},
-                     {"transition", nullptr}});
+                     {"label", jsoncons::json::object(
+                                   {{"markup", "plain"},
+                                    {"source", jsoncons::json::object(
+                                                   {{"kind", "inline"}, {"text", "Sibling"}})}})},
+                     {"onRejected", jsoncons::json::array()},
+                     {"target",
+                      jsoncons::json::object({{"kind", "room"}, {"id", "topology-room-0"}})},
+                     {"transition", nullptr}}));
             }
             document["definitions"]["rooms"].push_back(std::move(room));
 
             const auto group = prediction["dependencyGroups"].size();
-            prediction["dependencyGroups"].push_back(nlohmann::json::array(
-                {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", asset_id}}}}}));
-            prediction["slices"].push_back(
+            prediction["dependencyGroups"].push_back(jsoncons::json::array({jsoncons::json::object(
+                {{"kind", "asset"},
+                 {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", asset_id}})}})}));
+            prediction["slices"].push_back(jsoncons::json::object(
                 {{"point",
-                  {{"kind", "room-lifecycle"},
-                   {"room", {{"kind", "room"}, {"id", room_id}}},
-                   {"stage", "presentation"}}},
-                 {"dependencyGroups", nlohmann::json::array({group})},
+                  jsoncons::json::object(
+                      {{"kind", "room-lifecycle"},
+                       {"room", jsoncons::json::object({{"kind", "room"}, {"id", room_id}})},
+                       {"stage", "presentation"}})},
+                 {"dependencyGroups", jsoncons::json::array({group})},
                  {"conditionFalseSuccessor", nullptr},
-                 {"control", {{"kind", "sequential"}, {"successor", nullptr}}},
+                 {"control",
+                  jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
                  {"frontier", "normal"},
-                 {"program", nlohmann::json::array()}});
+                 {"program", jsoncons::json::array()}}));
         }
         return document;
     };
@@ -6641,44 +7012,48 @@ TEST_CASE("rapid Room actions rank against multi-hop presentation on execution d
           "[assets][structured-prefetch][flow-prediction][room-lifecycle][resident-room][ranking]")
 {
     auto document = read_compiled_project_golden("interaction-program");
-    for (auto& system_layout : document["settings"]["systemLayouts"])
+    for (auto& system_layout : document["settings"]["systemLayouts"].array_range())
         system_layout["layout"] = nullptr;
-    for (auto& interactable : document["definitions"]["interactables"]) {
-        for (auto& region : interactable["presentation"]["inputRegions"])
-            region["highlight"] = {{"kind", "none"}};
+    for (auto& interactable : document["definitions"]["interactables"].array_range()) {
+        for (auto& region : interactable["presentation"]["inputRegions"].array_range())
+            region["highlight"] = jsoncons::json::object({{"kind", "none"}});
     }
 
     const auto add_asset = [&](std::string id_value) {
-        document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                                   {"id", id_value},
-                                                   {"kind", "image"},
-                                                   {"path", "assets/images/" + id_value + ".png"},
-                                                   {"sampling", "linear"},
-                                                   {"width", 64},
-                                                   {"height", 64}});
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                    {"id", id_value},
+                                    {"kind", "image"},
+                                    {"path", "assets/images/" + id_value + ".png"},
+                                    {"sampling", "linear"},
+                                    {"width", 64},
+                                    {"height", 64}}));
     };
     for (const auto* asset :
          {"rank-b-presentation", "rank-c-presentation", "rank-primary", "rank-secondary",
           "rank-multistep", "rank-entry-hint", "rank-resident-hint"})
         add_asset(asset);
 
-    const auto room_template = document["definitions"]["rooms"].back();
+    const auto room_template =
+        document["definitions"]["rooms"][document["definitions"]["rooms"].size() - 1];
     const auto add_room = [&](std::string room_id, std::optional<std::string> target) {
         auto room = room_template;
         room["id"] = room_id;
-        document["roomStageMounts"][room_id] = nlohmann::json::array();
-        room["features"] = nlohmann::json::array();
-        room["exits"] = nlohmann::json::array();
+        document["roomStageMounts"][room_id] = jsoncons::json::array();
+        room["features"] = jsoncons::json::array();
+        room["exits"] = jsoncons::json::array();
         if (target) {
-            room["exits"].push_back(
-                {{"condition", {{"kind", "always"}}},
+            room["exits"].push_back(jsoncons::json::object(
+                {{"condition", jsoncons::json::object({{"kind", "always"}})},
                  {"direction", "east"},
                  {"id", "next-exit"},
-                 {"label",
-                  {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Next"}}}}},
-                 {"onRejected", nlohmann::json::array()},
-                 {"target", {{"kind", "room"}, {"id", *target}}},
-                 {"transition", nullptr}});
+                 {"label", jsoncons::json::object(
+                               {{"markup", "plain"},
+                                {"source",
+                                 jsoncons::json::object({{"kind", "inline"}, {"text", "Next"}})}})},
+                 {"onRejected", jsoncons::json::array()},
+                 {"target", jsoncons::json::object({{"kind", "room"}, {"id", *target}})},
+                 {"transition", nullptr}}));
         }
         document["definitions"]["rooms"].push_back(std::move(room));
     };
@@ -6687,50 +7062,67 @@ TEST_CASE("rapid Room actions rank against multi-hop presentation on execution d
     add_room("rank-room-c", std::nullopt);
 
     auto& prediction = document["flowPrediction"];
-    prediction["dependencyGroups"] = nlohmann::json::array();
-    prediction["slices"] = nlohmann::json::array();
-    prediction["supplementalHints"] = nlohmann::json::array();
-    const auto add_slice = [&](nlohmann::json point, std::string asset_id) {
+    prediction["dependencyGroups"] = jsoncons::json::array();
+    prediction["slices"] = jsoncons::json::array();
+    prediction["supplementalHints"] = jsoncons::json::array();
+    const auto add_slice = [&](jsoncons::json point, std::string asset_id) {
         const auto group = prediction["dependencyGroups"].size();
-        prediction["dependencyGroups"].push_back(nlohmann::json::array(
-            {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", std::move(asset_id)}}}}}));
-        prediction["slices"].push_back(
+        prediction["dependencyGroups"].push_back(jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "asset"},
+             {"asset",
+              jsoncons::json::object({{"kind", "asset"}, {"id", std::move(asset_id)}})}})}));
+        prediction["slices"].push_back(jsoncons::json::object(
             {{"point", std::move(point)},
-             {"dependencyGroups", nlohmann::json::array({group})},
+             {"dependencyGroups", jsoncons::json::array({group})},
              {"conditionFalseSuccessor", nullptr},
-             {"control", {{"kind", "sequential"}, {"successor", nullptr}}},
+             {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
              {"frontier", "normal"},
-             {"program", nlohmann::json::array()}});
+             {"program", jsoncons::json::array()}}));
     };
-    add_slice({{"kind", "room-lifecycle"},
-               {"room", {{"kind", "room"}, {"id", "rank-room-b"}}},
-               {"stage", "presentation"}},
+    add_slice(jsoncons::json::object(
+                  {{"kind", "room-lifecycle"},
+                   {"room", jsoncons::json::object({{"kind", "room"}, {"id", "rank-room-b"}})},
+                   {"stage", "presentation"}}),
               "rank-b-presentation");
-    add_slice({{"kind", "room-lifecycle"},
-               {"room", {{"kind", "room"}, {"id", "rank-room-c"}}},
-               {"stage", "presentation"}},
+    add_slice(jsoncons::json::object(
+                  {{"kind", "room-lifecycle"},
+                   {"room", jsoncons::json::object({{"kind", "room"}, {"id", "rank-room-c"}})},
+                   {"stage", "presentation"}}),
               "rank-c-presentation");
-    add_slice({{"kind", "verb-default"}, {"verb", {{"kind", "verb"}, {"id", "use"}}}},
+    add_slice(jsoncons::json::object(
+                  {{"kind", "verb-default"},
+                   {"verb", jsoncons::json::object({{"kind", "verb"}, {"id", "use"}})}}),
               "rank-primary");
-    add_slice({{"kind", "verb-default"}, {"verb", {{"kind", "verb"}, {"id", "inspect"}}}},
+    add_slice(jsoncons::json::object(
+                  {{"kind", "verb-default"},
+                   {"verb", jsoncons::json::object({{"kind", "verb"}, {"id", "inspect"}})}}),
               "rank-secondary");
-    add_slice({{"kind", "verb-default"}, {"verb", {{"kind", "verb"}, {"id", "combine"}}}},
+    add_slice(jsoncons::json::object(
+                  {{"kind", "verb-default"},
+                   {"verb", jsoncons::json::object({{"kind", "verb"}, {"id", "combine"}})}}),
               "rank-multistep");
-    prediction["supplementalHints"].push_back(
+    prediction["supplementalHints"].push_back(jsoncons::json::object(
         {{"id", "rank-entry"},
-         {"target", {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "rank-entry-hint"}}}}},
-         {"attachment",
-          {{"kind", "room"},
-           {"room", {{"kind", "room"}, {"id", "rank-room-b"}}},
-           {"scope", "entry-path"}}}});
-    prediction["supplementalHints"].push_back(
-        {{"id", "rank-resident"},
          {"target",
-          {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "rank-resident-hint"}}}}},
+          jsoncons::json::object(
+              {{"kind", "asset"},
+               {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "rank-entry-hint"}})}})},
          {"attachment",
-          {{"kind", "room"},
-           {"room", {{"kind", "room"}, {"id", "rank-room-b"}}},
-           {"scope", "resident"}}}});
+          jsoncons::json::object(
+              {{"kind", "room"},
+               {"room", jsoncons::json::object({{"kind", "room"}, {"id", "rank-room-b"}})},
+               {"scope", "entry-path"}})}}));
+    prediction["supplementalHints"].push_back(jsoncons::json::object(
+        {{"id", "rank-resident"},
+         {"target", jsoncons::json::object(
+                        {{"kind", "asset"},
+                         {"asset", jsoncons::json::object(
+                                       {{"kind", "asset"}, {"id", "rank-resident-hint"}})}})},
+         {"attachment",
+          jsoncons::json::object(
+              {{"kind", "room"},
+               {"room", jsoncons::json::object({{"kind", "room"}, {"id", "rank-room-b"}})},
+               {"scope", "resident"}})}}));
 
     auto package = package_from_document(std::move(document), "rapid-room-action-ranking.json");
     runtime::FlowPredictionContext context;
@@ -6836,50 +7228,64 @@ TEST_CASE("prediction waves give uncertain sibling branches equal path-depth opp
 {
     auto document = read_compiled_project_golden("scene-program");
     auto& prediction = document["flowPrediction"];
-    prediction["dependencyGroups"] = nlohmann::json::array({nlohmann::json::array(
-        {{{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "image-arrival-dialogue"}}}}})});
-    prediction["supplementalHints"] = nlohmann::json::array();
+    prediction["dependencyGroups"] =
+        jsoncons::json::array({jsoncons::json::array({jsoncons::json::object(
+            {{"kind", "asset"},
+             {"asset",
+              jsoncons::json::object({{"kind", "asset"}, {"id", "image-arrival-dialogue"}})}})})});
+    prediction["supplementalHints"] = jsoncons::json::array();
 
-    nlohmann::json slices = nlohmann::json::array();
+    jsoncons::json slices = jsoncons::json::array();
     constexpr std::size_t deep_count = 70;
     const auto sibling = deep_count + 1;
-    slices.push_back(
-        {{"point", {{"kind", "scene-entry"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}}},
-         {"dependencyGroups", nlohmann::json::array()},
+    slices.push_back(jsoncons::json::object(
+        {{"point",
+          jsoncons::json::object(
+              {{"kind", "scene-entry"},
+               {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}})},
+         {"dependencyGroups", jsoncons::json::array()},
          {"conditionFalseSuccessor", nullptr},
          {"control",
-          {{"kind", "branch"},
-           {"branches",
-            nlohmann::json::array(
-                {{{"condition", {{"kind", "lua-predicate"}, {"source", "unknown_first()"}}},
-                  {"target", 1}},
-                 {{"condition", {{"kind", "always"}}}, {"target", sibling}}})},
-           {"fallback", sibling}}},
+          jsoncons::json::object(
+              {{"kind", "branch"},
+               {"branches",
+                jsoncons::json::array(
+                    {jsoncons::json::object(
+                         {{"condition", jsoncons::json::object({{"kind", "lua-predicate"},
+                                                                {"source", "unknown_first()"}})},
+                          {"target", 1}}),
+                     jsoncons::json::object(
+                         {{"condition", jsoncons::json::object({{"kind", "always"}})},
+                          {"target", sibling}})})},
+               {"fallback", sibling}})},
          {"frontier", "normal"},
-         {"program", nlohmann::json::array()}});
+         {"program", jsoncons::json::array()}}));
     for (std::size_t index = 0; index < deep_count; ++index) {
-        slices.push_back({{"point",
-                           {{"kind", "scene-step"},
-                            {"scene", {{"kind", "scene"}, {"id", "opening"}}},
-                            {"stepId", "deep-wave-" + std::to_string(index)}}},
-                          {"dependencyGroups", nlohmann::json::array()},
-                          {"conditionFalseSuccessor", nullptr},
-                          {"control",
-                           {{"kind", "sequential"},
-                            {"successor", index + 1 < deep_count ? nlohmann::json(index + 2)
-                                                                 : nlohmann::json(nullptr)}}},
-                          {"frontier", "normal"},
-                          {"program", nlohmann::json::array()}});
+        slices.push_back(jsoncons::json::object(
+            {{"point",
+              jsoncons::json::object(
+                  {{"kind", "scene-step"},
+                   {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})},
+                   {"stepId", "deep-wave-" + std::to_string(index)}})},
+             {"dependencyGroups", jsoncons::json::array()},
+             {"conditionFalseSuccessor", nullptr},
+             {"control", jsoncons::json::object(
+                             {{"kind", "sequential"},
+                              {"successor", index + 1 < deep_count ? jsoncons::json(index + 2)
+                                                                   : jsoncons::json(nullptr)}})},
+             {"frontier", "normal"},
+             {"program", jsoncons::json::array()}}));
     }
-    slices.push_back({{"point",
+    slices.push_back(jsoncons::json::object(
+        {{"point", jsoncons::json::object(
                        {{"kind", "scene-step"},
-                        {"scene", {{"kind", "scene"}, {"id", "opening"}}},
-                        {"stepId", "fair-sibling"}}},
-                      {"dependencyGroups", nlohmann::json::array({0})},
-                      {"conditionFalseSuccessor", nullptr},
-                      {"control", {{"kind", "sequential"}, {"successor", nullptr}}},
-                      {"frontier", "normal"},
-                      {"program", nlohmann::json::array()}});
+                        {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})},
+                        {"stepId", "fair-sibling"}})},
+         {"dependencyGroups", jsoncons::json::array({0})},
+         {"conditionFalseSuccessor", nullptr},
+         {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
+         {"frontier", "normal"},
+         {"program", jsoncons::json::array()}}));
     prediction["slices"] = std::move(slices);
 
     auto package =
@@ -7174,35 +7580,39 @@ TEST_CASE(
                     std::tuple{"es", "ja", true}}) {
         CAPTURE(text_locale, voice_locale, explicit_source);
         auto document = read_comprehensive_project();
-        document["localization"]["audioLocales"] = {"ja"};
+        document["localization"]["audioLocales"] = jsoncons::json::array({"ja"});
         auto& resources = document["resources"]["assets"];
         auto* base = test_support::json_object_by_id(resources, "audio-voice");
         REQUIRE(base);
-        (*base)["localized"] = nlohmann::json::parse(R"([
+        (*base)["localized"] = noveltea::core::json_access::parse(R"([
         {"locale":"es","state":"variant","asset":{"kind":"asset","id":"audio-voice-es"}}
-    ])");
+    ])")
+                                   .value();
         if (explicit_source)
-            (*base)["localized"].push_back({{"locale", "ja"}, {"state", "source"}});
-        resources.push_back({{"id", "audio-voice-es"},
-                             {"kind", "audio"},
-                             {"path", "assets/audio/voice-es.ogg"},
-                             {"aliases", nlohmann::json::array()}});
+            (*base)["localized"].push_back(
+                jsoncons::json::object({{"locale", "ja"}, {"state", "source"}}));
+        resources.push_back(jsoncons::json::object({{"id", "audio-voice-es"},
+                                                    {"kind", "audio"},
+                                                    {"path", "assets/audio/voice-es.ogg"},
+                                                    {"aliases", jsoncons::json::array()}}));
         // Declare a real Japanese variant on another Asset: a voice-only
         // locale must have at least one variant, while the tested shared Asset
         // deliberately has no Japanese mapping in the fallback case.
-        resources.push_back(
+        resources.push_back(jsoncons::json::object(
             {{"id", "audio-other"},
              {"kind", "audio"},
              {"path", "assets/audio/other.ogg"},
-             {"aliases", nlohmann::json::array()},
-             {"localized", nlohmann::json::array(
-                               {{{"locale", "ja"},
-                                 {"state", "variant"},
-                                 {"asset", {{"kind", "asset"}, {"id", "audio-other-ja"}}}}})}});
-        resources.push_back({{"id", "audio-other-ja"},
-                             {"kind", "audio"},
-                             {"path", "assets/audio/other-ja.ogg"},
-                             {"aliases", nlohmann::json::array()}});
+             {"aliases", jsoncons::json::array()},
+             {"localized",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"locale", "ja"},
+                   {"state", "variant"},
+                   {"asset",
+                    jsoncons::json::object({{"kind", "asset"}, {"id", "audio-other-ja"}})}})})}}));
+        resources.push_back(jsoncons::json::object({{"id", "audio-other-ja"},
+                                                    {"kind", "audio"},
+                                                    {"path", "assets/audio/other-ja.ogg"},
+                                                    {"aliases", jsoncons::json::array()}}));
         auto package = package_from_document(std::move(document), "audio-purpose-locales.json");
         PlannerFixture fixture;
         const auto generation = fixture.manager.source_generation_on_owner();

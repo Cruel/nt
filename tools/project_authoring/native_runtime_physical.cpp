@@ -1,4 +1,5 @@
 #include "native_runtime_physical.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
 #include "native_runtime_media.hpp"
@@ -30,7 +31,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
 namespace fs = std::filesystem;
 
 struct PreparationError : std::runtime_error {
@@ -45,13 +47,13 @@ struct PreparationError : std::runtime_error {
 [[nodiscard]] Json diagnostic(std::string code, std::string severity, std::string path,
                               std::string message, std::string category)
 {
-    return {{"code", std::move(code)},
-            {"severity", std::move(severity)},
-            {"path", path},
-            {"message", std::move(message)},
-            {"category", std::move(category)},
-            {"boundaries", Json::array({"runtime-package", "platform-export"})},
-            {"ownerPaths", Json::array({path})}};
+    return Json::object({{"code", std::move(code)},
+                         {"severity", std::move(severity)},
+                         {"path", path},
+                         {"message", std::move(message)},
+                         {"category", std::move(category)},
+                         {"boundaries", Json::array({"runtime-package", "platform-export"})},
+                         {"ownerPaths", Json::array({path})}});
 }
 
 [[nodiscard]] bool safe_relative(std::string_view value)
@@ -194,8 +196,9 @@ std::map<std::string, std::string> prove_model_sources(const Json& data, const f
                                                        const Json& revisions,
                                                        const WorkingRuntimePhysicalInputs& working)
 {
-    std::set<std::string> paths{data.at("source").at("path").get<std::string>()};
-    for (const auto& path : data.value("modelDependencies", std::vector<std::string>{}))
+    std::set<std::string> paths{data.at("source").at("path").as<std::string>()};
+    for (const auto& path : data.get_value_or<std::vector<std::string>>("modelDependencies",
+                                                                        std::vector<std::string>{}))
         paths.insert(path);
     std::map<std::string, std::string> hashes;
     for (const auto& path : paths) {
@@ -218,28 +221,28 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
     auto& package = artifact.at("packageOptions").at("fileEntries");
     Json images = Json::array();
     std::set<std::string> paths;
-    for (const auto& entry : entries)
-        paths.insert(entry.at("packagePath").get<std::string>());
-    for (auto& entry : entries) {
+    for (const auto& entry : entries.array_range())
+        paths.insert(entry.at("packagePath").as<std::string>());
+    for (auto& entry : entries.array_range()) {
         if (cancelled && cancelled())
             return;
         if (entry.at("kind") != "model")
             continue;
-        const auto id = entry.at("assetId").get<std::string>();
+        const auto id = entry.at("assetId").as<std::string>();
         const auto owner = "/assets/" + id + "/data";
         const auto& data = project.at("assets").at(id).at("data");
-        const auto source_path = data.at("source").at("path").get<std::string>();
+        const auto source_path = data.at("source").at("path").as<std::string>();
         const auto hashes = working ? prove_model_sources(data, root, revisions, *working)
                                     : std::map<std::string, std::string>{};
         auto* cache = working ? working->models : nullptr;
-        Json physical_files;
-        Json attribution;
+        Json physical_files = Json::null();
+        Json attribution = Json::null();
         if (cache) {
             const auto found = cache->entries.find(id);
             if (found != cache->entries.end() && found->second.source_path == source_path &&
                 found->second.source_hashes == hashes &&
-                std::ranges::all_of(found->second.files, [&](const Json& file) {
-                    const auto path = runtime_path_from_utf8(file.at("source").get<std::string>());
+                std::ranges::all_of(found->second.files.array_range(), [&](const Json& file) {
+                    const auto path = runtime_path_from_utf8(file.at("source").as<std::string>());
                     return path.parent_path() == output_root / ".noveltea/build/prepared-models" &&
                            fs::is_regular_file(fs::symlink_status(path));
                 })) {
@@ -250,7 +253,7 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                 runtime_preparation_count(RuntimePreparationMetric::runtimeModelCacheHits);
             }
         }
-        const auto package_path = entry.at("packagePath").get<std::string>();
+        const auto package_path = entry.at("packagePath").as<std::string>();
         if (physical_files.is_null()) {
             runtime_preparation_count(RuntimePreparationMetric::runtimeModelImports);
             const auto prepared = prepare_pinned_model_asset(data, root, revisions, owner);
@@ -279,14 +282,14 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                         authors += ", ";
                     authors += author;
                 }
-                attribution = {
-                    {"code", "model.vrm_attribution"},
-                    {"severity", "info"},
-                    {"category", "Assets"},
-                    {"path", owner},
-                    {"message", meta.name + " — " + authors + " (" + meta.license_url + ")"},
-                    {"boundaries", Json::array({"authoring", "runtime-package"})},
-                    {"ownerPaths", Json::array({owner})}};
+                attribution = Json::object(
+                    {{"code", "model.vrm_attribution"},
+                     {"severity", "info"},
+                     {"category", "Assets"},
+                     {"path", owner},
+                     {"message", meta.name + " — " + authors + " (" + meta.license_url + ")"},
+                     {"boundaries", Json::array({"authoring", "runtime-package"})},
+                     {"ownerPaths", Json::array({owner})}});
             }
             auto files = authoring::prepare_model_files(id, prepared);
             if (!files)
@@ -300,10 +303,10 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                 const auto hash = sha256(bytes);
                 const auto source = runtime_path_to_utf8(stage_content_file(
                     output_root.empty() ? root : output_root, "prepared-models", bytes, hash));
-                physical_files.push_back({{"source", source},
-                                          {"packagePath", file.path},
-                                          {"storage", "stored"},
-                                          {"expectedSha256", hash}});
+                physical_files.push_back(Json::object({{"source", source},
+                                                       {"packagePath", file.path},
+                                                       {"storage", "stored"},
+                                                       {"expectedSha256", hash}}));
             }
             if (cache) {
                 // Keep the metadata bounded independently of the physical
@@ -316,21 +319,26 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                                                         attribution});
             }
         }
-        if (!attribution.is_null())
+        if (!attribution.is_null()) {
+            if (!artifact.contains("diagnostics"))
+                artifact["diagnostics"] = Json::array();
             artifact["diagnostics"].push_back(std::move(attribution));
+        }
         if (physical_files.empty() ||
-            package_path != physical_files.front().at("packagePath").get<std::string>())
+            package_path != physical_files.at(0).at("packagePath").as<std::string>())
             throw PreparationError("model.staging_path", owner,
                                    "Compiled Model path does not match prepared artifact path.");
-        for (auto physical : physical_files) {
+        for (auto physical : physical_files.array_range()) {
             if (cancelled && cancelled())
                 return;
-            const auto& file_path = physical.at("packagePath").get_ref<const std::string&>();
+            const auto& file_path = physical.at("packagePath").as<std::string>();
             if (file_path == package_path) {
-                const auto previous = std::ranges::find_if(package, [&](const Json& item) {
-                    return item.at("packagePath").get<std::string>() == package_path;
-                });
-                if (previous == package.end())
+                const auto previous = std::find_if(
+                    package.array_range().begin(), package.array_range().end(),
+                    [&](const Json& item) {
+                        return item.at("packagePath").as<std::string>() == package_path;
+                    });
+                if (previous == package.array_range().end())
                     throw PreparationError("model.staging_path", owner,
                                            "Model package entry is missing.");
                 *previous = physical;
@@ -349,10 +357,10 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
         }
     }
     const auto count = images.size();
-    for (auto& image : images)
+    for (auto& image : images.array_range())
         entries.push_back(std::move(image));
     artifact["manifestPreview"]["entryCount"] =
-        artifact["manifestPreview"]["entryCount"].get<std::size_t>() + count;
+        artifact["manifestPreview"]["entryCount"].as<std::size_t>() + count;
     artifact["manifestPreview"]["assetCount"] = entries.size();
 }
 
@@ -385,13 +393,12 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                                "Working source exceeds the preparation size limit.");
     // Local admission identities use XXH3-128. The package manifest still
     // requires an independent cryptographic SHA-256.
-    if (!authoring::source_revision_matches(bytes, revisions.at(relative).get<std::string>()))
+    if (!authoring::source_revision_matches(bytes, revisions.at(relative).as<std::string>()))
         throw PreparationError("runtime-artifact.physical-source.stale", "/sourceRevisions",
                                "Project source changed after admission: '" + relative + "'.");
     if (pinned_size && working && working->pin_source) {
         *pinned_size = bytes.size();
-        return working->pin_source(relative, revisions.at(relative).get_ref<const std::string&>(),
-                                   bytes);
+        return working->pin_source(relative, revisions.at(relative).as<std::string>(), bytes);
     }
     return sha256(bytes);
 }
@@ -524,7 +531,7 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
     // regardless of the filesystem's enumeration order.
     std::map<std::string, std::pair<std::string, bool>> notices;
     const auto add = [&](const Json& notice) {
-        const auto path = notice.at("path").get<std::string>();
+        const auto path = notice.at("path").as<std::string>();
         const auto extension = runtime_path_to_utf8(runtime_path_from_utf8(path).extension());
         std::string lower = extension;
         std::transform(lower.begin(), lower.end(), lower.begin(),
@@ -533,7 +540,7 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
             throw PreparationError("runtime-package.distribution-notice.invalid",
                                    "/settings/distributionNotices",
                                    "Invalid distribution notice path: '" + path + "'.");
-        const auto name = notice.value("displayName", std::string{});
+        const auto name = json_access::value_or(notice, "displayName", std::string{});
         const auto found = notices.find(path);
         if (found != notices.end() && found->second.second && !name.empty() &&
             found->second.first != name)
@@ -546,17 +553,23 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
                 !name.empty()};
     };
     const auto& settings = project.at("settings");
-    for (const auto& notice : settings.value("distributionNotices", Json::array()))
+    const Json notices_array = settings.contains("distributionNotices")
+                                   ? settings.at("distributionNotices")
+                                   : Json(Json::array());
+    for (const auto& notice : notices_array.array_range())
         add(notice);
-    for (const auto& entry : artifact.at("fileEntries")) {
+    for (const auto& entry : artifact.at("fileEntries").array_range()) {
         if (entry.at("kind") == "script-source" || entry.at("kind") == "shader-source")
             continue;
-        const auto id = entry.at("assetId").get<std::string>();
+        const auto id = entry.at("assetId").as<std::string>();
         if (!project.at("assets").contains(id))
             continue;
         const auto& asset = project.at("assets").at(id).at("data");
-        for (const auto& attachment : asset.value("attachments", Json::array()))
-            if (attachment.value("purpose", "") == "distribution-notice")
+        const Json attachments =
+            asset.contains("attachments") ? asset.at("attachments") : Json(Json::array());
+        for (const auto& attachment : attachments.array_range())
+            if (json_access::value_or(attachment, "purpose", std::string("")) ==
+                "distribution-notice")
                 add(attachment);
     }
     if (notices.size() > 512)
@@ -576,28 +589,31 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
                 "Distribution notice is empty or invalid UTF-8/text: '" + relative + "'.");
         const auto revision = check_revision(root, revisions, relative, 1024 * 1024);
         const auto package_path = "licenses/" + relative;
-        artifact["packageOptions"]["fileEntries"].push_back({{"source", runtime_path_to_utf8(path)},
-                                                             {"packagePath", package_path},
-                                                             {"storage", "stored"},
-                                                             {"expectedSha256", revision}});
-        index.push_back({{"path", package_path},
-                         {"source", relative},
-                         {"displayName", name.first},
-                         {"contentHash", revision}});
+        artifact["packageOptions"]["fileEntries"].push_back(
+            Json::object({{"source", runtime_path_to_utf8(path)},
+                          {"packagePath", package_path},
+                          {"storage", "stored"},
+                          {"expectedSha256", revision}}));
+        index.push_back(Json::object({{"path", package_path},
+                                      {"source", relative},
+                                      {"displayName", name.first},
+                                      {"contentHash", revision}}));
     }
     auto& text = artifact["packageOptions"]["textEntries"];
-    text.erase(std::remove_if(text.begin(), text.end(),
+    text.erase(std::remove_if(text.array_range().begin(), text.array_range().end(),
                               [](const Json& item) {
-                                  return item.value("packagePath", "") == "licenses/index.json";
+                                  return json_access::value_or(item, "packagePath",
+                                                               std::string("")) ==
+                                         "licenses/index.json";
                               }),
-               text.end());
-    text.push_back(
-        {{"text",
-          Json{{"schema", "noveltea.project-notices"}, {"notices", std::move(index)}}.dump()},
+               text.array_range().end());
+    text.push_back(Json::object(
+        {{"text", json_access::dump(Json::object(
+                      {{"schema", "noveltea.project-notices"}, {"notices", std::move(index)}}))},
          {"packagePath", "licenses/index.json"},
-         {"storage", "compressed"}});
+         {"storage", "compressed"}}));
     artifact["manifestPreview"]["entryCount"] =
-        artifact["manifestPreview"]["entryCount"].get<std::size_t>() + notices.size();
+        artifact["manifestPreview"]["entryCount"].as<std::size_t>() + notices.size();
 }
 
 [[nodiscard]] Json implicit_uniform_default(const std::string& type)
@@ -640,9 +656,9 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
                 reflected.emplace(input.name, input);
             }
         }
-    const auto registry = Json::parse(noveltea::authoring::material_registry_json);
+    const auto registry = json_access::parse(noveltea::authoring::material_registry_json).value();
     const Json* role = nullptr;
-    for (const auto& available : registry.at("roles"))
+    for (const auto& available : registry.at("roles").array_range())
         if (available.at("id") == effective.at("role")) {
             role = &available;
             break;
@@ -654,31 +670,31 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
     // A custom MToon surface may omit inputs which its built-in outline
     // still consumes. Retain the preset bindings independently of surface
     // reflection so the outline never reads stale uniforms or samplers.
-    for (const auto& preset : registry.at("presets")) {
+    for (const auto& preset : registry.at("presets").array_range()) {
         if (preset.at("id") != "engine-3d-mtoon" ||
             preset.at("contractIdentity") != effective.at("interfaceContract"))
             continue;
-        for (const auto& [name, parameter] : preset.at("defaultParameters").items()) {
+        for (const auto& [name, parameter] : preset.at("defaultParameters").object_range()) {
             (void)parameter;
             reflected.try_emplace(
                 name, ShaderReflectedInput{
                           .name = name, .kind = ShaderReflectedInputKind::Uniform, .type = "vec4"});
         }
         const auto& capabilities = preset.at("capabilities").at("samplers");
-        for (const auto& slot : role->at("reservedInterface").at("samplers")) {
-            const auto name = slot.at("name").get<std::string>();
-            if (capabilities.value(name, "disabled") == "disabled")
+        for (const auto& slot : role->at("reservedInterface").at("samplers").array_range()) {
+            const auto name = slot.at("name").as<std::string>();
+            if (json_access::value_or(capabilities, name, std::string("disabled")) == "disabled")
                 continue;
             reflected.try_emplace(
                 name, ShaderReflectedInput{.name = name,
                                            .kind = ShaderReflectedInputKind::SampledImage,
                                            .type = "texture2d",
-                                           .register_index = slot.at("stage").get<std::uint16_t>(),
+                                           .register_index = slot.at("stage").as<std::uint16_t>(),
                                            .register_count = 1});
         }
         break;
     }
-    const auto shader_id = metadata.at("materials").at(material_id).at("shader").get<std::string>();
+    const auto shader_id = metadata.at("materials").at(material_id).at("shader").as<std::string>();
     auto& shader = metadata["shaders"][shader_id];
     auto& material = metadata["materials"][material_id];
     shader["uniforms"] = Json::object();
@@ -687,7 +703,7 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
     material["textures"] = Json::object();
     for (const auto& [name, input] : reflected) {
         if (input.kind == ShaderReflectedInputKind::Uniform &&
-            std::ranges::any_of(role->at("reservedInterface").at("rendererUniforms"),
+            std::ranges::any_of(role->at("reservedInterface").at("rendererUniforms").array_range(),
                                 [&](const auto& slot) { return slot.at("name") == name; }))
             continue;
         if (input.array_size != 1 ||
@@ -698,10 +714,11 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
         if (input.kind == ShaderReflectedInputKind::SampledImage) {
             Json binding = nullptr;
             bool renderer_owned = false;
-            for (const auto& sampler : role->at("reservedInterface").at("samplers")) {
+            for (const auto& sampler : role->at("reservedInterface").at("samplers").array_range()) {
                 if (sampler.at("name") != name)
                     continue;
-                renderer_owned = sampler.value("sourceOwnership", "") == "renderer";
+                renderer_owned = json_access::value_or(sampler, "sourceOwnership",
+                                                       std::string("")) == "renderer";
                 if (sampler.contains("semantic") && sampler.at("semantic").is_string() &&
                     (sampler.at("semantic") == "engine.hotspot_image" ||
                      sampler.at("semantic") == "engine.hotspot_mask" ||
@@ -714,28 +731,31 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
             if (authored.contains(name) && authored.at(name).is_object() &&
                 authored.at(name).contains("binding"))
                 binding = authored.at(name).at("binding");
-            shader["samplers"][name] = {
-                {"type", "texture2d"}, {"stage", input.register_index}, {"binding", binding}};
+            shader["samplers"][name] = Json::object(
+                {{"type", "texture2d"}, {"stage", input.register_index}, {"binding", binding}});
             if (!effective.at("textures").contains(name))
                 continue;
             const auto& texture = effective.at("textures").at(name);
-            Json entry{{"address", texture.at("address")}, {"filter", texture.at("filter")}};
+            Json entry = Json::object(
+                {{"address", texture.at("address")}, {"filter", texture.at("filter")}});
             if (texture.contains("source")) {
                 const auto& source = texture.at("source");
                 if (source.contains("$ref")) {
-                    const auto id = source.at("$ref").at("id").get<std::string>();
+                    const auto id = source.at("$ref").at("id").as<std::string>();
                     if (!project.at("assets").contains(id))
                         throw PreparationError(
                             "runtime-artifact.shader-texture.missing", "/materials/" + material_id,
                             "Reflected texture has a missing Asset: '" + id + "'.");
                     const auto& asset = project.at("assets").at(id).at("data");
-                    entry["source"] =
-                        "project:/" + asset.at("source").at("path").get<std::string>();
-                    if (entry["filter"] == "inherit" && asset.value("kind", "") == "image")
-                        entry["filter"] =
-                            asset.value("sampling", "linear") == "nearest" ? "nearest" : "linear";
+                    entry["source"] = "project:/" + asset.at("source").at("path").as<std::string>();
+                    if (entry["filter"] == "inherit" &&
+                        json_access::value_or(asset, "kind", std::string("")) == "image")
+                        entry["filter"] = json_access::value_or(asset, "sampling",
+                                                                std::string("linear")) == "nearest"
+                                              ? "nearest"
+                                              : "linear";
                 } else if (source.contains("alias"))
-                    entry["source"] = "alias:" + source.at("alias").get<std::string>();
+                    entry["source"] = "alias:" + source.at("alias").as<std::string>();
                 else if (source.contains("uri"))
                     entry["source"] = source.at("uri");
             }
@@ -744,9 +764,10 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
             continue;
         }
         const auto& parameters = effective.at("parameters");
-        const Json parameter = parameters.contains(name) ? parameters.at(name) : Json::object();
-        const std::string type = parameter.value("type", std::string("vec4"));
-        Json declaration{{"type", type}};
+        const Json parameter =
+            parameters.contains(name) ? parameters.at(name) : Json(Json::object());
+        const std::string type = json_access::value_or(parameter, "type", std::string("vec4"));
+        Json declaration = Json::object({{"type", type}});
         if (parameter.contains("binding") && !parameter.at("binding").is_null())
             declaration["binding"] = parameter.at("binding");
         else
@@ -758,8 +779,8 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
             if (editor.contains("range") && editor.at("range").is_array())
                 declaration["range"] = editor.at("range");
             if (editor.contains("label") && editor.at("label").is_string() &&
-                !editor.at("label").get<std::string>().empty())
-                declaration["editor"] = {{"label", editor.at("label")}};
+                !editor.at("label").as<std::string>().empty())
+                declaration["editor"] = Json::object({{"label", editor.at("label")}});
         }
         shader["uniforms"][name] = declaration;
         if (!declaration.contains("binding") && effective.at("authoredParameters").contains(name)) {
@@ -797,24 +818,24 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
             throw PreparationError("runtime-artifact.shader-compiler.failed", "/shaders",
                                    "Runtime export requests an unsupported shader variant.");
         ShaderCompilerService compiler;
-        for (const auto& [material_id, value] : effective.items()) {
+        for (const auto& [material_id, value] : effective.object_range()) {
             if (!metadata.at("materials").contains(material_id))
                 continue; // Export projection excluded this declaration.
-            if (!value.value("custom", false))
+            if (!json_access::value_or(value, "custom", false))
                 continue;
             if (cancelled && cancelled())
                 throw PreparationError("runtime-artifact.preparation.cancelled", "/",
                                        "Runtime preparation cancelled before shader compilation.");
             const auto shader_id =
-                metadata.at("materials").at(material_id).at("shader").get<std::string>();
+                metadata.at("materials").at(material_id).at("shader").as<std::string>();
             auto& shader = metadata["shaders"][shader_id];
             const auto& sources = value.at("shader");
             ShaderSourceProgramRequest request{
-                .vertex_source = sources.at("vertexSource").get<std::string>(),
-                .fragment_source = sources.at("fragmentSource").get<std::string>(),
-                .varying_definition = sources.at("varyingDefinition").get<std::string>(),
-                .interface_contract = value.at("interfaceContract").get<std::string>(),
-                .interface_fingerprint = value.at("interfaceFingerprint").get<std::string>()};
+                .vertex_source = sources.at("vertexSource").as<std::string>(),
+                .fragment_source = sources.at("fragmentSource").as<std::string>(),
+                .varying_definition = sources.at("varyingDefinition").as<std::string>(),
+                .interface_contract = value.at("interfaceContract").as<std::string>(),
+                .interface_fingerprint = value.at("interfaceFingerprint").as<std::string>()};
             auto compiled = compiler.compile_source_program(request, options);
             if (!compiled.success()) {
                 const auto message = compiled.diagnostics.empty()
@@ -858,10 +879,10 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
                     throw PreparationError(
                         "runtime-artifact.shader-output-invalid", "/materials",
                         "Native shader binary does not match its compiler digest.");
-                shader["stages"][stage]["compiled"][output.variant] = {
-                    {"runtimePath", output.runtime_path},
-                    {"byteHash", output.byte_hash},
-                    {"byteSize", output.byte_size}};
+                shader["stages"][stage]["compiled"][output.variant] =
+                    Json::object({{"runtimePath", output.runtime_path},
+                                  {"byteHash", output.byte_hash},
+                                  {"byteSize", output.byte_size}});
             }
             for (const auto* stage : {"vertex", "fragment"})
                 for (const auto& variant : variants)
@@ -881,45 +902,45 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
         return;
     auto& metadata = artifact["shaderMaterialMetadata"];
     const auto& profile = artifact.at("profile");
-    const auto variants = profile.at("shaderVariants").get<std::vector<std::string>>();
+    const auto variants = profile.at("shaderVariants").as<std::vector<std::string>>();
     std::set<std::string> packaged_sources;
-    for (const auto& entry : artifact.at("fileEntries"))
-        packaged_sources.insert(entry.at("packagePath").get<std::string>());
+    for (const auto& entry : artifact.at("fileEntries").array_range())
+        packaged_sources.insert(entry.at("packagePath").as<std::string>());
     const auto& output = working ? working->cache_root : root;
-    if (profile.value("compileShadersBeforeExport", true))
+    if (json_access::value_or(profile, "compileShadersBeforeExport", true))
         compile_shader_metadata(
             metadata, admitted, root, output / ".noveltea/cache", output / ".noveltea/build",
             variants, cancelled,
             [&](const std::string& relative) {
-                if (profile.value("stripShaderSources", true) ||
+                if (json_access::value_or(profile, "stripShaderSources", true) ||
                     !packaged_sources.insert(relative).second)
                     return;
                 const auto source =
                     runtime_path_to_utf8(working && working->overlays.contains(relative)
                                              ? root / runtime_path_from_utf8(relative)
                                              : checked_source(root, relative));
-                artifact["fileEntries"].push_back({{"source", source},
-                                                   {"packagePath", relative},
-                                                   {"storage", "auto"},
-                                                   {"assetId", "source:" + relative},
-                                                   {"kind", "shader-source"}});
-                artifact["packageOptions"]["fileEntries"].push_back(
-                    {{"source", source}, {"packagePath", relative}, {"storage", "auto"}});
+                artifact["fileEntries"].push_back(Json::object({{"source", source},
+                                                                {"packagePath", relative},
+                                                                {"storage", "auto"},
+                                                                {"assetId", "source:" + relative},
+                                                                {"kind", "shader-source"}}));
+                artifact["packageOptions"]["fileEntries"].push_back(Json::object(
+                    {{"source", source}, {"packagePath", relative}, {"storage", "auto"}}));
                 artifact["manifestPreview"]["entryCount"] =
-                    artifact["manifestPreview"]["entryCount"].get<std::size_t>() + 1;
+                    artifact["manifestPreview"]["entryCount"].as<std::size_t>() + 1;
                 artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
             },
             working);
     std::set<std::string> required;
-    for (const auto& [id, shader] : metadata.at("shaders").items()) {
+    for (const auto& [id, shader] : metadata.at("shaders").object_range()) {
         (void)id;
-        for (const auto& [stage, value] : shader.at("stages").items()) {
+        for (const auto& [stage, value] : shader.at("stages").object_range()) {
             (void)stage;
             for (const auto& variant : variants) {
                 if (value.at("compiled").contains(variant)) {
                     const auto& path = value.at("compiled").at(variant).at("runtimePath");
-                    if (path.get<std::string>().starts_with("project:/"))
-                        required.insert(path.get<std::string>().substr(9));
+                    if (path.as<std::string>().starts_with("project:/"))
+                        required.insert(path.as<std::string>().substr(9));
                 }
             }
         }
@@ -930,15 +951,17 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
     artifact["shaderMaterialMetadata"] = metadata;
     artifact["packageOptions"]["shaderMaterialMetadata"] = metadata;
     Json material_interfaces = Json::array();
-    for (const auto& [id, material] : metadata.at("materials").items()) {
-        const auto& shader = metadata.at("shaders").at(material.at("shader").get<std::string>());
+    for (const auto& [id, material] : metadata.at("materials").object_range()) {
+        const auto& shader = metadata.at("shaders").at(material.at("shader").as<std::string>());
         Json parameters = Json::array();
-        for (const auto& [name, uniform] : shader.at("uniforms").items())
-            parameters.push_back({{"name", name},
-                                  {"type", uniform.at("type")},
-                                  {"rendererBinding", uniform.value("binding", Json(nullptr))}});
-        Json interface{
-            {"id", id}, {"role", material.at("role")}, {"parameters", std::move(parameters)}};
+        for (const auto& [name, uniform] : shader.at("uniforms").object_range())
+            parameters.push_back(Json::object(
+                {{"name", name},
+                 {"type", uniform.at("type")},
+                 {"rendererBinding",
+                  uniform.contains("binding") ? uniform.at("binding") : Json::null()}}));
+        Json interface = Json::object(
+            {{"id", id}, {"role", material.at("role")}, {"parameters", std::move(parameters)}});
         if (material.at("role") == "engine-3d") {
             interface["modelTextureChannels"] = Json::array();
             for (const auto channel : core::model_texture_channels) {
@@ -949,22 +972,24 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
         }
         const auto& admitted_interfaces =
             artifact.at("compiledProject").at("resources").at("materialInterfaces");
-        const auto admitted =
-            std::find_if(admitted_interfaces.begin(), admitted_interfaces.end(),
-                         [&](const Json& candidate) { return candidate.at("id") == id; });
-        if (admitted != admitted_interfaces.end() && admitted->contains("textureAssets"))
+        const auto admitted = std::find_if(
+            admitted_interfaces.array_range().begin(), admitted_interfaces.array_range().end(),
+            [&](const Json& candidate) { return candidate.at("id") == id; });
+        if (admitted != admitted_interfaces.array_range().end() &&
+            admitted->contains("textureAssets"))
             interface["textureAssets"] = admitted->at("textureAssets");
-        if (admitted != admitted_interfaces.end() && admitted->value("requiresModelVrm", false))
+        if (admitted != admitted_interfaces.array_range().end() &&
+            json_access::value_or(*admitted, "requiresModelVrm", false))
             interface["requiresModelVrm"] = true;
         material_interfaces.push_back(std::move(interface));
     }
     artifact["compiledProject"]["resources"]["materialInterfaces"] = std::move(material_interfaces);
-    artifact["gameplayJson"] = artifact["compiledProject"].dump();
+    artifact["gameplayJson"] = json_access::dump(artifact["compiledProject"]);
     artifact["requiredShaderBinaryPaths"] = binaries;
     artifact["packageOptions"]["requiredShaderBinaryPaths"] = binaries;
     artifact["manifestPreview"]["requiredShaderBinaryPaths"] = binaries;
     artifact["manifestPreview"]["entryCount"] =
-        artifact["manifestPreview"]["entryCount"].get<std::size_t>() + binaries.size();
+        artifact["manifestPreview"]["entryCount"].as<std::size_t>() + binaries.size();
     if (!variants.empty())
         artifact["packageOptions"]["shaderAssetRoot"] =
             runtime_path_to_utf8(output / ".noveltea/build");
@@ -978,37 +1003,39 @@ void prepare_native_shader_metadata(Json& metadata, const Json& project,
                                     const std::vector<std::string>& variants,
                                     const std::function<bool()>& cancelled)
 {
-    const Json admitted{{"project", project},
-                        {"materialEffectiveInputs", effective_materials},
-                        {"sourceRevisions", revisions}};
+    const Json admitted = Json::object({{"project", project},
+                                        {"materialEffectiveInputs", effective_materials},
+                                        {"sourceRevisions", revisions}});
     compile_shader_metadata(metadata, admitted, pinned_root, cache_root, output_root, variants,
                             cancelled, {});
 }
 
 Json prepare_editor_models(const Json& request)
 {
-    const auto root_text = request.at("projectRoot").get<std::string>();
+    const auto root_text = request.at("projectRoot").as<std::string>();
     const auto root = fs::canonical(fs::path(std::u8string(root_text.begin(), root_text.end())));
     const auto& project = request.at("project");
     const auto& revisions = request.at("sourceRevisions");
     auto lower = pinned_model_attachment_lowerer(project, root, revisions);
     Json resolved = Json::array();
-    for (const auto& attachment : request.at("attachments"))
+    for (const auto& attachment : request.at("attachments").array_range())
         resolved.push_back(lower(attachment, "/model"));
     Json entries = Json::array();
-    for (const auto& [id, record] : project.at("assets").items()) {
+    for (const auto& [id, record] : project.at("assets").object_range()) {
         if (record.at("data").at("kind") != "model")
             continue;
         if (!core::AssetId::create(id))
             throw std::runtime_error("Invalid Model Asset ID.");
-        entries.push_back(
-            {{"kind", "model"}, {"assetId", id}, {"packagePath", core::prepared_model_path(id)}});
+        entries.push_back(Json::object(
+            {{"kind", "model"}, {"assetId", id}, {"packagePath", core::prepared_model_path(id)}}));
     }
-    Json artifact{{"fileEntries", entries},
-                  {"packageOptions", {{"fileEntries", entries}}},
-                  {"manifestPreview", {{"entryCount", entries.size()}}}};
+    Json artifact =
+        Json::object({{"fileEntries", entries},
+                      {"packageOptions", Json::object({{"fileEntries", entries}})},
+                      {"manifestPreview", Json::object({{"entryCount", entries.size()}})}});
     prepare_runtime_models(artifact, project, revisions, root, {});
-    return {{"attachments", std::move(resolved)}, {"files", std::move(artifact["fileEntries"])}};
+    return Json::object(
+        {{"attachments", std::move(resolved)}, {"files", std::move(artifact["fileEntries"])}});
 }
 
 Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted,
@@ -1018,18 +1045,20 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
 {
     Json diagnostics = Json::array();
     const auto stopped = [&]() { return cancelled && cancelled(); };
-    const auto cancelled_result = [&]() {
-        return Json{{"status", "cancelled"},
-                    {"diagnostics",
-                     Json::array({diagnostic("runtime-artifact.preparation.cancelled", "warning",
-                                             "/", "Runtime artifact preparation was cancelled.",
-                                             "Runtime package readiness")})}};
+    const auto cancelled_result = [&]() -> Json {
+        return Json::object(
+            {{"status", "cancelled"},
+             {"diagnostics",
+              Json::array({diagnostic("runtime-artifact.preparation.cancelled", "warning", "/",
+                                      "Runtime artifact preparation was cancelled.",
+                                      "Runtime package readiness")})}});
     };
     if (stopped())
         return cancelled_result();
     try {
         if (!assembled.is_object() ||
-            assembled.value("schema", "") != "noveltea.prepared-runtime-artifact" ||
+            json_access::value_or(assembled, "schema", std::string("")) !=
+                "noveltea.prepared-runtime-artifact" ||
             !admitted.is_object() || !admitted.contains("sourceRevisions") ||
             !admitted.contains("project") || project_root.empty())
             throw PreparationError(
@@ -1050,10 +1079,10 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         timer.next(RuntimePreparationMetric::runtimePhysicalInitialProofMicros);
         const bool pin_sources = working && working->pin_source;
         if (!pin_sources)
-            for (const auto& entry : artifact.at("fileEntries")) {
+            for (const auto& entry : artifact.at("fileEntries").array_range()) {
                 if (entry.at("kind") == "prepared-media")
                     continue;
-                const auto relative = relative_source(root, entry.at("source").get<std::string>());
+                const auto relative = relative_source(root, entry.at("source").as<std::string>());
                 (void)check_revision(root, revisions, relative,
                                      entry.at("kind") == "video" ? 512ull * 1024 * 1024
                                                                  : 256ull * 1024 * 1024,
@@ -1104,42 +1133,40 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
             if (overlay != working->overlays.end())
                 entry["source"] = runtime_path_to_utf8(
                     stage_content_file(output_root, "working-text", overlay->second,
-                                       entry.at("expectedSha256").get<std::string>()));
+                                       entry.at("expectedSha256").as<std::string>()));
         };
-        for (auto& entry : artifact.at("fileEntries")) {
+        for (auto& entry : artifact.at("fileEntries").array_range()) {
             if (entry.at("kind") == "prepared-media" || entry.at("kind") == "model" ||
                 entry.at("kind") == "prepared-model-image")
                 continue;
-            const auto relative = relative_source(root, entry.at("source").get<std::string>());
+            const auto relative = relative_source(root, entry.at("source").as<std::string>());
             entry["expectedSha256"] =
                 prove_source(relative, entry.at("kind") == "video" ? 512ull * 1024 * 1024
                                                                    : 256ull * 1024 * 1024);
             pin_overlay(entry, relative);
         }
         timer.next(RuntimePreparationMetric::runtimePhysicalPackageProofMicros);
-        for (auto& entry : artifact.at("packageOptions").at("fileEntries")) {
-            if (entry.at("packagePath")
-                    .get<std::string>()
-                    .starts_with("assets/.prepared-models/")) {
-                const auto source = runtime_path_from_utf8(entry.at("source").get<std::string>());
+        for (auto& entry : artifact.at("packageOptions").at("fileEntries").array_range()) {
+            if (entry.at("packagePath").as<std::string>().starts_with("assets/.prepared-models/")) {
+                const auto source = runtime_path_from_utf8(entry.at("source").as<std::string>());
                 if (source.parent_path() != output_root / ".noveltea/build/prepared-models" ||
                     fs::is_symlink(fs::symlink_status(source)) ||
                     sha256(read_bytes(source, core::prepared_model_max_artifact_bytes)) !=
-                        entry.value("expectedSha256", std::string{}))
+                        json_access::value_or(entry, "expectedSha256", std::string{}))
                     throw PreparationError("model.staging_stale", "/artifact/fileEntries",
                                            "Generated Model file changed during preparation.");
             } else if (entry.at("packagePath")
-                           .get<std::string>()
+                           .as<std::string>()
                            .starts_with("assets/.prepared-media/")) {
-                const auto source = runtime_path_from_utf8(entry.at("source").get<std::string>());
+                const auto source = runtime_path_from_utf8(entry.at("source").as<std::string>());
                 if (fs::is_symlink(fs::symlink_status(source)) ||
                     sha256(read_bytes(source, 128ull * 1024 * 1024)) !=
-                        entry.value("expectedSha256", std::string{}))
+                        json_access::value_or(entry, "expectedSha256", std::string{}))
                     throw PreparationError("runtime-artifact.prepared-media.stale",
                                            "/artifact/fileEntries",
                                            "Generated media changed during preparation.");
             } else {
-                const auto relative = relative_source(root, entry.at("source").get<std::string>());
+                const auto relative = relative_source(root, entry.at("source").as<std::string>());
                 const auto revision = prove_source(relative, 512ull * 1024 * 1024);
                 if (entry.contains("expectedSha256") && entry.at("expectedSha256") != revision)
                     throw PreparationError("runtime-artifact.physical-source.stale",
@@ -1151,7 +1178,7 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         }
         if (stopped())
             return cancelled_result();
-        return {{"status", "prepared"}, {"artifact", std::move(artifact)}};
+        return Json::object({{"status", "prepared"}, {"artifact", std::move(artifact)}});
     } catch (const NativeCompileDiagnostic& error) {
         if (stopped())
             return cancelled_result();
@@ -1168,6 +1195,6 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         diagnostics.push_back(diagnostic("runtime-artifact.physical-preparation.failed", "error",
                                          "/artifact", error.what(), "Runtime package readiness"));
     }
-    return {{"status", "blocked"}, {"diagnostics", std::move(diagnostics)}};
+    return Json::object({{"status", "blocked"}, {"diagnostics", std::move(diagnostics)}});
 }
 } // namespace noveltea::cli

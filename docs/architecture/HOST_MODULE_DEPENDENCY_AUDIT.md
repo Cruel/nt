@@ -28,7 +28,7 @@ They are written to `build/<preset>/reports/module-dependency-inventory.txt`.
 | Target | Public NovelTea edges | Private compile/link ownership | Public contract |
 | --- | --- | --- | --- |
 | `noveltea_domain` | none | private `twink::math` for Reactive Driver solvers; `twink::evaluation` approved for the subsequent pure Motion Track migration | Immutable model, strong IDs, state/value contracts, Flow and presentation contracts |
-| `noveltea_content` | `noveltea_domain` | nlohmann-json and miniz headers | Package/model/bootstrap/shader contracts; named JSON codec/adapter headers remain explicit boundary APIs |
+| `noveltea_content` | `noveltea_domain` | jsoncons and miniz headers | Package/model/bootstrap/shader contracts; named JSON codec/adapter headers remain explicit boundary APIs |
 | `noveltea_runtime` | `noveltea_domain`, `noveltea_content` | none | Running-game/session execution, commands, ports, checkpoint and save-slot services |
 | `noveltea_presentation` | `noveltea_domain`, `noveltea_runtime` | none | Presentation projection, coordinator operations, mounted-Layout policy and system-layout services |
 | `noveltea_script_lua` | `noveltea_domain`, `noveltea_runtime` | Lua and sol2 | Lua implementation of runtime script ports and sol2 bindings over `runtime::RuntimeCapabilitySet` |
@@ -107,7 +107,7 @@ exceptions.
 
 The final manual audit found:
 
-- no SDL, bgfx/bimg/bx, RmlUi, ImGui, miniaudio, Twink, text-backend, Lua/sol2, or nlohmann includes
+- no SDL, bgfx/bimg/bx, RmlUi, ImGui, miniaudio, Twink, text-backend, Lua/sol2, or jsoncons includes
   in runtime or presentation source/public-header trees;
 - no obsolete `engine` or `noveltea_core` target declaration or consumer edge;
 - no production use of the retired `script::CompiledRuntime`, `script::TypedRuntimeSession`, or

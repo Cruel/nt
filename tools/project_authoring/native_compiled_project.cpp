@@ -1,4 +1,5 @@
 #include "native_compiled_project.hpp"
+#include "noveltea/core/json_access.hpp"
 
 #include "native_authoring_messages.hpp"
 #include "native_authoring_programs.hpp"
@@ -35,15 +36,16 @@ NativeCompileDiagnostic::NativeCompileDiagnostic(std::string path, std::string c
 }
 
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 const Json& object(const Json& value, std::string_view key)
 {
     static const Json empty = Json::object();
     if (!value.is_object())
         return empty;
-    const auto found = value.find(std::string(key));
-    return found != value.end() && found->is_object() ? *found : empty;
+    const auto* found = json_access::member(value, key);
+    return found != nullptr && found->is_object() ? *found : empty;
 }
 
 // Compiled spatial records are arrays; authoring diagnostics identify records by ID.
@@ -60,9 +62,9 @@ std::string authoring_diagnostic_path(const Json& wire, const Json& project,
         const auto& entry = catalog.at("entries").at(std::stoull(entry_match[2].str()));
         const auto numeric = entry.at("messageId");
         const auto& localization = project.at("localization");
-        const auto source_locale = localization.at("sourceLocale").get<std::string>();
-        auto locale = catalog.at("locale").get<std::string>();
-        for (const auto& [stable_id, id] : messages.ids.items()) {
+        const auto source_locale = localization.at("sourceLocale").as<std::string>();
+        auto locale = catalog.at("locale").as<std::string>();
+        for (const auto& [stable_id, id] : messages.ids.object_range()) {
             if (id != numeric)
                 continue;
             // A catalog may contain an inherited translation. Identify the
@@ -75,12 +77,12 @@ std::string authoring_diagnostic_path(const Json& wire, const Json& project,
                     const auto& parent = object(object(localization, "locales"), locale);
                     if (!parent.contains("parentLocale") || parent.at("parentLocale").is_null())
                         break;
-                    locale = parent.at("parentLocale").get<std::string>();
+                    locale = parent.at("parentLocale").as<std::string>();
                 }
                 return path;
             }
             if (messages.source_text_paths.contains(stable_id))
-                return messages.source_text_paths.at(stable_id).get<std::string>();
+                return messages.source_text_paths.at(stable_id).as<std::string>();
             if (object(localization, "messages").contains(stable_id))
                 return "/localization/messages/" + stable_id +
                        (entry_match[3].str() == "pattern" ? "/pattern" : "/source");
@@ -98,7 +100,7 @@ std::string authoring_diagnostic_path(const Json& wire, const Json& project,
     const auto index = std::stoull(match[2].str());
     if (index >= records.size())
         return path;
-    const auto id = records.at(index).at("id").get<std::string>();
+    const auto id = records.at(index).at("id").as<std::string>();
     return "/" + (family == "motionTracks" ? std::string("motion-tracks") : family) + "/" + id +
            "/data" + match[3].str();
 }
@@ -214,12 +216,13 @@ Json plural_relation(std::string_view text)
         const auto parts = split(source, "..");
         const auto minimum = std::stoi(parts.front());
         const auto maximum = parts.size() == 1 ? minimum : std::stoi(parts.back());
-        ranges.push_back({{"minimum", minimum}, {"maximum", maximum}});
+        ranges.push_back(Json::object({{"minimum", minimum}, {"maximum", maximum}}));
     }
-    return {{"operand", match[1].str()},
-            {"modulo", match[2].matched ? Json(std::stoi(match[2].str())) : Json(nullptr)},
-            {"negated", match[3].str() == "!="},
-            {"ranges", std::move(ranges)}};
+    return Json::object(
+        {{"operand", match[1].str()},
+         {"modulo", match[2].matched ? Json(std::stoi(match[2].str())) : Json(nullptr)},
+         {"negated", match[3].str() == "!="},
+         {"ranges", std::move(ranges)}});
 }
 
 Json plural_rules(const std::string& locale)
@@ -238,7 +241,8 @@ Json plural_rules(const std::string& locale)
                     relations.push_back(plural_relation(relation));
                 alternatives.push_back(std::move(relations));
             }
-            result.push_back({{"category", category}, {"alternatives", alternatives}});
+            result.push_back(
+                Json::object({{"category", category}, {"alternatives", alternatives}}));
         }
         return result;
     }
@@ -255,7 +259,7 @@ const std::map<std::string, Json>& pinned_number_formats()
             const auto sep = line.find('|');
             if (sep == std::string::npos)
                 continue;
-            const auto format = Json::parse(line.substr(sep + 1));
+            const auto format = json_access::parse(line.substr(sep + 1)).value();
             for (const auto& locale : split(std::string_view(line).substr(0, sep), " "))
                 if (!locale.empty())
                     result[locale] = format;
@@ -271,11 +275,12 @@ Json number_format(const std::string& locale)
     for (const auto& candidate : locale_candidates(locale))
         if (const auto it = formats.find(candidate); it != formats.end())
             return it->second;
-    return {{"decimalSeparator", "."},
-            {"groupSeparator", ","},
-            {"primaryGroupSize", 3},
-            {"secondaryGroupSize", 3},
-            {"digits", Json::array({"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"})}};
+    return Json::object(
+        {{"decimalSeparator", "."},
+         {"groupSeparator", ","},
+         {"primaryGroupSize", 3},
+         {"secondaryGroupSize", 3},
+         {"digits", Json::array({"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"})}});
 }
 
 bool right_to_left(const std::string& locale)
@@ -305,37 +310,40 @@ Json localization(const Json& project, const NativeMessageProjection& messages)
 {
     const auto& authored = object(project, "localization");
     const auto& all_locales = object(authored, "locales");
-    Json result{{"sourceLocale", authored.at("sourceLocale")},
-                {"defaultLocale", authored.at("defaultLocale")},
-                {"locales", Json::array()},
-                {"catalogs", Json::array()}};
+    Json result = Json::object({{"sourceLocale", authored.at("sourceLocale")},
+                                {"defaultLocale", authored.at("defaultLocale")},
+                                {"locales", Json::array()},
+                                {"catalogs", Json::array()}});
     if (authored.contains("audioLocales"))
         result["audioLocales"] = authored.at("audioLocales");
-    for (const auto& [locale, definition] : all_locales.items()) {
+    for (const auto& [locale, definition] : all_locales.object_range()) {
         const auto name = autonym(locale);
         Json font_stack = definition.contains("fontStack") && !definition.at("fontStack").is_null()
                               ? definition.at("fontStack")
-                              : project.value("typography", Json::object())
-                                    .value("fallbackFontStack", Json::array());
+                              : (object(project, "typography").contains("fallbackFontStack")
+                                     ? object(project, "typography").at("fallbackFontStack")
+                                     : Json(Json::array()));
         const Json rules = plural_rules(locale);
         Json categories = Json::array();
-        for (const auto& rule : rules)
+        for (const auto& rule : rules.array_range())
             categories.push_back(rule.at("category"));
         categories.push_back("other");
         const bool rtl = right_to_left(locale);
-        result["locales"].push_back(
+        result["locales"].push_back(Json::object(
             {{"locale", locale},
-             {"parentLocale", definition.value("parentLocale", Json(nullptr))},
+             {"parentLocale",
+              definition.contains("parentLocale") ? definition.at("parentLocale") : Json::null()},
              {"supported", definition.at("supported")},
              {"nativeName", name},
-             {"displayName", definition.value("displayName", Json(name))},
+             {"displayName",
+              definition.contains("displayName") ? definition.at("displayName") : Json(name)},
              {"rightToLeft", rtl},
              {"pluralCategories", std::move(categories)},
              {"pluralRules", rules},
              {"numberFormat", number_format(locale)},
-             {"fontStack", std::move(font_stack)}});
-        result["catalogs"].push_back(
-            {{"locale", locale}, {"entries", messages.translated_entries.at(locale)}});
+             {"fontStack", std::move(font_stack)}}));
+        result["catalogs"].push_back(Json::object(
+            {{"locale", locale}, {"entries", messages.translated_entries.at(locale)}}));
     }
     return result;
 }
@@ -346,23 +354,23 @@ void validate_closure(const Json& wire)
     std::map<std::string, std::set<std::string>> available;
     for (const auto* kind : {"asset", "animation", "layout", "script"}) {
         const std::string table = std::string(kind) + "s";
-        for (const auto& item : resources.at(table))
-            available[kind].insert(item.at("id").get<std::string>());
+        for (const auto& item : resources.at(table).array_range())
+            available[kind].insert(item.at("id").as<std::string>());
     }
     std::map<std::string, std::set<std::string>> missing;
     const auto visit = [&](const auto& self, const Json& value) -> void {
         if (value.is_array()) {
-            for (const auto& item : value)
+            for (const auto& item : value.array_range())
                 self(self, item);
         } else if (value.is_object()) {
             if (value.contains("id") && value.at("id").is_string() && value.contains("kind") &&
                 value.at("kind").is_string()) {
-                const auto kind = value.at("kind").get<std::string>();
+                const auto kind = value.at("kind").as<std::string>();
                 if (available.contains(kind) &&
-                    !available.at(kind).contains(value.at("id").get<std::string>()))
-                    missing[kind].insert(value.at("id").get<std::string>());
+                    !available.at(kind).contains(value.at("id").as<std::string>()))
+                    missing[kind].insert(value.at("id").as<std::string>());
             }
-            for (const auto& [_, item] : value.items())
+            for (const auto& [_, item] : value.object_range())
                 self(self, item);
         }
     };
@@ -417,7 +425,7 @@ ControllerSourceReader pinned_controller_source_reader(const std::filesystem::pa
         if (!revisions.contains(relative))
             throw std::runtime_error("Unpinned Controller source: " + relative);
         return read_pinned_controller_source(root, relative,
-                                             revisions.at(relative).get<std::string>());
+                                             revisions.at(relative).as<std::string>());
     };
 }
 
@@ -427,8 +435,8 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
 {
     const auto builtins = core::builtin_input_actions();
     std::map<std::string, const Json*> catalogue;
-    for (const auto& script : scripts)
-        catalogue.emplace(script.at("id").get<std::string>(), &script.at("source"));
+    for (const auto& script : scripts.array_range())
+        catalogue.emplace(script.at("id").as<std::string>(), &script.at("source"));
     std::map<std::string, authoring::SourceAnalysis> analyses;
     const auto analyze = [&](const std::string& id) -> const authoring::SourceAnalysis& {
         if (const auto found = analyses.find(id); found != analyses.end())
@@ -439,9 +447,9 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
         const auto& source = *found->second;
         std::string bytes;
         if (source.at("kind") == "inline-lua")
-            bytes = source.at("source").get<std::string>();
+            bytes = source.at("source").as<std::string>();
         else {
-            const auto path = source.at("path").get<std::string>();
+            const auto path = source.at("path").as<std::string>();
             if (!read_source || !path.starts_with("project:/"))
                 throw std::runtime_error("Controller requires a certified Lua source: " + path);
             bytes = read_source(path.substr(9));
@@ -453,7 +461,7 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
     };
     const auto infer = [&](Json& controller) {
         std::set<std::string> seen;
-        std::vector<std::string> pending{controller.at("script").at("id").get<std::string>()};
+        std::vector<std::string> pending{controller.at("script").at("id").as<std::string>()};
         std::map<std::string, std::set<std::string>> dependencies;
         bool mesh = false;
         while (!pending.empty()) {
@@ -491,7 +499,7 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
                                   : family == "animations" ? "animation"
                                   : family == "materials"  ? "material"
                                                            : "composition";
-                entries.push_back({{"kind", kind}, {"id", id}});
+                entries.push_back(Json::object({{"kind", kind}, {"id", id}}));
             }
         }
         // Repeated projections must not retain evidence from an older source.
@@ -522,11 +530,11 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
     };
     for (const auto* family : {"stages", "compositions"})
         if (spatial.contains(family))
-            for (auto& record : spatial[family]) {
+            for (auto& record : spatial[family].array_range()) {
                 std::string path = "/";
                 path += family;
                 path += "/";
-                path += record.at("id").get<std::string>();
+                path += record.at("id").as<std::string>();
                 path += "/data/nodes";
                 visit(visit, record["nodes"], path);
             }
@@ -542,24 +550,24 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
         if (value.is_object()) {
             if (value.contains("kind") && value.at("kind") == "asset" && value.contains("id") &&
                 value.at("id").is_string())
-                referenced_assets.insert(value.at("id").get<std::string>());
-            if (const auto controller = value.find("controller"); controller != value.end())
+                referenced_assets.insert(value.at("id").as<std::string>());
+            if (const auto* controller = json_access::member(value, "controller"); controller)
                 for (const auto* family : {"dependencies", "inferredDependencies"})
-                    if (const auto deps = controller->find(family); deps != controller->end()) {
+                    if (const auto* deps = json_access::member(*controller, family); deps) {
                         for (const auto* kind : {"models", "assets"})
-                            if (const auto ids = deps->find(kind); ids != deps->end())
-                                for (const Json& ref : *ids)
-                                    models.insert(ref.at("id").get<std::string>());
-                        if (const auto ids = deps->find("compositions"); ids != deps->end())
-                            for (const Json& ref : *ids)
-                                compositions.insert(ref.at("id").get<std::string>());
+                            if (const auto* ids = json_access::member(*deps, kind); ids)
+                                for (const Json& ref : ids->array_range())
+                                    models.insert(ref.at("id").as<std::string>());
+                        if (const auto* ids = json_access::member(*deps, "compositions"); ids)
+                            for (const Json& ref : ids->array_range())
+                                compositions.insert(ref.at("id").as<std::string>());
                     }
-            for (const auto& [key, child] : value.items()) {
+            for (const auto& [key, child] : value.object_range()) {
                 (void)key;
                 self(self, child);
             }
         } else if (value.is_array())
-            for (const auto& child : value)
+            for (const auto& child : value.array_range())
                 self(self, child);
     };
     for (const auto* field : {"stages", "compositions", "definitions", "archetypes", "scenes"})
@@ -568,53 +576,55 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
     const auto collect_character = [&](const Json& character) {
         if (!character.contains("profiles"))
             return;
-        for (const auto& profile : character.at("profiles"))
-            if (profile.value("kind", "layered-2d") == "model-3d")
-                models.insert(profile.at("asset").at("id").get<std::string>());
+        for (const auto& profile : character.at("profiles").array_range())
+            if (json_access::value_or(profile, "kind", std::string("layered-2d")) == "model-3d")
+                models.insert(profile.at("asset").at("id").as<std::string>());
     };
     if (spatial.contains("definitions") && spatial.at("definitions").contains("characters"))
-        for (const auto& character : spatial.at("definitions").at("characters"))
+        for (const auto& character : spatial.at("definitions").at("characters").array_range())
             collect_character(character);
     if (spatial.contains("archetypes"))
-        for (const auto& archetype : spatial.at("archetypes"))
-            if (archetype.value("instanceKind", "") == "character")
+        for (const auto& archetype : spatial.at("archetypes").array_range())
+            if (json_access::value_or(archetype, "instanceKind", std::string{}) == "character")
                 collect_character(archetype.at("configuration"));
     // A transient Composition can itself carry Models. Prepare those
     // resource closures without granting the caller direct spawn permission.
     if (spatial.contains("compositions")) {
         std::set<std::string> visited;
         const auto collect = [&](const auto& self, const Json& nodes) -> void {
-            for (const auto& node : nodes) {
+            for (const auto& node : nodes.array_range()) {
                 if (node.contains("model"))
-                    models.insert(node.at("model").at("asset").at("id").get<std::string>());
+                    models.insert(node.at("model").at("asset").at("id").as<std::string>());
                 if (node.contains("composition"))
-                    compositions.insert(node.at("composition").at("id").get<std::string>());
+                    compositions.insert(node.at("composition").at("id").as<std::string>());
                 if (node.contains("children"))
                     self(self, node.at("children"));
             }
         };
         while (visited.size() < compositions.size()) {
-            for (const auto& definition : spatial.at("compositions")) {
-                const auto id = definition.at("id").get<std::string>();
+            for (const auto& definition : spatial.at("compositions").array_range()) {
+                const auto id = definition.at("id").as<std::string>();
                 if (compositions.contains(id) && visited.insert(id).second)
                     collect(collect, definition.at("nodes"));
             }
             // Missing dependencies are diagnosed by the compiled graph.
             const auto previous = visited.size();
             for (const auto& id : compositions)
-                if (std::ranges::none_of(spatial.at("compositions"),
+                if (std::ranges::none_of(spatial.at("compositions").array_range(),
                                          [&](const auto& record) { return record.at("id") == id; }))
                     visited.insert(id);
             if (visited.size() == previous && visited.size() == compositions.size())
                 break;
         }
     }
-    for (auto& asset : assets) {
-        const auto id = asset.at("id").get<std::string>();
+    for (auto& asset : assets.array_range()) {
+        const auto id = asset.at("id").as<std::string>();
         if (asset.at("kind") != "model" ||
             (!models.contains(id) && !referenced_assets.contains(id)))
             continue;
-        const auto reference = Json{{"asset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}}};
+        const Json reference = Json::object(
+            {{"asset",
+              Json::object({{"$ref", Json::object({{"collection", "assets"}, {"id", id}})}})}});
         const auto path = "/assets/" + id + "/data";
         if (lower_model) {
             auto request = reference;
@@ -632,20 +642,22 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
             throw NativeCompileDiagnostic(
                 "/assets/" + id, "model.preparation_required",
                 "Controller or Character Model requires pinned physical preparation.");
-        asset["modelSpawn"] =
-            lower_model(Json{{"asset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}},
-                             {"_controllerSpawnCatalog", true}},
-                        "/assets/" + id + "/data");
+        asset["modelSpawn"] = lower_model(
+            Json::object(
+                {{"asset",
+                  Json::object({{"$ref", Json::object({{"collection", "assets"}, {"id", id}})}})},
+                 {"_controllerSpawnCatalog", true}}),
+            "/assets/" + id + "/data");
     }
 }
 
 std::set<core::MaterialId> custom_shadow_vertex_materials(const Json& effective_materials)
 {
     std::set<core::MaterialId> result;
-    for (const auto& [id, material] : effective_materials.items()) {
+    for (const auto& [id, material] : effective_materials.object_range()) {
         if (material.at("role") != "engine-3d" ||
             material.at("shader").at("vertexSource") == "engine:/world/vs_engine_3d.sc" ||
-            !material.value("custom", false))
+            !json_access::value_or(material, "custom", false))
             continue;
         if (const auto parsed = core::MaterialId::create(id))
             result.insert(parsed.value());
@@ -689,32 +701,33 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
     check();
-    wire.update(lower_spatial_authoring_project(project, messages, true, lower_model));
+    wire.merge_or_update(static_cast<const Json&>(
+        lower_spatial_authoring_project(project, messages, true, lower_model)));
     check();
-    if (shader_compiler_result && shader_compiler_result->value("ok", false) &&
-        shader_compiler_result->value("success", false)) {
-        for (auto& interface : wire["resources"]["materialInterfaces"]) {
-            const auto id = interface.at("id").get<std::string>();
+    if (shader_compiler_result && json_access::value_or(*shader_compiler_result, "ok", false) &&
+        json_access::value_or(*shader_compiler_result, "success", false)) {
+        for (auto& interface : wire["resources"]["materialInterfaces"].array_range()) {
+            const auto id = interface.at("id").as<std::string>();
             // Preset capabilities are the canonical semantic declaration.
             // Only custom programs need physical reflection to establish
             // their optional Model texture channels.
             if (interface.at("role") != "engine-3d" ||
                 (effective_materials && effective_materials->contains(id) &&
-                 !effective_materials->at(id).value("custom", false)))
+                 !json_access::value_or(effective_materials->at(id), "custom", false)))
                 continue;
             std::set<std::string> reflected;
             bool observed = false;
-            for (const auto& output : shader_compiler_result->at("outputs")) {
+            for (const auto& output : shader_compiler_result->at("outputs").array_range()) {
                 if (output.at("program") != interface.at("id"))
                     continue;
                 observed = true;
-                for (const auto& input : output.at("reflectedInputs"))
+                for (const auto& input : output.at("reflectedInputs").array_range())
                     if (input.at("kind") == "sampled-image")
-                        reflected.insert(input.at("name").get<std::string>());
+                        reflected.insert(input.at("name").as<std::string>());
             }
             if (!observed)
                 continue;
-            auto channels = Json::array();
+            Json channels = Json::array();
             for (const auto channel : core::model_texture_channels) {
                 const std::string name(core::model_texture_channel_name(channel));
                 if (reflected.contains("s_" + name))

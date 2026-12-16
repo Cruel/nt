@@ -1,9 +1,7 @@
-#include "tooling_native.hpp"
+#include "font_inspection_tool.hpp"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
-
-#include <nlohmann/json.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -31,23 +29,17 @@ struct FaceCloser {
     }
 };
 
-noveltea::tooling::NativeOperationResult failure(std::string message)
+noveltea::tooling::FontInspectionResult failure(std::string message)
 {
-    return {.exit_code = 1,
-            .response_json = nlohmann::json{{"ok", false}, {"error", std::move(message)}}.dump()};
+    return {.glyph_count = 0, .error = std::move(message)};
 }
 
 } // namespace
 
 namespace noveltea::tooling {
 
-NativeOperationResult inspect_font(std::string_view request_json)
+FontInspectionResult inspect_font_file(std::string_view path_text)
 {
-    const auto request = nlohmann::json::parse(request_json, nullptr, false);
-    if (!request.is_object() || !request.contains("path") || !request["path"].is_string())
-        return failure("Font inspection requires an absolute file path.");
-
-    const auto path_text = request["path"].get<std::string>();
     const auto filename = std::filesystem::path(std::u8string(path_text.begin(), path_text.end()));
     if (!filename.is_absolute())
         return failure("Font inspection requires an absolute file path.");
@@ -91,8 +83,7 @@ NativeOperationResult inspect_font(std::string_view request_json)
     if (FT_Load_Glyph(face.get(), glyph_index, FT_LOAD_DEFAULT) != 0)
         return failure("FreeType could not load a mapped glyph.");
 
-    return {.exit_code = 0,
-            .response_json = nlohmann::json{{"ok", true}, {"glyphCount", face->num_glyphs}}.dump()};
+    return {.glyph_count = static_cast<std::uint64_t>(face->num_glyphs), .error = {}};
 }
 
 } // namespace noveltea::tooling

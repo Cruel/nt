@@ -1,4 +1,5 @@
 #include "tooling_native_project_shader_validation.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include "tooling_native.hpp"
 #include "native_compiled_project.hpp"
@@ -50,7 +51,8 @@
 
 namespace noveltea::tooling {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 namespace fs = std::filesystem;
 
 // Embedded shaderc prints raw diagnostics to stdout. The daemon, like the
@@ -123,19 +125,25 @@ shader_inventory(const std::map<std::string, std::string>& revisions)
 
 [[nodiscard]] bool deterministic_failure(const Json& response)
 {
-    if (!response.value("ok", false) || response.value("success", true) ||
-        !response.value("outputs", Json::array()).empty())
+    if (!json_access::value_or(response, "ok", false) ||
+        json_access::value_or(response, "success", true) ||
+        !(response.contains("outputs") ? response.at("outputs") : Json(Json::array())).empty())
         return false;
     const std::set<std::string> deterministic = {
         "invalid_variant",   "invalid_source_path",        "unsafe_include_path",
         "missing_source",    "missing_varying_definition", "compiler_failed",
         "contract_violation"};
-    const auto& diagnostics = response.value("diagnostics", Json::array());
+    const auto& diagnostics =
+        (response.contains("diagnostics") ? response.at("diagnostics") : Json(Json::array()));
     return !diagnostics.empty() &&
-           std::all_of(diagnostics.begin(), diagnostics.end(), [&](const Json& diagnostic) {
-               return diagnostic.is_object() && diagnostic.value("severity", "") == "error" &&
-                      deterministic.contains(diagnostic.value("code", ""));
-           });
+           std::all_of(diagnostics.array_range().begin(), diagnostics.array_range().end(),
+                       [&](const Json& diagnostic) {
+                           return diagnostic.is_object() &&
+                                  json_access::value_or(diagnostic, "severity", std::string("")) ==
+                                      "error" &&
+                                  deterministic.contains(
+                                      json_access::value_or(diagnostic, "code", std::string("")));
+                       });
 }
 
 [[nodiscard]] fs::path working_shader_root(const fs::path& root)
@@ -268,9 +276,9 @@ void reclaim_locked(const fs::path& root)
     if (!output.is_object() || !output.contains("outputPath") ||
         !output.at("outputPath").is_string() || !output.contains("byteHash") ||
         !output.at("byteHash").is_string() || !output.contains("byteSize") ||
-        !output.at("byteSize").is_number_unsigned())
+        !output.at("byteSize").is_uint64())
         return false;
-    const fs::path path(output.at("outputPath").get<std::string>());
+    const fs::path path(output.at("outputPath").as<std::string>());
     if (!below(root / ".noveltea/build", path) &&
         !(working && below(working_shader_root(root) / "output", path)))
         return false;
@@ -283,7 +291,7 @@ void reclaim_locked(const fs::path& root)
     }
     std::error_code ec;
     if (!fs::is_regular_file(path, ec) || ec ||
-        fs::file_size(path, ec) != output.at("byteSize").get<std::uint64_t>() || ec)
+        fs::file_size(path, ec) != output.at("byteSize").as<std::uint64_t>() || ec)
         return false;
     std::ifstream input(path, std::ios::binary);
     if (!input)
@@ -297,7 +305,7 @@ void reclaim_locked(const fs::path& root)
         bytes.size());
     noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ShaderBytesRead>(
         bytes.size());
-    if (input.bad() || bytes.size() != output.at("byteSize").get<std::uint64_t>())
+    if (input.bad() || bytes.size() != output.at("byteSize").as<std::uint64_t>())
         return false;
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ShaderProofHashes>();
@@ -307,7 +315,7 @@ void reclaim_locked(const fs::path& root)
     noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ShaderBytesHashed>(
         bytes.size());
     return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size()))) ==
-           output.at("byteHash").get<std::string>();
+           output.at("byteHash").as<std::string>();
 }
 
 [[nodiscard]] bool source_matches(const std::map<std::string, std::string>& dependencies,
@@ -630,7 +638,7 @@ MaterialShaderValidationCache::reuse_certified_stage(
         return std::nullopt;
     }
     Stage stage = certified_stage_->result;
-    for (auto& output : stage.compiled["outputs"])
+    for (auto& output : stage.compiled["outputs"].array_range())
         output["cacheHit"] = true;
     if (!artifact_proof_->quiet()) {
         certified_stage_.reset();
@@ -645,7 +653,8 @@ void MaterialShaderValidationCache::certify_stage(
     bool working)
 {
     certified_stage_.reset();
-    if (!stage.compiled.value("ok", false) || !stage.compiled.value("success", false))
+    if (!json_access::value_or(stage.compiled, "ok", false) ||
+        !json_access::value_or(stage.compiled, "success", false))
         return;
 
     if (!artifact_proof_ || artifact_proof_->root != root || artifact_proof_->lost)
@@ -662,14 +671,14 @@ void MaterialShaderValidationCache::certify_stage(
     std::map<std::string, std::string> dependencies;
     std::map<fs::path, std::string> engine;
     std::set<std::string> canonical_programs;
-    for (const auto& [material, collection] : material_programs.items()) {
+    for (const auto& [material, collection] : material_programs.object_range()) {
         (void)material;
-        for (const auto& [id, program] : collection.items()) {
+        for (const auto& [id, program] : collection.object_range()) {
             // Alias programs share the same canonical compiler request. Only
             // the first program ID is used by the shaderc cache authority.
-            if (!canonical_programs.insert(program.dump()).second)
+            if (!canonical_programs.insert(json_access::dump(program)).second)
                 continue;
-            const auto entry = entries_.find(id + "\n" + program.dump());
+            const auto entry = entries_.find(id + "\n" + json_access::dump(program));
             // A compiler response not admitted to the normal dependency cache
             // (e.g. partial outputs or uncertain dependency revisions) cannot
             // become a broader whole-stage authority either.
@@ -692,15 +701,18 @@ void MaterialShaderValidationCache::certify_stage(
     // Establish notification coverage before hashing; a concurrent write
     // cannot turn a digest checked before watch registration into authority.
     std::map<fs::path, Json> binaries;
-    for (const auto& output : stage.compiled.at("outputs")) {
+    for (const auto& output : stage.compiled.at("outputs").array_range()) {
         if (!output.is_object() || !output.contains("outputPath") ||
             !output.at("outputPath").is_string())
             return;
         const auto [existing, added] =
-            binaries.emplace(fs::path(output.at("outputPath").get<std::string>()), output);
-        if (!added &&
-            (existing->second.value("byteHash", Json{}) != output.value("byteHash", Json{}) ||
-             existing->second.value("byteSize", Json{}) != output.value("byteSize", Json{})))
+            binaries.emplace(fs::path(output.at("outputPath").as<std::string>()), output);
+        if (!added && ((existing->second.contains("byteHash") ? existing->second.at("byteHash")
+                                                              : Json::null()) !=
+                           (output.contains("byteHash") ? output.at("byteHash") : Json::null()) ||
+                       (existing->second.contains("byteSize") ? existing->second.at("byteSize")
+                                                              : Json::null()) !=
+                           (output.contains("byteSize") ? output.at("byteSize") : Json::null())))
             return;
     }
     if (binaries.empty())
@@ -720,7 +732,7 @@ void MaterialShaderValidationCache::certify_stage(
     for (const auto& [path, output] : binaries) {
         bool checked = false;
         if (!proof.prove(
-                path, output.at("byteHash").get<std::string>(),
+                path, output.at("byteHash").as<std::string>(),
                 [&] { return binary_current(root, output, working); }, checked))
             return;
         work.output_proofs += checked;
@@ -768,9 +780,9 @@ Json MaterialShaderValidationCache::validate(
     std::map<std::string, std::string> canonical;
     std::map<std::string, std::string> aliases;
     std::map<std::string, Json> programs;
-    for (const auto& [material, collection] : material_programs.items())
-        for (const auto& [id, program] : collection.items()) {
-            const auto serialized = program.dump();
+    for (const auto& [material, collection] : material_programs.object_range())
+        for (const auto& [id, program] : collection.object_range()) {
+            const auto serialized = json_access::dump(program);
             // Public validate historically passes no custom-Material ID
             // overrides to native_material_compile(). Preserve those exact
             // output identities; explicit shader commands keep their naming.
@@ -783,10 +795,10 @@ Json MaterialShaderValidationCache::validate(
     const auto all_shader_revisions = shader_inventory(source_revisions);
     if (!artifact_proof_ || artifact_proof_->root != root || artifact_proof_->lost)
         artifact_proof_ = std::make_unique<ArtifactProof>(root);
-    Json result{{"ok", true},
-                {"success", true},
-                {"outputs", Json::array()},
-                {"diagnostics", Json::array()}};
+    Json result = Json::object({{"ok", true},
+                                {"success", true},
+                                {"outputs", Json::array()},
+                                {"diagnostics", Json::array()}});
     std::unique_ptr<WorkingCacheLock> working_lock;
     struct ShaderMiss {
         std::string id;
@@ -806,9 +818,9 @@ Json MaterialShaderValidationCache::validate(
         return exe;
     };
 
-    const auto compile_misses_parallel = [&](const fs::path& cli_exe,
-                                             const std::vector<ShaderMiss>& misses)
-        -> std::map<std::string, Json> {
+    const auto compile_misses_parallel =
+        [&](const fs::path& cli_exe,
+            const std::vector<ShaderMiss>& misses) -> std::map<std::string, Json> {
         std::map<std::string, Json> compiled_by_id;
         const std::size_t hw = std::max<std::size_t>(1, std::thread::hardware_concurrency());
         const std::size_t worker_count =
@@ -871,8 +883,7 @@ Json MaterialShaderValidationCache::validate(
                     if (w.pid > 0 && !w.reaped) {
                         (void)kill(w.pid, SIGKILL);
                         int status = 0;
-                        while (waitpid(w.pid, &status, 0) < 0 && errno == EINTR) {
-                        }
+                        while (waitpid(w.pid, &status, 0) < 0 && errno == EINTR) {}
                         w.reaped = true;
                     }
                 }
@@ -894,21 +905,19 @@ Json MaterialShaderValidationCache::validate(
             Json shard_programs = Json::object();
             for (const auto* miss : shards[i])
                 shard_programs[miss->id] = *miss->program;
-            const Json request = {
-                {"perProgramResults", true},
-                {"shaderProject",
-                 {{"schema", "noveltea.shader-source-programs"},
-                  {"programs", std::move(shard_programs)}}},
-                {"options",
-                 {{"projectRoot", root.string()},
-                  {"outputRoot", output_root.string()},
-                  {"cacheRoot", cache_root.string()},
-                  {"manifestShardPath", shard_manifest.string()},
-                  {"shaderVariants", variant_list},
-                  {"forceRebuild", false},
-                  {"sourceOverlays", overlay_map},
-                  {"deletedSources", deletion_list}}}};
-            workers[i].request = request.dump();
+            const Json request = Json::object(
+                {{"perProgramResults", true},
+                 {"shaderProject", Json::object({{"schema", "noveltea.shader-source-programs"},
+                                                 {"programs", std::move(shard_programs)}})},
+                 {"options", Json::object({{"projectRoot", root.string()},
+                                           {"outputRoot", output_root.string()},
+                                           {"cacheRoot", cache_root.string()},
+                                           {"manifestShardPath", shard_manifest.string()},
+                                           {"shaderVariants", variant_list},
+                                           {"forceRebuild", false},
+                                           {"sourceOverlays", overlay_map},
+                                           {"deletedSources", deletion_list}})}});
+            workers[i].request = json_access::dump(request);
 
             // Prepare argv before fork so the child runs only async-signal-safe syscalls.
             std::string exe_str = cli_exe.string();
@@ -1061,7 +1070,7 @@ Json MaterialShaderValidationCache::validate(
             }
             if (!any_pending)
                 break;
-            struct pollfd none{};
+            struct pollfd none {};
             (void)poll(&none, 0, 10);
         }
 
@@ -1070,9 +1079,9 @@ Json MaterialShaderValidationCache::validate(
             const auto& w = workers[i];
             if (w.failed || !w.reaped || !WIFEXITED(w.status) || WEXITSTATUS(w.status) != 0)
                 continue;
-            const auto parsed = Json::parse(w.response, nullptr, false);
-            if (!parsed.is_object() || !parsed.value("ok", false) || !parsed.contains("results") ||
-                !parsed.at("results").is_object())
+            const auto parsed = json_access::parse(w.response).value_or(Json::null());
+            if (!parsed.is_object() || !json_access::value_or(parsed, "ok", false) ||
+                !parsed.contains("results") || !parsed.at("results").is_object())
                 continue;
             const auto& results = parsed.at("results");
             bool shard_complete = true;
@@ -1101,10 +1110,10 @@ Json MaterialShaderValidationCache::validate(
             checkpoint();
         std::string key = id;
         key.push_back('\n');
-        key += program.dump();
+        key += json_access::dump(program);
         if (variants) {
             key.push_back('\n');
-            key += Json(*variants).dump();
+            key += json_access::dump(Json(*variants));
         }
         auto cached = entries_.find(key);
         bool reusable = cached != entries_.end() &&
@@ -1122,11 +1131,11 @@ Json MaterialShaderValidationCache::validate(
                 }
             }
         if (reusable && !cached->second.failed)
-            for (const auto& output : cached->second.response.at("outputs")) {
+            for (const auto& output : cached->second.response.at("outputs").array_range()) {
                 bool checked = false;
-                const auto path = fs::path(output.at("outputPath").get<std::string>());
+                const auto path = fs::path(output.at("outputPath").as<std::string>());
                 if (!artifact_proof_->prove(
-                        path, output.at("byteHash").get<std::string>(),
+                        path, output.at("byteHash").as<std::string>(),
                         [&] { return binary_current(root, output, working != nullptr); },
                         checked)) {
                     reusable = false;
@@ -1136,7 +1145,7 @@ Json MaterialShaderValidationCache::validate(
             }
         if (reusable) {
             Json compiled = cached->second.response;
-            for (auto& output : compiled["outputs"])
+            for (auto& output : compiled["outputs"].array_range())
                 output["cacheHit"] = true;
             reusable_results.emplace(id, std::move(compiled));
             ++work.reused_programs;
@@ -1169,24 +1178,28 @@ Json MaterialShaderValidationCache::validate(
                 continue;
             if (checkpoint)
                 checkpoint();
-            const Json request = {
-                {"shaderProject",
-                 {{"schema", "noveltea.shader-source-programs"},
-                  {"programs", {{miss.id, *miss.program}}}}},
-                {"options",
-                 {{"projectRoot", root.string()},
-                  {"outputRoot", output_root.string()},
-                  {"cacheRoot", cache_root.string()},
-                  {"shaderVariants",
-                   variants ? Json(*variants) : Json::array({"glsl-330", "essl-300", "metal"})},
-                  {"forceRebuild", false},
-                  {"sourceOverlays", working ? Json(working->overlays) : Json::object()},
-                  {"deletedSources", working ? Json(working->deletions) : Json::array()}}}};
+            const Json request = Json::object(
+                {{"shaderProject",
+                  Json::object({{"schema", "noveltea.shader-source-programs"},
+                                {"programs", Json::object({{miss.id, *miss.program}})}})},
+                 {"options",
+                  Json::object(
+                      {{"projectRoot", root.string()},
+                       {"outputRoot", output_root.string()},
+                       {"cacheRoot", cache_root.string()},
+                       {"shaderVariants", variants
+                                              ? Json(*variants)
+                                              : Json::array({"glsl-330", "essl-300", "metal"})},
+                       {"forceRebuild", false},
+                       {"sourceOverlays", working ? Json(working->overlays) : Json::object()},
+                       {"deletedSources", working ? Json(working->deletions) : Json::array()}})}});
             ++work.compiler_runs;
             Json compiled;
             {
                 SuppressCompilerStdout silence;
-                compiled = Json::parse(compile_shaders(request.dump()).response_json);
+                compiled =
+                    json_access::parse(compile_shaders(json_access::dump(request)).response_json)
+                        .value();
             }
             compiled_misses.emplace(miss.id, std::move(compiled));
         }
@@ -1217,22 +1230,29 @@ Json MaterialShaderValidationCache::validate(
                 // program request. Any shader source addition/removal/edit
                 // revokes negative findings; unknown I/O failures are not cached.
                 entry.source_revisions = all_shader_revisions;
-            } else if (compiled.value("ok", false) && compiled.value("success", false) &&
-                       compiled.value("diagnostics", Json::array()).empty() &&
-                       !compiled.value("outputs", Json::array()).empty()) {
+            } else if (json_access::value_or(compiled, "ok", false) &&
+                       json_access::value_or(compiled, "success", false) &&
+                       (compiled.contains("diagnostics") ? compiled.at("diagnostics")
+                                                         : Json(Json::array()))
+                           .empty() &&
+                       !(compiled.contains("outputs") ? compiled.at("outputs")
+                                                      : Json(Json::array()))
+                            .empty()) {
                 admissible = true;
                 // A source dependency is repeated for every target variant.
                 // Prove each exact identity/hash once per compiler response.
                 std::map<std::string, std::string> proven_dependencies;
-                for (const auto& output : compiled.at("outputs")) {
+                for (const auto& output : compiled.at("outputs").array_range()) {
                     if (!output.contains("dependencyRevisions") ||
                         !output.at("dependencyRevisions").is_array()) {
                         admissible = false;
                         break;
                     }
-                    for (const auto& dependency : output.at("dependencyRevisions")) {
-                        const auto identity = dependency.value("identity", std::string{});
-                        const auto digest = dependency.value("contentHash", std::string{});
+                    for (const auto& dependency : output.at("dependencyRevisions").array_range()) {
+                        const auto identity =
+                            json_access::value_or(dependency, "identity", std::string{});
+                        const auto digest =
+                            json_access::value_or(dependency, "contentHash", std::string{});
                         const auto [prior, inserted] =
                             proven_dependencies.emplace(identity, digest);
                         if (!inserted) {
@@ -1243,7 +1263,8 @@ Json MaterialShaderValidationCache::validate(
                             continue;
                         }
                         if (identity.starts_with("engine:/")) {
-                            const auto hash = dependency.value("contentHash", std::string{});
+                            const auto hash =
+                                json_access::value_or(dependency, "contentHash", std::string{});
                             const auto path = locate_engine_dependency(cache_root, identity, hash);
                             if (!path) {
                                 admissible = false;
@@ -1255,7 +1276,8 @@ Json MaterialShaderValidationCache::validate(
                             continue;
                         const auto path = project_shader_path(identity);
                         const auto revision = source_revisions.find(path);
-                        const auto hash = dependency.value("contentHash", std::string{});
+                        const auto hash =
+                            json_access::value_or(dependency, "contentHash", std::string{});
                         if (hash == "absent") {
                             if (revision != source_revisions.end() &&
                                 revision->second != "absent") {
@@ -1295,26 +1317,30 @@ Json MaterialShaderValidationCache::validate(
                 entries_.emplace(key, std::move(entry));
             }
         }
-        if (!compiled.value("ok", false))
+        if (!json_access::value_or(compiled, "ok", false))
             return compiled;
-        result["success"] = result.at("success").get<bool>() && compiled.value("success", false);
-        for (const auto& output : compiled.value("outputs", Json::array()))
+        result["success"] =
+            result.at("success").as<bool>() && json_access::value_or(compiled, "success", false);
+        const auto outputs = json_access::value_or(compiled, "outputs", Json(Json::array()));
+        for (const auto& output : outputs.array_range())
             result["outputs"].push_back(output);
-        for (const auto& diagnostic : compiled.value("diagnostics", Json::array()))
+        const auto diagnostics =
+            json_access::value_or(compiled, "diagnostics", Json(Json::array()));
+        for (const auto& diagnostic : diagnostics.array_range())
             result["diagnostics"].push_back(diagnostic);
         if (checkpoint)
             checkpoint();
     }
     Json additional = Json::array();
-    for (const auto& output : result.at("outputs"))
+    for (const auto& output : result.at("outputs").array_range())
         for (const auto& [material, id] : aliases) {
-            if (output.value("program", "") != id || material == id)
+            if (json_access::value_or(output, "program", std::string("")) != id || material == id)
                 continue;
             auto alias = output;
             alias["program"] = material;
             additional.push_back(std::move(alias));
         }
-    for (auto& alias : additional)
+    for (auto& alias : additional.array_range())
         result["outputs"].push_back(std::move(alias));
     return result;
 }
@@ -1326,59 +1352,61 @@ Json MaterialShaderValidationCache::ledger() const
         Json engine = Json::object();
         for (const auto& [path, revision] : entry.engine_revisions)
             engine[path.generic_string()] = revision;
-        entries[key] = {{"response", entry.response},
-                        {"sources", entry.source_revisions},
-                        {"engine", engine},
-                        {"failed", entry.failed}};
+        entries[key] = Json::object({{"response", entry.response},
+                                     {"sources", entry.source_revisions},
+                                     {"engine", engine},
+                                     {"failed", entry.failed}});
     }
     for (const auto& [key, entry] : reflection_entries_)
-        reflections[key] = {{"identity", entry.identity}, {"diagnostics", entry.diagnostics}};
-    return {{"includeShadowProof", 1}, {"programs", entries}, {"reflections", reflections}};
+        reflections[key] =
+            Json::object({{"identity", entry.identity}, {"diagnostics", entry.diagnostics}});
+    return Json::object(
+        {{"includeShadowProof", 1}, {"programs", entries}, {"reflections", reflections}});
 }
 
 bool MaterialShaderValidationCache::restore_ledger(const fs::path& root, const Json& snapshot)
 {
     try {
         if (!snapshot.is_object() || snapshot.size() != 3 ||
-            snapshot.value("includeShadowProof", 0) != 1 || !snapshot.at("programs").is_object() ||
-            !snapshot.at("reflections").is_object() || snapshot.at("programs").size() > 256 ||
-            snapshot.at("reflections").size() > 256)
+            json_access::value_or(snapshot, "includeShadowProof", 0) != 1 ||
+            !snapshot.at("programs").is_object() || !snapshot.at("reflections").is_object() ||
+            snapshot.at("programs").size() > 256 || snapshot.at("reflections").size() > 256)
             return false;
         std::map<std::string, Entry> entries;
         std::map<std::string, ReflectionEntry> reflections;
-        for (const auto& [key, item] : snapshot.at("programs").items()) {
+        for (const auto& [key, item] : snapshot.at("programs").object_range()) {
             if (!item.is_object() || item.size() != 4 || !item.at("response").is_object() ||
                 !item.at("sources").is_object() || !item.at("engine").is_object() ||
-                !item.at("failed").is_boolean())
+                !item.at("failed").is_bool())
                 return false;
             Entry entry;
             entry.response = item.at("response");
-            entry.failed = item.at("failed").get<bool>();
+            entry.failed = item.at("failed").as<bool>();
             if (!entry.response.at("outputs").is_array() ||
                 !entry.response.at("diagnostics").is_array() ||
                 (entry.failed && !deterministic_failure(entry.response)))
                 return false;
-            entry.source_revisions = item.at("sources").get<std::map<std::string, std::string>>();
-            for (const auto& [path, revision] : item.at("engine").items()) {
+            entry.source_revisions = item.at("sources").as<std::map<std::string, std::string>>();
+            for (const auto& [path, revision] : item.at("engine").object_range()) {
                 const auto relative = fs::path(path).lexically_relative(
                     root / ".noveltea/cache/toolchain/noveltea-shaders");
                 if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." ||
                     relative != relative.lexically_normal() || !revision.is_string())
                     return false;
-                entry.engine_revisions.emplace(path, revision.get<std::string>());
+                entry.engine_revisions.emplace(path, revision.as<std::string>());
             }
             entries.emplace(key, std::move(entry));
         }
-        for (const auto& [key, item] : snapshot.at("reflections").items()) {
+        for (const auto& [key, item] : snapshot.at("reflections").object_range()) {
             if (!item.is_object() || item.size() != 2 || !item.at("identity").is_string() ||
                 !item.at("diagnostics").is_array())
                 return false;
-            for (const auto& diagnostic : item.at("diagnostics"))
+            for (const auto& diagnostic : item.at("diagnostics").array_range())
                 if (!diagnostic.is_object() || diagnostic.size() != 4 ||
                     !diagnostic.at("code").is_string() || !diagnostic.at("severity").is_string() ||
                     !diagnostic.at("path").is_string() || !diagnostic.at("message").is_string())
                     return false;
-            reflections.emplace(key, ReflectionEntry{item.at("identity").get<std::string>(),
+            reflections.emplace(key, ReflectionEntry{item.at("identity").as<std::string>(),
                                                      item.at("diagnostics")});
         }
         entries_ = std::move(entries);
@@ -1394,20 +1422,19 @@ bool MaterialShaderValidationCache::restore_ledger(const fs::path& root, const J
 Json material_reflection_diagnostics(const Json& compiled, const Json& effective_materials)
 {
     Json diagnostics = Json::array();
-    for (const auto& [material_id, effective] : effective_materials.items()) {
-        if (!effective.value("custom", false))
+    for (const auto& [material_id, effective] : effective_materials.object_range()) {
+        if (!json_access::value_or(effective, "custom", false))
             continue;
         Json outputs = Json::array();
-        for (const auto& output : compiled.value("outputs", Json::array()))
-            if (output.value("program", std::string{}) == material_id)
+        for (const auto& output : compiled.at("outputs").array_range())
+            if (json_access::value_or(output, "program", std::string{}) == material_id)
                 outputs.push_back(output);
         const auto reflected = noveltea::authoring::validate_material_shader_compiler_result(
-            Json{{"ok", true},
-                 {"success", true},
-                 {"diagnostics", Json::array()},
-                 {"outputs", std::move(outputs)}}
-                .dump(),
-            material_id, effective.dump());
+            json_access::dump(Json::object({{"ok", true},
+                                            {"success", true},
+                                            {"diagnostics", Json::array()},
+                                            {"outputs", std::move(outputs)}})),
+            material_id, json_access::dump(effective));
         for (const auto& finding : reflected.diagnostics) {
             auto message = finding.message;
             if (finding.code == "material.shader.orphan") {
@@ -1426,10 +1453,10 @@ Json material_reflection_diagnostics(const Json& compiled, const Json& effective
                           "' is not present in the reflected shader interface and remains "
                           "orphaned.";
             }
-            diagnostics.push_back({{"code", "shader.material_project"},
-                                   {"severity", finding.severity},
-                                   {"path", finding.path},
-                                   {"message", message}});
+            diagnostics.push_back(Json::object({{"code", "shader.material_project"},
+                                                {"severity", finding.severity},
+                                                {"path", finding.path},
+                                                {"message", message}}));
         }
     }
     return diagnostics;
@@ -1440,25 +1467,30 @@ Json MaterialShaderValidationCache::reflected_materials(const Json& compiled,
                                                         const std::function<void()>& checkpoint)
 {
     Json diagnostics = Json::array();
-    for (const auto& [material, effective] : effective_materials.items()) {
+    for (const auto& [material, effective] : effective_materials.object_range()) {
         if (checkpoint)
             checkpoint();
-        if (!effective.value("custom", false))
+        if (!json_access::value_or(effective, "custom", false))
             continue;
         Json interface_inputs = Json::array();
-        for (const auto& output : compiled.value("outputs", Json::array()))
-            if (output.value("program", "") == material)
-                interface_inputs.push_back(
-                    {{"programIdentity", output.value("programIdentity", std::string{})},
-                     {"stage", output.value("stage", std::string{})},
-                     {"variant", output.value("variant", std::string{})},
-                     {"byteHash", output.value("byteHash", std::string{})},
-                     {"reflectedInputs", output.value("reflectedInputs", Json::array())}});
-        const auto identity = Json{{"effective", effective}, {"outputs", interface_inputs}}.dump();
+        for (const auto& output : compiled.at("outputs").array_range())
+            if (json_access::value_or(output, "program", std::string("")) == material)
+                interface_inputs.push_back(Json::object(
+                    {{"programIdentity",
+                      json_access::value_or(output, "programIdentity", std::string{})},
+                     {"stage", json_access::value_or(output, "stage", std::string{})},
+                     {"variant", json_access::value_or(output, "variant", std::string{})},
+                     {"byteHash", json_access::value_or(output, "byteHash", std::string{})},
+                     {"reflectedInputs",
+                      (output.contains("reflectedInputs") ? output.at("reflectedInputs")
+                                                          : Json(Json::array()))}}));
+        const auto identity = json_access::dump(
+            Json::object({{"effective", effective}, {"outputs", interface_inputs}}));
         auto cached = reflection_entries_.find(material);
         if (cached == reflection_entries_.end() || cached->second.identity != identity) {
             ++work.interface_validations;
-            auto findings = material_reflection_diagnostics(compiled, Json{{material, effective}});
+            auto findings =
+                material_reflection_diagnostics(compiled, Json::object({{material, effective}}));
             if (reflection_entries_.size() >= 256 && cached == reflection_entries_.end())
                 reflection_entries_.erase(reflection_entries_.begin());
             reflection_entries_.insert_or_assign(material,
@@ -1467,7 +1499,7 @@ Json MaterialShaderValidationCache::reflected_materials(const Json& compiled,
         } else {
             ++work.interface_reuses;
         }
-        for (const auto& finding : cached->second.diagnostics)
+        for (const auto& finding : cached->second.diagnostics.array_range())
             diagnostics.push_back(finding);
     }
     return diagnostics;
@@ -1475,43 +1507,50 @@ Json MaterialShaderValidationCache::reflected_materials(const Json& compiled,
 
 Json RuntimeSemanticShaderFailure::diagnostics() const
 {
-    return Json::array({{{"code", "runtime-artifact.shader-compiler.failed"},
-                         {"severity", "error"},
-                         {"path", "/shaders"},
-                         {"message", what()},
-                         {"category", "Runtime package readiness"},
-                         {"boundaries", Json::array({"runtime-package", "platform-export"})},
-                         {"ownerPaths", Json::array({"/shaders"})}}});
+    return Json::array(
+        {Json::object({{"code", "runtime-artifact.shader-compiler.failed"},
+                       {"severity", "error"},
+                       {"path", "/shaders"},
+                       {"message", what()},
+                       {"category", "Runtime package readiness"},
+                       {"boundaries", Json::array({"runtime-package", "platform-export"})},
+                       {"ownerPaths", Json::array({"/shaders"})}})});
 }
 
 Json compile_pinned_runtime_semantics(const Json& project, const Json& revisions,
                                       const Json& effective_materials, const Json& profile,
                                       const fs::path& root, const std::function<void()>& checkpoint)
 {
-    Json reflected;
-    const auto variants = profile.at("shaderVariants").get<std::vector<std::string>>();
-    if (profile.value("compileShadersBeforeExport", true) && !variants.empty()) {
+    Json reflected = Json::null();
+    const auto variants = profile.at("shaderVariants").as<std::vector<std::string>>();
+    if (json_access::value_or(profile, "compileShadersBeforeExport", true) && !variants.empty()) {
         MaterialShaderValidationCache cache;
         MaterialShaderValidationCache::Work work;
-        const auto exact_revisions = revisions.get<std::map<std::string, std::string>>();
-        for (const auto& [id, effective] : effective_materials.items()) {
-            if (effective.value("role", "") != "engine-3d" || !effective.value("custom", false))
+        const auto exact_revisions = revisions.as<std::map<std::string, std::string>>();
+        for (const auto& [id, effective] : effective_materials.object_range()) {
+            if (json_access::value_or(effective, "role", std::string("")) != "engine-3d" ||
+                !json_access::value_or(effective, "custom", false))
                 continue;
-            const auto request = authoring::material_shader_program_request(id, effective.dump());
-            const auto compiled =
-                cache.validate(root, {{id, Json::parse(request).at("programs")}}, exact_revisions,
-                               work, nullptr, checkpoint, &variants);
-            if (!compiled.value("ok", false) || !compiled.value("success", false)) {
-                const auto findings = compiled.value("diagnostics", Json::array());
+            const auto request =
+                authoring::material_shader_program_request(id, json_access::dump(effective));
+            const auto compiled = cache.validate(
+                root, Json::object({{id, json_access::parse(request).value().at("programs")}}),
+                exact_revisions, work, nullptr, checkpoint, &variants);
+            if (!json_access::value_or(compiled, "ok", false) ||
+                !json_access::value_or(compiled, "success", false)) {
+                const auto findings = (compiled.contains("diagnostics") ? compiled.at("diagnostics")
+                                                                        : Json(Json::array()));
                 throw RuntimeSemanticShaderFailure(
                     "Material '" + id + "': " +
                     (findings.empty()
                          ? "Shader compilation failed."
-                         : findings.front().value("message", "Shader compilation failed.")));
+                         : json_access::value_or(findings.at(0), "message",
+                                                 std::string("Shader compilation failed."))));
             }
             if (reflected.is_null())
-                reflected = {{"ok", true}, {"success", true}, {"outputs", Json::array()}};
-            for (const auto& output : compiled.at("outputs"))
+                reflected =
+                    Json::object({{"ok", true}, {"success", true}, {"outputs", Json::array()}});
+            for (const auto& output : compiled.at("outputs").array_range())
                 reflected["outputs"].push_back(output);
         }
     }

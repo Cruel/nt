@@ -1,4 +1,5 @@
 #include "native_authoring_resources.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "native_authoring_messages.hpp"
 #include <noveltea/core/prepared_model_paths.hpp>
 
@@ -6,7 +7,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
 
 const Json& object(const Json& value, const char* key)
 {
@@ -23,7 +25,7 @@ const Json& array(const Json& value, const char* key)
 std::string str(const Json& value, const char* key)
 {
     return value.is_object() && value.contains(key) && value[key].is_string()
-               ? value[key].get<std::string>()
+               ? value[key].as<std::string>()
                : std::string{};
 }
 
@@ -33,28 +35,28 @@ Json asset_ref(const Json& reference)
         return nullptr;
     if (!reference.is_object() || !reference.contains("$ref") || !reference.at("$ref").is_object())
         throw std::runtime_error("Normalized Asset reference is invalid.");
-    return {{"kind", "asset"}, {"id", reference.at("$ref").at("id")}};
+    return Json::object({{"kind", "asset"}, {"id", reference.at("$ref").at("id")}});
 }
 
 Json assets(const Json& project)
 {
     Json result = Json::array();
-    for (const auto& [id, record] : object(project, "assets").items()) {
+    for (const auto& [id, record] : object(project, "assets").object_range()) {
         const auto& data = object(record, "data");
         const auto kind = str(data, "kind");
         if (kind.empty())
             throw std::runtime_error("Native normalized Asset is missing its kind.");
-        Json item{{"id", id},
-                  {"kind", kind},
-                  {"path", object(data, "source").at("path")},
-                  {"aliases", array(data, "aliases")}};
+        Json item = Json::object({{"id", id},
+                                  {"kind", kind},
+                                  {"path", object(data, "source").at("path")},
+                                  {"aliases", array(data, "aliases")}});
         if (kind == "model")
             item["path"] = core::prepared_model_path(id);
         if (kind == "image") {
             const auto& metadata = object(data, "imageMetadata");
             if (metadata.empty())
                 throw std::runtime_error("Native normalized Image is missing image metadata.");
-            item["sampling"] = data.value("sampling", "linear");
+            item["sampling"] = json_access::value_or(data, "sampling", std::string("linear"));
             item["width"] = metadata.at("width");
             item["height"] = metadata.at("height");
         }
@@ -62,16 +64,16 @@ Json assets(const Json& project)
             item["audioLoop"] = data.at("audioLoop");
         Json localized = Json::array();
         const auto& locales = object(object(project, "localization"), "assets");
-        for (const auto& [locale, targets] : locales.items()) {
+        for (const auto& [locale, targets] : locales.object_range()) {
             if (!targets.is_object() || !targets.contains(id))
                 continue;
             const auto& target = targets.at(id);
             if (target.contains("useSource"))
-                localized.push_back({{"locale", locale}, {"state", "source"}});
+                localized.push_back(Json::object({{"locale", locale}, {"state", "source"}}));
             else
-                localized.push_back({{"locale", locale},
-                                     {"state", "variant"},
-                                     {"asset", asset_ref(target.at("asset"))}});
+                localized.push_back(Json::object({{"locale", locale},
+                                                  {"state", "variant"},
+                                                  {"asset", asset_ref(target.at("asset"))}}));
         }
         if (!localized.empty())
             item["localized"] = std::move(localized);
@@ -83,24 +85,24 @@ Json assets(const Json& project)
 Json animations(const Json& project)
 {
     Json result = Json::array();
-    for (const auto& [id, record] : object(project, "animations").items()) {
+    for (const auto& [id, record] : object(project, "animations").object_range()) {
         const auto& data = object(record, "data");
         const auto& original_motions = array(data, "motions");
         bool all_nonempty = true;
-        for (const auto& motion : original_motions)
+        for (const auto& motion : original_motions.array_range())
             all_nonempty &= str(motion, "kind") == "video" || !array(motion, "frames").empty();
         if (!all_nonempty)
             continue;
         Json motions = Json::array();
-        for (const auto& motion : original_motions) {
+        for (const auto& motion : original_motions.array_range()) {
             const auto kind = str(motion, "kind");
-            Json value{
-                {"id", motion.at("id")}, {"kind", kind}, {"markers", array(motion, "markers")}};
+            Json value = Json::object(
+                {{"id", motion.at("id")}, {"kind", kind}, {"markers", array(motion, "markers")}});
             if (kind == "sprite-sequence") {
                 Json frames = Json::array();
-                for (const auto& frame : array(motion, "frames"))
-                    frames.push_back({{"image", asset_ref(frame.at("image"))},
-                                      {"durationMs", frame.at("durationMs")}});
+                for (const auto& frame : array(motion, "frames").array_range())
+                    frames.push_back(Json::object({{"image", asset_ref(frame.at("image"))},
+                                                   {"durationMs", frame.at("durationMs")}}));
                 value["frames"] = std::move(frames);
             } else if (kind == "video") {
                 value["video"] = asset_ref(motion.at("video"));
@@ -111,10 +113,10 @@ Json animations(const Json& project)
             }
             motions.push_back(std::move(value));
         }
-        result.push_back({{"id", id},
-                          {"canvas", data.at("canvas")},
-                          {"defaultMotionId", data.at("defaultMotionId")},
-                          {"motions", std::move(motions)}});
+        result.push_back(Json::object({{"id", id},
+                                       {"canvas", data.at("canvas")},
+                                       {"defaultMotionId", data.at("defaultMotionId")},
+                                       {"motions", std::move(motions)}}));
     }
     return result;
 }
@@ -122,17 +124,19 @@ Json animations(const Json& project)
 Json scripts(const Json& project)
 {
     Json result = Json::array();
-    for (const auto& [id, record] : object(project, "scripts").items()) {
+    for (const auto& [id, record] : object(project, "scripts").object_range()) {
         const auto& source = object(object(record, "data"), "source");
         const auto kind = str(source, "kind");
         if (kind == "inline-lua")
-            result.push_back(
-                {{"id", id}, {"source", {{"kind", kind}, {"source", source.at("source")}}}});
+            result.push_back(Json::object(
+                {{"id", id},
+                 {"source", Json::object({{"kind", kind}, {"source", source.at("source")}})}}));
         else if (kind == "project-file")
-            result.push_back(
+            result.push_back(Json::object(
                 {{"id", id},
                  {"source",
-                  {{"kind", kind}, {"path", "project:/" + source.at("path").get<std::string>()}}}});
+                  Json::object({{"kind", kind},
+                                {"path", "project:/" + source.at("path").as<std::string>()}})}}));
         else
             throw std::runtime_error("Normalized Script source cannot be lowered.");
     }
@@ -142,9 +146,9 @@ Json scripts(const Json& project)
 
 Json lower_static_authoring_resources(const Json& admitted_project)
 {
-    return {{"assets", assets(admitted_project)},
-            {"animations", animations(admitted_project)},
-            {"scripts", scripts(admitted_project)}};
+    return Json::object({{"assets", assets(admitted_project)},
+                         {"animations", animations(admitted_project)},
+                         {"scripts", scripts(admitted_project)}});
 }
 
 Json lower_static_authoring_identity(const Json& admitted_project)
@@ -156,7 +160,7 @@ Json lower_static_authoring_identity(const Json& admitted_project)
         throw std::runtime_error("Native Project entrypoint kind is invalid.");
     Json global_properties = Json::array();
     Json pending_messages = Json::array();
-    for (const auto& [id, record] : object(admitted_project, "variables").items()) {
+    for (const auto& [id, record] : object(admitted_project, "variables").object_range()) {
         const auto& data = object(record, "data");
         if (str(data, "scope") != "global")
             throw std::runtime_error("Native Variable must have global scope.");
@@ -167,30 +171,33 @@ Json lower_static_authoring_identity(const Json& admitted_project)
             pending_messages.push_back(id);
             continue;
         }
-        Json item{{"id", id},
-                  {"label", record.at("label")},
-                  {"description", record.value("description", std::string{})},
-                  {"type", data.at("type")},
-                  {"nullable", data.at("nullable")},
-                  {"defaultValue", data.at("value")},
-                  {"enumValues", array(data, "enumValues")},
-                  {"scope", "global"}};
+        Json item = Json::object(
+            {{"id", id},
+             {"label", record.at("label")},
+             {"description", json_access::value_or(record, "description", std::string{})},
+             {"type", data.at("type")},
+             {"nullable", data.at("nullable")},
+             {"defaultValue", data.at("value")},
+             {"enumValues", array(data, "enumValues")},
+             {"scope", "global"}});
         global_properties.push_back(std::move(item));
     }
-    Json entrypoint{{"kind", kind}};
-    entrypoint[kind] = {{"kind", kind}, {"id", entrance.at("id")}};
-    return {{"project", admitted_project.at("project")},
-            {"bootstrapModule", {{"kind", "script"}, {"id", object(bootstrap, "$ref").at("id")}}},
-            {"entrypoint", std::move(entrypoint)},
-            {"unresolvedMessageVariables", std::move(pending_messages)},
-            {"globalProperties", std::move(global_properties)}};
+    Json entrypoint = Json::object({{"kind", kind}});
+    entrypoint[kind] = Json::object({{"kind", kind}, {"id", entrance.at("id")}});
+    return Json::object(
+        {{"project", admitted_project.at("project")},
+         {"bootstrapModule",
+          Json::object({{"kind", "script"}, {"id", object(bootstrap, "$ref").at("id")}})},
+         {"entrypoint", std::move(entrypoint)},
+         {"unresolvedMessageVariables", std::move(pending_messages)},
+         {"globalProperties", std::move(global_properties)}});
 }
 
 Json lower_authoring_global_properties(const Json& admitted_project,
                                        const NativeMessageProjection& messages)
 {
     Json globals = Json::array();
-    for (const auto& [id, record] : object(admitted_project, "variables").items()) {
+    for (const auto& [id, record] : object(admitted_project, "variables").object_range()) {
         const auto& data = object(record, "data");
         if (str(data, "scope") != "global")
             throw std::runtime_error("Native Variable must have global scope.");
@@ -201,14 +208,15 @@ Json lower_authoring_global_properties(const Json& admitted_project,
         } catch (const std::exception& error) {
             throw std::runtime_error("at /variables/" + id + "/data/value: " + error.what());
         }
-        globals.push_back({{"id", id},
-                           {"label", record.at("label")},
-                           {"description", record.value("description", std::string{})},
-                           {"type", data.at("type")},
-                           {"nullable", data.at("nullable")},
-                           {"defaultValue", std::move(lowered_value)},
-                           {"enumValues", array(data, "enumValues")},
-                           {"scope", "global"}});
+        globals.push_back(Json::object(
+            {{"id", id},
+             {"label", record.at("label")},
+             {"description", json_access::value_or(record, "description", std::string{})},
+             {"type", data.at("type")},
+             {"nullable", data.at("nullable")},
+             {"defaultValue", std::move(lowered_value)},
+             {"enumValues", array(data, "enumValues")},
+             {"scope", "global"}}));
     }
     return globals;
 }

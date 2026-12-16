@@ -1,4 +1,6 @@
 #include "native_authoring_messages.hpp"
+#include <noveltea/core/json_access.hpp>
+#include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
 #include "tooling_native_project_localization.hpp"
 #include "character_archetype_semantics.hpp"
 #include "localization_semantics.hpp"
@@ -20,20 +22,21 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
 
 const Json& object(const Json& root, std::string_view key)
 {
     static const Json empty = Json::object();
-    const auto found = root.is_object() ? root.find(std::string(key)) : root.end();
-    return found != root.end() && found->is_object() ? *found : empty;
+    const auto* found = json_access::member(root, key);
+    return found && found->is_object() ? *found : empty;
 }
 
 const Json& array(const Json& root, std::string_view key)
 {
     static const Json empty = Json::array();
-    const auto found = root.is_object() ? root.find(std::string(key)) : root.end();
-    return found != root.end() && found->is_array() ? *found : empty;
+    const auto* found = json_access::member(root, key);
+    return found && found->is_array() ? *found : empty;
 }
 
 std::string escape(std::string_view segment)
@@ -107,9 +110,9 @@ void register_message(std::map<std::string, Message>& messages, const Json& loca
 {
     const auto& tracked = object(localization, "structuredMessageIds");
     const auto stable_id =
-        tracked.contains(path) ? tracked.at(path).get<std::string>() : structured_id(path);
-    const auto inserted =
-        messages.emplace(stable_id, Message{stable_id, std::move(value), path, {}, markup});
+        tracked.contains(path) ? tracked.at(path).as<std::string>() : structured_id(path);
+    const auto inserted = messages.emplace(
+        stable_id, Message{stable_id, std::move(value), path, Json::null(), markup});
     if (!inserted.second)
         throw std::runtime_error("Colliding structured Message identity at '" + path + "'.");
 }
@@ -119,16 +122,17 @@ std::string array_token(const Json& item, std::size_t index, std::string_view pa
     if (item.is_object()) {
         if (parent.ends_with("/data/stages") || parent.ends_with("/configuration/stages")) {
             if (item.contains("inline") && item.at("inline").is_object())
-                return "@" + escape(item.at("inline").value("id", "default"));
+                return "@" + escape(json_access::value_or(item.at("inline"), "id",
+                                                          std::string("default")));
             if (item.contains("slotId") && item.at("slotId").is_string())
-                return "@" + escape(item.at("slotId").get<std::string>());
+                return "@" + escape(item.at("slotId").as<std::string>());
         }
         if (parent.ends_with("/slotClaims") && item.contains("placementId") &&
             item.at("placementId").is_string())
-            return "@" + escape(item.at("placementId").get<std::string>());
+            return "@" + escape(item.at("placementId").as<std::string>());
         if (item.contains("id") && item.at("id").is_string() &&
-            !item.at("id").get<std::string>().empty())
-            return "@" + escape(item.at("id").get<std::string>());
+            !item.at("id").as<std::string>().empty())
+            return "@" + escape(item.at("id").as<std::string>());
     }
     return std::to_string(index);
 }
@@ -137,14 +141,15 @@ void visit(const Json& value, std::string path, const Json& localization,
            std::map<std::string, Message>& messages)
 {
     if (value.is_object()) {
-        if ((value.value("markup", "") == "plain" || value.value("markup", "") == "active-text") &&
-            object(value, "source").value("kind", "") == "inline") {
+        if ((json_access::value_or(value, "markup", std::string("")) == "plain" ||
+             json_access::value_or(value, "markup", std::string("")) == "active-text") &&
+            json_access::value_or(object(value, "source"), "kind", std::string("")) == "inline") {
             register_message(messages, localization, std::move(path),
-                             object(value, "source").at("text").get<std::string>(),
+                             object(value, "source").at("text").as<std::string>(),
                              value.at("markup"));
             return;
         }
-        for (const auto& [name, child] : value.items())
+        for (const auto& [name, child] : value.object_range())
             visit(child, path + "/" + escape(name), localization, messages);
     } else if (value.is_array()) {
         for (std::size_t i = 0; i < value.size(); ++i) {
@@ -159,22 +164,22 @@ void register_record(const Json& data, const std::string& base, const Json& loca
 {
     if (data.contains("displayName") && data.at("displayName").is_string())
         register_message(messages, localization, base + "/displayName",
-                         data.at("displayName").get<std::string>());
+                         data.at("displayName").as<std::string>());
     const auto& dialogue = object(data, "dialogue");
     if (dialogue.contains("name") && dialogue["name"].is_string())
         register_message(messages, localization, base + "/dialogue/name",
-                         dialogue.at("name").get<std::string>());
+                         dialogue.at("name").as<std::string>());
     const auto& exits = array(data, "exits");
     for (std::size_t i = 0; i < exits.size(); ++i) {
         const auto& exit = exits.at(i);
         if (!exit.is_object() || !exit.contains("label") || !exit["label"].is_string())
             continue;
         const auto token =
-            exit.contains("id") && exit["id"].is_string() && !exit["id"].get<std::string>().empty()
-                ? "@" + escape(exit["id"].get<std::string>())
+            exit.contains("id") && exit["id"].is_string() && !exit["id"].as<std::string>().empty()
+                ? "@" + escape(exit["id"].as<std::string>())
                 : std::to_string(i);
         register_message(messages, localization, base + "/exits/" + token + "/label",
-                         exit.at("label").get<std::string>());
+                         exit.at("label").as<std::string>());
     }
     visit(data, base, localization, messages);
 }
@@ -202,23 +207,23 @@ Json placeholder_arguments(const std::string& value)
     }
     Json result = Json::array();
     for (const auto& name : names)
-        result.push_back({{"name", name}, {"type", "printable"}});
+        result.push_back(Json::object({{"name", name}, {"type", "printable"}}));
     return result;
 }
 
 int append_pattern(const Json& pattern, Json& nodes)
 {
     const auto index = static_cast<int>(nodes.size());
-    nodes.push_back({{"kind", "text"}, {"text", ""}});
-    const auto kind = pattern.at("kind").get<std::string>();
+    nodes.push_back(Json::object({{"kind", "text"}, {"text", ""}}));
+    const auto kind = pattern.at("kind").as<std::string>();
     if (kind == "text") {
-        nodes[index] = {{"kind", "text"}, {"text", pattern.at("text")}};
+        nodes[index] = Json::object({{"kind", "text"}, {"text", pattern.at("text")}});
     } else {
         Json cases = Json::array();
-        for (const auto& [name, child] : pattern.at("cases").items())
-            cases.push_back({{"key", name}, {"node", append_pattern(child, nodes)}});
-        nodes[index] = {
-            {"kind", kind}, {"argument", pattern.at("argument")}, {"cases", std::move(cases)}};
+        for (const auto& [name, child] : pattern.at("cases").object_range())
+            cases.push_back(Json::object({{"key", name}, {"node", append_pattern(child, nodes)}}));
+        nodes[index] = Json::object(
+            {{"kind", kind}, {"argument", pattern.at("argument")}, {"cases", std::move(cases)}});
     }
     return index;
 }
@@ -227,14 +232,15 @@ Json lower_pattern(const Json& pattern)
 {
     Json nodes = Json::array();
     const auto root = append_pattern(pattern, nodes);
-    return {{"root", root}, {"nodes", std::move(nodes)}};
+    return Json::object({{"root", root}, {"nodes", std::move(nodes)}});
 }
 
 std::string named_stable_id(const Json& project, std::string_view key)
 {
     for (const auto& [stable_id, message] :
-         object(object(project, "localization"), "messages").items()) {
-        if (message.value("kind", "") == "named" && message.value("key", "") == key)
+         object(object(project, "localization"), "messages").object_range()) {
+        if (json_access::value_or(message, "kind", std::string("")) == "named" &&
+            json_access::value_or(message, "key", std::string("")) == key)
             return stable_id;
     }
     throw std::runtime_error("Named Message '" + std::string(key) + "' was not admitted.");
@@ -285,16 +291,16 @@ std::string tracked_id(const Json& localization,
     const auto fingerprint_matches =
         [&](const authoring::NativeLocalizationTrackingOccurrence& input) {
             std::vector<std::string> both, structural, anchor;
-            for (const auto& prior : array(entry, "occurrences")) {
+            for (const auto& prior : array(entry, "occurrences").array_range()) {
                 const bool same_structure =
                     prior.at("structuralFingerprint") == input.structural_fingerprint;
                 const bool same_anchor = prior.at("anchorFingerprint") == input.anchor_fingerprint;
                 if (same_structure && same_anchor)
-                    both.push_back(prior.at("messageId").get<std::string>());
+                    both.push_back(prior.at("messageId").as<std::string>());
                 if (same_structure)
-                    structural.push_back(prior.at("messageId").get<std::string>());
+                    structural.push_back(prior.at("messageId").as<std::string>());
                 if (same_anchor)
-                    anchor.push_back(prior.at("messageId").get<std::string>());
+                    anchor.push_back(prior.at("messageId").as<std::string>());
             }
             if (both.size() == 1)
                 return both;
@@ -315,11 +321,12 @@ std::string tracked_id(const Json& localization,
             if (count == 1)
                 return matches.front();
         }
-        if (entry.value("sourceSnapshotFingerprint", "") == source.source_snapshot_fingerprint) {
+        if (json_access::value_or(entry, "sourceSnapshotFingerprint", std::string("")) ==
+            source.source_snapshot_fingerprint) {
             std::vector<std::string> by_ordinal;
-            for (const auto& prior : array(entry, "occurrences"))
+            for (const auto& prior : array(entry, "occurrences").array_range())
                 if (prior.at("ordinal") == occurrence.ordinal)
-                    by_ordinal.push_back(prior.at("messageId").get<std::string>());
+                    by_ordinal.push_back(prior.at("messageId").as<std::string>());
             if (by_ordinal.size() == 1)
                 return by_ordinal.front();
         }
@@ -374,7 +381,7 @@ void add_managed_sources(const Json& original, const Json& localization,
                 const auto stable_id = named_stable_id(original, occurrence.source);
                 const auto& named = object(localization, "messages").at(stable_id);
                 std::vector<std::string> expected_arguments;
-                for (const auto& [name, type] : object(named, "arguments").items()) {
+                for (const auto& [name, type] : object(named, "arguments").object_range()) {
                     (void)type;
                     expected_arguments.push_back(name);
                 }
@@ -393,14 +400,15 @@ void add_managed_sources(const Json& original, const Json& localization,
                 throw std::runtime_error("Managed Lua source lost tracking at '" + path + "'.");
             const auto& candidate = tracking.occurrences.at(ordinal);
             const auto id = tracked_id(localization, tracking, candidate);
-            Json authored{{"kind", "local"}, {"source", occurrence.source}};
+            Json authored = Json::object({{"kind", "local"}, {"source", occurrence.source}});
             if (occurrence.kind == "plural" || occurrence.kind == "select") {
-                authored["arguments"] = {
-                    {"value", occurrence.kind == "plural" ? "plural-number" : "string"}};
-                authored["pattern"] = {
-                    {"kind", occurrence.kind}, {"argument", "value"}, {"cases", Json::object()}};
+                authored["arguments"] = Json::object(
+                    {{"value", occurrence.kind == "plural" ? "plural-number" : "string"}});
+                authored["pattern"] = Json::object(
+                    {{"kind", occurrence.kind}, {"argument", "value"}, {"cases", Json::object()}});
                 for (const auto& [key, value] : occurrence.cases)
-                    authored["pattern"]["cases"][key] = {{"kind", "text"}, {"text", value}};
+                    authored["pattern"]["cases"][key] =
+                        Json::object({{"kind", "text"}, {"text", value}});
             } else {
                 const auto placeholders = placeholder_arguments(occurrence.source);
                 if (!placeholders.empty() && !occurrence.has_runtime_arguments)
@@ -408,8 +416,8 @@ void add_managed_sources(const Json& original, const Json& localization,
                                              path + "'.");
                 if (!placeholders.empty()) {
                     authored["arguments"] = Json::object();
-                    for (const auto& argument : placeholders)
-                        authored["arguments"][argument.at("name").get<std::string>()] = "printable";
+                    for (const auto& argument : placeholders.array_range())
+                        authored["arguments"][argument.at("name").as<std::string>()] = "printable";
                 }
             }
             const auto result =
@@ -427,7 +435,7 @@ void add_managed_sources(const Json& original, const Json& localization,
     const auto scan_strings = [&](const auto& self, const Json& value, const std::string& path,
                                   const std::string& owner) -> void {
         if (value.is_object()) {
-            for (const auto& [key, child] : value.items())
+            for (const auto& [key, child] : value.object_range())
                 self(self, child, path + "/" + escape(key), owner);
         } else if (value.is_array()) {
             for (std::size_t i = 0; i < value.size(); ++i)
@@ -436,24 +444,24 @@ void add_managed_sources(const Json& original, const Json& localization,
                    (path.ends_with("/source") || path.ends_with("/sourceText")) &&
                    !path.ends_with("/rml/sourceText") && !path.ends_with("/rcss/sourceText") &&
                    seen.insert(path).second) {
-            inspect_lua(path, owner, value.get<std::string>());
+            inspect_lua(path, owner, value.as<std::string>());
         }
     };
     // Authored Tests are a separate playback catalog and have no gameplay
     // managed source fields. Do not let their metadata enter message lowering.
     for (const auto* family :
          {"scripts", "layouts", "rooms", "scenes", "dialogues", "verbs", "interactions", "maps"}) {
-        for (const auto& [id, record] : object(original, family).items()) {
+        for (const auto& [id, record] : object(original, family).object_range()) {
             const auto owner = "record:" + std::string(family) + ":" + id;
             scan_strings(scan_strings, object(record, "data"),
                          std::string("/").append(family) + "/" + escape(id) + "/data", owner);
         }
     }
-    for (const auto& [id, record] : object(original, "layouts").items()) {
+    for (const auto& [id, record] : object(original, "layouts").object_range()) {
         const auto& rml = object(object(record, "data"), "rml");
-        if (rml.value("sourceMode", "") != "inline")
+        if (json_access::value_or(rml, "sourceMode", std::string("")) != "inline")
             continue;
-        const auto source = rml.at("sourceText").get<std::string>();
+        const auto source = rml.at("sourceText").as<std::string>();
         const auto path = "/layouts/" + escape(id) + "/data/rml/sourceText";
         const auto analysis = authoring::analyze_project_text("authoring:inline-rml.rml", source);
         if (!analysis.complete)
@@ -478,8 +486,9 @@ void add_managed_sources(const Json& original, const Json& localization,
             const auto& occurrence = tracking.occurrences.at(ordinal++);
             const auto stable_id = tracked_id(localization, tracking, occurrence);
             Json arguments = Json::object();
-            for (const auto& item : placeholder_arguments(occurrence.source_snapshot))
-                arguments[item.at("name").get<std::string>()] = item.at("type");
+            const auto placeholders = placeholder_arguments(occurrence.source_snapshot);
+            for (const auto& item : placeholders.array_range())
+                arguments[item.at("name").as<std::string>()] = item.at("type");
             Json authored = Json::object();
             if (!arguments.empty())
                 authored["arguments"] = std::move(arguments);
@@ -497,8 +506,9 @@ void add_managed_sources(const Json& original, const Json& localization,
 
 void set_pointer(Json& root, std::string_view pointer, const std::string& value)
 {
-    auto& target = root[Json::json_pointer(std::string(pointer))];
-    if (!target.is_string())
+    std::error_code ec;
+    auto& target = jsoncons::jsonpointer::get(root, pointer, ec);
+    if (ec || !target.is_string())
         throw std::runtime_error("Managed Lua source path no longer resolves to a string.");
     target = value;
 }
@@ -525,7 +535,7 @@ Json rewrite_managed_sources(Json& project, const std::vector<ManagedSource>& so
         for (const auto& occurrence : source.analyzed.messages) {
             if (!occurrence.lua_call)
                 continue;
-            const auto id = ids.at(source.stable_ids.at(ordinal++)).get<std::uint32_t>();
+            const auto id = ids.at(source.stable_ids.at(ordinal++)).as<std::uint32_t>();
             add(occurrence.member_start_utf16, occurrence.member_end_utf16, "__message");
             if (occurrence.kind == "plural" || occurrence.kind == "select") {
                 if (!occurrence.selector_start_utf16 || !occurrence.selector_end_utf16 ||
@@ -578,7 +588,7 @@ Json rewrite_rml_sources(Json& project, const std::vector<RmlSource>& sources, c
             const auto stable = source.stable_ids.at(ordinal++);
             const auto numeric = stable.starts_with("system:")
                                      ? core::system_message_id(stable.substr(7)).value()
-                                     : ids.at(stable).get<std::uint32_t>();
+                                     : ids.at(stable).as<std::uint32_t>();
             if (!occurrence.rml_open_end_utf16 || !occurrence.rml_content_end_utf16)
                 throw std::runtime_error("RML Message source spans are unavailable at '" +
                                          source.path + "'.");
@@ -627,16 +637,18 @@ void collect_dialogue_cues(const Json& project, const Json& localization,
     // Each named Message may occur at multiple dialogue sites. The first
     // lexically ordered semantic path with cues owns its source cue contract.
     std::map<std::string, Json> by_path;
-    for (const auto& [id, record] : object(project, "dialogues").items()) {
+    for (const auto& [id, record] : object(project, "dialogues").object_range()) {
         const auto& blocks = array(object(record, "data"), "blocks");
         for (std::size_t b = 0; b < blocks.size(); ++b) {
             const auto& block = blocks.at(b);
-            if (!block.is_object() || block.value("type", "") != "sequence")
+            if (!block.is_object() ||
+                json_access::value_or(block, "type", std::string("")) != "sequence")
                 continue;
             const auto& segments = array(block, "segments");
             for (std::size_t s = 0; s < segments.size(); ++s) {
                 const auto& segment = segments.at(s);
-                if (!segment.is_object() || segment.value("type", "") != "line")
+                if (!segment.is_object() ||
+                    json_access::value_or(segment, "type", std::string("")) != "line")
                     continue;
                 const auto& text = object(segment, "text");
                 const auto& source = object(text, "source");
@@ -644,36 +656,41 @@ void collect_dialogue_cues(const Json& project, const Json& localization,
                                   array_token(block, b) + "/segments/" + array_token(segment, s) +
                                   "/text";
                 std::string stable_id;
-                if (source.value("kind", "") == "inline") {
-                    stable_id = object(localization, "structuredMessageIds")
-                                    .value(path, structured_id(path));
-                } else if (source.value("kind", "") == "localized") {
-                    stable_id = named_stable_id(project, source.at("key").get<std::string>());
+                if (json_access::value_or(source, "kind", std::string("")) == "inline") {
+                    stable_id = json_access::value_or(object(localization, "structuredMessageIds"),
+                                                      path, structured_id(path));
+                } else if (json_access::value_or(source, "kind", std::string("")) == "localized") {
+                    stable_id = named_stable_id(project, source.at("key").as<std::string>());
                 } else {
                     continue;
                 }
                 Json placements = Json::array();
-                for (const auto& cue : array(segment, "cues")) {
-                    if (!cue.is_object() || cue.value("kind", "") == "active-text" ||
-                        cue.value("kind", "") == "invalid-markup")
+                for (const auto& cue : array(segment, "cues").array_range()) {
+                    if (!cue.is_object() ||
+                        json_access::value_or(cue, "kind", std::string("")) == "active-text" ||
+                        json_access::value_or(cue, "kind", std::string("")) == "invalid-markup")
                         continue;
-                    placements.push_back({{"id", cue.at("id")}, {"position", cue.at("position")}});
+                    placements.push_back(
+                        Json::object({{"id", cue.at("id")}, {"position", cue.at("position")}}));
                 }
-                std::sort(placements.begin(), placements.end(), [](const Json& a, const Json& b) {
-                    const auto& lhs = a.at("position");
-                    const auto& rhs = b.at("position");
-                    return std::tuple(lhs.at("offset").get<int>(), lhs.at("order").get<int>(),
-                                      a.at("id").get<std::string>()) <
-                           std::tuple(rhs.at("offset").get<int>(), rhs.at("order").get<int>(),
-                                      b.at("id").get<std::string>());
-                });
+                std::sort(
+                    placements.array_range().begin(), placements.array_range().end(),
+                    [](const Json& a, const Json& b) {
+                        const auto& lhs = a.at("position");
+                        const auto& rhs = b.at("position");
+                        return std::tuple(lhs.at("offset").as<int>(), lhs.at("order").as<int>(),
+                                          a.at("id").as<std::string>()) <
+                               std::tuple(rhs.at("offset").as<int>(), rhs.at("order").as<int>(),
+                                          b.at("id").as<std::string>());
+                    });
                 if (!placements.empty())
-                    by_path[path] = {{"stableId", stable_id}, {"cues", std::move(placements)}};
+                    by_path[path] =
+                        Json::object({{"stableId", stable_id}, {"cues", std::move(placements)}});
             }
         }
     }
     for (const auto& [path, usage] : by_path) {
-        const auto id = usage.at("stableId").get<std::string>();
+        const auto id = usage.at("stableId").as<std::string>();
         if (auto it = messages.find(id); it != messages.end() && it->second.cues.is_null())
             it->second.cues = usage.at("cues");
     }
@@ -684,39 +701,39 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
 {
     const auto& localization = object(project, "localization");
     std::map<std::string, Message> messages;
-    for (const auto& [id, value] : object(localization, "messages").items())
-        messages.emplace(id, Message{id, value.at("source").get<std::string>(), "", value});
+    for (const auto& [id, value] : object(localization, "messages").object_range())
+        messages.emplace(id, Message{id, value.at("source").as<std::string>(), "", value});
 
     const authoring::AuthoringRecordResolver record_resolver =
         [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
         const auto& records = object(project, family);
-        const auto it = records.find(std::string(id));
-        return it == records.end() ? std::nullopt : std::optional<std::string>(it->dump());
+        const auto* value = json_access::member(records, id);
+        return value ? std::optional<std::string>(json_access::dump(*value)) : std::nullopt;
     };
     // Detached Stage/Composition rendering uses the same localized Text sources as gameplay.
     for (const auto* family : {"stages", "compositions"})
-        for (const auto& [id, record] : object(project, family).items())
+        for (const auto& [id, record] : object(project, family).object_range())
             register_record(object(record, "data"),
                             std::string("/").append(family) + "/" + escape(id) + "/data",
                             localization, messages);
     if (focused) {
-        for (const auto& [id, record] : object(project, "rooms").items()) {
-            Json resolved;
+        for (const auto& [id, record] : object(project, "rooms").object_range()) {
+            Json resolved = Json::null();
             if (record.contains("archetype") && !record.at("archetype").is_null()) {
-                const auto effective =
-                    authoring::validate_archetype_owner("rooms", record.dump(), record_resolver);
+                const auto effective = authoring::validate_archetype_owner(
+                    "rooms", json_access::dump(record), record_resolver);
                 if (!effective.accepted || effective.effective_json.empty())
                     throw std::runtime_error(
                         "Admitted Room archetype could not be lowered at /rooms/" + escape(id));
-                resolved = Json::parse(effective.effective_json);
+                resolved = json_access::parse(effective.effective_json).value();
             }
             const auto& data =
                 resolved.is_object() ? object(resolved, "data") : object(record, "data");
             const auto& mounts = array(data, "stages");
-            for (const auto& mount : mounts) {
+            for (const auto& mount : mounts.array_range()) {
                 const auto local = mount.contains("inline")
-                                       ? mount.at("inline").at("id").get<std::string>()
-                                       : mount.at("slotId").get<std::string>();
+                                       ? mount.at("inline").at("id").as<std::string>()
+                                       : mount.at("slotId").as<std::string>();
                 const auto path = "/rooms/" + escape(id) + "/data/stages/@" + escape(local);
                 if (mount.contains("inline"))
                     visit(mount.at("inline"), path + "/inline", localization, messages);
@@ -727,16 +744,16 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
     } else {
         for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
                                    "verbs", "interactions", "maps"}) {
-            for (const auto& [id, record] : object(project, family).items()) {
-                Json resolved;
+            for (const auto& [id, record] : object(project, family).object_range()) {
+                Json resolved = Json::null();
                 if (record.contains("archetype") && !record.at("archetype").is_null()) {
-                    const auto effective =
-                        authoring::validate_archetype_owner(family, record.dump(), record_resolver);
+                    const auto effective = authoring::validate_archetype_owner(
+                        family, json_access::dump(record), record_resolver);
                     if (!effective.accepted || effective.effective_json.empty())
                         throw std::runtime_error(
                             "Admitted archetype owner could not be lowered at /" +
                             std::string(family) + "/" + escape(id));
-                    resolved = Json::parse(effective.effective_json);
+                    resolved = json_access::parse(effective.effective_json).value();
                 }
                 const auto& data =
                     resolved.is_object() ? object(resolved, "data") : object(record, "data");
@@ -744,20 +761,20 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
                 register_record(data, base, localization, messages);
             }
         }
-        for (const auto& [id, record] : object(project, "archetypes").items()) {
-            const auto effective =
-                authoring::validate_archetype_dependencies(id, record.dump(), record_resolver);
+        for (const auto& [id, record] : object(project, "archetypes").object_range()) {
+            const auto effective = authoring::validate_archetype_dependencies(
+                id, json_access::dump(record), record_resolver);
             if (!effective.accepted || effective.effective_json.empty())
                 throw std::runtime_error("Admitted archetype could not be lowered at /archetypes/" +
                                          escape(id));
-            const auto resolved = Json::parse(effective.effective_json);
+            const auto resolved = json_access::parse(effective.effective_json).value();
             register_record(object(resolved, "data"),
                             "/archetypes/" + escape(id) + "/configuration", localization, messages);
         }
         const auto& settings = object(object(project, "settings"), "titleScreen");
         for (const auto* name : {"subtitle", "startLabel"})
             register_message(messages, localization, std::string("/settings/titleScreen/") + name,
-                             settings.at(name).get<std::string>());
+                             settings.at(name).as<std::string>());
         visit(project.at("undefinedInteractionProgram"), "/undefinedInteractionProgram",
               localization, messages);
         collect_dialogue_cues(project, localization, messages);
@@ -803,19 +820,21 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
     for (const auto& id : ordered) {
         const auto& message = messages.at(id);
         const auto& authored = message.authored;
-        const auto fixed = authored.is_object() && authored.value("kind", "") == "named"
-                               ? core::system_message_id(authored.value("key", ""))
-                               : std::nullopt;
+        const auto fixed =
+            authored.is_object() &&
+                    json_access::value_or(authored, "kind", std::string("")) == "named"
+                ? core::system_message_id(json_access::value_or(authored, "key", std::string("")))
+                : std::nullopt;
         const auto number = fixed ? *fixed : next_id++;
         output.ids[id] = number;
         if (!message.path.empty() && message.markup == "active-text")
             output.source_text_paths[id] = message.path + "/source/text";
 
-        Json entry{{"messageId", number}, {"value", message.source}};
+        Json entry = Json::object({{"messageId", number}, {"value", message.source}});
         Json args = Json::array();
         if (authored.is_object() && authored.contains("arguments")) {
-            for (const auto& [name, type] : authored.at("arguments").items())
-                args.push_back({{"name", name}, {"type", type}});
+            for (const auto& [name, type] : authored.at("arguments").object_range())
+                args.push_back(Json::object({{"name", name}, {"type", type}}));
         } else if (!message.path.empty()) {
             args = placeholder_arguments(message.source);
         }
@@ -827,11 +846,12 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
             entry["dialogueCues"] = message.cues;
         output.source_entries.push_back(std::move(entry));
         if (!message.path.empty())
-            output.compiled_texts[message.path] = {
-                {"markup", message.markup}, {"source", {{"kind", "message"}, {"id", number}}}};
+            output.compiled_texts[message.path] =
+                Json::object({{"markup", message.markup},
+                              {"source", Json::object({{"kind", "message"}, {"id", number}})}});
     }
-    const auto source_locale = localization.at("sourceLocale").get<std::string>();
-    for (const auto& [locale, definition] : object(localization, "locales").items()) {
+    const auto source_locale = localization.at("sourceLocale").as<std::string>();
+    for (const auto& [locale, definition] : object(localization, "locales").object_range()) {
         Json entries = Json::array();
         if (locale == source_locale) {
             entries = output.source_entries;
@@ -851,11 +871,12 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
                     const auto& parent = object(object(localization, "locales"), current);
                     if (!parent.contains("parentLocale") || parent.at("parentLocale").is_null())
                         break;
-                    current = parent.at("parentLocale").get<std::string>();
+                    current = parent.at("parentLocale").as<std::string>();
                 }
                 if (!translation || translation->contains("useSource"))
                     continue;
-                Json entry{{"messageId", output.ids.at(id)}, {"value", translation->at("text")}};
+                Json entry = Json::object(
+                    {{"messageId", output.ids.at(id)}, {"value", translation->at("text")}});
                 const auto& original = output.source_entries.at(i);
                 if (original.contains("arguments"))
                     entry["arguments"] = original.at("arguments");
@@ -873,8 +894,11 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
     for (const auto& source : lua_sources) {
         std::set<std::uint32_t> ids;
         for (const auto& id : source.stable_ids)
-            ids.insert(output.ids.at(id).get<std::uint32_t>());
-        output.managed_lua_source_ids[source.path] = ids;
+            ids.insert(output.ids.at(id).as<std::uint32_t>());
+        Json numeric_ids = Json::array();
+        for (const auto id : ids)
+            numeric_ids.push_back(id);
+        output.managed_lua_source_ids[source.path] = std::move(numeric_ids);
     }
     output.rewritten_rml = rewrite_rml_sources(output.lowered_project, rml_sources, output.ids);
     if (focused)
@@ -886,16 +910,16 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
         [&](const Json& value, const std::string& path) {
             if (value.is_object()) {
                 const auto& source = object(value, "source");
-                if ((value.value("markup", "") == "plain" ||
-                     value.value("markup", "") == "active-text") &&
-                    (source.value("kind", "") == "inline" ||
-                     source.value("kind", "") == "localized" ||
-                     source.value("kind", "") == "lua-expression")) {
+                if ((json_access::value_or(value, "markup", std::string("")) == "plain" ||
+                     json_access::value_or(value, "markup", std::string("")) == "active-text") &&
+                    (json_access::value_or(source, "kind", std::string("")) == "inline" ||
+                     json_access::value_or(source, "kind", std::string("")) == "localized" ||
+                     json_access::value_or(source, "kind", std::string("")) == "lua-expression")) {
                     output.compiled_texts[path] =
                         lower_authoring_text(project, output, value, path);
                     return;
                 }
-                for (const auto& [key, child] : value.items())
+                for (const auto& [key, child] : value.object_range())
                     collect_text(child, path + "/" + escape(key));
             } else if (value.is_array()) {
                 for (std::size_t i = 0; i < value.size(); ++i)
@@ -904,7 +928,7 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
         };
     for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
                                "verbs", "interactions", "maps", "stages", "compositions"})
-        for (const auto& [id, record] : object(output.lowered_project, family).items())
+        for (const auto& [id, record] : object(output.lowered_project, family).object_range())
             collect_text(object(record, "data"),
                          std::string("/").append(family) + "/" + escape(id) + "/data");
     collect_text(output.lowered_project.at("undefinedInteractionProgram"),
@@ -917,23 +941,25 @@ Json lower_authoring_text(const Json& project, const NativeMessageProjection& me
 {
     const auto& source = text.at("source");
     if (source.at("kind") == "lua-expression")
-        return {{"markup", text.at("markup")},
-                {"source", {{"kind", "lua-expression"}, {"source", source.at("source")}}}};
+        return Json::object({{"markup", text.at("markup")},
+                             {"source", Json::object({{"kind", "lua-expression"},
+                                                      {"source", source.at("source")}})}});
     if (source.at("kind") == "localized") {
-        const auto key = source.at("key").get<std::string>();
+        const auto key = source.at("key").as<std::string>();
         if (const auto system = core::system_message_id(key))
-            return {{"markup", text.at("markup")},
-                    {"source", {{"kind", "message"}, {"id", *system}}}};
+            return Json::object({{"markup", text.at("markup")},
+                                 {"source", Json::object({{"kind", "message"}, {"id", *system}})}});
     }
     const auto stable_id =
         source.at("kind") == "localized"
-            ? named_stable_id(project, source.at("key").get<std::string>())
-            : object(object(project, "localization"), "structuredMessageIds")
-                  .value(std::string(semantic_path), structured_id(semantic_path));
+            ? named_stable_id(project, source.at("key").as<std::string>())
+            : json_access::value_or(object(object(project, "localization"), "structuredMessageIds"),
+                                    semantic_path, structured_id(semantic_path));
     if (!messages.ids.contains(stable_id))
         throw std::runtime_error("Message at '" + std::string(semantic_path) + "' is unresolved.");
-    return {{"markup", text.at("markup")},
-            {"source", {{"kind", "message"}, {"id", messages.ids.at(stable_id)}}}};
+    return Json::object(
+        {{"markup", text.at("markup")},
+         {"source", Json::object({{"kind", "message"}, {"id", messages.ids.at(stable_id)}})}});
 }
 
 Json lower_authoring_message_value(const Json& project, const NativeMessageProjection& messages,
@@ -941,13 +967,13 @@ Json lower_authoring_message_value(const Json& project, const NativeMessageProje
 {
     if (!value.is_object() || !value.contains("$message"))
         return value;
-    const auto key = value.at("$message").get<std::string>();
+    const auto key = value.at("$message").as<std::string>();
     if (const auto fixed = core::system_message_id(key))
-        return {{"kind", "message"}, {"id", *fixed}};
+        return Json::object({{"kind", "message"}, {"id", *fixed}});
     const auto id = named_stable_id(project, key);
     if (!messages.ids.contains(id))
         throw std::runtime_error("Message Variable references unresolved '" + key + "'.");
-    return {{"kind", "message"}, {"id", messages.ids.at(id)}};
+    return Json::object({{"kind", "message"}, {"id", messages.ids.at(id)}});
 }
 
 } // namespace noveltea::cli

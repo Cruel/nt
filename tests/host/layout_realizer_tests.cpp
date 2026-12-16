@@ -32,7 +32,7 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace noveltea::host {
 
@@ -452,8 +452,8 @@ core::CompiledProject load_project(std::string_view fixture)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     auto decoded = core::decode_compiled_project(document, std::string(fixture));
     REQUIRE(decoded);
     return std::move(decoded).value();
@@ -1819,20 +1819,26 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             [&](std::string detail) { controller_trace.push_back(std::move(detail)); },
     });
 
-    const nlohmann::json environment = {
-        {"profile",
-         {{"name", "project"},
-          {"nativeResolution", {{"width", 1920}, {"height", 1080}}},
-          {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}}}},
-        {"project",
-         {{"referenceResolution", {{"width", 1920}, {"height", 1080}}},
-          {"worldRasterPolicy", "capped"},
-          {"barColor", "#000000"},
-          {"accessibility",
-           {{"uiScale", {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}}},
-            {"textScale", {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}}}}}}}};
+    const jsoncons::json environment = jsoncons::json::object(
+        {{"profile",
+          jsoncons::json::object(
+              {{"name", "project"},
+               {"nativeResolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+               {"scalePolicy", jsoncons::json::object({{"ui", "inherit"}, {"text", "inherit"}})}})},
+         {"project",
+          jsoncons::json::object(
+              {{"referenceResolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+               {"worldRasterPolicy", "capped"},
+               {"barColor", "#000000"},
+               {"accessibility",
+                jsoncons::json::object(
+                    {{"uiScale", jsoncons::json::object(
+                                     {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}})},
+                     {"textScale",
+                      jsoncons::json::object(
+                          {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}})}})}})}});
     auto make_request = [](core::editor::FocusedEditorDocumentKind kind, std::string request_id,
-                           nlohmann::json data, std::uint64_t sequence) {
+                           jsoncons::json data, std::uint64_t sequence) {
         return core::editor::FocusedEditorDocumentRequest{
             .request_id = std::move(request_id),
             .apply_sequence = sequence,
@@ -1843,10 +1849,10 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             .revision = "sha256:" + std::string(64, 'a'),
             .resource_revision = "sha256:" + std::string(64, 'b'),
             .resources = {},
-            .data_json = data.dump(),
+            .data_json = noveltea::core::json_access::dump(data),
         };
     };
-    const nlohmann::json layout = {
+    const jsoncons::json layout = jsoncons::json::object({
         {"schema", "noveltea.layout-preview"},
         {"contentMode", "layout"},
         {"layoutId", "record"},
@@ -1856,46 +1862,49 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         {"sourceUrl", "project:/__noveltea_inline_layout_record.rml"},
         {"defaultParent", nullptr},
         {"scopedStyles", true},
-        {"rml", {{"kind", "inline"}, {"text", "<rml><body/></rml>"}}},
-        {"rcss", {{"kind", "inline"}, {"text", ""}}},
-        {"lua", {{"kind", "inline"}, {"text", ""}}},
-        {"script", {{"enabled", false}, {"namespace", nullptr}}},
-        {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}},
+        {"rml", jsoncons::json::object({{"kind", "inline"}, {"text", "<rml><body/></rml>"}})},
+        {"rcss", jsoncons::json::object({{"kind", "inline"}, {"text", ""}})},
+        {"lua", jsoncons::json::object({{"kind", "inline"}, {"text", ""}})},
+        {"script", jsoncons::json::object({{"enabled", false}, {"namespace", nullptr}})},
+        {"scalePolicy", jsoncons::json::object({{"ui", "inherit"}, {"text", "inherit"}})},
         {"contract",
-         {{"inputs", nlohmann::json::array({{{"id", "display_title"},
-                                             {"type", "string"},
-                                             {"nullable", false},
-                                             {"hasDefault", true},
-                                             {"defaultValue", "Default"}}})},
-          {"signals",
-           nlohmann::json::array({{{"id", "item_selected"},
-                                   {"fields", nlohmann::json::array({{{"id", "accepted_value"},
-                                                                      {"type", "boolean"},
-                                                                      {"nullable", false},
-                                                                      {"required", true}}})}}})},
-          {"state",
-           {{"type", "object"},
-            {"nullable", false},
-            {"hasDefault", true},
-            {"defaultValue", {{"saved_count", 0}}},
-            {"fields", nlohmann::json::array({{{"id", "saved_count"},
-                                               {"required", true},
-                                               {"shape",
-                                                {{"type", "integer"},
-                                                 {"nullable", false},
-                                                 {"hasDefault", false},
-                                                 {"defaultValue", nullptr}}}}})}}}}},
-        {"sampleState", {{"inputs", {{"display_title", "Preview"}}}}},
-        {"cursors",
-         {{"defaultCursor", "default"},
-          {"pointerCursor", "pointer"},
-          {"hotspotCursor", "pointer"},
-          {"named", nlohmann::json::array()}}},
-        {"shaderMaterials",
-         {{"schema", "noveltea.shader-materials"},
-          {"shaders", nlohmann::json::object()},
-          {"materials", nlohmann::json::object()}}},
-    };
+         jsoncons::json::object(
+             {{"inputs",
+               jsoncons::json::array({jsoncons::json::object({{"id", "display_title"},
+                                                              {"type", "string"},
+                                                              {"nullable", false},
+                                                              {"hasDefault", true},
+                                                              {"defaultValue", "Default"}})})},
+              {"signals", jsoncons::json::array({jsoncons::json::object(
+                              {{"id", "item_selected"},
+                               {"fields", jsoncons::json::array(
+                                              {jsoncons::json::object({{"id", "accepted_value"},
+                                                                       {"type", "boolean"},
+                                                                       {"nullable", false},
+                                                                       {"required", true}})})}})})},
+              {"state", jsoncons::json::object(
+                            {{"type", "object"},
+                             {"nullable", false},
+                             {"hasDefault", true},
+                             {"defaultValue", jsoncons::json::object({{"saved_count", 0}})},
+                             {"fields", jsoncons::json::array({jsoncons::json::object(
+                                            {{"id", "saved_count"},
+                                             {"required", true},
+                                             {"shape", jsoncons::json::object(
+                                                           {{"type", "integer"},
+                                                            {"nullable", false},
+                                                            {"hasDefault", false},
+                                                            {"defaultValue", nullptr}})}})})}})}})},
+        {"sampleState", jsoncons::json::object(
+                            {{"inputs", jsoncons::json::object({{"display_title", "Preview"}})}})},
+        {"cursors", jsoncons::json::object({{"defaultCursor", "default"},
+                                            {"pointerCursor", "pointer"},
+                                            {"hotspotCursor", "pointer"},
+                                            {"named", jsoncons::json::array()}})},
+        {"shaderMaterials", jsoncons::json::object({{"schema", "noveltea.shader-materials"},
+                                                    {"shaders", jsoncons::json::object()},
+                                                    {"materials", jsoncons::json::object()}})},
+    });
     std::size_t show_commits = 0;
     backend.on_show = [&](const std::string& document_id) {
         const auto found = backend.mount_contexts.find(document_id);
@@ -2029,51 +2038,60 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     SECTION("other focused owners remain passive") {}
     backend.on_show = {};
 
-    const nlohmann::json room = {
+    const jsoncons::json room = jsoncons::json::object({
         {"schema", "noveltea.room-preview"},
         {"environment",
-         {{"profile",
-           {{"name", "desktop"}, {"nativeResolution", {{"width", 1280}, {"height", 720}}}}},
-          {"project",
-           {{"referenceResolution", {{"width", 1920}, {"height", 1080}}},
-            {"worldRasterPolicy", "capped"},
-            {"barColor", "#000000"},
-            {"accessibility",
-             {{"uiScale", {{"enabled", true}, {"minimum", 0.75}, {"maximum", 1.5}}},
-              {"textScale", {{"enabled", true}, {"minimum", 0.75}, {"maximum", 1.5}}}}}}}}},
+         jsoncons::json::object(
+             {{"profile", jsoncons::json::object(
+                              {{"name", "desktop"},
+                               {"nativeResolution",
+                                jsoncons::json::object({{"width", 1280}, {"height", 720}})}})},
+              {"project",
+               jsoncons::json::object(
+                   {{"referenceResolution",
+                     jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+                    {"worldRasterPolicy", "capped"},
+                    {"barColor", "#000000"},
+                    {"accessibility",
+                     jsoncons::json::object(
+                         {{"uiScale",
+                           jsoncons::json::object(
+                               {{"enabled", true}, {"minimum", 0.75}, {"maximum", 1.5}})},
+                          {"textScale",
+                           jsoncons::json::object(
+                               {{"enabled", true}, {"minimum", 0.75}, {"maximum", 1.5}})}})}})}})},
         {"room",
-         {{"roomId", "foyer"},
-          {"recordLabel", "Foyer"},
-          {"displayName", "Foyer"},
-          {"visit", {{"visitIndex", 1}, {"sourceRoomId", nullptr}, {"entryExitId", nullptr}}}}},
+         jsoncons::json::object({{"roomId", "foyer"},
+                                 {"recordLabel", "Foyer"},
+                                 {"displayName", "Foyer"},
+                                 {"visit", jsoncons::json::object({{"visitIndex", 1},
+                                                                   {"sourceRoomId", nullptr},
+                                                                   {"entryExitId", nullptr}})}})},
         {"luaAdmission",
-         {{"definitions", nlohmann::json::array()},
-          {"variableIds", nlohmann::json::array()},
-          {"properties", nlohmann::json::array()},
-          {"interactableLocationIds", nlohmann::json::array()},
-          {"compositionDraftCharacterIds", nlohmann::json::array()},
-          {"compositionDraftInteractableIds", nlohmann::json::array()}}},
+         jsoncons::json::object({{"definitions", jsoncons::json::array()},
+                                 {"variableIds", jsoncons::json::array()},
+                                 {"properties", jsoncons::json::array()},
+                                 {"interactableLocationIds", jsoncons::json::array()},
+                                 {"compositionDraftCharacterIds", jsoncons::json::array()},
+                                 {"compositionDraftInteractableIds", jsoncons::json::array()}})},
         {"queryState",
-         {{"variables", nlohmann::json::array()},
-          {"properties", nlohmann::json::array()},
-          {"definitions", nlohmann::json::array()},
-          {"interactableLocations", nlohmann::json::array()}}},
-        {"shaderMaterials",
-         {{"schema", "noveltea.shader-materials"},
-          {"shaders", nlohmann::json::object()},
-          {"materials", nlohmann::json::object()}}},
-        {"cursors",
-         {{"defaultCursor", "default"},
-          {"pointerCursor", "pointer"},
-          {"hotspotCursor", "pointer"},
-          {"named", nlohmann::json::array()}}},
-        {"world",
-         {{"placements", nlohmann::json::array()},
-          {"cast", nlohmann::json::array()},
-          {"interactables", nlohmann::json::array()},
-          {"overlays", nlohmann::json::array()},
-          {"inputRegions", nlohmann::json::array()}}},
-        {"spatial", nlohmann::json::parse(R"({
+         jsoncons::json::object({{"variables", jsoncons::json::array()},
+                                 {"properties", jsoncons::json::array()},
+                                 {"definitions", jsoncons::json::array()},
+                                 {"interactableLocations", jsoncons::json::array()}})},
+        {"shaderMaterials", jsoncons::json::object({{"schema", "noveltea.shader-materials"},
+                                                    {"shaders", jsoncons::json::object()},
+                                                    {"materials", jsoncons::json::object()}})},
+        {"cursors", jsoncons::json::object({{"defaultCursor", "default"},
+                                            {"pointerCursor", "pointer"},
+                                            {"hotspotCursor", "pointer"},
+                                            {"named", jsoncons::json::array()}})},
+        {"world", jsoncons::json::object({{"placements", jsoncons::json::array()},
+                                          {"cast", jsoncons::json::array()},
+                                          {"interactables", jsoncons::json::array()},
+                                          {"overlays", jsoncons::json::array()},
+                                          {"inputRegions", jsoncons::json::array()}})},
+        {"spatial", noveltea::core::json_access::parse(R"({
             "stages":[{"id":"canvas","space":"canvas-2d","nodes":[
                 {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080]}},
                 {"id":"draft","bounds":{"x":192,"y":108,"width":384,"height":216},
@@ -2081,43 +2099,55 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             ]}],
             "mounts":[{"slotId":"default","stageId":"canvas"}],
             "roomStageMounts":{"foyer":[{"slotId":"default","stage":{"kind":"stage","id":"canvas"}}]}
-        })")},
-        {"layouts", nlohmann::json::array()},
+        })")
+                        .value()},
+        {"layouts", jsoncons::json::array()},
         {"ui",
-         {{"description", {{"markup", "plain"}, {"source", {{"kind", "resolved"}, {"text", ""}}}}},
-          {"exits", nlohmann::json::array()}}},
+         jsoncons::json::object(
+             {{"description",
+               jsoncons::json::object(
+                   {{"markup", "plain"},
+                    {"source", jsoncons::json::object({{"kind", "resolved"}, {"text", ""}})}})},
+              {"exits", jsoncons::json::array()}})},
         {"composition", nullptr},
-    };
-    const auto declare_slot = [](nlohmann::json& value, const char* placement,
+    });
+    const auto declare_slot = [](jsoncons::json& value, const char* placement,
                                  const char* occurrence, const char* instance) {
-        value["spatial"]["stages"][0]["nodes"].push_back(
+        value["spatial"]["stages"][0]["nodes"].push_back(jsoncons::json::object(
             {{"id", placement},
-             {"bounds", {{"x", 0}, {"y", 0}, {"width", 1920}, {"height", 1080}}}});
+             {"bounds",
+              jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 1920}, {"height", 1080}})}}));
         value["spatial"]["roomStageMounts"]["foyer"][0]["slotClaims"].push_back(
-            {{"node", nlohmann::json::array({placement})},
-             {"placementId", placement},
-             {"occupants", nlohmann::json::array(
-                               {{{"id", occurrence},
-                                 {"interactable", {{"kind", "interactable"}, {"id", instance}}},
-                                 {"condition", {{"kind", "always"}}}}})}});
+            jsoncons::json::object(
+                {{"node", jsoncons::json::array({placement})},
+                 {"placementId", placement},
+                 {"occupants",
+                  jsoncons::json::array({jsoncons::json::object(
+                      {{"id", occurrence},
+                       {"interactable",
+                        jsoncons::json::object({{"kind", "interactable"}, {"id", instance}})},
+                       {"condition", jsoncons::json::object({{"kind", "always"}})}})})}}));
     };
-    const auto declare_cast = [](nlohmann::json& value, const char* entry, const char* character) {
-        value["spatial"]["stages"][0]["nodes"].push_back(
-            {{"id", "actor-anchor"}, {"transform", {{"position", {960, 1080, 0}}}}});
-        value["spatial"]["stages"][0]["cast"] =
-            nlohmann::json::array({{{"id", entry},
-                                    {"node", nlohmann::json::array({"actor-anchor"})},
-                                    {"character", {{"kind", "character"}, {"id", character}}},
-                                    {"condition", {{"kind", "always"}}}}});
+    const auto declare_cast = [](jsoncons::json& value, const char* entry, const char* character) {
+        value["spatial"]["stages"][0]["nodes"].push_back(jsoncons::json::object(
+            {{"id", "actor-anchor"},
+             {"transform",
+              jsoncons::json::object({{"position", jsoncons::json::array({960, 1080, 0})}})}}));
+        value["spatial"]["stages"][0]["cast"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", entry},
+             {"node", jsoncons::json::array({"actor-anchor"})},
+             {"character", jsoncons::json::object({{"kind", "character"}, {"id", character}})},
+             {"condition", jsoncons::json::object({{"kind", "always"}})}})});
         value["world"]["cast"][0]["stageSlotId"] = "default";
-        value["world"]["cast"][0]["stageNodePath"] = nlohmann::json::array({"actor-anchor"});
+        value["world"]["cast"][0]["stageNodePath"] = jsoncons::json::array({"actor-anchor"});
     };
-    const auto declare_animation_catalog = [](nlohmann::json& value) {
-        auto animations = value["world"]["animations"];
-        for (auto& animation : animations)
-            for (auto& motion : animation["motions"])
-                for (auto& frame : motion["frames"]) {
-                    frame["image"] = {{"kind", "asset"}, {"id", frame.at("assetId")}};
+    const auto declare_animation_catalog = [](jsoncons::json& value) {
+        auto animations = jsoncons::json(value["world"]["animations"]);
+        for (auto& animation : (animations).array_range())
+            for (auto& motion : animation["motions"].array_range())
+                for (auto& frame : motion["frames"].array_range()) {
+                    frame["image"] = jsoncons::json::object(
+                        {{"kind", "asset"}, {"id", jsoncons::json(frame.at("assetId"))}});
                     frame.erase("assetId");
                 }
         value["spatial"]["animations"] = std::move(animations);
@@ -2126,72 +2156,80 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     {
         ui_values_succeed = true;
         auto video_room = room;
-        video_room["world"]["placements"] = nlohmann::json::array(
-            {{{"id", "table"},
-              {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-              {"layoutOrder", nullptr},
-              {"label", nullptr},
-              {"layoutId", nullptr}}});
-        video_room["world"]["animations"] = nlohmann::json::array(
-            {{{"id", "video"},
-              {"canvas", {{"width", 64}, {"height", 32}}},
-              {"defaultMotionId", "idle"},
-              {"motions",
-               nlohmann::json::array(
-                   {{{"id", "idle"},
-                     {"kind", "sprite-sequence"},
-                     {"markers", nlohmann::json::array()},
-                     {"frames", nlohmann::json::array({{{"assetId", "prepared-video-test-stream"},
-                                                        {"durationMs", 50}},
-                                                       {{"assetId", "prepared-video-test-stream"},
-                                                        {"durationMs", 100}}})}}})}}});
-        video_room["world"]["interactables"] =
-            nlohmann::json::array({{{"occurrenceId", "key-occurrence"},
-                                    {"interactableId", "key"},
-                                    {"condition", {{"kind", "always"}}},
-                                    {"placementId", "table"},
-                                    {"visual",
-                                     {{"kind", "animation"},
-                                      {"animationId", "video"},
-                                      {"motionId", nullptr},
-                                      {"playback", nullptr}}},
-                                    {"materialId", nullptr},
-                                    {"materialParameters", nlohmann::json::array()},
-                                    {"materialTextures", nlohmann::json::array()},
-                                    {"enabled", true},
-                                    {"visible", true},
-                                    {"occurrenceVisible", true},
-                                    {"order", 0}}});
-        const nlohmann::json region_bounds{{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}};
-        video_room["world"]["inputRegions"] = nlohmann::json::array(
-            {{{"ownerKind", "interactable"},
-              {"occurrenceId", "key-occurrence"},
-              {"ownerId", "key"},
-              {"hotspotId", "decorative-polygon"},
-              {"label", "Decorative polygon"},
-              {"condition",
-               {{"kind", "lua-predicate"},
-                {"source", "error('inert region condition must not execute')"}}},
-              {"inputOrder", 2},
-              {"target", {{"kind", "none"}}},
-              {"cursor", "pointer"},
-              {"sourceAssetId", nullptr},
-              {"sourceWidth", 64},
-              {"sourceHeight", 32},
-              {"placementId", "table"},
-              {"inputRegion",
-               {{"shape",
-                 {{"kind", "rect"},
-                  {"bounds", region_bounds},
-                  {"motionTracks",
-                   nlohmann::json::array(
-                       {{{"motionId", "idle"},
-                         {"keyframes", nlohmann::json::array({{{"timeMs", 50},
-                                                               {"interpolation", "hold"},
-                                                               {"active", true},
-                                                               {"bounds", region_bounds}}})}}})}}},
-                {"polygon", {{{"x", 0}, {"y", 0}}, {{"x", 1}, {"y", 0}}, {{"x", 0}, {"y", 1}}}},
-                {"hitTolerance", 3}}}}});
+        video_room["world"]["placements"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "table"},
+             {"bounds",
+              jsoncons::json::object({{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}})},
+             {"layoutOrder", nullptr},
+             {"label", nullptr},
+             {"layoutId", nullptr}})});
+        video_room["world"]["animations"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "video"},
+             {"canvas", jsoncons::json::object({{"width", 64}, {"height", 32}})},
+             {"defaultMotionId", "idle"},
+             {"motions",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "idle"},
+                   {"kind", "sprite-sequence"},
+                   {"markers", jsoncons::json::array()},
+                   {"frames",
+                    jsoncons::json::array(
+                        {jsoncons::json::object(
+                             {{"assetId", "prepared-video-test-stream"}, {"durationMs", 50}}),
+                         jsoncons::json::object({{"assetId", "prepared-video-test-stream"},
+                                                 {"durationMs", 100}})})}})})}})});
+        video_room["world"]["interactables"] = jsoncons::json::array(
+            {jsoncons::json::object({{"occurrenceId", "key-occurrence"},
+                                     {"interactableId", "key"},
+                                     {"condition", jsoncons::json::object({{"kind", "always"}})},
+                                     {"placementId", "table"},
+                                     {"visual", jsoncons::json::object({{"kind", "animation"},
+                                                                        {"animationId", "video"},
+                                                                        {"motionId", nullptr},
+                                                                        {"playback", nullptr}})},
+                                     {"materialId", nullptr},
+                                     {"materialParameters", jsoncons::json::array()},
+                                     {"materialTextures", jsoncons::json::array()},
+                                     {"enabled", true},
+                                     {"visible", true},
+                                     {"occurrenceVisible", true},
+                                     {"order", 0}})});
+        const jsoncons::json region_bounds =
+            jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}});
+        video_room["world"]["inputRegions"] = jsoncons::json::array({jsoncons::json::object(
+            {{"ownerKind", "interactable"},
+             {"occurrenceId", "key-occurrence"},
+             {"ownerId", "key"},
+             {"hotspotId", "decorative-polygon"},
+             {"label", "Decorative polygon"},
+             {"condition", jsoncons::json::object(
+                               {{"kind", "lua-predicate"},
+                                {"source", "error('inert region condition must not execute')"}})},
+             {"inputOrder", 2},
+             {"target", jsoncons::json::object({{"kind", "none"}})},
+             {"cursor", "pointer"},
+             {"sourceAssetId", nullptr},
+             {"sourceWidth", 64},
+             {"sourceHeight", 32},
+             {"placementId", "table"},
+             {"inputRegion",
+              jsoncons::json::object(
+                  {{"shape", jsoncons::json::object(
+                                 {{"kind", "rect"},
+                                  {"bounds", region_bounds},
+                                  {"motionTracks",
+                                   jsoncons::json::array({jsoncons::json::object(
+                                       {{"motionId", "idle"},
+                                        {"keyframes", jsoncons::json::array({jsoncons::json::object(
+                                                          {{"timeMs", 50},
+                                                           {"interpolation", "hold"},
+                                                           {"active", true},
+                                                           {"bounds", region_bounds}})})}})})}})},
+                   {"polygon",
+                    jsoncons::json::array({jsoncons::json::object({{"x", 0}, {"y", 0}}),
+                                           jsoncons::json::object({{"x", 1}, {"y", 0}}),
+                                           jsoncons::json::object({{"x", 0}, {"y", 1}})})},
+                   {"hitTolerance", 3}})}})});
         declare_slot(video_room, "table", "key-occurrence", "key");
         declare_animation_catalog(video_room);
         auto video_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
@@ -2257,7 +2295,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     }
     SECTION("Focused Stage Controller playback is disposable and pauses on an Activity outcome")
     {
-        auto canvas = nlohmann::json::parse(R"json({
+        auto canvas = noveltea::core::json_access::parse(R"json({
             "schema":"noveltea.stage-preview",
             "mounts":[{"slotId":"record","stageId":"record"}],
             "stages":[{"id":"record","space":"canvas-2d","nodes":[
@@ -2287,14 +2325,17 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                 "characterLocations":[{"characterId":"guide","location":{"kind":"room",
                     "room":{"kind":"room","id":"hall"}}}],
                 "namedCursors":[]}
-        })json");
+        })json")
+                          .value();
         canvas["environment"] = environment;
-        canvas["shaderMaterials"] = nlohmann::json{{"schema", "noveltea.shader-materials"},
-                                                   {"shaders", nlohmann::json::object()},
-                                                   {"materials", nlohmann::json::object()}};
+        canvas["shaderMaterials"] =
+            jsoncons::json(jsoncons::json::object({{"schema", "noveltea.shader-materials"},
+                                                   {"shaders", jsoncons::json::object()},
+                                                   {"materials", jsoncons::json::object()}}));
         ui_values_succeed = true;
-        canvas["controllerResources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+        canvas["controllerResources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", R"lua(
                 return {
                     on_mount = function(ctx, inputs)
                         assert(inputs.count == 7 and ctx.inputs.count == 7)
@@ -2325,7 +2366,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                         end
                     end
                 }
-            )lua"}}}});
+            )lua"}})}}));
         auto request =
             make_request(core::editor::FocusedEditorDocumentKind::Stage, "canvas", canvas, 6);
         request.room_adapter = false;
@@ -2415,16 +2456,15 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK(presenter.committed_owner().kind == FocusedContentKind::Layout);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-fail", "failed"});
 
-    const nlohmann::json shader = {
+    const jsoncons::json shader = jsoncons::json::object({
         {"schema", "noveltea.shader-preview"},
         {"contentMode", "shader"},
         {"templateId", "shader-square-v1"},
         {"activeShaderVariant", "glsl-330"},
-        {"shaderMaterials",
-         {{"schema", "noveltea.shader-materials"},
-          {"shaders", nlohmann::json::object()},
-          {"materials", nlohmann::json::object()}}},
-    };
+        {"shaderMaterials", jsoncons::json::object({{"schema", "noveltea.shader-materials"},
+                                                    {"shaders", jsoncons::json::object()},
+                                                    {"materials", jsoncons::json::object()}})},
+    });
     REQUIRE(presenter.apply(
         make_request(core::editor::FocusedEditorDocumentKind::Shader, "shader", shader, 3)));
     presenter.update();
@@ -2463,16 +2503,18 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     {
         auto live_room = room;
         auto& spatial = live_room["spatial"];
-        spatial["stages"][0]["nodes"][1]["controller"] = {
-            {"script", {{"kind", "script"}, {"id", "room-controller"}}}};
-        spatial["controllerResources"] = nlohmann::json::parse(R"({
+        spatial["stages"][0]["nodes"][1]["controller"] = jsoncons::json::object(
+            {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "room-controller"}})}});
+        spatial["controllerResources"] = noveltea::core::json_access::parse(R"({
             "assets":[],"scripts":[],"layouts":[],"materialInterfaces":[],
             "variables":[{"id":"count","type":"integer","value":7}],
             "definitions":[],"properties":[],"interactableLocations":[],
             "characterLocations":[],"namedCursors":[]
-        })");
-        spatial["controllerResources"]["scripts"].push_back(
-            {{"id", "room-controller"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+        })")
+                                             .value();
+        spatial["controllerResources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "room-controller"},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", R"lua(
                  return {
                      on_mount = function(ctx)
                          assert(Game.prop('count') == 7)
@@ -2485,7 +2527,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                          return true
                      end
                  }
-             )lua"}}}});
+             )lua"}})}}));
         backend.on_show = {};
         REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                              "room-controller", live_room, 6)));
@@ -2531,28 +2573,39 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     SECTION("Explicit Room stack retains slot identity")
     {
         auto explicit_room = room;
-        explicit_room["spatial"] = {
-            {"stages",
-             nlohmann::json::array(
-                 {{{"id", "canvas"},
-                   {"space", "canvas-2d"},
-                   {"nodes", nlohmann::json::array({{{"id", "camera"},
-                                                     {"camera",
-                                                      {{"projection", "canvas-2d"},
-                                                       {"referenceSize", {1920, 1080}}}}}})}},
-                  {{"id", "world"},
-                   {"space", "world-3d"},
-                   {"nodes",
-                    nlohmann::json::array(
-                        {{{"id", "camera"}, {"camera", {{"projection", "perspective-3d"}}}}})}}})},
-            {"mounts", nlohmann::json::array({{{"slotId", "back"}, {"stageId", "canvas"}},
-                                              {{"slotId", "middle"}, {"stageId", "world"}},
-                                              {{"slotId", "front"}, {"stageId", "canvas"}}})}};
-        explicit_room["spatial"]["roomStageMounts"]["foyer"] = nlohmann::json::parse(R"([
+        explicit_room["spatial"] = jsoncons::json::object(
+            {{"stages",
+              jsoncons::json::array(
+                  {jsoncons::json::object(
+                       {{"id", "canvas"},
+                        {"space", "canvas-2d"},
+                        {"nodes",
+                         jsoncons::json::array({jsoncons::json::object(
+                             {{"id", "camera"},
+                              {"camera", jsoncons::json::object(
+                                             {{"projection", "canvas-2d"},
+                                              {"referenceSize",
+                                               jsoncons::json::array({1920, 1080})}})}})})}}),
+                   jsoncons::json::object(
+                       {{"id", "world"},
+                        {"space", "world-3d"},
+                        {"nodes",
+                         jsoncons::json::array({jsoncons::json::object(
+                             {{"id", "camera"},
+                              {"camera", jsoncons::json::object(
+                                             {{"projection", "perspective-3d"}})}})})}})})},
+             {"mounts",
+              jsoncons::json::array(
+                  {jsoncons::json::object({{"slotId", "back"}, {"stageId", "canvas"}}),
+                   jsoncons::json::object({{"slotId", "middle"}, {"stageId", "world"}}),
+                   jsoncons::json::object({{"slotId", "front"}, {"stageId", "canvas"}})})}});
+        explicit_room["spatial"]["roomStageMounts"]["foyer"] =
+            noveltea::core::json_access::parse(R"([
             {"slotId":"back","stage":{"kind":"stage","id":"canvas"}},
             {"slotId":"middle","stage":{"kind":"stage","id":"world"}},
             {"slotId":"front","stage":{"kind":"stage","id":"canvas"}}
-        ])");
+        ])")
+                .value();
         auto submit = [&](std::uint64_t sequence) {
             REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                                  "explicit-room", explicit_room, sequence)));
@@ -2560,13 +2613,17 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             INFO(last_diagnostic);
             REQUIRE(completions.back().second == "applied");
         };
-        explicit_room["spatial"]["stages"][1]["nodes"].push_back(
+        explicit_room["spatial"]["stages"][1]["nodes"].push_back(jsoncons::json::object(
             {{"id", "panel"},
-             {"transform", {{"position", {0, 0, -4}}}},
-             {"mesh", {{"primitive", "plane"}, {"size", {2, 2, 1}}}},
+             {"transform",
+              jsoncons::json::object({{"position", jsoncons::json::array({0, 0, -4})}})},
+             {"mesh", jsoncons::json::object(
+                          {{"primitive", "plane"}, {"size", jsoncons::json::array({2, 2, 1})}})},
              {"layoutSurface",
-              {{"layout", {{"kind", "layout"}, {"id", "record"}}}, {"surface", "panel-surface"}}}});
-        explicit_room["spatial"]["layouts"] = nlohmann::json::array({layout});
+              jsoncons::json::object(
+                  {{"layout", jsoncons::json::object({{"kind", "layout"}, {"id", "record"}})},
+                   {"surface", "panel-surface"}})}}));
+        explicit_room["spatial"]["layouts"] = jsoncons::json::array({layout});
         backend.on_show = {};
         submit(6);
         REQUIRE(presenter.committed_owner().room_adapter);
@@ -2598,10 +2655,10 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         REQUIRE(layouts.focused_surface_document(panel));
         // A failed replacement cannot retire the last admitted stack.
         stage_admission_succeeds = false;
-        explicit_room["spatial"]["mounts"] = nlohmann::json::array();
-        explicit_room["spatial"]["stages"] = nlohmann::json::array();
-        explicit_room["spatial"]["roomStageMounts"]["foyer"] = nlohmann::json::array();
-        explicit_room["spatial"]["layouts"] = nlohmann::json::array();
+        explicit_room["spatial"]["mounts"] = jsoncons::json::array();
+        explicit_room["spatial"]["stages"] = jsoncons::json::array();
+        explicit_room["spatial"]["roomStageMounts"]["foyer"] = jsoncons::json::array();
+        explicit_room["spatial"]["layouts"] = jsoncons::json::array();
         REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                              "empty-rejected", explicit_room, 8)));
         presenter.update();
@@ -2617,23 +2674,29 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
 
     SECTION("Standalone Composition uses native mount bindings and transient camera")
     {
-        nlohmann::json document = {
-            {"schema", "noveltea.composition-preview"},
-            {"environment", environment},
-            {"shaderMaterials", shader["shaderMaterials"]},
-            {"compositionContext",
-             {{"compositionId", "record"},
-              {"space", "canvas-2d"},
-              {"inputs", {{"offset", {12, 34}}}}}},
-            {"compositions",
-             nlohmann::json::array(
-                 {{{"id", "record"},
-                   {"inputs", {{"offset", {{"type", "vec2"}, {"default", {1, 2}}}}}},
-                   {"nodes",
-                    nlohmann::json::array(
-                        {{{"id", "bound"}, {"bindings", {{"transform.position", "offset"}}}}})}}})},
-            {"sampleTimeMs", 0}};
-        auto submit = [&](nlohmann::json data, std::uint64_t seq) {
+        jsoncons::json document = jsoncons::json::object(
+            {{"schema", "noveltea.composition-preview"},
+             {"environment", environment},
+             {"shaderMaterials", shader["shaderMaterials"]},
+             {"compositionContext",
+              jsoncons::json::object(
+                  {{"compositionId", "record"},
+                   {"space", "canvas-2d"},
+                   {"inputs",
+                    jsoncons::json::object({{"offset", jsoncons::json::array({12, 34})}})}})},
+             {"compositions",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "record"},
+                   {"inputs", jsoncons::json::object(
+                                  {{"offset", jsoncons::json::object(
+                                                  {{"type", "vec2"},
+                                                   {"default", jsoncons::json::array({1, 2})}})}})},
+                   {"nodes", jsoncons::json::array({jsoncons::json::object(
+                                 {{"id", "bound"},
+                                  {"bindings", jsoncons::json::object(
+                                                   {{"transform.position", "offset"}})}})})}})})},
+             {"sampleTimeMs", 0}});
+        auto submit = [&](jsoncons::json data, std::uint64_t seq) {
             auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                         "composition", std::move(data), seq);
             request.room_adapter = false;
@@ -2658,13 +2721,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         CHECK_FALSE(submit(invalid, 7));
         CHECK(world_backend.frame() == committed);
         invalid = document;
-        invalid["compositions"][0]["nodes"][0]["mesh"] = {{"primitive", "box"}};
+        invalid["compositions"][0]["nodes"][0]["mesh"] =
+            jsoncons::json::object({{"primitive", "box"}});
         CHECK_FALSE(submit(invalid, 8));
         CHECK(world_backend.frame() == committed);
         document["compositionContext"]["space"] = "world-3d";
-        document["compositionContext"]["inputs"] = nlohmann::json::object();
-        document["compositions"][0]["nodes"][0]["mesh"] = {{"primitive", "box"},
-                                                           {"size", {4, 2, 2}}};
+        document["compositionContext"]["inputs"] = jsoncons::json::object();
+        document["compositions"][0]["nodes"][0]["mesh"] = jsoncons::json::object(
+            {{"primitive", "box"}, {"size", jsoncons::json::array({4, 2, 2})}});
         REQUIRE(submit(document, 9));
         presenter.update();
         REQUIRE(completions.back().second == "applied");
@@ -2683,17 +2747,26 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         // the shared Composition definition's default changes.
         document["schema"] = "noveltea.stage-preview";
         document.erase("compositionContext");
-        document["mounts"] = nlohmann::json::array({{{"slotId", "record"}, {"stageId", "record"}}});
-        document["stages"] = nlohmann::json::array(
-            {{{"id", "record"},
-              {"space", "world-3d"},
-              {"nodes",
-               nlohmann::json::array(
-                   {{{"id", "camera"}, {"camera", {{"projection", "perspective-3d"}}}},
-                    {{"id", "first"}, {"composition", {{"kind", "composition"}, {"id", "record"}}}},
-                    {{"id", "second"},
-                     {"composition", {{"kind", "composition"}, {"id", "record"}}},
-                     {"inputs", {{"offset", {5, 6}}}}}})}}});
+        document["mounts"] = jsoncons::json::array(
+            {jsoncons::json::object({{"slotId", "record"}, {"stageId", "record"}})});
+        document["stages"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "record"},
+             {"space", "world-3d"},
+             {"nodes",
+              jsoncons::json::array(
+                  {jsoncons::json::object(
+                       {{"id", "camera"},
+                        {"camera", jsoncons::json::object({{"projection", "perspective-3d"}})}}),
+                   jsoncons::json::object(
+                       {{"id", "first"},
+                        {"composition",
+                         jsoncons::json::object({{"kind", "composition"}, {"id", "record"}})}}),
+                   jsoncons::json::object(
+                       {{"id", "second"},
+                        {"composition",
+                         jsoncons::json::object({{"kind", "composition"}, {"id", "record"}})},
+                        {"inputs", jsoncons::json::object(
+                                       {{"offset", jsoncons::json::array({5, 6})}})}})})}})});
         auto submit_stage = [&](std::uint64_t seq) {
             auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage, "stage",
                                         document, seq);
@@ -2710,12 +2783,13 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             CHECK(nodes[4].authored_transform.position == Vec3{5, 6, 0});
         };
         check_siblings({1, 2, 0});
-        document["compositions"][0]["inputs"]["offset"]["default"] = {7, 8};
+        document["compositions"][0]["inputs"]["offset"]["default"] = jsoncons::json::array({7, 8});
         submit_stage(11);
         check_siblings({7, 8, 0});
 
-        document["mounts"] = nlohmann::json::array({{{"slotId", "first"}, {"stageId", "record"}},
-                                                    {{"slotId", "second"}, {"stageId", "record"}}});
+        document["mounts"] = jsoncons::json::array(
+            {jsoncons::json::object({{"slotId", "first"}, {"stageId", "record"}}),
+             jsoncons::json::object({{"slotId", "second"}, {"stageId", "record"}})});
         submit_stage(12);
         const auto& stages = world_backend.frame()->snapshot->stages;
         REQUIRE(stages.size() == 2);
@@ -2730,21 +2804,24 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
 
     SECTION("Authored Canvas and World share atomic publication and retain the prior frame")
     {
-        auto canvas = nlohmann::json{
-            {"schema", "noveltea.stage-preview"},
-            {"environment", environment},
-            {"shaderMaterials", shader["shaderMaterials"]},
-            {"mounts", nlohmann::json::array({{{"slotId", "record"}, {"stageId", "record"}}})},
-            {"stages",
-             nlohmann::json::array(
-                 {{{"id", "record"},
+        auto canvas = jsoncons::json(jsoncons::json::object(
+            {{"schema", "noveltea.stage-preview"},
+             {"environment", environment},
+             {"shaderMaterials", shader["shaderMaterials"]},
+             {"mounts", jsoncons::json::array({jsoncons::json::object(
+                            {{"slotId", "record"}, {"stageId", "record"}})})},
+             {"stages",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "record"},
                    {"space", "canvas-2d"},
-                   {"nodes", nlohmann::json::array({{{"id", "camera"},
-                                                     {"camera",
-                                                      {{"projection", "canvas-2d"},
-                                                       {"referenceSize", {1920, 1080}}}}}})}}})},
-            {"sampleTimeMs", 75}};
-        auto submit = [&](std::string id, nlohmann::json data, std::uint64_t seq) {
+                   {"nodes", jsoncons::json::array({jsoncons::json::object(
+                                 {{"id", "camera"},
+                                  {"camera", jsoncons::json::object(
+                                                 {{"projection", "canvas-2d"},
+                                                  {"referenceSize", jsoncons::json::array(
+                                                                        {1920, 1080})}})}})})}})})},
+             {"sampleTimeMs", 75}}));
+        auto submit = [&](std::string id, jsoncons::json data, std::uint64_t seq) {
             auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                         std::move(id), std::move(data), seq);
             request.room_adapter = false;
@@ -2795,27 +2872,39 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         CHECK(world_backend.frame() == previous_frame);
         CHECK(world_backend.revision() == previous_revision);
         auto missing = canvas;
-        missing["stages"][0]["nodes"].push_back(
+        missing["stages"][0]["nodes"].push_back(jsoncons::json::object(
             {{"id", "missing-image"},
-             {"visual",
-              {{"kind", "image"}, {"image", {{"kind", "asset"}, {"id", "not-admitted"}}}}}});
+             {"visual", jsoncons::json::object(
+                            {{"kind", "image"},
+                             {"image", jsoncons::json::object(
+                                           {{"kind", "asset"}, {"id", "not-admitted"}})}})}}));
         CHECK_FALSE(submit("missing", missing, 8));
         CHECK(world_backend.frame() == previous_frame);
         auto world_document = canvas;
         world_document["stages"][0]["space"] = "world-3d";
-        world_document["stages"][0]["nodes"] = nlohmann::json::array(
-            {{{"id", "camera"},
-              {"camera",
-               {{"projection", "perspective-3d"}, {"fovDeg", 60}, {"near", 1}, {"far", 20}}}},
-             {{"id", "panel"},
-              {"transform", {{"position", {0, 0, -4}}}},
-              {"mesh", {{"primitive", "plane"}, {"size", {2, 2, 1}}}},
-              {"inputRegion",
-               {{"shape", "rect"}, {"rect", {{"x", -1}, {"y", -1}, {"width", 2}, {"height", 2}}}}},
-              {"layoutSurface",
-               {{"layout", {{"kind", "layout"}, {"id", "record"}}},
-                {"surface", "panel-surface"}}}}});
-        world_document["layouts"] = nlohmann::json::array({layout});
+        world_document["stages"][0]["nodes"] = jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "camera"},
+                  {"camera", jsoncons::json::object({{"projection", "perspective-3d"},
+                                                     {"fovDeg", 60},
+                                                     {"near", 1},
+                                                     {"far", 20}})}}),
+             jsoncons::json::object(
+                 {{"id", "panel"},
+                  {"transform",
+                   jsoncons::json::object({{"position", jsoncons::json::array({0, 0, -4})}})},
+                  {"mesh", jsoncons::json::object({{"primitive", "plane"},
+                                                   {"size", jsoncons::json::array({2, 2, 1})}})},
+                  {"inputRegion",
+                   jsoncons::json::object(
+                       {{"shape", "rect"},
+                        {"rect", jsoncons::json::object(
+                                     {{"x", -1}, {"y", -1}, {"width", 2}, {"height", 2}})}})},
+                  {"layoutSurface",
+                   jsoncons::json::object(
+                       {{"layout", jsoncons::json::object({{"kind", "layout"}, {"id", "record"}})},
+                        {"surface", "panel-surface"}})}})});
+        world_document["layouts"] = jsoncons::json::array({layout});
         backend.on_show = {};
         stage_admission_succeeds = false;
         REQUIRE(submit("world-late-failure", world_document, 9));
@@ -2884,9 +2973,9 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     }
 
     auto lua_text_room = room;
-    lua_text_room["ui"]["description"]["source"] = {
-        {"kind", "lua-expression"},
-        {"source", "local prefix = 'focused'\nreturn prefix .. ' text'"}};
+    lua_text_room["ui"]["description"]["source"] =
+        jsoncons::json::object({{"kind", "lua-expression"},
+                                {"source", "local prefix = 'focused'\nreturn prefix .. ' text'"}});
     REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-lua-text", lua_text_room, 6)));
     presenter.update();
@@ -2897,50 +2986,64 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-lua-text", "applied"});
 
     auto unadmitted_room = room;
-    unadmitted_room["queryState"]["variables"] =
-        nlohmann::json::array({{{"id", "secret"}, {"type", "integer"}, {"value", 7}}});
-    unadmitted_room["ui"]["description"]["source"] = {
-        {"kind", "lua-expression"}, {"source", "return tostring(assert(Game.prop('secret')))"}};
+    unadmitted_room["queryState"]["variables"] = jsoncons::json::array(
+        {jsoncons::json::object({{"id", "secret"}, {"type", "integer"}, {"value", 7}})});
+    unadmitted_room["ui"]["description"]["source"] = jsoncons::json::object(
+        {{"kind", "lua-expression"}, {"source", "return tostring(assert(Game.prop('secret')))"}});
     CHECK_FALSE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                              "room-unadmitted", unadmitted_room, 7)));
     CHECK(presenter.committed_owner().apply_sequence == 6);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-unadmitted", "failed"});
 
     auto lua_predicate_room = room;
-    lua_predicate_room["luaAdmission"]["variableIds"] = nlohmann::json::array({"count"});
-    lua_predicate_room["queryState"]["variables"] =
-        nlohmann::json::array({{{"id", "count"}, {"type", "integer"}, {"value", 2}}});
-    lua_predicate_room["world"]["placements"] = nlohmann::json::array(
-        {{{"id", "condition-slot"},
-          {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-          {"layoutOrder", 0},
-          {"label", nullptr},
-          {"layoutId", "focused-layout"}}});
-    const auto focused_overlay = [&](std::string id, nlohmann::json condition, int order) {
-        lua_predicate_room["spatial"]["stages"][0]["nodes"].push_back(
+    lua_predicate_room["luaAdmission"]["variableIds"] = jsoncons::json::array({"count"});
+    lua_predicate_room["queryState"]["variables"] = jsoncons::json::array(
+        {jsoncons::json::object({{"id", "count"}, {"type", "integer"}, {"value", 2}})});
+    lua_predicate_room["world"]["placements"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "condition-slot"},
+         {"bounds",
+          jsoncons::json::object({{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}})},
+         {"layoutOrder", 0},
+         {"label", nullptr},
+         {"layoutId", "focused-layout"}})});
+    const auto focused_overlay = [&](std::string id, jsoncons::json condition, int order) {
+        lua_predicate_room["spatial"]["stages"][0]["nodes"].push_back(jsoncons::json::object(
             {{"id", id},
-             {"canvasLayout",
-              {{"layout", {{"kind", "layout"}, {"id", "focused-layout"}}},
-               {"mode", "screen"},
-               {"condition", condition},
-               {"order", order}}}});
-        return nlohmann::json{{"overlayId", std::move(id)},
-                              {"condition", std::move(condition)},
-                              {"layoutId", "focused-layout"},
-                              {"visible", true},
-                              {"order", order}};
+             {"canvasLayout", jsoncons::json::object(
+                                  {{"layout", jsoncons::json::object(
+                                                  {{"kind", "layout"}, {"id", "focused-layout"}})},
+                                   {"mode", "screen"},
+                                   {"condition", condition},
+                                   {"order", order}})}}));
+        return jsoncons::json(jsoncons::json::object({{"overlayId", std::move(id)},
+                                                      {"condition", std::move(condition)},
+                                                      {"layoutId", "focused-layout"},
+                                                      {"visible", true},
+                                                      {"order", order}}));
     };
-    lua_predicate_room["world"]["overlays"] = nlohmann::json::array(
-        {focused_overlay("lua-true", {{"kind", "lua-predicate"}, {"source", "true"}}, 1),
-         focused_overlay("lua-false", {{"kind", "lua-predicate"}, {"source", "false"}}, 2),
-         focused_overlay(
-             "not-lua-true",
-             {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "true"}}}}, 3),
-         focused_overlay(
-             "not-lua-false",
-             {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "false"}}}}, 4),
+    lua_predicate_room["world"]["overlays"] = jsoncons::json::array(
+        {focused_overlay("lua-true",
+                         jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "true"}}),
+                         1),
+         focused_overlay("lua-false",
+                         jsoncons::json::object({{"kind", "lua-predicate"}, {"source", "false"}}),
+                         2),
+         focused_overlay("not-lua-true",
+                         jsoncons::json::object(
+                             {{"kind", "not"},
+                              {"condition", jsoncons::json::object(
+                                                {{"kind", "lua-predicate"}, {"source", "true"}})}}),
+                         3),
+         focused_overlay("not-lua-false",
+                         jsoncons::json::object(
+                             {{"kind", "not"},
+                              {"condition", jsoncons::json::object({{"kind", "lua-predicate"},
+                                                                    {"source", "false"}})}}),
+                         4),
          focused_overlay("focused-overlay",
-                         {{"kind", "lua-predicate"}, {"source", "Game.prop('count') == 2"}}, 5)});
+                         jsoncons::json::object(
+                             {{"kind", "lua-predicate"}, {"source", "Game.prop('count') == 2"}}),
+                         5)});
     const auto predicate_applied =
         presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                      "room-lua-predicate", lua_predicate_room, 8));
@@ -2959,57 +3062,57 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(world_backend.frame()->snapshot->stages.size() == 1);
 
     auto composition_room = room;
-    composition_room["world"]["placements"] = nlohmann::json::array(
-        {{{"id", "table"},
-          {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-          {"layoutOrder", nullptr},
-          {"label", nullptr},
-          {"layoutId", nullptr}}});
-    composition_room["world"]["interactables"] =
-        nlohmann::json::array({{{"occurrenceId", "key-occurrence"},
-                                {"interactableId", "key"},
-                                {"condition", {{"kind", "always"}}},
-                                {"placementId", "table"},
-                                {"visual", nullptr},
-                                {"materialId", nullptr},
-                                {"materialParameters", nlohmann::json::array()},
-                                {"materialTextures", nlohmann::json::array()},
-                                {"enabled", true},
-                                {"visible", true},
-                                {"occurrenceVisible", true},
-                                {"order", 0}}});
-    composition_room["world"]["cast"] =
-        nlohmann::json::array({{{"entryId", "hero-cast"},
-                                {"characterId", "hero"},
-                                {"condition", {{"kind", "always"}}},
-                                {"placementId", "table"},
-                                {"enabled", true},
-                                {"visible", true},
-                                {"occurrenceVisible", true},
-                                {"order", 0},
-                                {"visual",
-                                 {{"profileId", "default"},
-                                  {"requestedPoseId", "default"},
-                                  {"resolvedPoseId", "default"},
-                                  {"expressionId", "default"},
-                                  {"appearanceId", nullptr},
-                                  {"idleId", nullptr},
-                                  {"layers", nlohmann::json::array()},
-                                  {"idle", nullptr}}}}});
+    composition_room["world"]["placements"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "table"},
+         {"bounds",
+          jsoncons::json::object({{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}})},
+         {"layoutOrder", nullptr},
+         {"label", nullptr},
+         {"layoutId", nullptr}})});
+    composition_room["world"]["interactables"] = jsoncons::json::array(
+        {jsoncons::json::object({{"occurrenceId", "key-occurrence"},
+                                 {"interactableId", "key"},
+                                 {"condition", jsoncons::json::object({{"kind", "always"}})},
+                                 {"placementId", "table"},
+                                 {"visual", nullptr},
+                                 {"materialId", nullptr},
+                                 {"materialParameters", jsoncons::json::array()},
+                                 {"materialTextures", jsoncons::json::array()},
+                                 {"enabled", true},
+                                 {"visible", true},
+                                 {"occurrenceVisible", true},
+                                 {"order", 0}})});
+    composition_room["world"]["cast"] = jsoncons::json::array({jsoncons::json::object(
+        {{"entryId", "hero-cast"},
+         {"characterId", "hero"},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
+         {"placementId", "table"},
+         {"enabled", true},
+         {"visible", true},
+         {"occurrenceVisible", true},
+         {"order", 0},
+         {"visual", jsoncons::json::object({{"profileId", "default"},
+                                            {"requestedPoseId", "default"},
+                                            {"resolvedPoseId", "default"},
+                                            {"expressionId", "default"},
+                                            {"appearanceId", nullptr},
+                                            {"idleId", nullptr},
+                                            {"layers", jsoncons::json::array()},
+                                            {"idle", nullptr}})}})});
     declare_slot(composition_room, "table", "key-occurrence", "key");
     declare_cast(composition_room, "hero-cast", "hero");
     composition_room["luaAdmission"]["compositionDraftCharacterIds"] =
-        nlohmann::json::array({"hero"});
+        jsoncons::json::array({"hero"});
     composition_room["luaAdmission"]["compositionDraftInteractableIds"] =
-        nlohmann::json::array({"key"});
-    composition_room["composition"] = {
-        {"moduleId", "compose-room"},
-        {"exportName", "compose"},
-        {"source",
-         {{"kind", "inline"},
-          {"text", "return { compose = function(context, presentation) "
-                   "presentation.set_character_visible('hero', false); "
-                   "presentation.set_interactable_visible('key', false) end }"}}}};
+        jsoncons::json::array({"key"});
+    composition_room["composition"] = jsoncons::json::object(
+        {{"moduleId", "compose-room"},
+         {"exportName", "compose"},
+         {"source", jsoncons::json::object(
+                        {{"kind", "inline"},
+                         {"text", "return { compose = function(context, presentation) "
+                                  "presentation.set_character_visible('hero', false); "
+                                  "presentation.set_interactable_visible('key', false) end }"}})}});
     const auto composed = presenter.apply(make_request(
         core::editor::FocusedEditorDocumentKind::Stage, "room-composition", composition_room, 9));
     INFO(last_diagnostic);
@@ -3027,43 +3130,49 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         presenter.committed_room_resolution_for_testing()->presentation.actors.front().visible);
 
     const auto scripted_layout = [](bool dedicated, bool rml_lua) {
-        return nlohmann::json{
+        return jsoncons::json(jsoncons::json::object({
             {"instanceId", "overlay-instance"},
             {"layoutId", "overlay-layout"},
-            {"mount",
-             {{"kind", "room-overlay"}, {"overlayId", "overlay"}, {"order", 0}, {"visible", true}}},
+            {"mount", jsoncons::json::object({{"kind", "room-overlay"},
+                                              {"overlayId", "overlay"},
+                                              {"order", 0},
+                                              {"visible", true}})},
             {"source",
-             {{"kind", "authored"},
-              {"layoutKind", "document"},
-              {"templateId", nullptr},
-              {"sourceUrl", "project:/layouts/overlay.rml"},
-              {"defaultParent", nullptr},
-              {"scopedStyles", false},
-              {"scriptNamespace", nullptr},
-              {"rml", {{"kind", "inline"}, {"text", "<rml><head></head><body></body></rml>"}}},
-              {"rcss", {{"kind", "inline"}, {"text", ""}}},
-              {"lua", {{"kind", "inline"}, {"text", dedicated ? "return true" : ""}}}}},
+             jsoncons::json::object(
+                 {{"kind", "authored"},
+                  {"layoutKind", "document"},
+                  {"templateId", nullptr},
+                  {"sourceUrl", "project:/layouts/overlay.rml"},
+                  {"defaultParent", nullptr},
+                  {"scopedStyles", false},
+                  {"scriptNamespace", nullptr},
+                  {"rml",
+                   jsoncons::json::object(
+                       {{"kind", "inline"}, {"text", "<rml><head></head><body></body></rml>"}})},
+                  {"rcss", jsoncons::json::object({{"kind", "inline"}, {"text", ""}})},
+                  {"lua", jsoncons::json::object(
+                              {{"kind", "inline"}, {"text", dedicated ? "return true" : ""}})}})},
             {"scriptEnabled", dedicated},
             {"containsDedicatedLuaSource", dedicated},
             {"containsExecutableRmlLua", rml_lua},
-            {"contract",
-             {{"inputs", nlohmann::json::array()},
-              {"signals", nlohmann::json::array()},
-              {"state", nullptr}}},
-            {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}},
-        };
+            {"contract", jsoncons::json::object({{"inputs", jsoncons::json::array()},
+                                                 {"signals", jsoncons::json::array()},
+                                                 {"state", nullptr}})},
+            {"scalePolicy", jsoncons::json::object({{"ui", "inherit"}, {"text", "inherit"}})},
+        }));
     };
-    const auto mount_overlay = [](nlohmann::json& value) {
-        value["world"]["overlays"] = nlohmann::json::array({{{"overlayId", "overlay"},
-                                                             {"condition", {{"kind", "always"}}},
-                                                             {"layoutId", "overlay-layout"},
-                                                             {"visible", true},
-                                                             {"order", 0}}});
+    const auto mount_overlay = [](jsoncons::json& value) {
+        value["world"]["overlays"] = jsoncons::json::array(
+            {jsoncons::json::object({{"overlayId", "overlay"},
+                                     {"condition", jsoncons::json::object({{"kind", "always"}})},
+                                     {"layoutId", "overlay-layout"},
+                                     {"visible", true},
+                                     {"order", 0}})});
     };
 
     auto dedicated_layout_room = room;
     mount_overlay(dedicated_layout_room);
-    dedicated_layout_room["layouts"] = nlohmann::json::array({scripted_layout(true, false)});
+    dedicated_layout_room["layouts"] = jsoncons::json::array({scripted_layout(true, false)});
     REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-layout-lua", dedicated_layout_room, 10)));
     presenter.update();
@@ -3074,7 +3183,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     mount_overlay(failed_layout_room);
     auto failed_layout = scripted_layout(true, false);
     failed_layout["source"]["lua"]["text"] = "error('dedicated layout failure')";
-    failed_layout_room["layouts"] = nlohmann::json::array({std::move(failed_layout)});
+    failed_layout_room["layouts"] = jsoncons::json::array({std::move(failed_layout)});
     REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-layout-lua-failure", failed_layout_room, 11)));
     presenter.update();
@@ -3084,7 +3193,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
 
     auto rml_lua_room = room;
     mount_overlay(rml_lua_room);
-    rml_lua_room["layouts"] = nlohmann::json::array({scripted_layout(false, true)});
+    rml_lua_room["layouts"] = jsoncons::json::array({scripted_layout(false, true)});
     REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-rml-lua", rml_lua_room, 12)));
     presenter.update();
@@ -3198,27 +3307,49 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     assets.bind_material_loader(&raster_resources);
     assets.bind_shader_program_loader(&raster_resources);
     auto renderer_owned_texture_room = room;
-    renderer_owned_texture_room["shaderMaterials"] = {
-        {"schema", "noveltea.shader-materials"},
-        {"shaders",
-         {{"fx",
-           {{"interface_contract", "noveltea.material-preset:engine-2d:1"},
-            {"interface_fingerprint",
-             "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
-            {"stages",
-             {{"vertex",
-               {{"compiled", {{"glsl-330", {{"runtimePath", "system:/shaders/test.vs.bin"}}}}}}},
-              {"fragment",
-               {{"compiled", {{"glsl-330", {{"runtimePath", "system:/shaders/test.fs.bin"}}}}}}}}},
-            {"samplers",
-             {{"s_texColor", {{"type", "texture2d"}, {"stage", 0}, {"binding", nullptr}}}}},
-            {"roles", nlohmann::json::array({"engine-2d"})},
-            {"role_bindings", nlohmann::json::object()}}}}},
-        {"materials",
-         {{"panel",
-           {{"role", "engine-2d"},
-            {"shader", "fx"},
-            {"textures", {{"s_texColor", {{"address", "repeat"}, {"filter", "nearest"}}}}}}}}}};
+    renderer_owned_texture_room["shaderMaterials"] = jsoncons::json::object(
+        {{"schema", "noveltea.shader-materials"},
+         {"shaders",
+          jsoncons::json::object(
+              {{"fx",
+                jsoncons::json::object(
+                    {{"interface_contract", "noveltea.material-preset:engine-2d:1"},
+                     {"interface_fingerprint",
+                      "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
+                     {"stages",
+                      jsoncons::json::object(
+                          {{"vertex",
+                            jsoncons::json::object(
+                                {{"compiled",
+                                  jsoncons::json::object(
+                                      {{"glsl-330", jsoncons::json::object(
+                                                        {{"runtimePath",
+                                                          "system:/shaders/test.vs.bin"}})}})}})},
+                           {"fragment",
+                            jsoncons::json::object(
+                                {{"compiled",
+                                  jsoncons::json::object(
+                                      {{"glsl-330",
+                                        jsoncons::json::object(
+                                            {{"runtimePath",
+                                              "system:/shaders/test.fs.bin"}})}})}})}})},
+                     {"samplers",
+                      jsoncons::json::object(
+                          {{"s_texColor",
+                            jsoncons::json::object(
+                                {{"type", "texture2d"}, {"stage", 0}, {"binding", nullptr}})}})},
+                     {"roles", jsoncons::json::array({"engine-2d"})},
+                     {"role_bindings", jsoncons::json::object()}})}})},
+         {"materials",
+          jsoncons::json::object(
+              {{"panel",
+                jsoncons::json::object(
+                    {{"role", "engine-2d"},
+                     {"shader", "fx"},
+                     {"textures", jsoncons::json::object(
+                                      {{"s_texColor",
+                                        jsoncons::json::object({{"address", "repeat"},
+                                                                {"filter", "nearest"}})}})}})}})}});
     auto renderer_owned_texture_request =
         make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-renderer-owned-texture",
                      renderer_owned_texture_room, 19);
@@ -3231,65 +3362,73 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(presenter.apply(std::move(renderer_owned_texture_request)));
 
     auto animated_room = renderer_owned_texture_room;
-    animated_room["world"]["animations"] = nlohmann::json::array(
-        {{{"id", "rain"},
-          {"canvas", {{"width", 64}, {"height", 32}}},
-          {"defaultMotionId", "fall"},
-          {"motions", nlohmann::json::array(
-                          {{{"id", "fall"},
-                            {"kind", "sprite-sequence"},
-                            {"markers", nlohmann::json::array()},
-                            {"frames", nlohmann::json::array(
-                                           {{{"assetId", "frame-a"}, {"durationMs", 50}},
-                                            {{"assetId", "frame-b"}, {"durationMs", 100}}})}}})}}});
-    animated_room["spatial"]["stages"][0]["nodes"].push_back(nlohmann::json::parse(R"({
+    animated_room["world"]["animations"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "rain"},
+         {"canvas", jsoncons::json::object({{"width", 64}, {"height", 32}})},
+         {"defaultMotionId", "fall"},
+         {"motions",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"id", "fall"},
+               {"kind", "sprite-sequence"},
+               {"markers", jsoncons::json::array()},
+               {"frames", jsoncons::json::array(
+                              {jsoncons::json::object({{"assetId", "frame-a"}, {"durationMs", 50}}),
+                               jsoncons::json::object(
+                                   {{"assetId", "frame-b"}, {"durationMs", 100}})})}})})}})});
+    animated_room["spatial"]["stages"][0]["nodes"].push_back(noveltea::core::json_access::parse(R"({
         "id":"rain","bounds":{"x":0,"y":0,"width":1920,"height":1080},
         "visual":{"kind":"animation","id":"rain","motionId":null,"playback":null},
         "materialApplication":{"material":{"kind":"material","id":"panel"},"parameters":[],"textures":[]},
         "plane":"world-overlay","painterOrder":2,"visualClock":"unscaled-presentation"
-    })"));
+    })")
+                                                                 .value());
     declare_animation_catalog(animated_room);
     animated_room["world"]["placements"] = composition_room["world"]["placements"];
     animated_room["world"]["interactables"] = composition_room["world"]["interactables"];
-    animated_room["world"]["interactables"][0]["visual"] = {{"kind", "animation"},
-                                                            {"animationId", "rain"},
-                                                            {"motionId", nullptr},
-                                                            {"playback", nullptr}};
+    animated_room["world"]["interactables"][0]["visual"] =
+        jsoncons::json::object({{"kind", "animation"},
+                                {"animationId", "rain"},
+                                {"motionId", nullptr},
+                                {"playback", nullptr}});
     animated_room["world"]["interactables"][0]["materialId"] = "panel";
-    const auto character_layer = [](const char* name, nlohmann::json visual) {
-        return nlohmann::json{{"id", name},
-                              {"role", nullptr},
-                              {"visual", std::move(visual)},
-                              {"materialId", nullptr},
-                              {"offset", {{"x", 0.0}, {"y", 0.0}}},
-                              {"scale", 1.0},
-                              {"anchor", {{"x", 0.5}, {"y", 1.0}}},
-                              {"visible", true}};
+    const auto character_layer = [](const char* name, jsoncons::json visual) {
+        return jsoncons::json(
+            jsoncons::json::object({{"id", name},
+                                    {"role", nullptr},
+                                    {"visual", std::move(visual)},
+                                    {"materialId", nullptr},
+                                    {"offset", jsoncons::json::object({{"x", 0.0}, {"y", 0.0}})},
+                                    {"scale", 1.0},
+                                    {"anchor", jsoncons::json::object({{"x", 0.5}, {"y", 1.0}})},
+                                    {"visible", true}}));
     };
-    animated_room["world"]["cast"] = nlohmann::json::array(
-        {{{"entryId", "guide-cast"},
-          {"characterId", "guide"},
-          {"condition", {{"kind", "always"}}},
-          {"placementId", animated_room["world"]["placements"][0]["id"]},
-          {"enabled", true},
-          {"visible", true},
-          {"occurrenceVisible", true},
-          {"order", 1},
-          {"visual",
-           {{"profileId", "stage"},
-            {"requestedPoseId", "default"},
-            {"resolvedPoseId", "default"},
-            {"expressionId", "neutral"},
-            {"appearanceId", nullptr},
-            {"idleId", nullptr},
-            {"idle", nullptr},
-            {"layers",
-             nlohmann::json::array(
-                 {character_layer("body", {{"kind", "animation"},
-                                           {"animationId", "rain"},
-                                           {"motionId", nullptr},
-                                           {"playback", nullptr}}),
-                  character_layer("face", {{"kind", "image"}, {"assetId", "frame-a"}})})}}}}});
+    animated_room["world"]["cast"] = jsoncons::json::array({jsoncons::json::object(
+        {{"entryId", "guide-cast"},
+         {"characterId", "guide"},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
+         {"placementId", animated_room["world"]["placements"][0]["id"]},
+         {"enabled", true},
+         {"visible", true},
+         {"occurrenceVisible", true},
+         {"order", 1},
+         {"visual",
+          jsoncons::json::object(
+              {{"profileId", "stage"},
+               {"requestedPoseId", "default"},
+               {"resolvedPoseId", "default"},
+               {"expressionId", "neutral"},
+               {"appearanceId", nullptr},
+               {"idleId", nullptr},
+               {"idle", nullptr},
+               {"layers",
+                jsoncons::json::array(
+                    {character_layer("body", jsoncons::json::object({{"kind", "animation"},
+                                                                     {"animationId", "rain"},
+                                                                     {"motionId", nullptr},
+                                                                     {"playback", nullptr}})),
+                     character_layer("face",
+                                     jsoncons::json::object(
+                                         {{"kind", "image"}, {"assetId", "frame-a"}}))})}})}})});
     declare_slot(animated_room, "table", "key-occurrence", "key");
     declare_cast(animated_room, "guide-cast", "guide");
     auto animation_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
@@ -3358,7 +3497,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     animation_request.request_id = "room-animation-republish";
     animation_request.apply_sequence = 21;
     animated_room["room"]["recordLabel"] = "Unrelated label edit";
-    animation_request.data_json = animated_room.dump();
+    animation_request.data_json = noveltea::core::json_access::dump(animated_room);
     REQUIRE(presenter.apply(animation_request));
     publish();
     REQUIRE(completions.back() ==
@@ -3379,17 +3518,17 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     auto& obsolete_layer = obsolete_character["world"]["cast"][0]["visual"]["layers"][0];
     obsolete_layer.erase("visual");
     obsolete_layer["spriteAssetId"] = "frame-a";
-    CHECK_FALSE(core::editor::decode_editor_preview_document_text("room-preview",
-                                                                  obsolete_character.dump()));
+    CHECK_FALSE(core::editor::decode_editor_preview_document_text(
+        "room-preview", noveltea::core::json_access::dump(obsolete_character)));
     obsolete_layer.erase("spriteAssetId");
-    CHECK_FALSE(core::editor::decode_editor_preview_document_text("room-preview",
-                                                                  obsolete_character.dump()));
-    obsolete_layer["visual"] = {{"kind", "animation"},
-                                {"animationId", "rain"},
-                                {"motionId", "missing"},
-                                {"playback", nullptr}};
-    CHECK_FALSE(core::editor::decode_editor_preview_document_text("room-preview",
-                                                                  obsolete_character.dump()));
+    CHECK_FALSE(core::editor::decode_editor_preview_document_text(
+        "room-preview", noveltea::core::json_access::dump(obsolete_character)));
+    obsolete_layer["visual"] = jsoncons::json::object({{"kind", "animation"},
+                                                       {"animationId", "rain"},
+                                                       {"motionId", "missing"},
+                                                       {"playback", nullptr}});
+    CHECK_FALSE(core::editor::decode_editor_preview_document_text(
+        "room-preview", noveltea::core::json_access::dump(obsolete_character)));
 
     const auto changes_before_clear = world_presentation_changes;
     presenter.clear();

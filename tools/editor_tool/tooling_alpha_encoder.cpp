@@ -1,7 +1,7 @@
 #include "tooling_native_c.h"
 #include "media/animated_webp_alpha.hpp"
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <array>
@@ -38,9 +38,11 @@ extern char** environ;
 #endif
 
 namespace {
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 using Bytes = std::vector<std::uint8_t>;
-using Json = nlohmann::json;
+
 constexpr std::size_t max_webp_bytes = 128u * 1024u * 1024u;
 constexpr std::size_t max_diagnostics = 24u * 1024u * 1024u;
 constexpr std::size_t max_frames = 65536;
@@ -497,12 +499,24 @@ void normalize_final_hold(Bytes& webp, const std::vector<std::uint64_t>& boundar
 Json encode(const Json& request)
 {
     ensure(request.is_object(), "Native alpha request must be an object.");
-    const auto executable = request.at("executable").get<std::string>();
-    const auto arguments = request.at("arguments").get<std::vector<std::string>>();
-    const auto durations = request.at("durationsMs").get<std::vector<std::uint64_t>>();
-    const auto width = request.at("width").get<std::uint32_t>();
-    const auto height = request.at("height").get<std::uint32_t>();
-    const auto output_path = request.at("outputPath").get<std::string>();
+    ensure(request.contains("executable") && request.at("executable").is_string() &&
+               request.contains("outputPath") && request.at("outputPath").is_string() &&
+               request.contains("arguments") && request.at("arguments").is_array() &&
+               request.contains("durationsMs") && request.at("durationsMs").is_array() &&
+               json_access::member_as<std::uint32_t>(request, "width") &&
+               json_access::member_as<std::uint32_t>(request, "height"),
+           "Native alpha request has invalid fields.");
+    for (const auto& argument : request.at("arguments").array_range())
+        ensure(argument.is_string(), "Native alpha request arguments must be strings.");
+    for (const auto& duration : request.at("durationsMs").array_range())
+        ensure(json_access::get<std::uint64_t>(duration).has_value(),
+               "Native alpha frame duration is invalid or unrepresentable.");
+    const auto executable = request.at("executable").as<std::string>();
+    const auto arguments = request.at("arguments").as<std::vector<std::string>>();
+    const auto durations = request.at("durationsMs").as<std::vector<std::uint64_t>>();
+    const auto width = request.at("width").as<std::uint32_t>();
+    const auto height = request.at("height").as<std::uint32_t>();
+    const auto output_path = request.at("outputPath").as<std::string>();
     ensure(!executable.empty() && !output_path.empty() && !arguments.empty(),
            "Native alpha encoder needs FFmpeg, output path and arguments.");
     const auto executable_path =
@@ -568,15 +582,16 @@ Json encode(const Json& request)
             has_transparency = std::any_of(coverage.begin(), coverage.end(),
                                            [](std::uint8_t a) { return a != 255; });
         }
-        holds.push_back({{"startMs", frame.start_ms}, {"durationMs", frame.duration_ms}});
+        holds.push_back(
+            Json::object({{"startMs", frame.start_ms}, {"durationMs", frame.duration_ms}}));
     }
 
     if (!has_transparency)
-        return {{"ok", true},
-                {"hasAlpha", false},
-                {"stderr", diagnostics},
-                {"holds", Json::array()},
-                {"frameCount", durations.size()}};
+        return Json::object({{"ok", true},
+                             {"hasAlpha", false},
+                             {"stderr", diagnostics},
+                             {"holds", Json::array()},
+                             {"frameCount", durations.size()}});
 
 #if defined(_WIN32)
     const std::filesystem::path destination(wide(output_path));
@@ -602,12 +617,12 @@ Json encode(const Json& request)
         ensure(stream.good(), "Failed writing native alpha output.");
     }
     std::filesystem::rename(partial, destination);
-    return {{"ok", true},
-            {"hasAlpha", true},
-            {"stderr", diagnostics},
-            {"holds", std::move(holds)},
-            {"frameCount", durations.size()},
-            {"webpBytes", webp.size()}};
+    return Json::object({{"ok", true},
+                         {"hasAlpha", true},
+                         {"stderr", diagnostics},
+                         {"holds", std::move(holds)},
+                         {"frameCount", durations.size()},
+                         {"webpBytes", webp.size()}});
 }
 
 } // namespace
@@ -620,11 +635,14 @@ extern "C" std::uint64_t noveltea_tooling_encode_alpha_webp_json(const std::uint
     Json result;
     try {
         ensure(request && request_size > 0, "Native alpha request is missing.");
-        result = encode(Json::parse(request, request + request_size));
+        const auto parsed = json_access::parse(std::string_view(
+            reinterpret_cast<const char*>(request), static_cast<std::size_t>(request_size)));
+        ensure(parsed.has_value(), "Malformed native alpha request JSON.");
+        result = encode(*parsed);
     } catch (const std::exception& e) {
-        result = {{"ok", false}, {"error", e.what()}};
+        result = Json::object({{"ok", false}, {"error", e.what()}});
     }
-    const auto text = result.dump();
+    const auto text = json_access::dump(result);
     if (response && response_capacity >= text.size())
         std::memcpy(response, text.data(), text.size());
     return text.size();

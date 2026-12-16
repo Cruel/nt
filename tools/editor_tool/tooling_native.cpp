@@ -22,6 +22,7 @@
 #include <noveltea/render/material_codec.hpp>
 
 #include "tooling_native.hpp"
+#include "font_inspection_tool.hpp"
 #include "tooling_native_c.h"
 
 #include <algorithm>
@@ -70,6 +71,8 @@ namespace {
 
 using namespace noveltea::core;
 using namespace noveltea::core::editor;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 std::string filesystem_path_to_utf8(const std::filesystem::path& path)
 {
@@ -361,18 +364,20 @@ struct HeadlessRuntimeInput {
     std::string runtime_locale;
 };
 
-void strip_shader_material_sources(nlohmann::json& metadata)
+void strip_shader_material_sources(Json& metadata)
 {
-    auto shaders = metadata.find("shaders");
-    if (shaders == metadata.end() || !shaders->is_object())
+    auto* shaders = json_access::member(metadata, "shaders");
+    if (!shaders || !shaders->is_object())
         return;
-    for (auto& [_shader_id, shader] : shaders->items()) {
+    for (auto& shader_entry : shaders->object_range()) {
+        auto& shader = shader_entry.value();
         if (!shader.is_object())
             continue;
-        auto stages = shader.find("stages");
-        if (stages == shader.end() || !stages->is_object())
+        auto* stages = json_access::member(shader, "stages");
+        if (!stages || !stages->is_object())
             continue;
-        for (auto& [_stage_name, stage] : stages->items()) {
+        for (auto& stage_entry : stages->object_range()) {
+            auto& stage = stage_entry.value();
             if (!stage.is_object())
                 continue;
             stage.erase("source");
@@ -384,9 +389,8 @@ void strip_shader_material_sources(nlohmann::json& metadata)
 }
 
 Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
-    nlohmann::json gameplay, std::optional<nlohmann::json> shader_materials,
-    std::string runtime_locale, std::vector<std::string> shader_variants = {},
-    PreparedMediaCatalog prepared_media = {})
+    Json gameplay, std::optional<Json> shader_materials, std::string runtime_locale,
+    std::vector<std::string> shader_variants = {}, PreparedMediaCatalog prepared_media = {})
 {
     auto decoded_project = decode_compiled_project(gameplay, "game");
     if (!decoded_project) {
@@ -394,11 +398,11 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
             std::move(decoded_project).error());
     }
 
-    nlohmann::json entries = nlohmann::json::array({{{"path", "game"}, {"size", 0}}});
+    Json entries = Json::array({Json::object({{"path", "game"}, {"size", 0}})});
     std::vector<RuntimePackageFile> files{{"game", 0, std::nullopt}};
     for (const auto& asset : decoded_project.value_if()->assets()) {
         const auto package_path = runtime_package_entry_path(asset.path);
-        entries.push_back({{"path", package_path}, {"size", 0}});
+        entries.push_back(Json::object({{"path", package_path}, {"size", 0}}));
         files.push_back({package_path, 0, std::nullopt});
     }
 
@@ -406,53 +410,63 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
         if (!locale.catalog_path)
             continue;
         const auto path = runtime_package_entry_path(*locale.catalog_path);
-        entries.push_back({{"path", path}, {"size", 0}});
+        entries.push_back(Json::object({{"path", path}, {"size", 0}}));
         files.push_back({path, 0, std::nullopt});
     }
 
     for (const auto& motion : prepared_media.motions) {
         if (motion.browser_video) {
-            entries.push_back({{"path", motion.browser_video->path}, {"size", 0}});
+            entries.push_back(Json::object({{"path", motion.browser_video->path}, {"size", 0}}));
             files.push_back({motion.browser_video->path, 0, std::nullopt});
         }
         if (motion.alpha_webp) {
-            entries.push_back({{"path", motion.alpha_webp->path}, {"size", 0}});
+            entries.push_back(Json::object({{"path", motion.alpha_webp->path}, {"size", 0}}));
             files.push_back({motion.alpha_webp->path, 0, std::nullopt});
         }
     }
 
-    nlohmann::json manifest = {
+    Json manifest = Json::object({
         {"format", "noveltea.runtime-package"},
         {"runtime_api_version", player_runtime_api_version},
         {"kind", "runtime"},
         {"created_by", "noveltea"},
-        {"project",
-         {{"name", decoded_project.value_if()->identity().name},
-          {"version", decoded_project.value_if()->identity().version}}},
+        {"project", Json::object({{"name", decoded_project.value_if()->identity().name},
+                                  {"version", decoded_project.value_if()->identity().version}})},
         {"display",
-         {{"reference_resolution",
-           {{"width", decoded_project.value_if()->settings().display.reference_resolution.width},
-            {"height",
-             decoded_project.value_if()->settings().display.reference_resolution.height}}},
-          {"world_raster_policy",
-           decoded_project.value_if()->settings().display.world_raster_policy ==
-                   compiled::WorldRasterPolicy::Native
-               ? "native"
-               : "capped"},
-          {"bar_color", decoded_project.value_if()->settings().display.bar_color}}},
+         Json::object(
+             {{"reference_resolution",
+               Json::object(
+                   {{"width",
+                     decoded_project.value_if()->settings().display.reference_resolution.width},
+                    {"height",
+                     decoded_project.value_if()->settings().display.reference_resolution.height}})},
+              {"world_raster_policy",
+               decoded_project.value_if()->settings().display.world_raster_policy ==
+                       compiled::WorldRasterPolicy::Native
+                   ? "native"
+                   : "capped"},
+              {"bar_color", decoded_project.value_if()->settings().display.bar_color}})},
         {"accessibility",
-         {{"ui_scale",
-           {{"enabled", decoded_project.value_if()->settings().accessibility.ui_scale.enabled},
-            {"minimum", decoded_project.value_if()->settings().accessibility.ui_scale.minimum},
-            {"maximum", decoded_project.value_if()->settings().accessibility.ui_scale.maximum}}},
-          {"text_scale",
-           {{"enabled", decoded_project.value_if()->settings().accessibility.text_scale.enabled},
-            {"minimum", decoded_project.value_if()->settings().accessibility.text_scale.minimum},
-            {"maximum",
-             decoded_project.value_if()->settings().accessibility.text_scale.maximum}}}}},
-        {"shader_variants", nlohmann::json::array()},
+         Json::object(
+             {{"ui_scale",
+               Json::object(
+                   {{"enabled",
+                     decoded_project.value_if()->settings().accessibility.ui_scale.enabled},
+                    {"minimum",
+                     decoded_project.value_if()->settings().accessibility.ui_scale.minimum},
+                    {"maximum",
+                     decoded_project.value_if()->settings().accessibility.ui_scale.maximum}})},
+              {"text_scale",
+               Json::object(
+                   {{"enabled",
+                     decoded_project.value_if()->settings().accessibility.text_scale.enabled},
+                    {"minimum",
+                     decoded_project.value_if()->settings().accessibility.text_scale.minimum},
+                    {"maximum",
+                     decoded_project.value_if()->settings().accessibility.text_scale.maximum}})}})},
+        {"shader_variants", Json::array()},
         {"entries", entries},
-    };
+    });
 
     if (shader_materials) {
         auto decoded_materials =
@@ -486,21 +500,21 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
                         continue;
                     const auto package_path = runtime_package_entry_path(binary.path);
                     if (binary_paths.insert(package_path).second) {
-                        entries.push_back({{"path", package_path}, {"size", 0}});
+                        entries.push_back(Json::object({{"path", package_path}, {"size", 0}}));
                         files.push_back({package_path, 0, std::nullopt});
                     }
                 }
             }
         }
-        entries.push_back({{"path", "shader-materials.json"}, {"size", 0}});
+        entries.push_back(Json::object({{"path", "shader-materials.json"}, {"size", 0}}));
         files.push_back({"shader-materials.json", 0, std::nullopt});
         manifest["entries"] = std::move(entries);
         manifest["shader_variants"] = std::move(shader_variants);
         if (has_shader_sources)
             manifest["kind"] = "editable";
-        manifest["shader_materials"] = {{"entry", "shader-materials.json"},
-                                        {"schema", "noveltea.shader-materials"},
-                                        {"sources_stripped", !has_shader_sources}};
+        manifest["shader_materials"] = Json::object({{"entry", "shader-materials.json"},
+                                                     {"schema", "noveltea.shader-materials"},
+                                                     {"sources_stripped", !has_shader_sources}});
     }
 
     auto typed_manifest = decode_runtime_package_manifest(manifest, "manifest.json");
@@ -657,24 +671,25 @@ const char* export_severity_to_string(PackageExportSeverity severity)
     return "error";
 }
 
-nlohmann::json export_diagnostics_to_json(const std::vector<PackageExportDiagnostic>& diagnostics)
+Json export_diagnostics_to_json(const std::vector<PackageExportDiagnostic>& diagnostics)
 {
-    auto result = nlohmann::json::array();
+    Json result = Json::array();
     for (const auto& diagnostic : diagnostics) {
-        result.push_back({{"severity", export_severity_to_string(diagnostic.severity)},
-                          {"category", diagnostic.category},
-                          {"path", diagnostic.path},
-                          {"message", diagnostic.message}});
+        result.push_back(Json::object({{"severity", export_severity_to_string(diagnostic.severity)},
+                                       {"category", diagnostic.category},
+                                       {"path", diagnostic.path},
+                                       {"message", diagnostic.message}}));
     }
     return result;
 }
 
-nlohmann::json shader_compile_diagnostics_to_json(
+Json shader_compile_diagnostics_to_json(
     const std::vector<noveltea::ShaderCompileDiagnostic>& diagnostics)
 {
-    auto result = nlohmann::json::array();
+    Json result = Json::array();
     for (const auto& diagnostic : diagnostics) {
-        result.push_back({{"severity", std::string(noveltea::to_string(diagnostic.severity))},
+        result.push_back(
+            Json::object({{"severity", std::string(noveltea::to_string(diagnostic.severity))},
                           {"code", std::string(noveltea::to_string(diagnostic.code))},
                           {"shader", diagnostic.shader.string()},
                           {"stage", std::string(noveltea::to_string(diagnostic.stage))},
@@ -683,18 +698,18 @@ nlohmann::json shader_compile_diagnostics_to_json(
                           {"outputPath", filesystem_path_to_utf8(diagnostic.output_path)},
                           {"commandLine", diagnostic.command_line},
                           {"exitCode", diagnostic.exit_code},
-                          {"message", diagnostic.message}});
+                          {"message", diagnostic.message}}));
         if (diagnostic.line)
-            result.back()["line"] = *diagnostic.line;
+            result.at(result.size() - 1)["line"] = *diagnostic.line;
     }
     return result;
 }
 
-nlohmann::json reflected_inputs_to_json(const std::vector<noveltea::ShaderReflectedInput>& inputs)
+Json reflected_inputs_to_json(const std::vector<noveltea::ShaderReflectedInput>& inputs)
 {
-    auto result = nlohmann::json::array();
+    Json result = Json::array();
     for (const auto& input : inputs) {
-        result.push_back({
+        result.push_back(Json::object({
             {"name", input.name},
             {"kind", input.kind == noveltea::ShaderReflectedInputKind::SampledImage
                          ? "sampled-image"
@@ -703,22 +718,21 @@ nlohmann::json reflected_inputs_to_json(const std::vector<noveltea::ShaderReflec
             {"arraySize", input.array_size},
             {"registerIndex", input.register_index},
             {"registerCount", input.register_count},
-        });
+        }));
     }
     return result;
 }
 
-nlohmann::json
-source_program_outputs_to_json(std::string_view program,
-                               const noveltea::ShaderSourceProgramCompileResult& compile_result)
+Json source_program_outputs_to_json(
+    std::string_view program, const noveltea::ShaderSourceProgramCompileResult& compile_result)
 {
-    auto result = nlohmann::json::array();
+    Json result = Json::array();
     for (const auto& output : compile_result.outputs) {
-        auto dependency_revisions = nlohmann::json::array();
+        Json dependency_revisions = Json::array();
         for (const auto& dependency : output.dependency_revisions)
-            dependency_revisions.push_back(nlohmann::json::object(
+            dependency_revisions.push_back(Json::object(
                 {{"identity", dependency.identity}, {"contentHash", dependency.content_hash}}));
-        nlohmann::json item = {
+        Json item = Json::object({
             {"program", program},
             {"programIdentity", compile_result.program_identity},
             {"stage", std::string(noveltea::to_string(output.stage))},
@@ -733,7 +747,7 @@ source_program_outputs_to_json(std::string_view program,
             {"byteSize", output.byte_size},
             {"reflectedInputs", reflected_inputs_to_json(output.reflected_inputs)},
             {"cacheHit", output.cache_hit},
-        };
+        });
         if (output.browser_payload)
             item["browserPayload"] = *output.browser_payload;
         result.push_back(std::move(item));
@@ -741,29 +755,28 @@ source_program_outputs_to_json(std::string_view program,
     return result;
 }
 
-nlohmann::json ok(nlohmann::json payload = nlohmann::json::object())
+Json ok(Json payload = Json::object())
 {
     payload["ok"] = true;
     return payload;
 }
 
-nlohmann::json fail(std::string message, nlohmann::json diagnostics = nlohmann::json::array())
+Json fail(std::string message, Json diagnostics = Json::array())
 {
-    return {{"ok", false}, {"error", std::move(message)}, {"diagnostics", std::move(diagnostics)}};
+    return Json::object(
+        {{"ok", false}, {"error", std::move(message)}, {"diagnostics", std::move(diagnostics)}});
 }
 
-nlohmann::json
-compiled_project_admission_failure(std::string message,
-                                   nlohmann::json diagnostics = nlohmann::json::array())
+Json compiled_project_admission_failure(std::string message, Json diagnostics = Json::array())
 {
     auto result = fail(std::move(message), std::move(diagnostics));
     result["compiledProjectAdmissionRejected"] = true;
     return result;
 }
 
-nlohmann::json compiled_diagnostics_to_json(const Diagnostics& diagnostics)
+Json compiled_diagnostics_to_json(const Diagnostics& diagnostics)
 {
-    auto result = nlohmann::json::array();
+    Json result = Json::array();
     for (const auto& diagnostic : diagnostics) {
         const char* severity = "error";
         switch (diagnostic.severity) {
@@ -780,16 +793,16 @@ nlohmann::json compiled_diagnostics_to_json(const Diagnostics& diagnostics)
             severity = "error";
             break;
         }
-        result.push_back({{"severity", severity},
-                          {"code", diagnostic.code},
-                          {"category", diagnostic.code},
-                          {"path", diagnostic.source_path},
-                          {"message", diagnostic.message}});
+        result.push_back(Json::object({{"severity", severity},
+                                       {"code", diagnostic.code},
+                                       {"category", diagnostic.code},
+                                       {"path", diagnostic.source_path},
+                                       {"message", diagnostic.message}}));
     }
     return result;
 }
 
-Result<void, Diagnostics> certify_compiled_export(const nlohmann::json& project,
+Result<void, Diagnostics> certify_compiled_export(const Json& project,
                                                   const PackageExportOptions& options)
 {
     ToolingScriptSource source;
@@ -857,22 +870,23 @@ Result<void, Diagnostics> certify_compiled_export(const nlohmann::json& project,
     return Result<void, Diagnostics>::success();
 }
 
-std::optional<nlohmann::json>
-compiled_project_from_request(const nlohmann::json& request, nlohmann::json& error_response,
-                              std::set<std::string>* features = nullptr)
+std::optional<Json> compiled_project_from_request(const Json& request, Json& error_response,
+                                                  std::set<std::string>* features = nullptr)
 {
-    const auto project_it = request.find("project");
-    if (project_it == request.end()) {
+    const auto* project_it = json_access::member(request, "project");
+    if (!project_it) {
         error_response = compiled_project_admission_failure("Request requires compiled project.");
         return std::nullopt;
     }
-    nlohmann::json project = *project_it;
-    if (project.is_string())
-        project =
-            nlohmann::json::parse(json_access::get_or<std::string>(project, {}), nullptr, false);
-    if (project.is_discarded()) {
-        error_response = compiled_project_admission_failure("Compiled project JSON is malformed.");
-        return std::nullopt;
+    Json project = *project_it;
+    if (project.is_string()) {
+        auto parsed = json_access::parse(project.as_string_view());
+        if (!parsed) {
+            error_response =
+                compiled_project_admission_failure("Compiled project JSON is malformed.");
+            return std::nullopt;
+        }
+        project = std::move(*parsed);
     }
     auto decoded = decode_compiled_project(project, "game");
     if (!decoded) {
@@ -893,21 +907,20 @@ bool diagnostics_have_errors(const Diagnostics& diagnostics)
     });
 }
 
-nlohmann::json run_compiled_playback(const nlohmann::json& request,
-                                     bool immutable_resources = false,
-                                     const std::function<bool()>& cancelled = {})
+Json run_compiled_playback(const Json& request, bool immutable_resources = false,
+                           const std::function<bool()>& cancelled = {})
 {
     const auto stopped = [&] { return cancelled && cancelled(); };
     if (stopped())
         return fail("Runtime Test cancelled.");
-    nlohmann::json error_response;
+    Json error_response;
     auto project = compiled_project_from_request(request, error_response);
     if (!project)
         return error_response;
-    const auto spec_it = request.find("spec");
-    if (spec_it == request.end())
+    const auto* spec_it = json_access::member(request, "spec");
+    if (!spec_it)
         return fail("Request requires a playback spec.");
-    auto decoded_spec = editor::decode_editor_playback_text(spec_it->dump());
+    auto decoded_spec = editor::decode_editor_playback_text(json_access::dump(*spec_it));
     if (!decoded_spec)
         return fail("Playback spec parse failed.",
                     compiled_diagnostics_to_json(decoded_spec.error()));
@@ -915,18 +928,18 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request,
     const bool needs_rollback = typed_spec->requires_rollback_capture();
 
     ToolingScriptSource sources;
-    if (const auto provided = request.find("projectTextSources"); provided != request.end()) {
+    if (const auto* provided = json_access::member(request, "projectTextSources"); provided) {
         if (!provided->is_object())
             return fail("Runtime Test projectTextSources must be an object.");
-        for (const auto& [relative, source] : provided->items()) {
+        for (const auto& [relative, source] : provided->object_range()) {
             if (!safe_project_relative_path(relative) || !source.is_string())
                 return fail("Runtime Test projectTextSources contains an invalid entry.");
-            sources.add("project:/" + relative, source.get<std::string>());
+            sources.add("project:/" + relative, source.as<std::string>());
         }
     }
     bool has_project_root = false;
     std::filesystem::path project_root;
-    if (const auto root = request.find("projectRoot"); root != request.end() && !root->is_null()) {
+    if (const auto* root = json_access::member(request, "projectRoot"); root && !root->is_null()) {
         if (!root->is_string())
             return fail("Runtime Test projectRoot must be a string or null.");
         const auto candidate =
@@ -939,7 +952,7 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request,
             return fail("Runtime Test project root is unavailable.");
         has_project_root = true;
     }
-    if (const auto entries = request.find("preparedModelEntries"); entries != request.end()) {
+    if (const auto* entries = json_access::member(request, "preparedModelEntries"); entries) {
         if (!has_project_root || !entries->is_array())
             return fail("Prepared Model entries require a pinned Project root.");
         std::set<std::string> paths;
@@ -948,7 +961,7 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request,
              {project_root / ".noveltea", project_root / ".noveltea/build", cache})
             if (std::filesystem::is_symlink(std::filesystem::symlink_status(directory)))
                 return fail("Prepared Model cache traverses a symlink.");
-        for (const auto& entry : *entries) {
+        for (const auto& entry : entries->array_range()) {
             const auto path = json_access::value_or(entry, "packagePath", std::string{});
             const auto hash = json_access::value_or(entry, "expectedSha256", std::string{});
             const auto source =
@@ -983,29 +996,29 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request,
     if (!initialized)
         return fail("Lua runtime initialization failed.");
     auto presentation = std::make_unique<HeadlessPresentationRuntime>();
-    std::optional<nlohmann::json> shader_material_metadata;
-    if (const auto metadata = request.find("shaderMaterialMetadata"); metadata != request.end()) {
+    std::optional<Json> shader_material_metadata;
+    if (const auto* metadata = json_access::member(request, "shaderMaterialMetadata"); metadata) {
         if (!metadata->is_null() && !metadata->is_object())
             return fail("Runtime Test shaderMaterialMetadata must be an object or null.");
         if (!metadata->is_null())
             shader_material_metadata = *metadata;
     }
     std::vector<std::string> shader_variants;
-    if (const auto variants = request.find("shaderVariants"); variants != request.end()) {
+    if (const auto* variants = json_access::member(request, "shaderVariants"); variants) {
         if (!variants->is_array())
             return fail("Runtime Test shaderVariants must be an array.");
-        for (const auto& variant : *variants) {
-            if (!variant.is_string() || variant.get_ref<const std::string&>().empty())
+        for (const auto& variant : variants->array_range()) {
+            if (!variant.is_string() || variant.as_string_view().empty())
                 return fail("Runtime Test shaderVariants contains an invalid entry.");
-            shader_variants.push_back(variant.get<std::string>());
+            shader_variants.push_back(variant.as<std::string>());
         }
     }
     PreparedMediaCatalog prepared_media;
-    if (const auto manifest = request.find("preparedMediaManifest"); manifest != request.end()) {
+    if (const auto* manifest = json_access::member(request, "preparedMediaManifest"); manifest) {
         if (!manifest->is_string())
             return compiled_project_admission_failure(
                 "Runtime Test preparedMediaManifest must be a string.");
-        auto decoded = decode_prepared_media_catalog_json(manifest->get_ref<const std::string&>(),
+        auto decoded = decode_prepared_media_catalog_json(manifest->as_string_view(),
                                                           "assets/.prepared-media/manifest.json");
         if (!decoded)
             return compiled_project_admission_failure(
@@ -1014,7 +1027,7 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request,
         prepared_media = std::move(*decoded.value_if());
     }
     const auto locale = immutable_resources
-                            ? project->at("localization").at("defaultLocale").get<std::string>()
+                            ? project->at("localization").at("defaultLocale").as<std::string>()
                             : std::string("en");
     auto input =
         make_headless_running_game_input(*project, std::move(shader_material_metadata), locale,
@@ -1375,14 +1388,14 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request,
     }
     const auto report_text = editor::encode_editor_playback_report_text(
         typed_spec->id, steps, final_expectations, *final_publication, passed);
-    auto report = nlohmann::json::parse(report_text, nullptr, false);
-    if (report.is_discarded())
+    auto report = json_access::parse(report_text);
+    if (!report)
         return fail("Playback report encoding failed.");
-    return ok({{"report", std::move(report)}});
+    return ok(Json::object({{"report", std::move(*report)}}));
 }
 
 noveltea::ShaderCompileOptions
-shader_compile_options_from_json(const nlohmann::json& json,
+shader_compile_options_from_json(const Json& json,
                                  std::vector<noveltea::ShaderCompileDiagnostic>& diagnostics)
 {
     noveltea::ShaderCompileOptions options;
@@ -1401,21 +1414,21 @@ shader_compile_options_from_json(const nlohmann::json& json,
     if (const auto shard = json_access::value_or(json, "manifestShardPath", std::string{});
         !shard.empty())
         options.manifest_shard_path = filesystem_path_from_utf8(shard);
-    if (const auto overlays = json.find("sourceOverlays");
-        overlays != json.end() && overlays->is_object())
-        for (const auto& [path, bytes] : overlays->items())
+    if (const auto* overlays = json_access::member(json, "sourceOverlays");
+        overlays && overlays->is_object())
+        for (const auto& [path, bytes] : overlays->object_range())
             if (bytes.is_string())
-                options.source_overlays.emplace(path, bytes.get<std::string>());
-    if (const auto deletions = json.find("deletedSources");
-        deletions != json.end() && deletions->is_array())
-        for (const auto& path : *deletions)
+                options.source_overlays.emplace(path, bytes.as<std::string>());
+    if (const auto* deletions = json_access::member(json, "deletedSources");
+        deletions && deletions->is_array())
+        for (const auto& path : deletions->array_range())
             if (path.is_string())
-                options.deleted_sources.insert(path.get<std::string>());
+                options.deleted_sources.insert(path.as<std::string>());
 
     std::vector<std::string> variant_names;
-    if (auto variants = json.find("shaderVariants");
-        variants != json.end() && variants->is_array()) {
-        for (const auto& variant : *variants) {
+    if (auto* variants = json_access::member(json, "shaderVariants");
+        variants && variants->is_array()) {
+        for (const auto& variant : variants->array_range()) {
             if (variant.is_string())
                 variant_names.push_back(json_access::get_or<std::string>(variant, {}));
         }
@@ -1425,7 +1438,7 @@ shader_compile_options_from_json(const nlohmann::json& json,
     return options;
 }
 
-PackageExportOptions export_options_from_json(const nlohmann::json& json)
+PackageExportOptions export_options_from_json(const Json& json)
 {
     PackageExportOptions options;
     if (!json.is_object())
@@ -1437,45 +1450,45 @@ PackageExportOptions export_options_from_json(const nlohmann::json& json)
     options.created_by = json_access::value_or(json, "createdBy", std::string("noveltea-editor"));
     options.include_checksums = json_access::value_or(json, "includeChecksums", true);
     options.strip_shader_sources = json_access::value_or(json, "stripShaderSources", true);
-    if (auto display = json.find("display"); display != json.end() && display->is_object()) {
+    if (auto* display = json_access::member(json, "display"); display && display->is_object()) {
         options.display = *display;
     }
-    if (auto accessibility = json.find("accessibility");
-        accessibility != json.end() && accessibility->is_object()) {
+    if (auto* accessibility = json_access::member(json, "accessibility");
+        accessibility && accessibility->is_object()) {
         options.accessibility = *accessibility;
     }
-    if (auto platform = json.find("platform"); platform != json.end() && platform->is_object()) {
+    if (auto* platform = json_access::member(json, "platform"); platform && platform->is_object()) {
         options.platform = *platform;
     }
     options.shader_asset_root =
         filesystem_path_from_utf8(json_access::value_or(json, "shaderAssetRoot", std::string{}));
-    if (auto metadata = json.find("shaderMaterialMetadata"); metadata != json.end()) {
+    if (auto* metadata = json_access::member(json, "shaderMaterialMetadata"); metadata) {
         options.shader_material_metadata = *metadata;
     }
-    if (auto variants = json.find("shaderVariants");
-        variants != json.end() && variants->is_array()) {
-        for (const auto& variant : *variants) {
+    if (auto* variants = json_access::member(json, "shaderVariants");
+        variants && variants->is_array()) {
+        for (const auto& variant : variants->array_range()) {
             if (variant.is_string())
                 options.shader_variants.push_back(json_access::get_or<std::string>(variant, {}));
         }
     }
-    if (auto required = json.find("requiredShaderBinaryPaths");
-        required != json.end() && required->is_array()) {
-        for (const auto& path : *required) {
+    if (auto* required = json_access::member(json, "requiredShaderBinaryPaths");
+        required && required->is_array()) {
+        for (const auto& path : required->array_range()) {
             if (path.is_string())
                 options.required_shader_binary_paths.insert(
                     json_access::get_or<std::string>(path, {}));
         }
     }
-    if (auto required = json.find("requiredSeekablePaths");
-        required != json.end() && required->is_array()) {
-        for (const auto& path : *required) {
+    if (auto* required = json_access::member(json, "requiredSeekablePaths");
+        required && required->is_array()) {
+        for (const auto& path : required->array_range()) {
             if (path.is_string())
                 options.required_seekable_paths.insert(json_access::get_or<std::string>(path, {}));
         }
     }
-    if (auto roots = json.find("assetRoots"); roots != json.end() && roots->is_array()) {
-        for (const auto& root : *roots) {
+    if (auto* roots = json_access::member(json, "assetRoots"); roots && roots->is_array()) {
+        for (const auto& root : roots->array_range()) {
             if (!root.is_object())
                 continue;
             PackageExportAssetRoot asset_root;
@@ -1485,8 +1498,8 @@ PackageExportOptions export_options_from_json(const nlohmann::json& json)
             options.asset_roots.push_back(std::move(asset_root));
         }
     }
-    if (auto entries = json.find("fileEntries"); entries != json.end() && entries->is_array()) {
-        for (const auto& entry : *entries) {
+    if (auto* entries = json_access::member(json, "fileEntries"); entries && entries->is_array()) {
+        for (const auto& entry : entries->array_range()) {
             if (!entry.is_object())
                 continue;
             PackageExportFileEntry file_entry;
@@ -1503,8 +1516,8 @@ PackageExportOptions export_options_from_json(const nlohmann::json& json)
             options.file_entries.push_back(std::move(file_entry));
         }
     }
-    if (auto entries = json.find("textEntries"); entries != json.end() && entries->is_array()) {
-        for (const auto& entry : *entries) {
+    if (auto* entries = json_access::member(json, "textEntries"); entries && entries->is_array()) {
+        for (const auto& entry : entries->array_range()) {
             if (!entry.is_object())
                 continue;
             PackageExportTextEntry text_entry;
@@ -1714,8 +1727,7 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
 #endif
 }
 
-nlohmann::json run_external_ui_playback(const nlohmann::json& request,
-                                        const std::function<bool()>& cancelled = {})
+Json run_external_ui_playback(const Json& request, const std::function<bool()>& cancelled = {})
 {
     if (cancelled && cancelled())
         return fail("Runtime Test cancelled.");
@@ -1739,7 +1751,7 @@ nlohmann::json run_external_ui_playback(const nlohmann::json& request,
             std::filesystem::remove_all(root, error);
             return fail("Could not write Runtime UI Test request.");
         }
-        input << request.dump();
+        input << json_access::dump(request);
     }
 #if !defined(_WIN32)
     std::filesystem::permissions(root, std::filesystem::perms::owner_all,
@@ -1766,26 +1778,26 @@ nlohmann::json run_external_ui_playback(const nlohmann::json& request,
         message += ". Evidence retained at " + root.string() + " (runner output: runner.log).";
         return fail(std::move(message));
     }
-    auto response = nlohmann::json::parse(*response_text, nullptr, false);
-    if (response.is_discarded())
+    auto response = json_access::parse(*response_text);
+    if (!response)
         return fail("Runtime UI Test runner returned malformed JSON. Evidence retained at " +
                     root.string() + " (runner output: runner.log).");
     std::filesystem::remove_all(root, error);
-    return response;
+    return std::move(*response);
 }
 
-bool playback_report_has_execution_error(const nlohmann::json& report)
+bool playback_report_has_execution_error(const Json& report)
 {
-    const auto steps = report.find("steps");
-    if (steps == report.end() || !steps->is_array())
+    const auto* steps = json_access::member(report, "steps");
+    if (!steps || !steps->is_array())
         return true;
-    for (const auto& step : *steps) {
+    for (const auto& step : steps->array_range()) {
         if (!step.is_object())
             return true;
-        const auto diagnostics = step.find("diagnostics");
-        if (diagnostics == step.end() || !diagnostics->is_array())
+        const auto* diagnostics = json_access::member(step, "diagnostics");
+        if (!diagnostics || !diagnostics->is_array())
             return true;
-        for (const auto& diagnostic : *diagnostics) {
+        for (const auto& diagnostic : diagnostics->array_range()) {
             const auto severity = json_access::value_or(diagnostic, "severity", std::string{});
             if (severity == "error" || severity == "fatal")
                 return true;
@@ -1794,19 +1806,18 @@ bool playback_report_has_execution_error(const nlohmann::json& report)
     return false;
 }
 
-nlohmann::json playback_report_error_diagnostics(const nlohmann::json& report,
-                                                 std::string_view test_id)
+Json playback_report_error_diagnostics(const Json& report, std::string_view test_id)
 {
-    auto result = nlohmann::json::array();
-    const auto steps = report.find("steps");
-    if (steps != report.end() && steps->is_array()) {
-        for (const auto& step : *steps) {
+    Json result = Json::array();
+    const auto* steps = json_access::member(report, "steps");
+    if (steps && steps->is_array()) {
+        for (const auto& step : steps->array_range()) {
             if (!step.is_object())
                 continue;
-            const auto diagnostics = step.find("diagnostics");
-            if (diagnostics == step.end() || !diagnostics->is_array())
+            const auto* diagnostics = json_access::member(step, "diagnostics");
+            if (!diagnostics || !diagnostics->is_array())
                 continue;
-            for (const auto& diagnostic : *diagnostics) {
+            for (const auto& diagnostic : diagnostics->array_range()) {
                 if (!diagnostic.is_object())
                     continue;
                 const auto severity = json_access::value_or(diagnostic, "severity", std::string{});
@@ -1816,44 +1827,45 @@ nlohmann::json playback_report_error_diagnostics(const nlohmann::json& report,
         }
     }
     if (result.empty()) {
-        result.push_back({{"severity", "error"},
+        result.push_back(
+            Json::object({{"severity", "error"},
                           {"path", "/tests/" + std::string(test_id)},
-                          {"message", "Native test execution did not complete successfully."}});
+                          {"message", "Native test execution did not complete successfully."}}));
     }
     return result;
 }
 
-nlohmann::json suite_error_diagnostics(const nlohmann::json& response, std::string_view test_id)
+Json suite_error_diagnostics(const Json& response, std::string_view test_id)
 {
-    if (auto diagnostics = response.find("diagnostics");
-        diagnostics != response.end() && diagnostics->is_array() && !diagnostics->empty())
+    if (auto* diagnostics = json_access::member(response, "diagnostics");
+        diagnostics && diagnostics->is_array() && !diagnostics->empty())
         return *diagnostics;
-    return nlohmann::json::array(
-        {{{"severity", "error"},
-          {"path", "/tests/" + std::string(test_id)},
-          {"message", json_access::value_or(response, "error",
-                                            std::string("Native test execution failed."))}}});
+    return Json::array({Json::object(
+        {{"severity", "error"},
+         {"path", "/tests/" + std::string(test_id)},
+         {"message", json_access::value_or(response, "error",
+                                           std::string("Native test execution failed."))}})});
 }
 
-nlohmann::json run_test_suite_impl(const nlohmann::json& request, bool immutable_resources = false,
-                                   const std::function<bool()>& cancelled = {},
-                                   const noveltea::tooling::RetainedTestProgress& progress = {})
+Json run_test_suite_impl(const Json& request, bool immutable_resources = false,
+                         const std::function<bool()>& cancelled = {},
+                         const noveltea::tooling::RetainedTestProgress& progress = {})
 {
-    nlohmann::json error_response;
+    Json error_response;
     auto project = compiled_project_from_request(request, error_response);
     if (!project)
         return error_response;
 
-    const auto catalog_it = request.find("catalog");
-    if (catalog_it == request.end() || !catalog_it->is_object() ||
+    const auto* catalog_it = json_access::member(request, "catalog");
+    if (!catalog_it || !catalog_it->is_object() ||
         json_access::value_or(*catalog_it, "schema", std::string{}) !=
             "noveltea.runtime-test-catalog")
         return fail("Request requires current lowered test catalog.");
-    const auto entries_it = catalog_it->find("entries");
-    if (entries_it == catalog_it->end() || !entries_it->is_array())
+    const auto* entries_it = json_access::member(*catalog_it, "entries");
+    if (!entries_it || !entries_it->is_array())
         return fail("Lowered test catalog requires entries.");
 
-    std::vector<nlohmann::json> entries(entries_it->begin(), entries_it->end());
+    std::vector<Json> entries(entries_it->array_range().begin(), entries_it->array_range().end());
     std::sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
         return json_access::value_or(left, "id", std::string{}) <
                json_access::value_or(right, "id", std::string{});
@@ -1863,40 +1875,38 @@ nlohmann::json run_test_suite_impl(const nlohmann::json& request, bool immutable
         return json_access::value_or(entry, "status", std::string{}) == "runnable";
     });
     if (has_runnable) {
-        nlohmann::json preflight_request = {
+        Json preflight_request = Json::object({
             {"project", *project},
-            {"spec",
-             {{"schema", "noveltea.editor.playback"},
-              {"version", 1},
-              {"id", "__suite_preflight__"},
-              {"steps", nlohmann::json::array()},
-              {"finalExpectations", nlohmann::json::array()}}},
-        };
-        if (auto root = request.find("projectRoot"); root != request.end())
+            {"spec", Json::object({{"schema", "noveltea.editor.playback"},
+                                   {"version", 1},
+                                   {"id", "__suite_preflight__"},
+                                   {"steps", Json::array()},
+                                   {"finalExpectations", Json::array()}})},
+        });
+        if (auto* root = json_access::member(request, "projectRoot"); root)
             preflight_request["projectRoot"] = *root;
-        if (auto sources = request.find("projectTextSources"); sources != request.end())
+        if (auto* sources = json_access::member(request, "projectTextSources"); sources)
             preflight_request["projectTextSources"] = *sources;
-        if (auto shader_metadata = request.find("shaderMaterialMetadata");
-            shader_metadata != request.end())
+        if (auto* shader_metadata = json_access::member(request, "shaderMaterialMetadata");
+            shader_metadata)
             preflight_request["shaderMaterialMetadata"] = *shader_metadata;
-        if (auto media = request.find("preparedMediaManifest"); media != request.end())
+        if (auto* media = json_access::member(request, "preparedMediaManifest"); media)
             preflight_request["preparedMediaManifest"] = *media;
-        if (auto models = request.find("preparedModelEntries"); models != request.end())
+        if (auto* models = json_access::member(request, "preparedModelEntries"); models)
             preflight_request["preparedModelEntries"] = *models;
-        if (auto variants = request.find("shaderVariants"); variants != request.end())
+        if (auto* variants = json_access::member(request, "shaderVariants"); variants)
             preflight_request["shaderVariants"] = *variants;
         const auto preflight =
             run_compiled_playback(preflight_request, immutable_resources, cancelled);
         if (!json_access::value_or(preflight, "ok", false))
             return preflight;
-        const auto preflight_report = preflight.find("report");
-        if (preflight_report == preflight.end() ||
-            !json_access::value_or(*preflight_report, "passed", false))
+        const auto* preflight_report = json_access::member(preflight, "report");
+        if (!preflight_report || !json_access::value_or(*preflight_report, "passed", false))
             return compiled_project_admission_failure(
                 "Compiled runtime startup failed during suite preflight.");
     }
 
-    nlohmann::json report_entries = nlohmann::json::array();
+    Json report_entries = Json::array();
     std::string previous_id;
     std::size_t passed = 0, failed = 0, blocked = 0, errors = 0;
     for (const auto& entry : entries) {
@@ -1910,38 +1920,38 @@ nlohmann::json run_test_suite_impl(const nlohmann::json& request, bool immutable
             progress(report_entries.size(), entries.size(), id);
         const auto status = json_access::value_or(entry, "status", std::string{});
         if (status == "blocked") {
-            auto diagnostics = json_access::value_or(entry, "diagnostics", nlohmann::json::array());
+            auto diagnostics = json_access::value_or(entry, "diagnostics", Json(Json::array()));
             if (!diagnostics.is_array() || diagnostics.empty())
                 return fail("Blocked test catalog entry requires diagnostics.");
-            report_entries.push_back({{"id", id},
-                                      {"runner", nullptr},
-                                      {"status", "blocked"},
-                                      {"diagnostics", std::move(diagnostics)}});
+            report_entries.push_back(Json::object({{"id", id},
+                                                   {"runner", nullptr},
+                                                   {"status", "blocked"},
+                                                   {"diagnostics", std::move(diagnostics)}}));
             ++blocked;
             continue;
         }
         if (status != "runnable")
             return fail("Lowered test catalog entry has unknown status.");
         const auto runner = json_access::value_or(entry, "runner", std::string{});
-        const auto spec = entry.find("spec");
-        if ((runner != "runtime" && runner != "runtime-ui") || spec == entry.end())
+        const auto* spec = json_access::member(entry, "spec");
+        if ((runner != "runtime" && runner != "runtime-ui") || !spec)
             return fail("Runnable test catalog entry is incomplete.");
 
-        nlohmann::json single_request = {{"project", *project}, {"spec", *spec}};
+        Json single_request = Json::object({{"project", *project}, {"spec", *spec}});
         if (json_access::value_or(request, "verifySpatial", false))
             single_request["verifySpatial"] = true;
-        if (auto root = request.find("projectRoot"); root != request.end())
+        if (auto* root = json_access::member(request, "projectRoot"); root)
             single_request["projectRoot"] = *root;
-        if (auto sources = request.find("projectTextSources"); sources != request.end())
+        if (auto* sources = json_access::member(request, "projectTextSources"); sources)
             single_request["projectTextSources"] = *sources;
-        if (auto shader_metadata = request.find("shaderMaterialMetadata");
-            shader_metadata != request.end())
+        if (auto* shader_metadata = json_access::member(request, "shaderMaterialMetadata");
+            shader_metadata)
             single_request["shaderMaterialMetadata"] = *shader_metadata;
-        if (auto media = request.find("preparedMediaManifest"); media != request.end())
+        if (auto* media = json_access::member(request, "preparedMediaManifest"); media)
             single_request["preparedMediaManifest"] = *media;
-        if (auto models = request.find("preparedModelEntries"); models != request.end())
+        if (auto* models = json_access::member(request, "preparedModelEntries"); models)
             single_request["preparedModelEntries"] = *models;
-        if (auto variants = request.find("shaderVariants"); variants != request.end())
+        if (auto* variants = json_access::member(request, "shaderVariants"); variants)
             single_request["shaderVariants"] = *variants;
         if (immutable_resources)
             single_request["useCompiledDefaultLocale"] = true;
@@ -1950,10 +1960,11 @@ nlohmann::json run_test_suite_impl(const nlohmann::json& request, bool immutable
                 ? run_external_ui_playback(single_request, cancelled)
                 : run_compiled_playback(single_request, immutable_resources, cancelled);
         if (!json_access::value_or(response, "ok", false) || !response.contains("report")) {
-            report_entries.push_back({{"id", id},
-                                      {"runner", runner},
-                                      {"status", "error"},
-                                      {"diagnostics", suite_error_diagnostics(response, id)}});
+            report_entries.push_back(
+                Json::object({{"id", id},
+                              {"runner", runner},
+                              {"status", "error"},
+                              {"diagnostics", suite_error_diagnostics(response, id)}}));
             ++errors;
             continue;
         }
@@ -1961,8 +1972,10 @@ nlohmann::json run_test_suite_impl(const nlohmann::json& request, bool immutable
         const bool execution_error = playback_report_has_execution_error(playback_report);
         const bool test_passed = json_access::value_or(playback_report, "passed", false);
         const auto result_status = execution_error ? "error" : test_passed ? "passed" : "failed";
-        nlohmann::json report_entry = {
-            {"id", id}, {"runner", runner}, {"status", result_status}, {"report", playback_report}};
+        Json report_entry = Json::object({{"id", id},
+                                          {"runner", runner},
+                                          {"status", result_status},
+                                          {"report", playback_report}});
         if (execution_error)
             report_entry["diagnostics"] = playback_report_error_diagnostics(playback_report, id);
         report_entries.push_back(std::move(report_entry));
@@ -1977,19 +1990,17 @@ nlohmann::json run_test_suite_impl(const nlohmann::json& request, bool immutable
     const auto total = entries.size();
     if (progress)
         progress(total, total, {});
-    return ok({{"success", failed == 0 && errors == 0},
-               {"report",
-                {{"schema", "noveltea.test-suite-report"},
-                 {"counts",
-                  {{"total", total},
-                   {"passed", passed},
-                   {"failed", failed},
-                   {"blocked", blocked},
-                   {"error", errors}}},
-                 {"entries", std::move(report_entries)}}}});
+    return ok(Json::object({{"success", failed == 0 && errors == 0},
+                            {"report", Json::object({{"schema", "noveltea.test-suite-report"},
+                                                     {"counts", Json::object({{"total", total},
+                                                                              {"passed", passed},
+                                                                              {"failed", failed},
+                                                                              {"blocked", blocked},
+                                                                              {"error", errors}})},
+                                                     {"entries", std::move(report_entries)}})}}));
 }
 
-nlohmann::json run_command(std::string_view command, const nlohmann::json& request)
+Json run_command(std::string_view command, const Json& request)
 {
     if (command == "run-test") {
         return run_compiled_playback(request);
@@ -2004,27 +2015,26 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
     }
 
     if (command == "compile-shaders") {
-        const auto shader_project = request.find("shaderProject");
-        if (shader_project == request.end() || !shader_project->is_object())
+        const auto* shader_project = json_access::member(request, "shaderProject");
+        if (!shader_project || !shader_project->is_object())
             return fail("Request requires shaderProject.");
 
         std::vector<noveltea::ShaderCompileDiagnostic> variant_diagnostics;
         auto options = shader_compile_options_from_json(
-            json_access::value_or(request, "options", nlohmann::json::object()),
-            variant_diagnostics);
+            json_access::value_or(request, "options", Json(Json::object())), variant_diagnostics);
         noveltea::ShaderCompilerService compiler;
 
         if (json_access::value_or(*shader_project, "schema", std::string{}) !=
             "noveltea.shader-source-programs")
             return fail("Shader compilation requires canonical source-program input.");
 
-        const auto programs_it = shader_project->find("programs");
-        if (programs_it == shader_project->end() || !programs_it->is_object())
+        const auto* programs_it = json_access::member(*shader_project, "programs");
+        if (!programs_it || !programs_it->is_object())
             return fail("Shader source-program request requires programs.");
 
         if (json_access::value_or(request, "perProgramResults", false)) {
-            auto per_program = nlohmann::json::object();
-            for (const auto& [program, value] : programs_it->items()) {
+            Json per_program = Json::object();
+            for (const auto& [program, value] : programs_it->object_range()) {
                 if (!value.is_object())
                     return fail("Shader source-program entry must be an object.");
                 noveltea::ShaderSourceProgramRequest source_request{
@@ -2043,19 +2053,19 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
                     variant_diagnostics;
                 program_diagnostics.insert(program_diagnostics.end(), result.diagnostics.begin(),
                                            result.diagnostics.end());
-                per_program[program] = {
-                    {"ok", true},
-                    {"success", variant_diagnostics.empty() && result.success()},
-                    {"outputs", source_program_outputs_to_json(program, result)},
-                    {"diagnostics", shader_compile_diagnostics_to_json(program_diagnostics)}};
+                per_program[program] = Json::object(
+                    {{"ok", true},
+                     {"success", variant_diagnostics.empty() && result.success()},
+                     {"outputs", source_program_outputs_to_json(program, result)},
+                     {"diagnostics", shader_compile_diagnostics_to_json(program_diagnostics)}});
             }
-            return ok({{"results", std::move(per_program)}});
+            return ok(Json::object({{"results", std::move(per_program)}}));
         }
 
-        auto outputs = nlohmann::json::array();
+        Json outputs = Json::array();
         std::vector<noveltea::ShaderCompileDiagnostic> diagnostics = std::move(variant_diagnostics);
         bool success = diagnostics.empty();
-        for (const auto& [program, value] : programs_it->items()) {
+        for (const auto& [program, value] : programs_it->object_range()) {
             if (!value.is_object())
                 return fail("Shader source-program entry must be an object.");
             noveltea::ShaderSourceProgramRequest source_request{
@@ -2071,26 +2081,26 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
             auto result = compiler.compile_source_program(source_request, options);
             success = success && result.success();
             auto serialized = source_program_outputs_to_json(program, result);
-            for (auto& output : serialized)
+            for (auto& output : serialized.array_range())
                 outputs.push_back(std::move(output));
             diagnostics.insert(diagnostics.end(), result.diagnostics.begin(),
                                result.diagnostics.end());
         }
-        return ok({{"success", success},
-                   {"outputs", std::move(outputs)},
-                   {"diagnostics", shader_compile_diagnostics_to_json(diagnostics)}});
+        return ok(Json::object({{"success", success},
+                                {"outputs", std::move(outputs)},
+                                {"diagnostics", shader_compile_diagnostics_to_json(diagnostics)}}));
     }
 
     if (command == "compiled-project-features") {
-        nlohmann::json error_response;
+        Json error_response;
         std::set<std::string> features;
         if (!compiled_project_from_request(request, error_response, &features))
             return error_response;
-        return ok({{"requiredFeatures", features}});
+        return ok(Json::object({{"requiredFeatures", features}}));
     }
 
     if (command == "export-package") {
-        nlohmann::json error_response;
+        Json error_response;
         auto project = compiled_project_from_request(request, error_response);
         if (!project)
             return error_response;
@@ -2098,18 +2108,18 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
         if (output.empty())
             return fail("Request requires outputPath.");
         const auto options = export_options_from_json(
-            json_access::value_or(request, "options", nlohmann::json::object()));
+            json_access::value_or(request, "options", Json(Json::object())));
         auto certified = certify_compiled_export(*project, options);
         if (!certified)
             return fail("Compiled project export readiness failed.",
                         compiled_diagnostics_to_json(certified.error()));
         auto result = ProjectPackageWriter::write_to_file(
             *project, filesystem_path_from_utf8(output), options);
-        return ok({{"success", result.success},
-                   {"diagnostics", export_diagnostics_to_json(result.diagnostics)},
-                   {"manifest", result.manifest},
-                   {"byteCount", result.byte_count},
-                   {"checksums", result.checksums}});
+        return ok(Json::object({{"success", result.success},
+                                {"diagnostics", export_diagnostics_to_json(result.diagnostics)},
+                                {"manifest", result.manifest},
+                                {"byteCount", result.byte_count},
+                                {"checksums", result.checksums}}));
     }
 
     return fail("Unknown command.");
@@ -2118,18 +2128,39 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
 } // namespace
 
 namespace noveltea::tooling {
+
+NativeOperationResult inspect_font(std::string_view request_json)
+{
+    const auto request = json_access::parse(request_json);
+    const auto path =
+        request ? json_access::member_as<std::string>(*request, "path") : std::nullopt;
+    if (!path)
+        return {
+            .exit_code = 1,
+            .response_json = json_access::dump(Json::object(
+                {{"ok", false}, {"error", "Font inspection requires an absolute file path."}}))};
+    const auto inspected = inspect_font_file(*path);
+    if (!inspected.error.empty())
+        return {.exit_code = 1,
+                .response_json =
+                    json_access::dump(Json::object({{"ok", false}, {"error", inspected.error}}))};
+    return {.exit_code = 0,
+            .response_json = json_access::dump(
+                Json::object({{"ok", true}, {"glyphCount", inspected.glyph_count}}))};
+}
+
 namespace {
 
 NativeOperationResult invoke_json_operation(std::string_view command, std::string_view request_json)
 {
-    const auto request = request_json.empty() ? nlohmann::json::object()
-                                              : nlohmann::json::parse(request_json, nullptr, false);
-    if (request.is_discarded()) {
-        return {.exit_code = 1, .response_json = fail("Malformed request JSON").dump()};
+    const auto request = request_json.empty() ? std::optional<Json>{Json::object()}
+                                              : json_access::parse(request_json);
+    if (!request) {
+        return {.exit_code = 1, .response_json = json_access::dump(fail("Malformed request JSON"))};
     }
-    auto response = run_command(command, request);
+    auto response = run_command(command, *request);
     return {.exit_code = json_access::value_or(response, "ok", false) ? 0 : 1,
-            .response_json = response.dump()};
+            .response_json = json_access::dump(response)};
 }
 
 std::uint64_t copy_result(const NativeOperationResult& result, std::uint8_t* response,
@@ -2171,29 +2202,29 @@ NativeOperationResult run_ui_test(std::string_view request_json)
     return invoke_json_operation("run-ui-test", request_json);
 }
 
-nlohmann::json run_retained_artifact_test(const std::filesystem::path& artifact_root,
-                                          const nlohmann::json& shader_variants,
-                                          const nlohmann::json& catalog,
-                                          const nlohmann::json& test_id,
-                                          const std::function<bool()>& cancelled,
-                                          const RetainedTestProgress& progress)
+Json run_retained_artifact_test(const std::filesystem::path& artifact_root,
+                                const Json& shader_variants, const Json& catalog,
+                                const Json& test_id, const std::function<bool()>& cancelled,
+                                const RetainedTestProgress& progress)
 {
     const auto gameplay = read_file(artifact_root / "gameplay.json");
     if (!gameplay)
         return fail("Retained compiled Project is unavailable.");
     const auto resources = artifact_root / "resources";
-    nlohmann::json request{{"project", nlohmann::json::parse(*gameplay, nullptr, false)},
-                           {"projectRoot", filesystem_path_to_utf8(resources)},
-                           {"shaderVariants", shader_variants}};
-    if (request.at("project").is_discarded())
+    const auto parsed_gameplay = json_access::parse(*gameplay);
+    if (!parsed_gameplay)
         return fail("Retained compiled Project is malformed.");
+    Json request = Json::object({{"project", *parsed_gameplay},
+                                 {"projectRoot", filesystem_path_to_utf8(resources)},
+                                 {"shaderVariants", shader_variants}});
     if (std::filesystem::exists(artifact_root / "shader-materials.json")) {
         const auto metadata = read_file(artifact_root / "shader-materials.json");
         if (!metadata)
             return fail("Retained shader metadata is unavailable.");
-        request["shaderMaterialMetadata"] = nlohmann::json::parse(*metadata, nullptr, false);
-        if (!request.at("shaderMaterialMetadata").is_object())
+        const auto parsed_metadata = json_access::parse(*metadata);
+        if (!parsed_metadata || !parsed_metadata->is_object())
             return fail("Retained shader metadata is malformed.");
+        request["shaderMaterialMetadata"] = *parsed_metadata;
     }
     const auto media_path = resources / "assets/.prepared-media/manifest.json";
     if (std::filesystem::exists(media_path)) {
@@ -2207,13 +2238,13 @@ nlohmann::json run_retained_artifact_test(const std::filesystem::path& artifact_
         return run_test_suite_impl(request, true, cancelled, progress);
     }
     const auto& entries = catalog.at("entries");
-    const auto found = std::find_if(entries.begin(), entries.end(),
+    const auto found = std::find_if(entries.array_range().begin(), entries.array_range().end(),
                                     [&](const auto& entry) { return entry.at("id") == test_id; });
-    if (found == entries.end() || found->at("status") != "runnable")
+    if (found == entries.array_range().end() || found->at("status") != "runnable")
         return fail("Retained Test is not runnable.");
     request["spec"] = found->at("spec");
     if (progress)
-        progress(0, 1, found->at("id").get_ref<const std::string&>());
+        progress(0, 1, found->at("id").as_string_view());
     if (found->at("runner") == "runtime-ui")
         request["useCompiledDefaultLocale"] = true;
     auto response = found->at("runner") == "runtime-ui"
@@ -2335,21 +2366,21 @@ extern "C" std::uint64_t noveltea_tooling_texturec_json(const std::uint8_t* requ
                                                         std::uint64_t response_capacity)
 {
     const auto input = noveltea::tooling::request_view(request, request_size);
-    const auto parsed = nlohmann::json::parse(input, nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_array()) {
+    const auto parsed = json_access::parse(input);
+    if (!parsed || !parsed->is_array()) {
         return noveltea::tooling::copy_result(
             {.exit_code = 2, .response_json = R"({"exitCode":2})"}, response, response_capacity);
     }
     std::vector<std::string> storage;
-    storage.reserve(parsed.size() + 1);
+    storage.reserve(parsed->size() + 1);
     storage.emplace_back("texturec");
-    for (const auto& value : parsed) {
+    for (const auto& value : parsed->array_range()) {
         if (!value.is_string()) {
             return noveltea::tooling::copy_result(
                 {.exit_code = 2, .response_json = R"({"exitCode":2})"}, response,
                 response_capacity);
         }
-        storage.push_back(value.get<std::string>());
+        storage.push_back(value.as<std::string>());
     }
     std::vector<const char*> argv;
     argv.reserve(storage.size());
@@ -2359,7 +2390,8 @@ extern "C" std::uint64_t noveltea_tooling_texturec_json(const std::uint8_t* requ
     std::fflush(stdout);
     std::fflush(stderr);
     return noveltea::tooling::copy_result(
-        {.exit_code = exit_code, .response_json = nlohmann::json{{"exitCode", exit_code}}.dump()},
+        {.exit_code = exit_code,
+         .response_json = json_access::dump(Json::object({{"exitCode", exit_code}}))},
         response, response_capacity);
 }
 
@@ -2369,21 +2401,21 @@ extern "C" std::uint64_t noveltea_tooling_shaderc_json(const std::uint8_t* reque
                                                        std::uint64_t response_capacity)
 {
     const auto input = noveltea::tooling::request_view(request, request_size);
-    const auto parsed = nlohmann::json::parse(input, nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_array()) {
+    const auto parsed = json_access::parse(input);
+    if (!parsed || !parsed->is_array()) {
         return noveltea::tooling::copy_result(
             {.exit_code = 2, .response_json = R"({"exitCode":2})"}, response, response_capacity);
     }
     std::vector<std::string> storage;
-    storage.reserve(parsed.size() + 1);
+    storage.reserve(parsed->size() + 1);
     storage.emplace_back("shaderc");
-    for (const auto& value : parsed) {
+    for (const auto& value : parsed->array_range()) {
         if (!value.is_string()) {
             return noveltea::tooling::copy_result(
                 {.exit_code = 2, .response_json = R"({"exitCode":2})"}, response,
                 response_capacity);
         }
-        storage.push_back(value.get<std::string>());
+        storage.push_back(value.as<std::string>());
     }
     std::vector<const char*> argv;
     argv.reserve(storage.size());
@@ -2393,6 +2425,7 @@ extern "C" std::uint64_t noveltea_tooling_shaderc_json(const std::uint8_t* reque
     std::fflush(stdout);
     std::fflush(stderr);
     return noveltea::tooling::copy_result(
-        {.exit_code = exit_code, .response_json = nlohmann::json{{"exitCode", exit_code}}.dump()},
+        {.exit_code = exit_code,
+         .response_json = json_access::dump(Json::object({{"exitCode", exit_code}}))},
         response, response_capacity);
 }

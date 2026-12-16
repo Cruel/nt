@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include "host/game_host.hpp"
 #include "host/layout_realizer.hpp"
 #include "host/preview_host.hpp"
@@ -44,7 +45,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace noveltea::host {
 
@@ -423,79 +424,90 @@ std::string minimal_compiled_project_fixture()
     std::ifstream file(path, std::ios::binary);
     REQUIRE(file.good());
     const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    auto project = nlohmann::json::parse(text, nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
-    project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
-                                                    {"source", "return {}\n"}};
-    return project.dump();
+    auto project = noveltea::core::json_access::parse(text).value();
+
+    project["resources"]["scripts"][0]["source"] =
+        jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}\n"}});
+    return noveltea::core::json_access::dump(project);
 }
 
 std::string localized_dialogue_cue_compiled_project_fixture()
 {
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
 
     constexpr core::MessageId message_id = 4;
-    project["definitions"]["dialogues"] = nlohmann::json::array(
-        {{{"id", "localized"},
-          {"displayName",
-           {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Localized"}}}}},
-          {"defaultSpeaker", nullptr},
-          {"settings", {{"logMode", "everything"}, {"showDisabledChoices", false}}},
-          {"stageSlots", nlohmann::json::array()},
-          {"mediaSlots", nlohmann::json::array()},
-          {"program",
-           {{"blocks",
-             nlohmann::json::array(
-                 {{{"id", "start"},
-                   {"kind", "sequence"},
-                   {"defaultSpeaker", nullptr},
-                   {"segments",
-                    nlohmann::json::array(
-                        {{{"id", "line"},
-                          {"kind", "line"},
-                          {"autosaveSafePoint", false},
-                          {"cues", nlohmann::json::array(
-                                       {{{"id", "localized-camera"},
-                                         {"kind", "camera"},
-                                         {"position", {{"offset", 8}, {"order", 0}}},
-                                         {"emphasis",
-                                          {{"kind", "flash"},
-                                           {"color", "#ffffff"},
-                                           {"opacity", 0.75},
-                                           {"durationMs", 60},
-                                           {"waitForCompletion", false},
-                                           {"skippable", true}}}}})},
-                          {"effects", nlohmann::json::array()},
-                          {"logged", true},
-                          {"showOnce", false},
-                          {"speaker", nullptr},
-                          {"text",
-                           {{"markup", "active-text"},
-                            {"source", {{"kind", "message"}, {"id", message_id}}}}}}})}}})},
-            {"edges", nlohmann::json::array()},
-            {"entryBlockId", "start"}}},
-          {"completion", {{"kind", "end"}}}}});
-    project["entrypoint"] = {{"kind", "dialogue"},
-                             {"dialogue", {{"kind", "dialogue"}, {"id", "localized"}}}};
+    project["definitions"]["dialogues"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "localized"},
+         {"displayName",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Localized"}})}})},
+         {"defaultSpeaker", nullptr},
+         {"settings",
+          jsoncons::json::object({{"logMode", "everything"}, {"showDisabledChoices", false}})},
+         {"stageSlots", jsoncons::json::array()},
+         {"mediaSlots", jsoncons::json::array()},
+         {"program",
+          jsoncons::json::object(
+              {{"blocks",
+                jsoncons::json::array({jsoncons::json::object(
+                    {{"id", "start"},
+                     {"kind", "sequence"},
+                     {"defaultSpeaker", nullptr},
+                     {"segments",
+                      jsoncons::json::array({jsoncons::json::object(
+                          {{"id", "line"},
+                           {"kind", "line"},
+                           {"autosaveSafePoint", false},
+                           {"cues",
+                            jsoncons::json::array({jsoncons::json::object(
+                                {{"id", "localized-camera"},
+                                 {"kind", "camera"},
+                                 {"position",
+                                  jsoncons::json::object({{"offset", 8}, {"order", 0}})},
+                                 {"emphasis", jsoncons::json::object({{"kind", "flash"},
+                                                                      {"color", "#ffffff"},
+                                                                      {"opacity", 0.75},
+                                                                      {"durationMs", 60},
+                                                                      {"waitForCompletion", false},
+                                                                      {"skippable", true}})}})})},
+                           {"effects", jsoncons::json::array()},
+                           {"logged", true},
+                           {"showOnce", false},
+                           {"speaker", nullptr},
+                           {"text", jsoncons::json::object(
+                                        {{"markup", "active-text"},
+                                         {"source", jsoncons::json::object(
+                                                        {{"kind", "message"},
+                                                         {"id", message_id}})}})}})})}})})},
+               {"edges", jsoncons::json::array()},
+               {"entryBlockId", "start"}})},
+         {"completion", jsoncons::json::object({{"kind", "end"}})}})});
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "localized"}})}});
 
     auto& english = project["localization"]["catalogs"][0];
-    english["entries"].push_back(
+    english["entries"].push_back(jsoncons::json::object(
         {{"messageId", message_id},
          {"value", "0123456789"},
-         {"dialogueCues", nlohmann::json::array({{{"id", "localized-camera"},
-                                                  {"position", {{"offset", 8}, {"order", 0}}}}})}});
+         {"dialogueCues",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"id", "localized-camera"},
+               {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})}})})}}));
 
-    auto spanish_locale = project["localization"]["locales"][0];
+    auto spanish_locale = jsoncons::json(project["localization"]["locales"][0]);
     spanish_locale["locale"] = "es";
     spanish_locale["nativeName"] = "español";
     spanish_locale["displayName"] = "español";
     project["localization"]["locales"].push_back(std::move(spanish_locale));
-    nlohmann::json spanish_entry = {{"messageId", message_id}, {"value", "abcdefghij"}};
-    spanish_entry["dialogueCues"] = nlohmann::json::array(
-        {{{"id", "localized-camera"}, {"position", {{"offset", 2}, {"order", 0}}}}});
-    project["localization"]["catalogs"].push_back(
-        {{"locale", "es"}, {"entries", nlohmann::json::array({std::move(spanish_entry)})}});
+    jsoncons::json spanish_entry =
+        jsoncons::json::object({{"messageId", message_id}, {"value", "abcdefghij"}});
+    spanish_entry["dialogueCues"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "localized-camera"},
+         {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})}})});
+    project["localization"]["catalogs"].push_back(jsoncons::json::object(
+        {{"locale", "es"}, {"entries", jsoncons::json::array({std::move(spanish_entry)})}}));
 
     auto decoded = core::decode_compiled_project(project, "localized-dialogue-host-test.json");
     if (!decoded)
@@ -503,139 +515,149 @@ std::string localized_dialogue_cue_compiled_project_fixture()
             UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " @ "
                                           << diagnostic.source_path);
     REQUIRE(decoded);
-    return project.dump();
+    return noveltea::core::json_access::dump(project);
 }
 
 std::string detached_spanish_catalog_compiled_project_fixture()
 {
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
-    auto locale = project["localization"]["locales"].front();
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+
+    auto locale = (project["localization"]["locales"]).at(0);
     locale["locale"] = "es";
     locale["nativeName"] = "español";
     locale["displayName"] = "español";
     locale["catalogPath"] = "localization/es.json";
     project["localization"]["locales"].push_back(std::move(locale));
-    return project.dump();
+    return noveltea::core::json_access::dump(project);
 }
 
 std::string spanish_default_compiled_project_fixture()
 {
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
-    auto locale = project["localization"]["locales"].front();
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+
+    auto locale = (project["localization"]["locales"]).at(0);
     locale["locale"] = "es";
     project["localization"]["locales"].push_back(std::move(locale));
-    auto catalog = project["localization"]["catalogs"].front();
+    auto catalog = (project["localization"]["catalogs"]).at(0);
     catalog["locale"] = "es";
     project["localization"]["catalogs"].push_back(std::move(catalog));
     project["localization"]["defaultLocale"] = "es";
-    return project.dump();
+    return noveltea::core::json_access::dump(project);
 }
 
 std::string navigable_compiled_project_fixture()
 {
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+
     auto& rooms = project["definitions"]["rooms"];
     REQUIRE(rooms.is_array());
     REQUIRE(rooms.size() == 1);
 
-    auto hall = rooms.front();
+    auto hall = (rooms).at(0);
     hall["id"] = "hall";
-    hall["description"] = {{"markup", "plain"},
-                           {"source", {{"kind", "inline"}, {"text", "Hall room."}}}};
-    hall["exits"] = nlohmann::json::array(
-        {{{"id", "south-exit"},
-          {"condition", {{"kind", "always"}}},
-          {"direction", "south"},
-          {"label", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "South"}}}}},
-          {"onRejected", nlohmann::json::array()},
-          {"target", {{"kind", "room"}, {"id", "start"}}},
-          {"transition", nullptr}}});
+    hall["description"] = jsoncons::json::object(
+        {{"markup", "plain"},
+         {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Hall room."}})}});
+    hall["exits"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "south-exit"},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
+         {"direction", "south"},
+         {"label",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "South"}})}})},
+         {"onRejected", jsoncons::json::array()},
+         {"target", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})},
+         {"transition", nullptr}})});
 
-    rooms.front()["description"] = {{"markup", "plain"},
-                                    {"source", {{"kind", "inline"}, {"text", "Start room."}}}};
-    rooms.front()["exits"] = nlohmann::json::array(
-        {{{"id", "north-exit"},
-          {"condition", {{"kind", "always"}}},
-          {"direction", "north"},
-          {"label", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "North"}}}}},
-          {"onRejected", nlohmann::json::array()},
-          {"target", {{"kind", "room"}, {"id", "hall"}}},
-          {"transition", nullptr}}});
+    (rooms).at(0)["description"] = jsoncons::json::object(
+        {{"markup", "plain"},
+         {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Start room."}})}});
+    (rooms).at(0)["exits"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "north-exit"},
+         {"condition", jsoncons::json::object({{"kind", "always"}})},
+         {"direction", "north"},
+         {"label",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "North"}})}})},
+         {"onRejected", jsoncons::json::array()},
+         {"target", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})},
+         {"transition", nullptr}})});
     rooms.push_back(std::move(hall));
-    project["roomStageMounts"]["hall"] = nlohmann::json::array();
-    return project.dump();
+    project["roomStageMounts"]["hall"] = jsoncons::json::array();
+    return noveltea::core::json_access::dump(project);
 }
 
 std::string lua_counter_compiled_project_fixture()
 {
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
-    project["properties"].push_back({{"id", "hook-count"},
-                                     {"label", "Hook Count"},
-                                     {"description", ""},
-                                     {"type", "integer"},
-                                     {"nullable", false},
-                                     {"defaultValue", 0},
-                                     {"enumValues", nlohmann::json::array()},
-                                     {"scope", "global"}});
-    project["resources"]["scripts"].push_back(
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+
+    project["properties"].push_back(jsoncons::json::object({{"id", "hook-count"},
+                                                            {"label", "Hook Count"},
+                                                            {"description", ""},
+                                                            {"type", "integer"},
+                                                            {"nullable", false},
+                                                            {"defaultValue", 0},
+                                                            {"enumValues", jsoncons::json::array()},
+                                                            {"scope", "global"}}));
+    project["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "counter-hooks"},
          {"source",
-          {{"kind", "inline-lua"},
-           {"source",
-            "return { before_enter = function() local count, present, err = "
-            "Game.prop('hook-count'); assert(present and err == nil); local ok, set_err = "
-            "Game.set_prop('hook-count', count + 1); assert(ok, set_err) end }"}}}});
-    project["definitions"]["rooms"][0]["scriptHooks"].push_back(
+          jsoncons::json::object(
+              {{"kind", "inline-lua"},
+               {"source",
+                "return { before_enter = function() local count, present, err = "
+                "Game.prop('hook-count'); assert(present and err == nil); local ok, set_err = "
+                "Game.set_prop('hook-count', count + 1); assert(ok, set_err) end }"}})}}));
+    project["definitions"]["rooms"][0]["scriptHooks"].push_back(jsoncons::json::object(
         {{"hook", "before-enter"},
          {"handler",
-          {{"module", {{"kind", "script"}, {"id", "counter-hooks"}}},
-           {"export", "before_enter"}}}});
-    return project.dump();
+          jsoncons::json::object(
+              {{"module", jsoncons::json::object({{"kind", "script"}, {"id", "counter-hooks"}})},
+               {"export", "before_enter"}})}}));
+    return noveltea::core::json_access::dump(project);
 }
 
 std::string asset_bootstrap_compiled_project_fixture()
 {
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
-    project["resources"]["scripts"][0]["source"] = {{"kind", "project-file"},
-                                                    {"path", "project:/scripts/bootstrap.lua"}};
-    return project.dump();
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+
+    project["resources"]["scripts"][0]["source"] = jsoncons::json::object(
+        {{"kind", "project-file"}, {"path", "project:/scripts/bootstrap.lua"}});
+    return noveltea::core::json_access::dump(project);
 }
 
 std::shared_ptr<assets::ZipAssetSource>
 runtime_package_source(std::string_view fixture,
                        std::span<const std::pair<std::string, std::string>> additional_files = {})
 {
-    auto project = nlohmann::json::parse(fixture, nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
+    auto project = noveltea::core::json_access::parse(fixture).value();
+
     const auto& display = project.at("settings").at("display");
     const auto& accessibility = project.at("settings").at("accessibility");
 
     core::PackageExportOptions options;
-    options.project_name = project.at("project").at("name").get<std::string>();
-    options.project_version = project.at("project").at("version").get<std::string>();
+    options.project_name = project.at("project").at("name").as<std::string>();
+    options.project_version = project.at("project").at("version").as<std::string>();
     options.created_by = "game-host-transaction-test";
-    options.display = {
+    options.display = jsoncons::json::object({
         {"reference_resolution",
-         {{"width", display.at("referenceResolution").at("width")},
-          {"height", display.at("referenceResolution").at("height")}}},
+         jsoncons::json::object({{"width", display.at("referenceResolution").at("width")},
+                                 {"height", display.at("referenceResolution").at("height")}})},
         {"world_raster_policy", display.at("worldRasterPolicy")},
         {"bar_color", display.at("barColor")},
-    };
-    options.accessibility = {
+    });
+    options.accessibility = jsoncons::json::object({
         {"ui_scale",
-         {{"enabled", accessibility.at("uiScale").at("enabled")},
-          {"minimum", accessibility.at("uiScale").at("minimum")},
-          {"maximum", accessibility.at("uiScale").at("maximum")}}},
+         jsoncons::json::object({{"enabled", accessibility.at("uiScale").at("enabled")},
+                                 {"minimum", accessibility.at("uiScale").at("minimum")},
+                                 {"maximum", accessibility.at("uiScale").at("maximum")}})},
         {"text_scale",
-         {{"enabled", accessibility.at("textScale").at("enabled")},
-          {"minimum", accessibility.at("textScale").at("minimum")},
-          {"maximum", accessibility.at("textScale").at("maximum")}}},
-    };
+         jsoncons::json::object({{"enabled", accessibility.at("textScale").at("enabled")},
+                                 {"minimum", accessibility.at("textScale").at("minimum")},
+                                 {"maximum", accessibility.at("textScale").at("maximum")}})},
+    });
 
     static std::atomic_uint64_t sequence = 0;
     const auto root = std::filesystem::temp_directory_path() /
@@ -679,14 +701,17 @@ constexpr const char* kRuntimeUiGenerationDocument = R"(
 
 TEST_CASE("Package and loose gameplay load require host support for a 3D Stage")
 {
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture());
-    project["stages"] = nlohmann::json::parse(
-        R"([{"id":"world","space":"world-3d","nodes":[
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    project["stages"] = noveltea::core::json_access::parse(
+                            R"([{"id":"world","space":"world-3d","nodes":[
              {"id":"camera","camera":{"projection":"perspective-3d"}}
-        ]}])");
+        ]}])")
+                            .value();
     project["roomStageMounts"]["start"] =
-        nlohmann::json::parse(R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])");
-    const auto gameplay = project.dump();
+        noveltea::core::json_access::parse(
+            R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])")
+            .value();
+    const auto gameplay = noveltea::core::json_access::dump(project);
     const auto source = runtime_package_source(gameplay);
     const auto package = runtime::resolve_running_game_package_source(source, "game.ntpkg");
     REQUIRE_FALSE(package);
@@ -940,36 +965,46 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    auto fixture_document = nlohmann::json::parse(spanish_default_compiled_project_fixture());
-    using Json = nlohmann::json;
+    auto fixture_document =
+        noveltea::core::json_access::parse(spanish_default_compiled_project_fixture()).value();
+    using Json = jsoncons::json;
     fixture_document["resources"]["assets"] = Json::array(
-        {{{"id", "gallery"},
-          {"kind", "image"},
-          {"path", "assets/gallery.png"},
-          {"sampling", "linear"},
-          {"width", 1920},
-          {"height", 1080},
-          {"aliases", Json::array()},
-          {"localized", Json::array({{{"locale", "es"},
-                                      {"state", "variant"},
-                                      {"asset", {{"kind", "asset"}, {"id", "gallery-es"}}}}})}},
-         {{"id", "gallery-es"},
-          {"kind", "image"},
-          {"path", "assets/gallery-es.png"},
-          {"sampling", "linear"},
-          {"width", 1920},
-          {"height", 1080},
-          {"aliases", Json::array()}}});
-    fixture_document["unlocks"] = {
-        {"gallery", {{"kind", "cg"}, {"asset", {{"kind", "asset"}, {"id", "gallery"}}}}}};
-    fixture_document["profileProperties"] = {
-        {"visits",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
-    const auto fixture = fixture_document.dump();
+        {jsoncons::json::object(
+             {{"id", "gallery"},
+              {"kind", "image"},
+              {"path", "assets/gallery.png"},
+              {"sampling", "linear"},
+              {"width", 1920},
+              {"height", 1080},
+              {"aliases", Json::array()},
+              {"localized", Json::array({jsoncons::json::object(
+                                {{"locale", "es"},
+                                 {"state", "variant"},
+                                 {"asset", jsoncons::json::object(
+                                               {{"kind", "asset"}, {"id", "gallery-es"}})}})})}}),
+         jsoncons::json::object({{"id", "gallery-es"},
+                                 {"kind", "image"},
+                                 {"path", "assets/gallery-es.png"},
+                                 {"sampling", "linear"},
+                                 {"width", 1920},
+                                 {"height", 1080},
+                                 {"aliases", Json::array()}})});
+    fixture_document["unlocks"] = jsoncons::json::object(
+        {{"gallery",
+          jsoncons::json::object(
+              {{"kind", "cg"},
+               {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "gallery"}})}})}});
+    fixture_document["profileProperties"] =
+        jsoncons::json::object({{"visits", jsoncons::json::object({{"type", "integer"},
+                                                                   {"nullable", false},
+                                                                   {"hasDefault", true},
+                                                                   {"defaultValue", 0}})}});
+    const auto fixture = noveltea::core::json_access::dump(fixture_document);
     project_assets->add("minimal.json", assets::AssetBytes(fixture.begin(), fixture.end()),
                         "game-host-profile");
     assets.mount("project", project_assets);
-    auto decoded = core::decode_compiled_project(nlohmann::json::parse(fixture), "minimal.json");
+    auto decoded = core::decode_compiled_project(
+        noveltea::core::json_access::parse(fixture).value(), "minimal.json");
     if (!decoded)
         for (const auto& diagnostic : decoded.error())
             UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
@@ -1186,12 +1221,13 @@ TEST_CASE("GameHost publishes JSON data Asset IDs to frontend Layout Lua")
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    auto document = nlohmann::json::parse(minimal_compiled_project_fixture());
-    document["resources"]["assets"].push_back({{"id", "catalog"},
-                                               {"kind", "data"},
-                                               {"path", "assets/data/catalog.json"},
-                                               {"aliases", nlohmann::json::array()}});
-    const auto fixture = document.dump();
+    auto document = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "catalog"},
+                                {"kind", "data"},
+                                {"path", "assets/data/catalog.json"},
+                                {"aliases", jsoncons::json::array()}}));
+    const auto fixture = noveltea::core::json_access::dump(document);
     project_assets->add("minimal-data.json", assets::AssetBytes(fixture.begin(), fixture.end()),
                         "game-host-data-test");
     const std::string catalog = R"({"name":"frontend","nested":{"count":3}})";
@@ -1332,19 +1368,23 @@ TEST_CASE("GameHost VN Auto and Skip preserve Rollforward until accepted Continu
 {
     using namespace std::chrono_literals;
     test::RuntimeUiLifecycleFixture fixture;
-    auto project = nlohmann::json::parse(localized_dialogue_cue_compiled_project_fixture());
+    auto project =
+        noveltea::core::json_access::parse(localized_dialogue_cue_compiled_project_fixture())
+            .value();
     auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
-    segments[0]["cues"] = nlohmann::json::array();
-    for (auto& catalog : project["localization"]["catalogs"])
-        for (auto& entry : catalog["entries"])
+    segments[0]["cues"] = jsoncons::json::array();
+    for (auto& catalog : (project["localization"]["catalogs"]).array_range())
+        for (auto& entry : catalog["entries"].array_range())
             entry.erase("dialogueCues");
-    auto next = segments[0];
+    auto next = jsoncons::json(segments[0]);
     next["id"] = "second";
-    next["text"] = {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Second"}}}};
+    next["text"] = jsoncons::json::object(
+        {{"markup", "plain"},
+         {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Second"}})}});
     segments.push_back(next);
     next["id"] = "third";
     segments.push_back(next);
-    const auto encoded = project.dump();
+    const auto encoded = noveltea::core::json_access::dump(project);
     fixture.project_assets().add("vn.json", assets::AssetBytes(encoded.begin(), encoded.end()),
                                  "game-host-vn-playback");
     REQUIRE(fixture.initialize());
@@ -1505,22 +1545,26 @@ TEST_CASE("GameHost Audio Filter ramps snap through semantic and VN Skip inputs"
           "[vn-playback][audio]")
 {
     using namespace std::chrono_literals;
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
     const bool vn_skip = GENERATE(false, true);
     test::RuntimeUiLifecycleFixture fixture;
-    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
+    auto project =
+        noveltea::core::json_access::parse(localized_dialogue_cue_compiled_project_fixture())
+            .value();
     auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
-    segments[0]["text"] = {{"markup", "plain"},
-                           {"source", {{"kind", "inline"}, {"text", "First"}}}};
-    segments[0]["cues"] = Json::array({{{"id", "muffle"},
-                                        {"kind", "audio-filter"},
-                                        {"position", {{"offset", 1}, {"order", 0}}},
-                                        {"action", "upsert"},
-                                        {"target", {{"kind", "bus"}, {"purpose", "music"}}},
-                                        {"filterKind", "low-pass"},
-                                        {"params", {{"cutoffHz", 400}, {"order", 4}, {"wet", 1}}},
-                                        {"fadeMs", 1000}}});
-    auto next = segments[0];
+    segments[0]["text"] = jsoncons::json::object(
+        {{"markup", "plain"},
+         {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "First"}})}});
+    segments[0]["cues"] = Json::array({jsoncons::json::object(
+        {{"id", "muffle"},
+         {"kind", "audio-filter"},
+         {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+         {"action", "upsert"},
+         {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "music"}})},
+         {"filterKind", "low-pass"},
+         {"params", jsoncons::json::object({{"cutoffHz", 400}, {"order", 4}, {"wet", 1}})},
+         {"fadeMs", 1000}})});
+    auto next = jsoncons::json(segments[0]);
     next["id"] = "second";
     next["text"]["source"]["text"] = "Second";
     next["cues"][0]["id"] = "clear";
@@ -1528,10 +1572,10 @@ TEST_CASE("GameHost Audio Filter ramps snap through semantic and VN Skip inputs"
     next["cues"][0]["filterKind"] = "all";
     next["cues"][0]["params"] = nullptr;
     segments.push_back(next);
-    for (auto& catalog : project["localization"]["catalogs"])
-        for (auto& entry : catalog["entries"])
+    for (auto& catalog : (project["localization"]["catalogs"]).array_range())
+        for (auto& entry : catalog["entries"].array_range())
             entry.erase("dialogueCues");
-    const auto encoded = project.dump();
+    const auto encoded = noveltea::core::json_access::dump(project);
     fixture.project_assets().add("filter-skip.json",
                                  assets::AssetBytes(encoded.begin(), encoded.end()), "filter-skip");
     REQUIRE(fixture.initialize());
@@ -1614,64 +1658,76 @@ TEST_CASE("GameHost active Voice remains occurrence-bound across player replacem
           "[phase5a][input][voice-locale]")
 {
     using namespace std::chrono_literals;
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
     const bool explicit_source = GENERATE(false, true);
     CAPTURE(explicit_source);
     test::RuntimeUiLifecycleFixture fixture;
-    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
-    project["localization"]["audioLocales"] = {"ja"};
+    auto project =
+        noveltea::core::json_access::parse(localized_dialogue_cue_compiled_project_fixture())
+            .value();
+    project["localization"]["audioLocales"] = jsoncons::json::array({"ja"});
     project["resources"]["assets"] = Json::array(
-        {{{"id", "voice"},
-          {"kind", "audio"},
-          {"path", "assets/voice.ogg"},
-          {"aliases", Json::array()},
-          {"localized", Json::array({{{"locale", "es"},
-                                      {"state", "variant"},
-                                      {"asset", {{"kind", "asset"}, {"id", "voice-es"}}}}})}},
-         {{"id", "voice-es"},
-          {"kind", "audio"},
-          {"path", "assets/voice-es.ogg"},
-          {"aliases", Json::array()}},
-         {{"id", "other"},
-          {"kind", "audio"},
-          {"path", "assets/other.ogg"},
-          {"aliases", Json::array()},
-          {"localized", Json::array({{{"locale", "ja"},
-                                      {"state", "variant"},
-                                      {"asset", {{"kind", "asset"}, {"id", "other-ja"}}}}})}},
-         {{"id", "other-ja"},
-          {"kind", "audio"},
-          {"path", "assets/other-ja.ogg"},
-          {"aliases", Json::array()}}});
+        {jsoncons::json::object(
+             {{"id", "voice"},
+              {"kind", "audio"},
+              {"path", "assets/voice.ogg"},
+              {"aliases", Json::array()},
+              {"localized", Json::array({jsoncons::json::object(
+                                {{"locale", "es"},
+                                 {"state", "variant"},
+                                 {"asset", jsoncons::json::object(
+                                               {{"kind", "asset"}, {"id", "voice-es"}})}})})}}),
+         jsoncons::json::object({{"id", "voice-es"},
+                                 {"kind", "audio"},
+                                 {"path", "assets/voice-es.ogg"},
+                                 {"aliases", Json::array()}}),
+         jsoncons::json::object(
+             {{"id", "other"},
+              {"kind", "audio"},
+              {"path", "assets/other.ogg"},
+              {"aliases", Json::array()},
+              {"localized", Json::array({jsoncons::json::object(
+                                {{"locale", "ja"},
+                                 {"state", "variant"},
+                                 {"asset", jsoncons::json::object(
+                                               {{"kind", "asset"}, {"id", "other-ja"}})}})})}}),
+         jsoncons::json::object({{"id", "other-ja"},
+                                 {"kind", "audio"},
+                                 {"path", "assets/other-ja.ogg"},
+                                 {"aliases", Json::array()}})});
     if (explicit_source)
         project["resources"]["assets"][0]["localized"].push_back(
-            {{"locale", "ja"}, {"state", "source"}});
+            jsoncons::json::object({{"locale", "ja"}, {"state", "source"}}));
     auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
-    const Json cue = {{"id", "voice"},
-                      {"kind", "voice"},
-                      {"position", {{"offset", 0}, {"order", 0}}},
-                      {"asset", {{"kind", "asset"}, {"id", "voice"}}},
-                      {"pausePolicy", "gameplay"},
-                      {"gain", 1.0},
-                      {"pan", 0.0},
-                      {"waitForCompletion", false},
-                      {"skipBehavior", "stop"}};
+    const Json cue = jsoncons::json::object(
+        {{"id", "voice"},
+         {"kind", "voice"},
+         {"position", jsoncons::json::object({{"offset", 0}, {"order", 0}})},
+         {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "voice"}})},
+         {"pausePolicy", "gameplay"},
+         {"gain", 1.0},
+         {"pan", 0.0},
+         {"waitForCompletion", false},
+         {"skipBehavior", "stop"}});
     segments[0]["cues"] = Json::array({cue});
-    for (auto& catalog : project["localization"]["catalogs"])
-        for (auto& entry : catalog["entries"])
+    for (auto& catalog : (project["localization"]["catalogs"]).array_range())
+        for (auto& entry : catalog["entries"].array_range())
             if (entry.contains("dialogueCues"))
-                entry["dialogueCues"] =
-                    Json::array({{{"id", "voice"}, {"position", {{"offset", 0}, {"order", 0}}}}});
-    auto next = segments[0];
+                entry["dialogueCues"] = Json::array({jsoncons::json::object(
+                    {{"id", "voice"},
+                     {"position", jsoncons::json::object({{"offset", 0}, {"order", 0}})}})});
+    auto next = jsoncons::json(segments[0]);
     next["id"] = "second";
-    next["text"] = {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Second"}}}};
+    next["text"] = jsoncons::json::object(
+        {{"markup", "plain"},
+         {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Second"}})}});
     next["cues"][0]["id"] = "second-voice";
     segments.push_back(next);
     next["id"] = "third";
     next["text"]["source"]["text"] = "Third";
     next["cues"][0]["id"] = "third-voice";
     segments.push_back(next);
-    const auto encoded = project.dump();
+    const auto encoded = noveltea::core::json_access::dump(project);
     fixture.project_assets().add("voice.json", assets::AssetBytes(encoded.begin(), encoded.end()),
                                  "phase5a-active-voice");
     REQUIRE(fixture.initialize());
@@ -1861,48 +1917,63 @@ TEST_CASE("GameHost active Voice remains occurrence-bound across player replacem
 TEST_CASE("GameHost Title starts exactly one accepted Profile playthrough",
           "[phase5a][profile][title]")
 {
-    using Json = nlohmann::json;
-    auto project = Json::parse(lua_counter_compiled_project_fixture());
-    project["profileProperties"] = {
-        {"starts",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    using Json = jsoncons::json;
+    auto project =
+        noveltea::core::json_access::parse(lua_counter_compiled_project_fixture()).value();
+    project["profileProperties"] =
+        jsoncons::json::object({{"starts", jsoncons::json::object({{"type", "integer"},
+                                                                   {"nullable", false},
+                                                                   {"hasDefault", true},
+                                                                   {"defaultValue", 0}})}});
     // Room hooks intentionally cannot write Profile progression; run both
     // writes in a foreground Scene instruction instead.
     const auto event = [](Json instruction) {
-        return Json{{"id", instruction.at("id")},
-                    {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-                    {"completionDependencies", Json::array()},
-                    {"instruction", std::move(instruction)}};
+        return Json(Json::object(
+            {{"id", instruction.at("id")},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+             {"completionDependencies", Json::array()},
+             {"instruction", std::move(instruction)}}));
     };
-    project["definitions"]["scenes"] = Json::array(
-        {{{"id", "title-witness"},
-          {"displayName",
-           {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Title witness"}}}}},
-          {"inputs", Json::array()},
-          {"outcomes", Json::array()},
-          {"stage", {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
-          {"program",
-           {{"events",
-             Json::array(
-                 {event({{"id", "started"},
-                         {"kind", "run-lua"},
-                         {"mayYield", true},
-                         {"autosaveSafePoint", false},
-                         {"source",
-                          "assert(Game.set_prop('hook-count', 1)); "
-                          "assert(Game.profile.set('starts', Game.profile.get('starts') + 1))"}}),
-                  event({{"id", "line"},
-                         {"kind", "show-text"},
-                         {"autosaveSafePoint", false},
-                         {"speaker", nullptr},
-                         {"wait", "input"},
-                         {"text",
-                          {{"markup", "plain"},
-                           {"source", {{"kind", "inline"}, {"text", "Started"}}}}}})})}}},
-          {"terminal", {{"kind", "complete-game"}}}}});
-    project["entrypoint"] = {{"kind", "scene"},
-                             {"scene", {{"kind", "scene"}, {"id", "title-witness"}}}};
-    const auto encoded = project.dump();
+    project["definitions"]["scenes"] = Json::array({jsoncons::json::object(
+        {{"id", "title-witness"},
+         {"displayName", jsoncons::json::object(
+                             {{"markup", "plain"},
+                              {"source", jsoncons::json::object(
+                                             {{"kind", "inline"}, {"text", "Title witness"}})}})},
+         {"inputs", Json::array()},
+         {"outcomes", Json::array()},
+         {"stage", jsoncons::json::object(
+                       {{"kind", "staged-room"},
+                        {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}})},
+         {"program",
+          jsoncons::json::object(
+              {{"events",
+                Json::array(
+                    {event(jsoncons::json::object(
+                         {{"id", "started"},
+                          {"kind", "run-lua"},
+                          {"mayYield", true},
+                          {"autosaveSafePoint", false},
+                          {"source",
+                           "assert(Game.set_prop('hook-count', 1)); "
+                           "assert(Game.profile.set('starts', Game.profile.get('starts') + 1))"}})),
+                     event(jsoncons::json::object(
+                         {{"id", "line"},
+                          {"kind", "show-text"},
+                          {"autosaveSafePoint", false},
+                          {"speaker", nullptr},
+                          {"wait", "input"},
+                          {"text", jsoncons::json::object(
+                                       {{"markup", "plain"},
+                                        {"source",
+                                         jsoncons::json::object({{"kind", "inline"},
+                                                                 {"text", "Started"}})}})}}))})}})},
+         {"terminal", jsoncons::json::object({{"kind", "complete-game"}})}})});
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "title-witness"}})}});
+    const auto encoded = noveltea::core::json_access::dump(project);
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     project_assets->add("title.json", assets::AssetBytes(encoded.begin(), encoded.end()),
@@ -2228,11 +2299,14 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    auto document = nlohmann::json::parse(navigable_compiled_project_fixture());
-    document["profileProperties"] = {
-        {"visits",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
-    const auto project = document.dump();
+    auto document =
+        noveltea::core::json_access::parse(navigable_compiled_project_fixture()).value();
+    document["profileProperties"] =
+        jsoncons::json::object({{"visits", jsoncons::json::object({{"type", "integer"},
+                                                                   {"nullable", false},
+                                                                   {"hasDefault", true},
+                                                                   {"defaultValue", 0}})}});
+    const auto project = noveltea::core::json_access::dump(document);
     project_assets->add("navigable.json", assets::AssetBytes(project.begin(), project.end()),
                         "preview-navigation-test");
     assets.mount("project", project_assets);
@@ -2816,44 +2890,54 @@ TEST_CASE("GameHost rolls back when initial predecessor realization fails")
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
-    const auto baseline_fixture = project.dump();
-    project["definitions"]["scenes"].push_back(
-        {{"displayName", {{"markup", "plain"}, {"source", {{"kind", "message"}, {"id", 1}}}}},
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+
+    const auto baseline_fixture = noveltea::core::json_access::dump(project);
+    project["definitions"]["scenes"].push_back(jsoncons::json::object(
+        {{"displayName",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "message"}, {"id", 1}})}})},
          {"id", "startup-transition"},
-         {"inputs", nlohmann::json::array()},
-         {"outcomes", nlohmann::json::array()},
+         {"inputs", jsoncons::json::array()},
+         {"outcomes", jsoncons::json::array()},
          {"program",
-          {{"events",
-            nlohmann::json::array(
-                {{{"completionDependencies", nlohmann::json::array()},
-                  {"id", "startup-fade"},
-                  {"instruction",
-                   {{"children", nlohmann::json::array({{{"asset", nullptr},
-                                                         {"color", "#000000"},
-                                                         {"fit", "cover"},
-                                                         {"id", "startup-background"},
-                                                         {"kind", "set-background"},
-                                                         {"material", nullptr}}})},
-                    {"color", "#000000"},
-                    {"durationMs", 250},
-                    {"id", "startup-fade"},
-                    {"kind", "transition-group"},
-                    {"owner", "invocation"},
-                    {"skippable", true},
-                    {"transitionKind", "fade"},
-                    {"waitForCompletion", true}}},
-                  {"timeline", {{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}}}}})}}},
+          jsoncons::json::object(
+              {{"events", jsoncons::json::array({jsoncons::json::object(
+                              {{"completionDependencies", jsoncons::json::array()},
+                               {"id", "startup-fade"},
+                               {"instruction",
+                                jsoncons::json::object(
+                                    {{"children", jsoncons::json::array({jsoncons::json::object(
+                                                      {{"asset", nullptr},
+                                                       {"color", "#000000"},
+                                                       {"fit", "cover"},
+                                                       {"id", "startup-background"},
+                                                       {"kind", "set-background"},
+                                                       {"material", nullptr}})})},
+                                     {"color", "#000000"},
+                                     {"durationMs", 250},
+                                     {"id", "startup-fade"},
+                                     {"kind", "transition-group"},
+                                     {"owner", "invocation"},
+                                     {"skippable", true},
+                                     {"transitionKind", "fade"},
+                                     {"waitForCompletion", true}})},
+                               {"timeline", jsoncons::json::object({{"durationMs", 0},
+                                                                    {"startMs", 0},
+                                                                    {"trackId", "main"}})}})})}})},
          {"stage",
-          {{"background",
-            {{"asset", nullptr}, {"color", "#101010"}, {"fit", "cover"}, {"material", nullptr}}},
-           {"kind", "blank"},
-           {"layout", nullptr}}},
-         {"terminal", {{"kind", "complete-game"}}}});
-    project["entrypoint"] = {{"kind", "scene"},
-                             {"scene", {{"id", "startup-transition"}, {"kind", "scene"}}}};
-    const auto fixture = project.dump();
+          jsoncons::json::object({{"background", jsoncons::json::object({{"asset", nullptr},
+                                                                         {"color", "#101010"},
+                                                                         {"fit", "cover"},
+                                                                         {"material", nullptr}})},
+                                  {"kind", "blank"},
+                                  {"layout", nullptr}})},
+         {"terminal", jsoncons::json::object({{"kind", "complete-game"}})}}));
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"id", "startup-transition"}, {"kind", "scene"}})}});
+    const auto fixture = noveltea::core::json_access::dump(project);
     project_assets->add("minimal.json",
                         assets::AssetBytes(baseline_fixture.begin(), baseline_fixture.end()),
                         "game-host-predecessor-rollback-baseline-test");
@@ -3021,17 +3105,20 @@ TEST_CASE("Rejected runtime package validation does not advance the live asset g
     const auto source_generation = assets.source_generation_on_owner();
     scripts.requests.clear();
 
-    auto candidate_project = nlohmann::json::parse(fixture, nullptr, false);
-    REQUIRE_FALSE(candidate_project.is_discarded());
-    candidate_project["resources"]["scripts"].push_back(
+    auto candidate_project = noveltea::core::json_access::parse(fixture).value();
+
+    candidate_project["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "candidate-compose"},
          {"source",
-          {{"kind", "project-file"}, {"path", "project:/scripts/candidate-compose.lua"}}}});
-    candidate_project["definitions"]["rooms"][0]["scriptHooks"].push_back(
+          jsoncons::json::object(
+              {{"kind", "project-file"}, {"path", "project:/scripts/candidate-compose.lua"}})}}));
+    candidate_project["definitions"]["rooms"][0]["scriptHooks"].push_back(jsoncons::json::object(
         {{"hook", "resolve"},
          {"handler",
-          {{"module", {{"id", "candidate-compose"}, {"kind", "script"}}}, {"export", "compose"}}}});
-    const auto candidate_fixture = candidate_project.dump();
+          jsoncons::json::object({{"module", jsoncons::json::object({{"id", "candidate-compose"},
+                                                                     {"kind", "script"}})},
+                                  {"export", "compose"}})}}));
+    const auto candidate_fixture = noveltea::core::json_access::dump(candidate_project);
     const std::array candidate_files = {std::pair<std::string, std::string>{
         "scripts/candidate-compose.lua",
         "return { compose = function(context, presentation) end }"}};
@@ -3236,12 +3323,13 @@ TEST_CASE("GameHost advances only admitted loaded-game runtime work")
 TEST_CASE("Model Controllers merge parent-first and keep authored tracked regions authoritative",
           "[model-controller]")
 {
-    auto document = nlohmann::json::parse(minimal_compiled_project_fixture());
-    document["resources"]["assets"].push_back(nlohmann::json::parse(R"({
+    auto document = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
         "id":"model-prop","kind":"model","path":"assets/.prepared-models/model-prop/model.ntpm",
         "aliases":[]
-    })"));
-    document["stages"].push_back(nlohmann::json::parse(R"({
+    })")
+                                                  .value());
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
         "id":"model-world","space":"world-3d","nodes":[
             {"id":"camera","camera":{"projection":"perspective-3d"}},
             {"id":"parent","controller":{"script":{"kind":"script","id":"parent-controller"}},
@@ -3255,11 +3343,13 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
                      "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}]}]}
         ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
                      "target":{"kind":"viewport"}}]
-    })"));
+    })")
+                                     .value());
     const auto module = [&](std::string id, std::string source) {
-        document["resources"]["scripts"].push_back(
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", std::move(id)},
-             {"source", {{"kind", "inline-lua"}, {"source", std::move(source)}}}});
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", std::move(source)}})}}));
     };
     module("parent-controller", R"(
         return {on_update=function(ctx)
@@ -3432,38 +3522,52 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    project["inputActions"] = {
-        {"move_right", {{"keyboard", {"right"}}, {"gamepad", {"gamepad_dpad_right"}}}}};
-    const auto controller =
-        nlohmann::json{{"script", {{"kind", "script"}, {"id", "controller"}}}, {"fixedStepMs", 10}};
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    project["inputActions"] = jsoncons::json::object(
+        {{"move_right",
+          jsoncons::json::object({{"keyboard", jsoncons::json::array({"right"})},
+                                  {"gamepad", jsoncons::json::array({"gamepad_dpad_right"})}})}});
+    const auto controller = jsoncons::json(jsoncons::json::object(
+        {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "controller"}})},
+         {"fixedStepMs", 10}}));
     auto& nodes = project["stages"][0]["nodes"];
     nodes[0]["controller"] = controller;
-    nodes[0]["children"] = nlohmann::json::array({{{"id", "child"}, {"controller", controller}}});
-    nodes[0]["children"][0]["inputRegion"] = {
-        {"shape", "rect"}, {"rect", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
-    nodes[0]["children"][0]["text"] = {
-        {"content", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Before"}}}}},
-        {"bounds", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
-    nodes.push_back(
-        {{"id", "fault"}, {"controller", {{"script", {{"kind", "script"}, {"id", "fault"}}}}}});
-    auto fault_overlay = project["stages"][0];
+    nodes[0]["children"] = jsoncons::json::array(
+        {jsoncons::json::object({{"id", "child"}, {"controller", controller}})});
+    nodes[0]["children"][0]["inputRegion"] = jsoncons::json::object(
+        {{"shape", "rect"},
+         {"rect", jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}})}});
+    nodes[0]["children"][0]["text"] = jsoncons::json::object(
+        {{"content",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Before"}})}})},
+         {"bounds", jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}})}});
+    nodes.push_back(jsoncons::json::object(
+        {{"id", "fault"},
+         {"controller",
+          jsoncons::json::object(
+              {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "fault"}})}})}}));
+    auto fault_overlay = jsoncons::json(project["stages"][0]);
     fault_overlay["id"] = "fault-overlay";
-    auto overlay_camera = nodes[0];
+    auto overlay_camera = jsoncons::json(nodes[0]);
     overlay_camera.erase("controller");
-    auto overlay_fault = nodes[0]["children"][0];
-    overlay_fault["controller"] = nodes.back()["controller"];
+    auto overlay_fault = jsoncons::json(nodes[0]["children"][0]);
+    overlay_fault["controller"] = nodes[nodes.size() - 1]["controller"];
     overlay_fault.erase("text");
-    overlay_camera["children"] = nlohmann::json::array({overlay_fault});
-    fault_overlay["nodes"] = nlohmann::json::array({overlay_camera});
+    overlay_camera["children"] = jsoncons::json::array({overlay_fault});
+    fault_overlay["nodes"] = jsoncons::json::array({overlay_camera});
     project["stages"].push_back(std::move(fault_overlay));
-    project["sessionStages"] = nlohmann::json::parse(R"([
+    project["sessionStages"] = noveltea::core::json_access::parse(R"([
       {"slotId":"fault-overlay","stage":{"kind":"stage","id":"fault-overlay"}}
-    ])");
+    ])")
+                                   .value();
     auto& modules = project["resources"]["scripts"];
     const auto add_module = [&](std::string id, std::string source) {
-        modules.push_back({{"id", std::move(id)},
-                           {"source", {{"kind", "inline-lua"}, {"source", std::move(source)}}}});
+        modules.push_back(jsoncons::json::object(
+            {{"id", std::move(id)},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", std::move(source)}})}}));
     };
     add_module("helper", "local n = 0; return { next = function() n = n + 1; return n end }");
     add_module("controller", R"(
@@ -3584,7 +3688,7 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
             UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " @ "
                                           << diagnostic.source_path);
     REQUIRE(decoded);
-    const auto fixture = project.dump();
+    const auto fixture = noveltea::core::json_access::dump(project);
     project_assets->add("controller.json", assets::AssetBytes(fixture.begin(), fixture.end()),
                         "game-host-test");
     assets.mount("project", project_assets);
@@ -3858,21 +3962,26 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
+    auto project = noveltea::core::json_access::parse(navigable_compiled_project_fixture()).value();
     auto& nodes = project["stages"][0]["nodes"];
-    nodes[0]["controller"] = {{"script", {{"kind", "script"}, {"id", "gameplay"}}}};
-    nodes.push_back(
+    nodes[0]["controller"] = jsoncons::json::object(
+        {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "gameplay"}})}});
+    nodes.push_back(jsoncons::json::object(
         {{"id", "unscaled"},
          {"controller",
-          {{"script", {{"kind", "script"}, {"id", "unscaled"}}}, {"clock", "unscaled"}}}});
-    project["stages"].push_back(nlohmann::json::parse(R"({
+          jsoncons::json::object(
+              {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "unscaled"}})},
+               {"clock", "unscaled"}})}}));
+    project["stages"].push_back(noveltea::core::json_access::parse(R"({
       "id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
         {"id":"shared-camera","camera":{"projection":"canvas-2d"}},
         {"id":"continuous-owner","controller":{
           "script":{"kind":"script","id":"unscaled"},"clock":"unscaled"}}
-      ]})"));
-    const auto shared_mount =
-        nlohmann::json::parse(R"({"slotId":"shared","stage":{"kind":"stage","id":"shared"}})");
+      ]})")
+                                    .value());
+    const auto shared_mount = noveltea::core::json_access::parse(
+                                  R"({"slotId":"shared","stage":{"kind":"stage","id":"shared"}})")
+                                  .value();
     project["roomStageMounts"]["start"].push_back(shared_mount);
     project["roomStageMounts"]["hall"].push_back(shared_mount);
     const auto module = R"(
@@ -3905,9 +4014,10 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
         }
     )";
     for (const auto* id : {"gameplay", "unscaled"})
-        project["resources"]["scripts"].push_back(
-            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", module}}}});
-    const auto encoded = project.dump();
+        project["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", id},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", module}})}}));
+    const auto encoded = noveltea::core::json_access::dump(project);
     project_assets->add("transients.json", assets::AssetBytes(encoded.begin(), encoded.end()),
                         "game-host-test");
     assets.mount("project", project_assets);
@@ -4065,24 +4175,27 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
 TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses background authority",
           "[stage-activity][phase5a][profile]")
 {
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    auto project = Json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    project["profileProperties"] = {
-        {"visits",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
-    project["properties"].push_back({{"id", "count"},
-                                     {"label", "Count"},
-                                     {"description", ""},
-                                     {"scope", "global"},
-                                     {"type", "integer"},
-                                     {"enumValues", Json::array()},
-                                     {"nullable", false},
-                                     {"defaultValue", 7}});
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    project["profileProperties"] =
+        jsoncons::json::object({{"visits", jsoncons::json::object({{"type", "integer"},
+                                                                   {"nullable", false},
+                                                                   {"hasDefault", true},
+                                                                   {"defaultValue", 0}})}});
+    project["properties"].push_back(jsoncons::json::object({{"id", "count"},
+                                                            {"label", "Count"},
+                                                            {"description", ""},
+                                                            {"scope", "global"},
+                                                            {"type", "integer"},
+                                                            {"enumValues", Json::array()},
+                                                            {"nullable", false},
+                                                            {"defaultValue", 7}}));
     auto add_script = [&](const char* id, const char* source) {
-        project["resources"]["scripts"].push_back(
-            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", source}}}});
+        project["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", id},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", source}})}}));
     };
     add_script("background", R"(
         return {
@@ -4127,29 +4240,33 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
         }
     )");
     const auto attach = [](const char* id) {
-        return Json{{"script", {{"kind", "script"}, {"id", id}}}};
+        return Json(
+            Json::object({{"script", jsoncons::json::object({{"kind", "script"}, {"id", id}})}}));
     };
     project["stages"][0]["nodes"][0]["controller"] = attach("background");
-    auto overlay = project["stages"][0];
+    auto overlay = jsoncons::json(project["stages"][0]);
     overlay["id"] = "overlay";
     project["stages"].push_back(overlay);
-    project["sessionStages"] = Json::parse(R"([
+    project["sessionStages"] = noveltea::core::json_access::parse(R"([
       {"slotId":"visible","stage":{"kind":"stage","id":"overlay"},"duringModalActivity":"visible"},
       {"slotId":"hidden","stage":{"kind":"stage","id":"overlay"},"duringModalActivity":"hide"}
-    ])");
-    auto activity = project["stages"][0];
+    ])")
+                                   .value();
+    auto activity = jsoncons::json(project["stages"][0]);
     activity["id"] = "activity";
-    activity["outputs"][0]["target"]["bounds"] = {
-        {"x", 0.2}, {"y", 0.2}, {"width", 0.5}, {"height", 0.5}};
+    activity["outputs"][0]["target"]["bounds"] =
+        jsoncons::json::object({{"x", 0.2}, {"y", 0.2}, {"width", 0.5}, {"height", 0.5}});
     activity["nodes"][0]["controller"] = attach("primary");
     activity["nodes"][0]["controller"]["escapeBehavior"] = "cancel-activity";
-    activity["nodes"][0]["controller"]["activityContract"] = Json::parse(R"({
+    activity["nodes"][0]["controller"]["activityContract"] = noveltea::core::json_access::parse(R"({
       "inputs":{"count":{"type":"integer"}},"outcomes":{"done":{"payload":{"type":"integer"}}},
       "allowCancel":true
-    })");
-    activity["nodes"].push_back({{"id", "secondary"}, {"controller", attach("secondary")}});
+    })")
+                                                                 .value();
+    activity["nodes"].push_back(
+        jsoncons::json::object({{"id", "secondary"}, {"controller", attach("secondary")}}));
     project["stages"].push_back(std::move(activity));
-    auto instructions = Json::parse(R"([
+    auto instructions = noveltea::core::json_access::parse(R"([
       {"id":"activity","kind":"run-stage-activity","stage":{"kind":"stage","id":"activity"},
        "inputs":{"count":{"globalProperty":{"kind":"property","id":"count"}}},
        "outcomes":{"done":{"targetInstructionId":"finished","payloadProperty":{"kind":"property","id":"count"}}},
@@ -4157,23 +4274,32 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
       {"id":"finished","kind":"wait-input","skippable":false},
       {"id":"cancelled","kind":"wait-input","skippable":false},
       {"id":"faulted","kind":"wait-input","skippable":false}
-    ])");
+    ])")
+                            .value();
     Json events = Json::array();
-    for (const auto& instruction : instructions)
-        events.push_back({{"id", instruction.at("id")},
-                          {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-                          {"completionDependencies", Json::array()},
-                          {"instruction", instruction}});
-    project["definitions"]["scenes"] = Json::array(
-        {{{"id", "opening"},
-          {"displayName",
-           {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Activity"}}}}},
-          {"inputs", Json::array()},
-          {"outcomes", Json::array()},
-          {"stage", {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
-          {"program", {{"events", events}}},
-          {"terminal", {{"kind", "complete-game"}}}}});
-    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    for (const auto& instruction : instructions.array_range())
+        events.push_back(jsoncons::json::object(
+            {{"id", instruction.at("id")},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+             {"completionDependencies", Json::array()},
+             {"instruction", instruction}}));
+    project["definitions"]["scenes"] = Json::array({jsoncons::json::object(
+        {{"id", "opening"},
+         {"displayName",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Activity"}})}})},
+         {"inputs", Json::array()},
+         {"outcomes", Json::array()},
+         {"stage", jsoncons::json::object(
+                       {{"kind", "staged-room"},
+                        {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}})},
+         {"program", jsoncons::json::object({{"events", events}})},
+         {"terminal", jsoncons::json::object({{"kind", "complete-game"}})}})});
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
     project["flowPrediction"] = nullptr;
     auto decoded = core::decode_compiled_project(project, "activity-host.json");
     if (!decoded)
@@ -4181,7 +4307,7 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
             UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message + " " +
                           diagnostic.json_pointer);
     REQUIRE(decoded);
-    const auto bytes = project.dump();
+    const auto bytes = noveltea::core::json_access::dump(project);
     project_assets->add("activity.json", assets::AssetBytes(bytes.begin(), bytes.end()),
                         "activity-host");
     assets.mount("project", project_assets);
@@ -4481,15 +4607,15 @@ TEST_CASE("Stage Controller cursor authority is disposable and subordinate to Ru
 TEST_CASE("GameHost restores exact repeated Dialogue visit after completed Activity",
           "[phase5a][rollback]")
 {
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
     std::ifstream input(
         std::string(NOVELTEA_SOURCE_DIR) +
         "/editor/src/renderer/test/fixtures/compiled-project-golden/dialogue-program.json");
     REQUIRE(input.good());
-    auto project = Json::parse(input, nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
+    auto project = noveltea::core::json_access::parse(input).value();
+
     test_support::prepare_phase5a_rollback_fixture(project);
-    for (auto& script : project["resources"]["scripts"])
+    for (auto& script : project["resources"]["scripts"].array_range())
         if (script["id"] == "activity-controller")
             script["source"]["source"] = R"(
                 return { on_key_down = function(ctx, key)
@@ -4499,7 +4625,7 @@ TEST_CASE("GameHost restores exact repeated Dialogue visit after completed Activ
                     end
                 end }
             )";
-    const auto encoded = project.dump();
+    const auto encoded = noveltea::core::json_access::dump(project);
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     project_assets->add("rollback.json", assets::AssetBytes(encoded.begin(), encoded.end()),
@@ -4750,7 +4876,7 @@ TEST_CASE("GameHost bounds populated Dialogue history and coalesces 100-step tra
           "[phase5a][history-budget][rollback]")
 {
     using Clock = std::chrono::steady_clock;
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
     constexpr std::size_t window_entries = 100;
     constexpr std::size_t max_rollback_steps = 100;
     constexpr std::size_t history_entries = max_rollback_steps + 1;
@@ -4763,30 +4889,32 @@ TEST_CASE("GameHost bounds populated Dialogue history and coalesces 100-step tra
     // Default maxSteps = 100 retains 101 checkpoints for a full 100-step
     // traversal. The separate tighter-budget run forces byte eviction first.
     const std::size_t limit = byte_eviction ? 1024u * 1024u : byte_budget;
-    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
-    project["settings"]["rollback"] = {{"maxSteps", max_rollback_steps},
-                                       {"memoryBudgetBytes", limit}};
+    auto project =
+        noveltea::core::json_access::parse(localized_dialogue_cue_compiled_project_fixture())
+            .value();
+    project["settings"]["rollback"] =
+        jsoncons::json::object({{"maxSteps", max_rollback_steps}, {"memoryBudgetBytes", limit}});
     auto& dialogue = project["definitions"]["dialogues"][0];
     dialogue["presentationMode"] = "nvl";
     dialogue["windowPolicy"] = "append";
     dialogue["maxWindowEntries"] = window_entries;
     auto& segments = dialogue["program"]["blocks"][0]["segments"];
-    auto line = segments[0];
+    auto line = jsoncons::json(segments[0]);
     line["cues"] = Json::array();
     segments = Json::array();
     for (std::size_t index = 1; index <= line_count; ++index) {
         line["id"] = "line-" + std::to_string(index);
-        line["text"] = {
-            {"markup", "plain"},
-            {"source",
-             {{"kind", "inline"},
-              {"text", "Visit " + std::to_string(index) + ": " + std::string(96, 'x')}}}};
+        line["text"] = jsoncons::json::object(
+            {{"markup", "plain"},
+             {"source", jsoncons::json::object({{"kind", "inline"},
+                                                {"text", "Visit " + std::to_string(index) + ": " +
+                                                             std::string(96, 'x')}})}});
         segments.push_back(line);
     }
-    for (auto& catalog : project["localization"]["catalogs"])
-        for (auto& entry : catalog["entries"])
+    for (auto& catalog : project["localization"]["catalogs"].array_range())
+        for (auto& entry : catalog["entries"].array_range())
             entry.erase("dialogueCues");
-    const auto encoded = project.dump();
+    const auto encoded = noveltea::core::json_access::dump(project);
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     project_assets->add("history.json", assets::AssetBytes(encoded.begin(), encoded.end()),
@@ -5454,75 +5582,86 @@ TEST_CASE("Stage Controller rollback discards disposable state while preserving 
     } textures;
     assets.bind_texture_loader(&textures);
 
-    auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
-    project["definitions"]["rooms"][0]["exits"][0]["transition"] = {
-        {"color", cut ? nlohmann::json(nullptr) : nlohmann::json("#000000")},
-        {"durationMs", cut ? 0 : 250},
-        {"kind", cut ? "cut" : "fade"},
-        {"skippable", true}};
-    project["properties"].push_back({{"id", "hook-count"},
-                                     {"label", "Hook Count"},
-                                     {"description", ""},
-                                     {"type", "integer"},
-                                     {"nullable", false},
-                                     {"defaultValue", 0},
-                                     {"enumValues", nlohmann::json::array()},
-                                     {"scope", "global"}});
-    project["resources"]["scripts"].push_back(
+    auto project = noveltea::core::json_access::parse(navigable_compiled_project_fixture()).value();
+
+    project["definitions"]["rooms"][0]["exits"][0]["transition"] = jsoncons::json::object(
+        {{"color", cut ? jsoncons::json(nullptr) : jsoncons::json("#000000")},
+         {"durationMs", cut ? 0 : 250},
+         {"kind", cut ? "cut" : "fade"},
+         {"skippable", true}});
+    project["properties"].push_back(jsoncons::json::object({{"id", "hook-count"},
+                                                            {"label", "Hook Count"},
+                                                            {"description", ""},
+                                                            {"type", "integer"},
+                                                            {"nullable", false},
+                                                            {"defaultValue", 0},
+                                                            {"enumValues", jsoncons::json::array()},
+                                                            {"scope", "global"}}));
+    project["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "navigation-hooks"},
          {"source",
-          {{"kind", "inline-lua"},
-           {"source",
-            "return { before_enter = function() "
-            "assert(Game.set_prop('hook-count', 1)); "
-            "assert(noveltea.presentation.set_background({owner='session', color='#123456'})) "
-            "end, after_enter = function() assert(Game.set_prop('hook-count', 2)) end }"}}}});
+          jsoncons::json::object(
+              {{"kind", "inline-lua"},
+               {"source",
+                "return { before_enter = function() "
+                "assert(Game.set_prop('hook-count', 1)); "
+                "assert(noveltea.presentation.set_background({owner='session', color='#123456'})) "
+                "end, after_enter = function() assert(Game.set_prop('hook-count', 2)) end }"}})}}));
     if (reject_hook)
-        project["resources"]["scripts"].back()["source"]["source"] =
-            "return { before_enter = function() error('injected rollback') end, "
-            "after_enter = function() end }";
-    project["definitions"]["rooms"][1]["scriptHooks"] =
-        nlohmann::json::array({{{"hook", "before-enter"},
-                                {"handler",
-                                 {{"module", {{"kind", "script"}, {"id", "navigation-hooks"}}},
-                                  {"export", "before_enter"}}}},
-                               {{"hook", "after-enter"},
-                                {"handler",
-                                 {{"module", {{"kind", "script"}, {"id", "navigation-hooks"}}},
-                                  {"export", "after_enter"}}}}});
-    project["stages"] = nlohmann::json::parse(R"([
+        project["resources"]["scripts"][project["resources"]["scripts"].size() - 1]["source"]
+               ["source"] = "return { before_enter = function() error('injected rollback') end, "
+                            "after_enter = function() end }";
+    project["definitions"]["rooms"][1]["scriptHooks"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"hook", "before-enter"},
+              {"handler", jsoncons::json::object(
+                              {{"module", jsoncons::json::object(
+                                              {{"kind", "script"}, {"id", "navigation-hooks"}})},
+                               {"export", "before_enter"}})}}),
+         jsoncons::json::object(
+             {{"hook", "after-enter"},
+              {"handler", jsoncons::json::object(
+                              {{"module", jsoncons::json::object(
+                                              {{"kind", "script"}, {"id", "navigation-hooks"}})},
+                               {"export", "after_enter"}})}})});
+    project["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
         {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"node",
           "controller":{"script":{"kind":"script","id":"rollback-controller"}}}]}
-    ])");
-    project["resources"]["scripts"].push_back(
+    ])")
+                            .value();
+    project["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "rollback-controller"},
          {"source",
-          {{"kind", "inline-lua"},
-           {"source", "return {on_mount=function(ctx) local child=assert(ctx:spawn_node()); "
-                      "assert(child:set_position(42,0,0)) end}"}}}});
-    project["roomStageMounts"] = nlohmann::json::parse(R"({
+          jsoncons::json::object(
+              {{"kind", "inline-lua"},
+               {"source", "return {on_mount=function(ctx) local child=assert(ctx:spawn_node()); "
+                          "assert(child:set_position(42,0,0)) end}"}})}}));
+    project["roomStageMounts"] = noveltea::core::json_access::parse(R"({
       "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
       "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
-    })");
+    })")
+                                     .value();
     if (reject_texture) {
-        project["resources"]["assets"].push_back({{"id", "late-image"},
-                                                  {"kind", "image"},
-                                                  {"path", "assets/images/late.png"},
-                                                  {"sampling", "nearest"},
-                                                  {"width", 16},
-                                                  {"height", 16},
-                                                  {"aliases", nlohmann::json::array()}});
-        project["stages"].push_back(nlohmann::json::parse(R"({
+        project["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "late-image"},
+                                    {"kind", "image"},
+                                    {"path", "assets/images/late.png"},
+                                    {"sampling", "nearest"},
+                                    {"width", 16},
+                                    {"height", 16},
+                                    {"aliases", jsoncons::json::array()}}));
+        project["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"destination","space":"canvas-2d","nodes":[
             {"id":"camera","camera":{"projection":"canvas-2d"}},
             {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"late-image"}}}
-          ]})"));
-        project["roomStageMounts"]["hall"].push_back(
-            {{"slotId", "destination"}, {"stage", {{"kind", "stage"}, {"id", "destination"}}}});
+          ]})")
+                                        .value());
+        project["roomStageMounts"]["hall"].push_back(jsoncons::json::object(
+            {{"slotId", "destination"},
+             {"stage", jsoncons::json::object({{"kind", "stage"}, {"id", "destination"}})}}));
     }
-    const auto fixture = project.dump();
+    const auto fixture = noveltea::core::json_access::dump(project);
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     project_assets->add("navigable.json", assets::AssetBytes(fixture.begin(), fixture.end()),
                         "game-host-reset-pending-test");
@@ -5779,43 +5918,53 @@ TEST_CASE("GameHost rejected startup finite operation rolls back without deadloc
     });
     REQUIRE(assets.configure_async_requests(executor, residency));
 
-    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
-    project["definitions"]["scenes"].push_back(
-        {{"displayName", {{"markup", "plain"}, {"source", {{"kind", "message"}, {"id", 1}}}}},
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+
+    project["definitions"]["scenes"].push_back(jsoncons::json::object(
+        {{"displayName",
+          jsoncons::json::object(
+              {{"markup", "plain"},
+               {"source", jsoncons::json::object({{"kind", "message"}, {"id", 1}})}})},
          {"id", "startup-transition"},
-         {"inputs", nlohmann::json::array()},
-         {"outcomes", nlohmann::json::array()},
+         {"inputs", jsoncons::json::array()},
+         {"outcomes", jsoncons::json::array()},
          {"program",
-          {{"events",
-            nlohmann::json::array(
-                {{{"completionDependencies", nlohmann::json::array()},
-                  {"id", "startup-fade"},
-                  {"instruction",
-                   {{"children", nlohmann::json::array({{{"asset", nullptr},
-                                                         {"color", "#000000"},
-                                                         {"fit", "cover"},
-                                                         {"id", "startup-background"},
-                                                         {"kind", "set-background"},
-                                                         {"material", nullptr}}})},
-                    {"color", "#000000"},
-                    {"durationMs", 250},
-                    {"id", "startup-fade"},
-                    {"kind", "transition-group"},
-                    {"owner", "invocation"},
-                    {"skippable", true},
-                    {"transitionKind", "fade"},
-                    {"waitForCompletion", true}}},
-                  {"timeline", {{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}}}}})}}},
+          jsoncons::json::object(
+              {{"events", jsoncons::json::array({jsoncons::json::object(
+                              {{"completionDependencies", jsoncons::json::array()},
+                               {"id", "startup-fade"},
+                               {"instruction",
+                                jsoncons::json::object(
+                                    {{"children", jsoncons::json::array({jsoncons::json::object(
+                                                      {{"asset", nullptr},
+                                                       {"color", "#000000"},
+                                                       {"fit", "cover"},
+                                                       {"id", "startup-background"},
+                                                       {"kind", "set-background"},
+                                                       {"material", nullptr}})})},
+                                     {"color", "#000000"},
+                                     {"durationMs", 250},
+                                     {"id", "startup-fade"},
+                                     {"kind", "transition-group"},
+                                     {"owner", "invocation"},
+                                     {"skippable", true},
+                                     {"transitionKind", "fade"},
+                                     {"waitForCompletion", true}})},
+                               {"timeline", jsoncons::json::object({{"durationMs", 0},
+                                                                    {"startMs", 0},
+                                                                    {"trackId", "main"}})}})})}})},
          {"stage",
-          {{"background",
-            {{"asset", nullptr}, {"color", "#101010"}, {"fit", "cover"}, {"material", nullptr}}},
-           {"kind", "blank"},
-           {"layout", nullptr}}},
-         {"terminal", {{"kind", "complete-game"}}}});
-    project["entrypoint"] = {{"kind", "scene"},
-                             {"scene", {{"id", "startup-transition"}, {"kind", "scene"}}}};
-    const auto fixture = project.dump();
+          jsoncons::json::object({{"background", jsoncons::json::object({{"asset", nullptr},
+                                                                         {"color", "#101010"},
+                                                                         {"fit", "cover"},
+                                                                         {"material", nullptr}})},
+                                  {"kind", "blank"},
+                                  {"layout", nullptr}})},
+         {"terminal", jsoncons::json::object({{"kind", "complete-game"}})}}));
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"id", "startup-transition"}, {"kind", "scene"}})}});
+    const auto fixture = noveltea::core::json_access::dump(project);
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     project_assets->add("startup-transition.json",
                         assets::AssetBytes(fixture.begin(), fixture.end()),

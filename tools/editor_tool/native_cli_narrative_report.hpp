@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 #include <string>
 #include <cstddef>
 
@@ -14,12 +14,11 @@ struct NarrativeDetailRequest {
 };
 
 // Present an already analyzed validation/readiness envelope without changing its verdict.
-std::string narrative_result_message(const nlohmann::ordered_json& result);
-void compact_narrative_result(nlohmann::ordered_json& result,
-                              nlohmann::ordered_json positions = nullptr);
+std::string narrative_result_message(const jsoncons::ojson& result);
+void compact_narrative_result(jsoncons::ojson& result, jsoncons::ojson positions = nullptr);
 // Preserve analysis diagnostics and verdict; unresolved selectors add an explicit failure.
-void select_narrative_detail(nlohmann::ordered_json& result, const NarrativeDetailRequest& request);
-void compact_narrative_metrics(nlohmann::ordered_json& metrics);
-nlohmann::ordered_json summarize_narrative_position(const nlohmann::ordered_json& coverage,
-                                                    const std::string& id);
+void select_narrative_detail(jsoncons::ojson& result, const NarrativeDetailRequest& request);
+void compact_narrative_metrics(jsoncons::ojson& metrics);
+jsoncons::ojson summarize_narrative_position(const jsoncons::ojson& coverage,
+                                             const std::string& id);
 } // namespace noveltea::cli

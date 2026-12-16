@@ -1,9 +1,8 @@
 #include "../compiled_project_wire.hpp"
 
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/json_access.hpp"
 #include "noveltea/core/message_realization.hpp"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -31,11 +30,11 @@ void append(Diagnostics& destination, const Diagnostics& source, std::string_vie
 // refer to ID order, not necessarily the order of a compiled wire array.
 // Restore wire coordinates only at the linking boundary, after decoding has
 // succeeded (decoder diagnostics already use the original array positions).
-void remap_spatial_record_indices(Diagnostics& diagnostics, const nlohmann::json& document)
+void remap_spatial_record_indices(Diagnostics& diagnostics, const jsoncons::json& document)
 {
     for (const auto* family : {"stages", "compositions", "motionTracks"}) {
-        const auto records = document.find(family);
-        if (records == document.end() || !records->is_array())
+        const auto* records = json_access::member(document, family);
+        if (!records || !records->is_array())
             continue;
         const auto prefix = std::string("/") + family + "/";
         if (std::ranges::none_of(diagnostics, [&](const auto& diagnostic) {
@@ -44,11 +43,9 @@ void remap_spatial_record_indices(Diagnostics& diagnostics, const nlohmann::json
             continue;
         std::vector<std::pair<std::string_view, std::size_t>> indices;
         for (std::size_t i = 0; i < records->size(); ++i) {
-            const auto& record = (*records)[i];
-            const auto id = record.find("id");
-            if (id == record.end() || !id->is_string())
-                continue;
-            if (const auto* name = id->get_ptr<const std::string*>())
+            const auto* record = json_access::element(*records, i);
+            const auto* id = record ? json_access::member(*record, "id") : nullptr;
+            if (const auto name = id ? json_access::get<std::string_view>(*id) : std::nullopt)
                 indices.emplace_back(*name, i);
         }
         std::ranges::sort(indices);
@@ -940,7 +937,7 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
 
 } // namespace
 
-Result<CompiledProject, Diagnostics> decode_compiled_project(const nlohmann::json& document,
+Result<CompiledProject, Diagnostics> decode_compiled_project(const jsoncons::json& document,
                                                              std::string source_path)
 {
     auto decoded = compiled::wire::decode_shared_project(document, source_path);
@@ -960,8 +957,18 @@ Result<CompiledProject, Diagnostics> decode_compiled_project(const nlohmann::jso
 Result<CompiledProject, Diagnostics> decode_compiled_project_json(std::string_view text,
                                                                   std::string source_path)
 {
-    auto document = nlohmann::json::parse(text, nullptr, false);
-    return decode_compiled_project(document, std::move(source_path));
+    std::string error;
+    auto document = json_access::parse(text, &error);
+    if (!document) {
+        return Result<CompiledProject, Diagnostics>::failure(Diagnostics{Diagnostic{
+            .code = "compiled_project.type",
+            .message = error.empty() ? "Expected an object." : std::move(error),
+            .severity = ErrorSeverity::Error,
+            .source_path = std::move(source_path),
+            .json_pointer = {},
+        }});
+    }
+    return decode_compiled_project(*document, std::move(source_path));
 }
 
 } // namespace noveltea::core
