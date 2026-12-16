@@ -571,6 +571,76 @@ target in the root CMake graph. Reuse the completed optimized engine
 objects for the aggregate benchmark, rather than rebuild a smoke-enabled
 Release player. Keep the matched #653 Debug benchmark separate.
 
+## Optimized aggregate stress measurement
+
+The existing `linux-release` engine was reused by enabling only
+`NOVELTEA_BUILD_BENCHMARK_APP`. The optimized benchmark linked successfully
+with GNU 12.2.0, devtools disabled, clean source revision
+`38090a52ccb4de4cb961f911c014ac9ed35d4e8a`, and SHA-256
+`8d8763d9e1c8d6d075a690092824f2dbbe01e3bae624e1f210ae06f2bfbd73cd`.
+The aggregate package hash and input manifest are recorded in the earlier
+stress input section. All intervening changes since the package export
+were ledger-only. On the matched host, with `LIBGL_ALWAYS_SOFTWARE=1`,
+OpenGL 4.3, 1280x720, fixed 1/60-s simulation step, vsync off, two-second
+warmup and 120 measured frames per trial, the production Engine benchmark
+completed three clean trials and a separate diagnostic trial. Raw results
+under `build/linux-debug/reports/humanoid-character-reference/optimized-stress-dd19332b1/`:
+
+| Trial | CPU tick p50 (ms) | CPU tick p95 (ms) | Frame cadence (Hz) |
+|---|---:|---:|---:|
+| Clean 1 | 44.09 | 49.37 | 22.32 |
+| Clean 2 | 43.88 | 48.98 | 22.49 |
+| Clean 3 | 43.20 | 48.64 | 22.70 |
+| Diagnostic | 43.64 | 49.12 | 22.41 |
+
+`optimized-clean.json` and `optimized-diagnostic.json` contain all measured
+samples and configuration. The diagnostic run observes 33 draw calls and
+four spatial passes in every snapshot, a loaded package and no reported
+runtime failure. These are production Engine ticks, not GPU timings or a
+replacement for the functional Debug pose witness.
+
+To isolate cost, an untracked diagnostic control was exported by removing
+only `VRMC_springBone` from the exact stress avatar GLB and removing its
+extension declaration, keeping the mesh, nodes, materials, animation and
+all four occurrences. The resulting asset/package hashes are retained in
+`no-spring-control-input.json`. The control uses the same diagnostic
+benchmark configuration and also submits 33 draws/four passes per frame.
+Its p50/p95 CPU tick was 29.23/34.37 ms. Diagnostic per-phase p50 values:
+
+| Engine phase | Stress (ms) | Control (ms) |
+|---|---:|---:|
+| Runtime | 7.993 | 4.451 |
+| Layout | 11.783 | 0.064 |
+| Render | 23.698 | 24.654 |
+| Update (overlapping) | 19.768 | 4.529 |
+
+The control is diagnostic only and does not relax the full workload. Both
+cases show one additional cumulative depth allocation per measured frame;
+this is not a spring-specific regression. Source review identifies the
+revision-sensitive Stage reconciliation/`prepare_world` allocation path
+as a candidate cause: writable surface separation is required for distinct
+transition revisions. Do not bypass that separation without dedicated
+transition and admission verification. The unchanged 2D counter gate is
+still separate.
+
+An additional `perf record -F 99 -e cpu-clock:u --call-graph dwarf,8192`
+run captured 4,760 samples (`optimized.perf.data`, `profile-run.json`).
+The ordinary inline symbolization was interrupted because addr2line was
+slow; the no-inline self and inclusive reports completed. Software rasterizer
+and JIT work dominate aggregate sampled CPU across all threads. Inclusive
+samples include `evaluate_world_output` 5.63%, `evaluate_model_pose` 2.90%,
+`ModelVisualPass::sample` 1.95% and `SpringSimulation::advance` 1.81%.
+These categories overlap, and are not owner-thread wall-time fractions.
+No acceptance timing was collected during a build or another benchmark.
+
+The full workload does not demonstrate even 30 Hz frame-time headroom
+on this software-rendered configuration; a 60 Hz reference budget is
+16.67 ms (not an additional ticket-defined numeric acceptance threshold).
+Optimized headroom remains **not certified**. The next performance work
+should address repeated pose/layout evaluation and verify on an appropriate
+hardware renderer, without reducing the authored budgets or weakening the
+functional witnesses. Retain the separate matched #653 Debug comparison.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
