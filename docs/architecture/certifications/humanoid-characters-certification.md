@@ -348,9 +348,16 @@ is `build/linux-debug/reports/practical-model-reference/practical-wasm-liioineh/
 | Constraint Twist | 15/18 | 0.99801–0.99861 | 1.725 | 124 |
 | Seed-san | 12/20 | 0.99413–0.99475 | 1.853 | 110 |
 
-Pixel-neighborhood inspection found that many of the largest differences
-occur at internal texture/geometry discontinuities, with Web colors close
-to adjacent native pixels, despite near-identical overall silhouettes. The
+Direct review of the retained native/Web contact sheet
+(`native-web-contact-sheet.jpg` in the practical report directory) found
+visually consistent poses, textures and shading at normal viewing scale.
+Of 17,633 sampled pixels, 139 exceed their region's maximum-channel limit;
+131 of those have native 3x3 neighborhood RGB variation greater than eight,
+and 75 match an adjacent native pixel within the original channel limit.
+This neighborhood analysis is diagnostic only: it neither shifts the
+comparison nor excludes pixels from the gate. Many of the largest differences
+occur at internal texture/geometry discontinuities, despite near-identical
+overall silhouettes. The
 generated ESSL shaders already use high-precision UV inputs and sampling
 coordinates. A diagnostic Cesium Man replay with ANGLE `gl`, software GL
 forced and the Chromium GPU blocklist overridden (normally WebGL2 is
