@@ -393,6 +393,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/core/editor_asset_profiler_json.hpp
     engine/src/core/editor_playback_expectations.cpp
     engine/src/core/editor_runtime_protocol.cpp
+    engine/src/model_phase_update.hpp
     engine/src/core/model_ozz_evaluator.cpp
     engine/src/core/model_ik_evaluator.cpp
     engine/src/devtools/imgui_bgfx.cpp

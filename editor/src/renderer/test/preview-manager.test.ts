@@ -160,7 +160,9 @@ describe('preview manager store', () => {
     manager.clearPreviewDiagnosticsForTarget(room);
     expect(usePreviewManagerStore.getState().diagnosticOrder).toEqual([transport.id, other.id]);
     expect(usePreviewManagerStore.getState().diagnosticsById[resolved.id]).toBeUndefined();
-    expect(usePreviewManagerStore.getState().sessionsById[PRIMARY_PREVIEW_SESSION_ID]?.diagnosticIds).toBeUndefined();
+    expect(
+      usePreviewManagerStore.getState().sessionsById[PRIMARY_PREVIEW_SESSION_ID]?.diagnosticIds,
+    ).toBeUndefined();
     manager.clearPreviewDiagnostics();
     expect(usePreviewManagerStore.getState().diagnosticOrder).toEqual([]);
   });
