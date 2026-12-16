@@ -412,6 +412,45 @@ The suite did not complete; native-addon and other absent-certifier skips
 are not passes. See `/tmp/nt-827-editor-full-next.log`. The full final
 Editor regression remains outstanding.
 
+## Editor regression completion by file and Release build progress
+
+The Editor Node project ran all 215 registered files with the retained
+native CLI and focused-preparation certifier, Node 24.18.0 and pinned
+FFmpeg 9.0.1. Its initial result was 1,310 passing, three failing and 275
+skipped tests (`/tmp/nt-827-editor-node-next.log`). Two failures came from
+the obsolete Android export-report test fixture left by #832's native
+report migration: the fixture now uses `deployment.abi`, `artifacts`,
+and the native `verification.apkReadback`, `aabReadback` and `bundletool`
+booleans. The existing positive and negative checks were preserved;
+all eight tests in the corrected file passed
+(`/tmp/nt-827-android-evidence-fixture.log`, commit `0bcc93f38`). The
+third failure was a missing development CLI installation path. Providing
+the retained executable via an untracked symlink at `build/cli/linux/noveltea`
+made the original wrapper test pass (`/tmp/nt-827-cli-wrapper-retry.log`);
+this is not evidence of installed production CLI closure.
+
+The remaining 57 jsdom files were selected from the actual Vite test
+configuration and the completed-file inventory from the earlier bounded
+attempt. All 161 tests passed (`/tmp/nt-827-editor-jsdom-next.log`). Combined
+with the earlier jsdom results and the targeted Node retries, development
+coverage is 2,858 distinct passing tests and 282 skips across the 363
+registered files, with no unresolved observed failure. The missing native
+addon and other certifier integrations and a final clean-revision run still
+need to be addressed. No skipped test is counted as passed.
+
+The isolated `linux-release` configuration succeeded with `-O3 -DNDEBUG`,
+Model/Ozz/VRM enabled, devtools/render perf/editor viewport disabled, host
+tools and tests disabled. The Linux Release dependency compiler policy
+passed (217 first-party, 405 dependency, 240 fetched RmlUi compile commands;
+`/tmp/nt-827-release-policy.log`). The staged Release shader inventory has
+zero `editor*.bin` files; the enabled Web editor shader staging directory
+contains 14 positive-control binaries. The four-minute bounded player
+build reached the runtime library (77% reported by Make) before deliberate
+interruption, with no reported compiler failure before interruption.
+Retain `build/linux-release` and resume its player target; the actual
+Release player symbol scan remains open. Logs are
+`/tmp/nt-827-release-config.log` and `/tmp/nt-827-release-build.log`.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
