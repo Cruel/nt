@@ -299,6 +299,22 @@ The five existing affected Editor test files passed 75/75 tests (49.63 s).
 Logs: `/tmp/nt-827-editor-check-2.log` and `/tmp/nt-827-editor-focused.log`.
 Full Editor regression and exact clean-revision qualification remain required.
 
+The retained #815 CLI in worktree `nt-a8feb7f9` successfully exported a
+private copy of the unchanged Feature Lab source. Its package and the #827
+development package have identical required feature lists (`spatial-3d`
+only) and identical Save Contract hashes. The exact package digests, CLI
+digest and comparison are retained under
+`build/linux-debug/reports/humanoid-character-reference/feature-lab-dev-781569ed9/baseline-815/`.
+This resolves the development feature-list comparison against the preceding
+animated-model implementation; it does not replace the final clean-candidate
+qualification.
+
+The command environment had omitted the existing user-configured
+`CMAKE_BUILD_PARALLEL_LEVEL=12` in interactive Bash startup. Resuming with
+that configured environment (without changing its job limit) advanced the
+Web Editor build to 91% before the bounded four-minute run stopped in
+engine/render sources. No runnable WASM artifact or parity result yet.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
