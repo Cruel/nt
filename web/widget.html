@@ -867,11 +867,19 @@ thead, tbody, tfoot {
     }
 
     function failCommand(message, reason, diagnostic = {}) {
+      // A delta cursor can outlive its profiler session during startup or
+      // replacement. The parent polling controller owns snapshot recovery.
+      const staleProfilerCursor = message.type === 'runtime-request-asset-profiler' &&
+        message.mode === 'delta' && diagnostic.category === 'asset-profiler' &&
+        (diagnostic.code === 'assets.editor_profiler_session_mismatch' ||
+          diagnostic.code === 'assets.editor_profiler_cursor_invalid');
       // A debug snapshot can be temporarily absent before the runtime has
       // published its first state. Do not turn this into a fatal red canvas
       // banner: the parent Play editor reports startup readiness and retries.
-      if (diagnostic.category !== 'runtime-debug-snapshot') showFailure(reason);
-      send({ version: protocolVersion, type: 'preview-diagnostic', diagnostic: { severity: 'warning', message: reason, ...diagnostic } });
+      if (!staleProfilerCursor) {
+        if (diagnostic.category !== 'runtime-debug-snapshot') showFailure(reason);
+        send({ version: protocolVersion, type: 'preview-diagnostic', diagnostic: { severity: 'warning', message: reason, ...diagnostic } });
+      }
       send({
         version: protocolVersion,
         type: 'command-result',

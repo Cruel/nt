@@ -94,9 +94,9 @@ function createCommandFailureHarness() {
     failCommand: null as
       | null
       | ((
-          message: { requestId: string },
+          message: { requestId: string; type?: string; mode?: string },
           reason: string,
-          diagnostic: { category: string },
+          diagnostic: { category: string; code?: string },
         ) => void),
   };
   vm.runInNewContext(`${widget.slice(start, end)}\nthis.failCommand = failCommand;`, context);
@@ -582,6 +582,33 @@ describe('preview widget runtime project loading', () => {
       requestId: 'clear-1',
       ok: true,
     });
+  });
+
+  it('returns stale asset profiler delta cursors to the polling controller without a canvas error', () => {
+    const harness = createCommandFailureHarness();
+    const request = { requestId: 'delta', type: 'runtime-request-asset-profiler', mode: 'delta' };
+    for (const code of [
+      'assets.editor_profiler_session_mismatch',
+      'assets.editor_profiler_cursor_invalid',
+    ]) {
+      harness.failCommand(request, 'Profiler cursor is stale.', {
+        category: 'asset-profiler',
+        code,
+      });
+      expect(harness.messages.at(-1)).toMatchObject({
+        type: 'command-result',
+        requestId: 'delta',
+        ok: false,
+        errorCode: code,
+      });
+    }
+    expect(harness.failures).toEqual([]);
+    expect(harness.messages).toHaveLength(2);
+    harness.failCommand(request, 'Unexpected profiler failure.', {
+      category: 'asset-profiler',
+      code: 'assets.unexpected',
+    });
+    expect(harness.failures).toEqual(['Unexpected profiler failure.']);
   });
 
   it('does not display a fatal canvas banner for a missing runtime-debug snapshot', () => {

@@ -164,7 +164,11 @@ export class AssetProfilerPollingController {
       .catch((error: unknown) => {
         if (generation !== this.generation || transport !== this.transport) return;
         const code = errorCode(error);
-        if (code === 'assets.editor_profiler_session_mismatch') {
+        if (
+          cursor &&
+          (code === 'assets.editor_profiler_session_mismatch' ||
+            code === 'assets.editor_profiler_cursor_invalid')
+        ) {
           this.forceFull = true;
           this.getStore().setStatus('loading');
           this.requestAfterFlight = true;

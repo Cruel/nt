@@ -237,6 +237,10 @@ history gaps, and keeps bounded derived history for Overview, Issues, and Assets
 polling without resetting the engine session; preview replacement and teardown reset editor state.
 The transport does not create a second engine-side profiler model or influence runtime scheduling,
 admission, eviction, loading gates, or correctness.
+Rejected delta cursors (session mismatch or cursor newer than the active session) are
+recoverable polling responses, not canvas failures. The widget returns the typed command
+failure without a persistent banner or duplicate diagnostic; the polling controller immediately
+requests a full snapshot. Unexpected failures remain visible.
 
 ## Asset Performance Panel
 

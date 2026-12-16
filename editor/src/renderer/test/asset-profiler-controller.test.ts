@@ -168,23 +168,35 @@ describe('asset profiler polling controller', () => {
     controller.dispose();
   });
 
-  it('retries a profiler-session mismatch once as an immediate full request', async () => {
-    const full = deferred<ReturnType<typeof assetProfilerFullPayload>>();
-    const mismatch = Object.assign(new Error('session mismatch'), {
-      code: 'assets.editor_profiler_session_mismatch',
-    });
-    const request = vi.fn().mockRejectedValueOnce(mismatch).mockReturnValueOnce(full.promise);
-    const controller = new AssetProfilerPollingController();
-    controller.setTransport({ key: 'preview-1', request, connected: true, supported: true });
-    await flushPromises();
+  it.each(['assets.editor_profiler_session_mismatch', 'assets.editor_profiler_cursor_invalid'])(
+    'recovers a rejected delta cursor (%s) with an immediate full request',
+    async (code) => {
+      const full = deferred<ReturnType<typeof assetProfilerFullPayload>>();
+      const mismatch = Object.assign(new Error('session mismatch'), {
+        code,
+      });
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(assetProfilerFullPayload())
+        .mockRejectedValueOnce(mismatch)
+        .mockReturnValueOnce(full.promise);
+      const controller = new AssetProfilerPollingController();
+      controller.setTransport({ key: 'preview-1', request, connected: true, supported: true });
+      await flushPromises();
 
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(request).toHaveBeenNthCalledWith(1, undefined);
-    expect(request).toHaveBeenNthCalledWith(2, undefined);
-    full.resolve(assetProfilerFullPayload());
-    await flushPromises();
-    controller.dispose();
-  });
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(request).toHaveBeenNthCalledWith(1, undefined);
+      expect(request).toHaveBeenNthCalledWith(2, { sessionId: 1n, afterSequence: 1n });
+      expect(request).toHaveBeenNthCalledWith(3, undefined);
+      expect(useAssetProfilerStore.getState().status).toBe('loading');
+      full.resolve(assetProfilerFullPayload({ sessionId: '2' }));
+      await flushPromises();
+      expect(useAssetProfilerStore.getState().payload?.sessionId).toBe(2n);
+      controller.dispose();
+    },
+  );
 
   it('stops polling after malformed protocol data until preview recreation', async () => {
     const protocolError = Object.assign(new Error('invalid profiler payload'), {
