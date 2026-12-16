@@ -474,6 +474,66 @@ final Release, Web and benchmark artifacts must use the reconciled sources.
 No practical readback thresholds or #839 deferred fixture-consolidation
 decisions changed during this reconciliation.
 
+## Reconciled native witness reruns
+
+The clean `dd19332b101976275f53e516613f8a67aa6890dd` candidate completed
+the Debug player, native CLI, content suite and focused-preparation certifier
+builds. The CLI reports this exact `git:` build identity. SHA-256 values:
+
+- CLI: `1759ff4ddb605679ddd6e6256086fa3719dbcdc92246b18ec8c01da3954ccdd1`.
+- Player: `e1e7bccb240fa5e9bc91a3233f1eb332b22ec19449681c9a625b9260a52579e8`.
+- Focused preparation: `34e0d6aa97ec827f61ede7ac1983398e072036517ea158086792145c87291322`.
+
+The CLI dynamic link inventory contains only the ordinary Linux C/C++
+runtime libraries and loader. The model subset passed 37 cases and 1,715
+assertions; the full content suite passed 205 cases and 4,920 assertions.
+Registered model-cache and schema-version tests passed, as did the Linux
+Debug dependency compiler audit (388 first-party, 476 dependency and 240
+fetched RmlUi compile commands) and clang-format 18.1.8 on 926 files.
+Humanoid admission/export/negative CTest passed in 23.30 s. The following
+four CTests passed in 62.17 s total; reports are under the fresh
+`build/linux-debug/reports/humanoid-character-reference/` directory:
+
+| Witness | Seconds | Report directory |
+|---|---:|---|
+| Controller-expression Replay | 11.54 | `player-k0ssu69m/witness/player/` |
+| Character speech/blink | 30.41 | `speech-474lzqv1/` |
+| Native humanoid Room readback | 10.43 | `readback-qkh7rg4o/` |
+| Native MToon pipeline | 9.77 | `mtoon-pipeline-88_gwbx4/` |
+
+The native-only readback reports explicitly have `nativePassed: true`
+and retain `passed: false` until their cross-target tests run. The practical
+native corpus rerun reached passing Cesium Man and Fox results before
+the 210-second execution limit; the report is
+`build/linux-debug/reports/practical-model-reference/practical-_s6bspix/report.json`.
+Constraint Twist and Seed-san need completion on this candidate. This
+interruption is not a passing aggregate practical run. Logs are
+`/tmp/nt-827-reconciled-{native-build,certifier,content-full,admission,focused,practical-native,format,dependency-policy}.log`.
+
+The new Release preset was configured after preserving the pre-migration
+build in `build/linux-release-pre837/`. The reconciled Release dependency
+compiler audit passed (217 first-party, 405 dependency and 240 fetched
+RmlUi commands) and its staged editor shader inventory is empty. The
+player build reached 81% before its deliberate four-minute interruption;
+symbol exclusion remains outstanding. See
+`/tmp/nt-827-reconciled-release-{config,build,policy}.log`.
+
+For optimized aggregate timing, the existing production Engine benchmark
+supports `--scenario engine-feature-lab --feature-lab-package FILE` with
+`--clock-policy fixed-step`, a fixed frame count and raw CPU timing samples.
+It accepts arbitrary exported packages and does not require adding the
+Debug smoke observer to a shipping player. The same deterministic aggregate
+fixture was exported with the reconciled CLI to
+`build/linux-debug/reports/humanoid-character-reference/optimized-stress-dd19332b1/fixture.ntpkg`
+(SHA-256 `7b6f7983d02fa2b9d42661a45157a31281fa43d2d0e3eff4c13eea7f479e8406`).
+The adjacent `input.json` records the exact revision, four actors and
+16,384 aggregate interaction pairs. Run the optimized benchmark on that
+package after completing the Release build, verify actual runtime admission
+and rendered workload rather than just benchmark exit status, and retain
+raw samples, backend and configuration. This is a proposed measurement
+route, not certified frame-time headroom. Keep the matched #653 benchmark
+separate in its required Debug configuration.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
