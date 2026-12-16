@@ -119,6 +119,36 @@ CTest then passed all seven witness groups (66.98 s; report at
 `build/linux-debug/reports/humanoid-character-reference/player-ob1_wa5n/witness/player/report.json`).
 Clean candidate qualification is still required.
 
+## Mutual targets, static scrub and aggregate budget development evidence
+
+The aggregate driver (`humanoid_character_aggregate.py`) is registered with the
+native humanoid CTest prefix. Separate mutually targeting IK and gaze pairs
+run in both authored node orders, with identical authoritative poses and
+maximum IK endpoint error `1.33812e-7 m`. The combined IK/gaze experiment
+also confirmed the ADR's prescribed solve order: subsequent chest aim can
+move an already solved hand, so the independent endpoint oracle does not
+assume simultaneous IK and gaze preserve both targets. The mutual report is
+`build/linux-debug/reports/humanoid-character-reference/aggregate-94aj76xn/report.json`.
+Native CLI captures at 0, 500 and 1200 ms are pixel-identical with springs
+enabled or removed, with exact repeated backward scrub. The combined run's
+scrub report is `aggregate-10rani1m/report.json` in the same directory.
+
+Four animated avatars exercise exactly 64 springs, 256 joints, 128 colliders
+and 4096 expanded collider interactions per asset (16384 aggregate pairs).
+The generated asset is SHA-256 pinned; every observed pose is finite and
+the displayed hair joint actually deflects. The overflow Stage is rejected
+with the nested `spatial.node_limit` diagnostic (wrapped by the public CLI
+as `compiler.spatial.invalid`). The final stress report is
+`build/linux-debug/reports/humanoid-character-reference/aggregate-oyus44x9/report.json`.
+Functional stress passed; **frame-time headroom is not certified**. On the
+shared Ryzen 7 5700G host, unoptimized Debug/software rendering reported
+median window-average tick times of 253.66 ms initially and 477.48 ms in
+the final rerun (maximum 656.38 ms). These are not comparable clean release
+measurements. An eight-second development CPU profile (911 samples) attributed
+40.61% inclusive to sampled pose evaluation, 17.89% to spring advance and
+7.90% self time to matrix multiplication. Inclusive categories overlap;
+these findings do not isolate GPU time or establish release headroom.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
@@ -166,8 +196,9 @@ Clean candidate qualification is still required.
   ambient continuation, and Load/Rollback/Skip reset. It checks the actual
   displayed expression color and UV factors. Integrated wind, explicit remount,
   teleport and Character speech/blink have now been exercised as described
-  above. Dedicated static-scrub spring neutralization, mutual targets, stress
-  and remaining render evidence are still outstanding.
+  above. Static-scrub spring neutralization, mutual targets and aggregate
+  functional stress also passed. Optimized stress headroom and remaining
+  render evidence are still outstanding.
 
 ## Reproduction
 

@@ -48,5 +48,9 @@ independent MToon clocks, wind, teleport and remount. Run it again with
 different cadence. `tests/native_cli/humanoid_character_speech.py` uses the
 same pinned fixture to build separate voiced and unvoiced Character scenes
 with seven profiles exercising automatic expressions, pause and arbitration.
-All three are registered as separate CTest cases. See the certification
-ledger for outstanding gates.
+The aggregate driver `tests/native_cli/humanoid_character_aggregate.py`
+checks mutual target ordering, native static scrub neutralization, and four
+avatars at the spring budgets with expanded Stage overflow rejection. Its
+Debug timing evidence is not an optimized frame-headroom qualification.
+All four drivers are registered as separate CTest cases. See the
+certification ledger for outstanding gates.

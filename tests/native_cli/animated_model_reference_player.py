@@ -64,7 +64,7 @@ def oracle(record, t, morph=None):
         equal(draw["bounds"]["max"], [x + .5, 1.25, 0])
 
 
-def capture(player, config, name, actions, end):
+def capture(player, config, name, actions, end, *, render_perf=False):
     schedule = config.parent / f"{name}.txt"
     schedule.write_text("".join(f"{frame} {json.dumps(action)}\n"
                                 for frame, action in sorted(actions, key=lambda x: x[0])))
@@ -77,7 +77,10 @@ def capture(player, config, name, actions, end):
                 "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(config.parent / f"{name}.png"),
                 "NOVELTEA_PLAYER_SMOKE_ACTIONS": str(schedule),
                 "NOVELTEA_PLAYER_SMOKE_VIEWPORT": "1280x720"})
-    result = subprocess.run([str(player), "--player-config", str(config), "--smoke-run-runtime"],
+    args = [str(player), "--player-config", str(config), "--smoke-run-runtime"]
+    if render_perf:
+        args.append("--render-perf")
+    result = subprocess.run(args,
                             env=env, capture_output=True, text=True, timeout=180)
     log = result.stdout + result.stderr
     (config.parent / f"{name}.log").write_text(log)
