@@ -446,6 +446,23 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AN
                         --native-only)
                 set_tests_properties(native_cli_humanoid_character_reference_render PROPERTIES
                     LABELS "gpu;presentation;model;vrm" TIMEOUT 600)
+                foreach(_mtoon_mode IN ITEMS native wasm)
+                    if(_mtoon_mode STREQUAL "native")
+                        set(_mtoon_arg --native-only)
+                    else()
+                        set(_mtoon_arg --skip-unbuilt-web)
+                    endif()
+                    add_test(NAME native_cli_humanoid_character_reference_mtoon_${_mtoon_mode}
+                        COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                            "${CMAKE_SOURCE_DIR}/tests/native_cli/humanoid_mtoon_pipeline.py"
+                            --cli "$<TARGET_FILE:noveltea-native-cli>"
+                            --preparation "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                            --web "${CMAKE_SOURCE_DIR}/build/web-editor-preview/apps/editor_preview"
+                            --output-root "${CMAKE_BINARY_DIR}/reports/humanoid-character-reference"
+                            ${_mtoon_arg})
+                    set_tests_properties(native_cli_humanoid_character_reference_mtoon_${_mtoon_mode} PROPERTIES
+                        LABELS "gpu;presentation;model;vrm;mtoon;${_mtoon_mode}" TIMEOUT 600 SKIP_RETURN_CODE 77)
+                endforeach()
                 add_test(NAME native_cli_humanoid_character_reference_wasm
                     COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
                         "${CMAKE_SOURCE_DIR}/tests/native_cli/humanoid_character_reference_wasm.py"

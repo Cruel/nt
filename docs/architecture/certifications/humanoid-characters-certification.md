@@ -187,6 +187,42 @@ success nor save-contract equivalence is established by that attempt.
 Artifacts and diagnostics are retained in
 `build/linux-debug/reports/humanoid-character-reference/feature-lab-dev-5f9df147d/`.
 
+## MToon pipeline readback and cold Feature Lab development evidence
+
+The SHA-pinned `humanoid_mtoon_pipeline.py` generates four overlapping
+imported MToon alpha stacks (with intentionally reversed authoring order)
+and paired world/screen skinned hulls with and without outlines. The
+practical corpus does not include `transparentWithZWrite=true`, so these
+are additional targeted numerical witnesses. Native 16x16 interiors
+match independent source-over expectations within two channels:
+near-first depth write `[127,0,127]`, far-first depth write `[127,63,63]`,
+ordinary near-first blend `[63,127,63]` and mask occlusion `[255,255,0]`.
+Both 5x5 outline interiors are blue `[0,0,255]`, their disabled counterparts
+match the background, and the corresponding filled hull interiors agree.
+The actual image was visually inspected. Both static samples are exactly
+identical. All 13 named regions passed in the native CTest (8.14 s);
+the corresponding Web CTest correctly skipped without an artifact.
+Development report: `build/linux-debug/reports/humanoid-character-reference/mtoon-pipeline-u6uw54sw/report.json`.
+The existing direct renderer witness separately verifies zero disabled
+outline submissions; pixel absence is not a substitute for that counter.
+
+The cold Feature Lab copy with pinned FFmpeg 9.0.1 passed all 44 authored
+tests, zero failed/blocked/error, with a confirmed current-generation miss
+and newly published cache. A subsequent package export succeeded; ZIP
+inspection found `required_features: ["spatial-3d"]` and Save Contract
+`sc2:9f3ce26570183f77a2a144b5d6c8aaeb`, matching the historical Save Contract
+recorded by #815. No humanoid or Model feature is newly required. The
+historical full package artifact has not yet been recovered for an exact
+feature-list comparison. Evidence is in
+`build/linux-debug/reports/humanoid-character-reference/feature-lab-dev-781569ed9/`
+(`test.json`, `export.json`, `feature-lab.ntpkg`). This still uses the retained
+development CLI, so the clean-revision gate is not certified.
+
+The resumed single Web build reused completed dependencies and reached 68%
+before the four-minute local build limit interrupted `session_state.cpp`.
+No WASM parity result is claimed. Android, feature-disabled bootstrap,
+release isolation and optimized matched performance remain outstanding.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):

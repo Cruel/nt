@@ -52,5 +52,10 @@ The aggregate driver `tests/native_cli/humanoid_character_aggregate.py`
 checks mutual target ordering, native static scrub neutralization, and four
 avatars at the spring budgets with expanded Stage overflow rejection. Its
 Debug timing evidence is not an optimized frame-headroom qualification.
-All four drivers are registered as separate CTest cases. See the
-certification ledger for outstanding gates.
+All four player/aggregate drivers are registered as separate CTest cases.
+The native and WebGL MToon pipeline cases (`humanoid_mtoon_pipeline.py`)
+generate SHA-pinned alpha-stack and skinned/morphed outline variants of
+the fixture. They compare four explicit blend/alpha-mask regions and
+named outline, disabled-control and hull-interior regions. This supplements
+the practical models, which lack a transparent-with-depth-write material.
+See the certification ledger for outstanding gates.
