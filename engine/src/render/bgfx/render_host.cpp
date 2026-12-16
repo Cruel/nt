@@ -873,6 +873,54 @@ core::DiagnosticResult<RenderSurface> RenderHost::create_surface(RenderSurfaceEx
     return result;
 }
 
+core::DiagnosticResult<RenderSurface> RenderHost::create_stage_surface(RenderSurfaceExtent extent,
+                                                                       bool with_depth)
+{
+    using Result = core::DiagnosticResult<RenderSurface>;
+    if (!m_initialized)
+        return Result::failure({"render_host.uninitialized", "Render host is not initialized"});
+    const auto reusable = std::ranges::find_if(m_idle_stage_surfaces, [&](const auto& item) {
+        return item.extent == extent && item.resource.has_depth() == with_depth &&
+               item.retired_frame != m_bgfx_frame;
+    });
+    if (reusable == m_idle_stage_surfaces.end())
+        return create_surface(extent, with_depth);
+    auto acquired = m_surfaces.acquire(
+        extent, [&](RenderSurfaceExtent) { return std::optional{reusable->resource}; });
+    if (acquired)
+        m_idle_stage_surfaces.erase(reusable);
+    return acquired;
+}
+
+bool RenderHost::release_stage_surface(RenderSurface surface, RenderSurfaceExtent extent)
+{
+    const auto released = m_surfaces.release(surface);
+    if (!released)
+        return false;
+    // Invalidate the logical generation immediately. Keep at most four
+    // recently retired physical targets (and at most 64 MiB of backing).
+    // Reacquisition waits for a frame boundary and always creates a new
+    // generation, so preflight cannot mistake reused pixels for admission.
+    const auto bytes = [](RenderSurfaceExtent e) { return std::uint64_t{e.width} * e.height * 8; };
+    constexpr std::uint64_t budget = 64 * 1024 * 1024;
+    const auto size = bytes(extent);
+    if (size > budget) {
+        destroy_surface_resource(released.value());
+        return true;
+    }
+    std::uint64_t total = size;
+    for (const auto& item : m_idle_stage_surfaces)
+        total += bytes(item.extent);
+    while (!m_idle_stage_surfaces.empty() &&
+           (m_idle_stage_surfaces.size() >= 4 || total > budget)) {
+        total -= bytes(m_idle_stage_surfaces.front().extent);
+        destroy_surface_resource(m_idle_stage_surfaces.front().resource);
+        m_idle_stage_surfaces.erase(m_idle_stage_surfaces.begin());
+    }
+    m_idle_stage_surfaces.push_back({released.value(), extent, m_bgfx_frame});
+    return true;
+}
+
 bool RenderHost::release_surface(RenderSurface surface)
 {
     const auto result = m_surfaces.release(surface);
@@ -934,6 +982,12 @@ std::uint32_t RenderHost::frame()
     direct_canvas.reset();
     direct_stage_text.reset();
     m_bgfx_frame = bgfx::frame();
+    std::erase_if(m_idle_stage_surfaces, [&](const auto& item) {
+        if (m_bgfx_frame - item.retired_frame <= 8)
+            return false;
+        destroy_surface_resource(item.resource);
+        return true;
+    });
     std::erase_if(m_morph_buffers, [&](const auto& entry) {
         if (m_bgfx_frame - entry.last_frame <= 8)
             return false;
@@ -1151,6 +1205,9 @@ void RenderHost::shutdown()
     m_bgfx_frame = 0;
     m_spatial_counters = {};
     m_spatial_views.reset();
+    for (const auto& item : m_idle_stage_surfaces)
+        destroy_surface_resource(item.resource);
+    m_idle_stage_surfaces.clear();
     m_surfaces.invalidate(destroy_surface_resource);
     for (auto& scratch : m_layout_surface_scratch) {
         if (scratch.resource)

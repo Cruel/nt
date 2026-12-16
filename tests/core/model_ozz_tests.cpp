@@ -103,6 +103,16 @@ TEST_CASE("Prepared Ozz clips reject malformed inner archives before sampling", 
     REQUIRE(std::abs(pose->front().position->x - .5f) < .001f);
     REQUIRE_FALSE(pose->front().rotation);
     REQUIRE_FALSE(pose->front().scale);
+    // Reusing an Ozz SamplingJob context must handle loop wrap, backwards
+    // seeking and replacement of the caller's archive, not just forward ticks.
+    auto evaluator = default_model_clip_evaluator();
+    auto changed_archive = bytes;
+    for (float t : {0.f, .9f, 1.f, 0.f, .5f, .1f, .8f})
+        CHECK(evaluator(changed_archive, 1, t) == sample_model_clip(bytes, 1, t));
+    changed_archive[0] = std::byte{0};
+    CHECK_FALSE(evaluator(changed_archive, 1, .5f));
+    changed_archive = bytes;
+    CHECK(evaluator(changed_archive, 1, .5f) == pose);
     for (size_t length = 0; length < bytes.size(); ++length)
         REQUIRE_FALSE(sample_model_clip(std::span(bytes).first(length), 1, 0));
     PreparedModel model;

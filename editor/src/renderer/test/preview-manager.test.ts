@@ -160,8 +160,38 @@ describe('preview manager store', () => {
     manager.clearPreviewDiagnosticsForTarget(room);
     expect(usePreviewManagerStore.getState().diagnosticOrder).toEqual([transport.id, other.id]);
     expect(usePreviewManagerStore.getState().diagnosticsById[resolved.id]).toBeUndefined();
+    expect(usePreviewManagerStore.getState().sessionsById[PRIMARY_PREVIEW_SESSION_ID]?.diagnosticIds).toBeUndefined();
     manager.clearPreviewDiagnostics();
     expect(usePreviewManagerStore.getState().diagnosticOrder).toEqual([]);
+  });
+
+  it('bounds diagnostic records and per-session diagnostic references', () => {
+    const manager = usePreviewManagerStore.getState();
+    manager.ensurePrimaryRuntimeSession();
+    for (let i = 0; i < 450; i++) {
+      manager.recordPreviewDiagnostic({
+        sessionId: PRIMARY_PREVIEW_SESSION_ID,
+        severity: 'warning',
+        source: 'runtime',
+        message: `Distinct warning ${i}`,
+      });
+    }
+    const state = usePreviewManagerStore.getState();
+    expect(state.diagnosticOrder).toHaveLength(200);
+    expect(Object.keys(state.diagnosticsById)).toHaveLength(200);
+    expect(state.sessionsById[PRIMARY_PREVIEW_SESSION_ID]?.diagnosticIds).toHaveLength(200);
+    expect(state.diagnosticOrder.map((id) => state.diagnosticsById[id]?.message)).toContain(
+      'Distinct warning 449',
+    );
+    expect(
+      state.sessionsById[PRIMARY_PREVIEW_SESSION_ID]?.diagnosticIds.every((id) =>
+        Boolean(state.diagnosticsById[id]),
+      ),
+    ).toBe(true);
+    manager.clearPreviewDiagnostics();
+    expect(
+      usePreviewManagerStore.getState().sessionsById[PRIMARY_PREVIEW_SESSION_ID]?.diagnosticIds,
+    ).toEqual([]);
   });
 
   it('dedupes identical preview diagnostics', () => {

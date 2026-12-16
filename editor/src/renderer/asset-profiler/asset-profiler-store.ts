@@ -167,6 +167,40 @@ function normalizePayload(payload: AssetProfilerWirePayload) {
   return normalizeAssetProfilerValue(payload) as NormalizedAssetProfilerPayload;
 }
 
+// Match the native bounded-history policy for accumulated deltas as well. Weight only
+// prediction detail, whose dynamic size can dwarf ordinary telemetry events.
+const PREDICTION_HISTORY_BUDGET = 4 * 1024 * 1024;
+const detailWeights = new WeakMap<NormalizedAssetProfilerChange, number>();
+
+function detailWeight(value: unknown): number {
+  if (typeof value === 'string') return 32 + value.length * 2;
+  if (Array.isArray(value)) return value.reduce((sum, item) => sum + detailWeight(item), 32);
+  if (typeof value === 'object' && value !== null) {
+    return Object.entries(value).reduce(
+      (sum, [key, item]) => sum + key.length * 2 + detailWeight(item),
+      64,
+    );
+  }
+  return 16;
+}
+
+function boundedHistory(changes: NormalizedAssetProfilerChange[]) {
+  let bytes = 0;
+  let start = changes.length;
+  for (; start > Math.max(0, changes.length - 8192); --start) {
+    const change = changes[start - 1]!;
+    if (change.kind !== 'prefetch-generation-upsert') continue;
+    let weight = detailWeights.get(change);
+    if (weight === undefined) {
+      weight = detailWeight(change.generation);
+      detailWeights.set(change, weight);
+    }
+    if (bytes > 0 && bytes + weight > PREDICTION_HISTORY_BUDGET) break;
+    bytes += weight;
+  }
+  return changes.slice(start);
+}
+
 export function assetProfilerEntryKey(entry: NormalizedAssetProfilerEntry) {
   return `${entry.assetType}\0${entry.cacheKey.stableIdentity}\0${entry.cacheKey.sourceGeneration}`;
 }
@@ -304,6 +338,7 @@ export const useAssetProfilerStore = create<AssetProfilerStore>()((set) => ({
         }
       }
       if (payload.kind === 'full') {
+        const changes = boundedHistory(payload.retainedChanges);
         const replacementSession =
           current.lastAcceptedSessionId !== null &&
           payload.sessionId !== current.lastAcceptedSessionId;
@@ -314,10 +349,11 @@ export const useAssetProfilerStore = create<AssetProfilerStore>()((set) => ({
           payload,
           lastAcceptedSessionId: payload.sessionId,
           assetsByKey: inventoryByKey(payload.assets),
-          changes: payload.retainedChanges,
-          historyGapNotice: replacementSession
-            ? !payload.historyComplete
-            : current.historyGapNotice || !payload.historyComplete,
+          changes,
+          historyGapNotice:
+            changes.length < payload.retainedChanges.length ||
+            !payload.historyComplete ||
+            (!replacementSession && current.historyGapNotice),
           error: null,
         };
       }
@@ -331,11 +367,13 @@ export const useAssetProfilerStore = create<AssetProfilerStore>()((set) => ({
           assetsByKey: payload.replacementInventory
             ? inventoryByKey(payload.replacementInventory)
             : current.assetsByKey,
-          changes: payload.changes.slice(-8192),
+          changes: boundedHistory(payload.changes),
           historyGapNotice: true,
           error: null,
         };
       }
+      const combined = [...current.changes, ...payload.changes];
+      const changes = boundedHistory(combined);
       return {
         ...current,
         status: 'ready',
@@ -344,8 +382,8 @@ export const useAssetProfilerStore = create<AssetProfilerStore>()((set) => ({
         assetsByKey: payload.replacementInventory
           ? inventoryByKey(payload.replacementInventory)
           : current.assetsByKey,
-        changes: [...current.changes, ...payload.changes].slice(-8192),
-        historyGapNotice: current.historyGapNotice,
+        changes,
+        historyGapNotice: current.historyGapNotice || changes.length < combined.length,
         error: null,
       };
     });

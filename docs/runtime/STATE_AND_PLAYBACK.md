@@ -233,7 +233,10 @@ the service receives typed queue, Flow, Lua, presentation-barrier, and mutation 
 publishes deterministic readiness and replaces one immutable retained candidate only at an eligible
 semantic boundary. Structural changes capture checkpoint state immediately; time-only changes coalesce
 on one second of deterministic elapsed runtime input, while unchanged idle transactions do not
-re-encode. A manual save is retained by default: it immediately writes the latest already-promoted
+re-encode. Ordinary advancement of a Model clip or Model motion phase is a time-only
+change; commands that alter playback intent remain structural. Ambient clip advancement while
+gameplay is paused contributes to checkpoint cadence without advancing gameplay play time.
+A manual save is retained by default: it immediately writes the latest already-promoted
 checkpoint and never forces capture of the current live state. An autosave is deferred by default: it
 waits for the first newly promoted eligible checkpoint after the request and pins that exact revision
 for retry if the slot write fails. Successful Layout State Slot commits and clears are structural checkpoint mutations; a subsequent

@@ -1,4 +1,5 @@
 #include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "../model_phase_update.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
 
 #include "noveltea/assets/asset_cache_keys.hpp"
@@ -972,6 +973,7 @@ struct MandatoryAssetGate::Impl {
                             "package"});
         }
 
+        last_prefetch_plan.reset();
         auto index = StructuredAssetDependencyIndex::build(*package, active_renderer_variant,
                                                            generation, active_locale, voice_locale);
         if (invalidate_spatial)
@@ -1356,6 +1358,43 @@ struct MandatoryAssetGate::Impl {
     }
 #endif
 
+    // Repeated presentation publications need not retag the same speculative interests.
+    // Reconcile again if the policy changes or previously rejected work may now fit.
+    std::optional<core::Diagnostic>
+    reconcile_prefetch_on_owner(PrefetchPlan plan,
+                                std::optional<core::PresentationSnapshotRevision> revision)
+    {
+        const auto residency = assets.prefetch_planning_residency_on_owner();
+        const auto previous_generation = prefetch.active_generation_on_owner();
+        if (previous_generation && last_prefetch_plan && last_prefetch_residency &&
+            last_prefetch_residency->policy == residency.policy &&
+            (!last_prefetch_rejected || last_prefetch_residency->warm == residency.warm) &&
+            equivalent_prefetch_plans(*last_prefetch_plan, plan))
+            return std::nullopt;
+
+        auto submitted = prefetch.replace_generation_on_owner(plan);
+        if (!submitted)
+            return std::move(submitted).error();
+        const auto& report = submitted.value();
+        last_prefetch_rejected = report.budget_exhausted || !report.admission_rejections.empty();
+        last_prefetch_residency = assets.prefetch_planning_residency_on_owner();
+        // Retry actual submission failures, rather than caching a failed plan.
+        if (report.failures.empty())
+            last_prefetch_plan = std::move(plan);
+        else
+            last_prefetch_plan.reset();
+#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
+        record_prefetch_replacement_on_owner(previous_generation, report, revision);
+#else
+        (void)revision;
+#endif
+        return std::nullopt;
+    }
+
+    std::optional<PrefetchPlan> last_prefetch_plan;
+    std::optional<PrefetchPlanningResidencySnapshot> last_prefetch_residency;
+    bool last_prefetch_rejected = false;
+
     AssetManager& assets;
     MandatoryPublicationScope publication;
     PrefetchPlanner prefetch;
@@ -1441,6 +1480,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
     const auto released_generation = m_impl->prefetch.active_generation_on_owner();
 #endif
     m_impl->prefetch.clear_on_owner();
+    m_impl->last_prefetch_plan.reset();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     if (released_generation) {
         if (auto* sink = m_impl->assets.asset_profiler_sink_on_owner())
@@ -1518,6 +1558,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::set_active_locale_on_owner(std:
 
     rollback_candidate_on_owner();
     m_impl->prefetch.clear_on_owner();
+    m_impl->last_prefetch_plan.reset();
     m_impl->active_locale = std::string(locale);
     auto rebuilt = m_impl->rebuild_index_on_owner(m_impl->assets.source_generation_on_owner());
     if (!rebuilt)
@@ -1572,18 +1613,8 @@ MandatoryAssetGate::set_voice_locale_on_owner(std::optional<std::string_view> lo
         m_impl->append_adjacent_room_predictions(*m_impl->latest_snapshot);
     // Voice selection changes future demand, not the current presentation or its pinned leases.
     if (m_impl->latest_snapshot) {
-        auto plan = m_impl->speculative_plan();
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-        const auto previous_generation = m_impl->prefetch.active_generation_on_owner();
-#endif
-        auto submitted = m_impl->prefetch.replace_generation_on_owner(plan);
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-        if (const auto* report = submitted.value_if())
-            m_impl->record_prefetch_replacement_on_owner(previous_generation, *report,
-                                                         m_impl->latest_snapshot->revision);
-#else
-        (void)submitted;
-#endif
+        (void)m_impl->reconcile_prefetch_on_owner(m_impl->speculative_plan(),
+                                                  m_impl->latest_snapshot->revision);
     }
     return core::DiagnosticResult<void>::success();
 }
@@ -1597,6 +1628,7 @@ void MandatoryAssetGate::clear_package_on_owner() noexcept
     const auto released_generation = m_impl->prefetch.active_generation_on_owner();
 #endif
     m_impl->prefetch.clear_on_owner();
+    m_impl->last_prefetch_plan.reset();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     if (released_generation) {
         if (auto* sink = m_impl->assets.asset_profiler_sink_on_owner())
@@ -1629,6 +1661,23 @@ void MandatoryAssetGate::clear_package_on_owner() noexcept
     m_impl->publication.clear_on_owner();
 }
 
+bool MandatoryAssetGate::can_reuse_model_phase_on_owner(
+    const core::RuntimePresentationSnapshot& snapshot) const
+{
+    return m_impl->collector && m_impl->latest_snapshot && m_impl->published_stages &&
+           m_impl->latest_snapshot->stages == m_impl->published_stages && !m_impl->group &&
+           !m_impl->transaction_active &&
+           m_impl->dependency_generation == m_impl->assets.source_generation_on_owner() &&
+           ::noveltea::detail::model_phase_only_update(*m_impl->latest_snapshot, snapshot);
+}
+
+void MandatoryAssetGate::commit_model_phase_on_owner(
+    const core::RuntimePresentationSnapshot& snapshot)
+{
+    m_impl->latest_snapshot = snapshot;
+    m_impl->published_stages = snapshot.stages;
+}
+
 MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
     const core::RuntimePresentationSnapshot& snapshot,
     MandatoryAssetRequestGroup::Clock::time_point now,
@@ -1652,6 +1701,7 @@ MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
         const auto released_generation = m_impl->prefetch.active_generation_on_owner();
 #endif
         m_impl->prefetch.clear_on_owner();
+        m_impl->last_prefetch_plan.reset();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
         if (released_generation) {
             if (auto* sink = m_impl->assets.asset_profiler_sink_on_owner())
@@ -1743,6 +1793,7 @@ MandatoryAssetGate::poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point 
         const auto released_generation = m_impl->prefetch.active_generation_on_owner();
 #endif
         m_impl->prefetch.clear_on_owner();
+        m_impl->last_prefetch_plan.reset();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
         if (released_generation) {
             if (auto* sink = m_impl->assets.asset_profiler_sink_on_owner())
@@ -1983,22 +2034,13 @@ core::Diagnostics MandatoryAssetGate::update_active_scene_prediction_on_owner(
 
     auto plan = m_impl->speculative_plan();
     core::append_diagnostics(diagnostics, std::move(plan.diagnostics));
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    const auto previous_generation = m_impl->prefetch.active_generation_on_owner();
-#endif
-    auto submitted = m_impl->prefetch.replace_generation_on_owner(plan);
-    if (!submitted) {
-        diagnostics.push_back(std::move(submitted).error());
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    } else {
-        m_impl->record_prefetch_replacement_on_owner(
-            previous_generation, submitted.value(),
+    if (auto error = m_impl->reconcile_prefetch_on_owner(
+            std::move(plan),
             m_impl->latest_snapshot
                 ? std::optional<core::PresentationSnapshotRevision>{m_impl->latest_snapshot
                                                                         ->revision}
-                : std::nullopt);
-#endif
-    }
+                : std::nullopt))
+        diagnostics.push_back(std::move(*error));
     return diagnostics;
 }
 
@@ -2062,22 +2104,13 @@ core::Diagnostics MandatoryAssetGate::update_active_dialogue_prediction_on_owner
 
     auto plan = m_impl->speculative_plan();
     core::append_diagnostics(diagnostics, std::move(plan.diagnostics));
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    const auto previous_generation = m_impl->prefetch.active_generation_on_owner();
-#endif
-    auto submitted = m_impl->prefetch.replace_generation_on_owner(plan);
-    if (!submitted) {
-        diagnostics.push_back(std::move(submitted).error());
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    } else {
-        m_impl->record_prefetch_replacement_on_owner(
-            previous_generation, submitted.value(),
+    if (auto error = m_impl->reconcile_prefetch_on_owner(
+            std::move(plan),
             m_impl->latest_snapshot
                 ? std::optional<core::PresentationSnapshotRevision>{m_impl->latest_snapshot
                                                                         ->revision}
-                : std::nullopt);
-#endif
-    }
+                : std::nullopt))
+        diagnostics.push_back(std::move(*error));
     return diagnostics;
 }
 
@@ -2139,22 +2172,13 @@ core::Diagnostics MandatoryAssetGate::update_resident_room_prediction_on_owner(
 
     auto plan = m_impl->speculative_plan();
     core::append_diagnostics(diagnostics, std::move(plan.diagnostics));
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    const auto previous_generation = m_impl->prefetch.active_generation_on_owner();
-#endif
-    auto submitted = m_impl->prefetch.replace_generation_on_owner(plan);
-    if (!submitted) {
-        diagnostics.push_back(std::move(submitted).error());
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    } else {
-        m_impl->record_prefetch_replacement_on_owner(
-            previous_generation, submitted.value(),
+    if (auto error = m_impl->reconcile_prefetch_on_owner(
+            std::move(plan),
             m_impl->latest_snapshot
                 ? std::optional<core::PresentationSnapshotRevision>{m_impl->latest_snapshot
                                                                         ->revision}
-                : std::nullopt);
-#endif
-    }
+                : std::nullopt))
+        diagnostics.push_back(std::move(*error));
     return diagnostics;
 }
 
@@ -2204,18 +2228,8 @@ void MandatoryAssetGate::commit_ready_transaction_on_owner() noexcept
     m_impl->transaction_active = false;
     m_impl->published_stages =
         m_impl->pending_snapshot ? m_impl->pending_snapshot->stages : nullptr;
-    auto speculative_plan = m_impl->speculative_plan();
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    const auto previous_generation = m_impl->prefetch.active_generation_on_owner();
-#endif
-    auto submitted = m_impl->prefetch.replace_generation_on_owner(speculative_plan);
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    if (const auto* report = submitted.value_if())
-        m_impl->record_prefetch_replacement_on_owner(previous_generation, *report,
-                                                     m_impl->snapshot_revision);
-#else
-    (void)submitted;
-#endif
+    (void)m_impl->reconcile_prefetch_on_owner(m_impl->speculative_plan(),
+                                              m_impl->snapshot_revision);
     m_impl->group.reset();
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();

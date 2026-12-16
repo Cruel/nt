@@ -3226,7 +3226,13 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     0.0, std::chrono::duration<double>(ambient).count())) {
                 m_logical_clock.unscaled_presentation_time += ambient;
                 result.disposition = runtime::RuntimeInputDisposition::Handled;
-                record_structural_mutation();
+                // An ambient clip's phase is time state even while gameplay is paused.
+                // Advance the checkpoint cadence without advancing gameplay play time.
+                record_time_mutation(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(ambient));
+                m_transaction_impacts.record(runtime::MutationImpact::TimeStateChanged);
+                m_transaction_impacts.record(runtime::MutationImpact::PresentationInvalidated);
+                m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
             }
         }
     } else
@@ -3297,14 +3303,27 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     else {
                         m_logical_clock.gameplay_time += value.elapsed;
                         m_logical_clock.unscaled_presentation_time += unscaled;
-                        if (m_kernel->state().advance_model_playback(
-                                m_kernel->state().gameplay_paused()
-                                    ? 0.0
-                                    : std::chrono::duration<double>(value.elapsed).count(),
-                                std::chrono::duration<double>(unscaled).count()))
-                            record_structural_mutation();
-                        if (m_kernel->state().advance_model_motion_phases(value.elapsed))
-                            record_structural_mutation();
+                        const bool playback_advanced = m_kernel->state().advance_model_playback(
+                            m_kernel->state().gameplay_paused()
+                                ? 0.0
+                                : std::chrono::duration<double>(value.elapsed).count(),
+                            std::chrono::duration<double>(unscaled).count());
+                        const bool motion_advanced =
+                            m_kernel->state().advance_model_motion_phases(value.elapsed);
+                        if (playback_advanced || motion_advanced) {
+                            // Preserve durable phase and logical geometry, but use the existing
+                            // coalesced time-only checkpoint policy rather than recapturing a
+                            // complete save on every animation sample.
+                            m_transaction_impacts.record(runtime::MutationImpact::TimeStateChanged);
+                            m_transaction_impacts.record(
+                                runtime::MutationImpact::PresentationInvalidated);
+                            m_transaction_impacts.record(
+                                runtime::MutationImpact::ObservationInvalidated);
+                            if (elapsed.count() == 0)
+                                record_time_mutation(
+                                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        unscaled));
+                        }
                         if (m_logical_stage_motion.active() &&
                             m_logical_clock != m_committed_stage_clock)
                             m_transaction_impacts.record(MutationImpact::ObservationInvalidated);

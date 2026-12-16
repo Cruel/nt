@@ -200,6 +200,10 @@ public:
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_color_depth_surface(RenderSurfaceExtent extent);
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
+    create_stage_surface(RenderSurfaceExtent extent, bool with_depth);
+    [[nodiscard]] bool release_stage_surface(RenderSurface surface, RenderSurfaceExtent extent);
+
+    [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_shadow_surface(RenderSurfaceExtent extent);
     [[nodiscard]] bool shadow_depth16(RenderSurface surface) const
     {
@@ -318,6 +322,13 @@ private:
     void* m_android_native_window = nullptr;
 #endif
     RenderSurfacePool m_surfaces;
+    struct IdleStageSurface {
+        RenderSurfaceResource resource;
+        RenderSurfaceExtent extent;
+        std::uint32_t retired_frame;
+    };
+    std::vector<IdleStageSurface> m_idle_stage_surfaces;
+
     std::array<bgfx::VertexBufferHandle, 2> m_surface_quad_vertices{
         bgfx::VertexBufferHandle{UINT16_MAX}, bgfx::VertexBufferHandle{UINT16_MAX}};
     bgfx::IndexBufferHandle m_surface_quad_indices = BGFX_INVALID_HANDLE;

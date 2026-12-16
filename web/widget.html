@@ -2938,8 +2938,11 @@ thead, tbody, tfoot {
       if (port) window.clearInterval(helloInterval);
       else sendHello();
     }, 250);
+    // Full debug snapshots traverse the Project and cross the Wasm/JS
+    // boundary. Keep passive inspection responsive without polling them at
+    // the console/trace rate. Explicit snapshot requests remain immediate.
+    window.setInterval(publishRuntimeDebugSnapshotIfChanged, 250);
     window.setInterval(() => {
-      publishRuntimeDebugSnapshotIfChanged();
       publishDevtoolsConsoleDelta();
       publishDevtoolsTraceDelta();
     }, 100);

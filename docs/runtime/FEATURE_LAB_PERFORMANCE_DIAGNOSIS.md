@@ -124,3 +124,77 @@ Android/editor verification is not applicable: no platform/build or editor code 
 Feature Lab is **already covered** by its ordinary catalog/menu reproduction; no authored
 Project behavior changed. Prediction remains enabled, mandatory publication is unchanged,
 and no diagnostic bypass or source instrumentation is present in the fixed application.
+
+## Full-game Model playback (2026-12-16)
+
+Continuous animation previously caused repeated structural checkpoints, mandatory asset
+publication, Model preparation, and render-target allocation. Phase-only updates now
+coalesce time checkpoints, reuse admitted assets when presentation intent is unchanged,
+and reuse Ozz samplers. Eligible World-only presentation updates sample the admitted
+Model resources without full Stage preparation. Retired Stage render targets can be
+recycled across frame boundaries under a bounded idle pool; logical lease generations
+remain distinct. Other presentation changes retain the ordinary admission path.
+
+Instrumented Electron playback on dev-nt, using software WebGL and disposable copies of
+Feature Lab, measured VRM Wasm heap capacity growing from 207 to 429 MiB in about 20
+seconds before the changes. Afterward it stayed at 207 MiB for about 45 seconds, with
+no additional framebuffer creations during steady playback (239 before). Animated GLB
+playback also stayed at 207 MiB with no new framebuffers over about 25 seconds.
+Renderer RSS still increased gradually; a forced garbage collection after the GLB
+probe reduced JS heap usage from about 211 MB to 157 MB. These short probes do not
+establish long-duration memory stability or hardware-rendered frame rate. The existing
+Feature Lab stations cover the changed playback path without authored content changes.
+
+## Restart-related Asset Performance stalls
+
+A disposable copy of the real Feature Lab project booted directly into Animated GLB Models
+and invoked the same `Game.restart` runtime operation as the Lab's Restart button every eight
+seconds. In an instrumented Electron Play tab on dev-nt (software WebGL), hidden Asset Performance
+polling requested deltas once a second. Typical restart-related responses were 5–24 MB of JSON;
+the Wasm export alone took 71–296 ms. One 23.6 MB delta contained 37 generation upserts and
+37 releases. The live asset RAM estimate was only about 11 MB. Repeated logically identical
+speculative plans were being retagged on presentation publication, with complete prediction
+provenance retained each time. This explains the post-restart freezes and a source of memory
+growth distinct from model or texture residency.
+
+The editor now polls only while Asset Performance is visible. The engine and editor bound the
+variable-size prediction history as described in the [Asset Profiler Handoff](../editor/preview/ASSET_PROFILER_HANDOFF.md).
+The mandatory asset gate reuses a semantically equivalent speculative plan and generation
+when the memory policy is unchanged and a previously budget-rejected plan has no new available
+Warm residency. Source or package changes invalidate the cached plan, and submission failures
+are not cached. Explicit planner replacements retain their existing semantics.
+
+The rebuilt preview eliminated hidden JSON polling and the observed 200–400 ms post-restart
+gaps. The initial/actual remount still had a roughly 117–150 ms gap under software WebGL.
+This is not a hardware-rendered FPS certification or a proof of indefinite process-memory
+stability.
+
+A second independent source of editor-side churn was the live runtime debug snapshot
+heartbeat. The Play editor previously called React state setters for every preview message,
+including unrequested snapshots and unrelated telemetry, rerendering the entire Play host.
+Snapshots now update a small external store subscribed to only by the transport toolbar and
+inspector; only explicit snapshot requests create log entries. This was covered by the
+existing Play editor UI tests (33 passing) and TypeScript typecheck. In a short Electron
+software-renderer idle run, the preview process remained around 360 MiB; the editor UI RSS
+still grew, so the overall process-memory leak is **not** considered closed. In particular,
+this run did not demonstrate a stable editor RSS plateau over a long session.
+
+Further process accounting separated the Vite development server from Electron's two renderer
+processes. After roughly half an hour of repeated source edits and HMR, the Vite+ server
+was at 1.8 GiB RSS and its Linux `VmHWM` reported a 10.7 GiB peak. These figures are not
+engine model allocations, and the high-water mark alone does not prove a leak. A 90-second
+allocation-sampling pass of the editor renderer showed JS heap at about 206 MB before and
+174 MB after an explicit V8 collection, with React/JSX allocation churn prominent in the
+sample. In that session the preview manager held only one diagnostic, so its separate
+unbounded-retention bug was not the cause of the measured growth.
+
+The preview manager nevertheless had a real retention defect: its diagnostic order was
+limited to 200 entries, but `diagnosticsById` and per-session diagnostic references were
+never evicted. It now bounds all three, and uses a monotonic ID sequence to avoid collisions
+once the history reaches capacity. A regression test records 450 distinct diagnostics.
+
+For a definitive long-duration leak comparison, collect RSS by process (Vite+, Electron main,
+editor renderer, preview renderer and GPU process) during an idle and restart-heavy run,
+ideally also using a packaged renderer without Vite/HMR. Do not equate Vite's `VmHWM` with
+live game memory or attribute transient RSS growth to retained objects without a post-GC
+comparison.

@@ -145,7 +145,12 @@ small cumulative-event recorder and does not own the profiler session, inventory
 prefetch-generation history, Asset wait history, sequence cursor, or `8,192`-change ring.
 
 - Ordinary players compile no editor profiler service and retain no editor history.
-- Editor preview and authoring-test runtimes retain the newest `8,192` profiler changes.
+- Editor preview and authoring-test runtimes retain up to the newest `8,192` profiler changes.
+  The variable-size prediction detail in the ordered history also has a 4 MiB estimated-size
+  budget (one oversized newest generation is allowed). Eviction drops a contiguous oldest
+  prefix, advances the earliest retained sequence, and increments the lost-change count.
+  The active plan remains independently available; the editor also bounds accumulated delta
+  history by estimated prediction detail size.
 - The ring is fixed-capacity after construction. Worker-side recording does not grow it.
 - Detailed prefetch-generation records are keyed by generation, retain only the active generation
   and generations still referenced by live inventory, and have the same hard 8,192-record ceiling

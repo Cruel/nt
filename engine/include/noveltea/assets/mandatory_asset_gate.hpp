@@ -232,6 +232,12 @@ public:
     set_voice_locale_on_owner(std::optional<std::string_view> locale);
     void clear_package_on_owner() noexcept;
 
+    // Only a fully admitted, generation-compatible publication can reuse leases
+    // for a change in model sampling phase.
+    [[nodiscard]] bool
+    can_reuse_model_phase_on_owner(const core::RuntimePresentationSnapshot& snapshot) const;
+    void commit_model_phase_on_owner(const core::RuntimePresentationSnapshot& snapshot);
+
     [[nodiscard]] MandatoryAssetGateResult
     begin_on_owner(const core::RuntimePresentationSnapshot& snapshot,
                    MandatoryAssetRequestGroup::Clock::time_point now =

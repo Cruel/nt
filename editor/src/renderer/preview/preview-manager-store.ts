@@ -102,17 +102,22 @@ function initialReplay(): PreviewReplayState {
   };
 }
 
-function attachDiagnosticId(
-  session: PreviewSessionRecord,
-  diagnosticId: string,
-): PreviewSessionRecord {
-  return {
-    ...session,
-    diagnosticIds: session.diagnosticIds.includes(diagnosticId)
-      ? session.diagnosticIds
-      : [...session.diagnosticIds, diagnosticId],
-  };
+function retainSessionDiagnosticIds(
+  sessions: Record<string, PreviewSessionRecord>,
+  retained: Set<string>,
+): Record<string, PreviewSessionRecord> {
+  return Object.fromEntries(
+    Object.entries(sessions).map(([id, session]) => [
+      id,
+      {
+        ...session,
+        diagnosticIds: session.diagnosticIds.filter((diagnosticId) => retained.has(diagnosticId)),
+      },
+    ]),
+  );
 }
+
+let nextDiagnosticSequence = 0;
 
 export const usePreviewManagerStore = create<PreviewManagerState>()((set, get) => ({
   sessionsById: {},
@@ -270,22 +275,38 @@ export const usePreviewManagerStore = create<PreviewManagerState>()((set, get) =
       .find((diagnostic) => diagnostic && samePreviewDiagnostic(diagnostic, options));
     if (existing) return existing;
     const timestamp = nowOr(options.timestamp);
-    const id = createDiagnosticId(timestamp, get().diagnosticOrder.length);
+    const id = createDiagnosticId(timestamp, nextDiagnosticSequence++);
     const diagnostic: PreviewDiagnosticRecord = { ...options, id, timestamp };
     set((state) => {
-      const session = options.sessionId ? state.sessionsById[options.sessionId] : undefined;
+      const diagnosticOrder = [id, ...state.diagnosticOrder].slice(0, 200);
+      const retained = new Set(diagnosticOrder);
+      const sessionsById = retainSessionDiagnosticIds(state.sessionsById, retained);
+      const session = options.sessionId ? sessionsById[options.sessionId] : undefined;
       return {
-        diagnosticsById: { ...state.diagnosticsById, [id]: diagnostic },
-        diagnosticOrder: [id, ...state.diagnosticOrder].slice(0, 200),
+        diagnosticsById: Object.fromEntries(
+          diagnosticOrder.map((entryId) => [
+            entryId,
+            entryId === id ? diagnostic : state.diagnosticsById[entryId]!,
+          ]),
+        ),
+        diagnosticOrder,
         sessionsById: session
-          ? { ...state.sessionsById, [session.id]: attachDiagnosticId(session, id) }
-          : state.sessionsById,
+          ? {
+              ...sessionsById,
+              [session.id]: { ...session, diagnosticIds: [...session.diagnosticIds, id] },
+            }
+          : sessionsById,
       };
     });
     return diagnostic;
   },
 
-  clearPreviewDiagnostics: () => set({ diagnosticsById: {}, diagnosticOrder: [] }),
+  clearPreviewDiagnostics: () =>
+    set((state) => ({
+      diagnosticsById: {},
+      diagnosticOrder: [],
+      sessionsById: retainSessionDiagnosticIds(state.sessionsById, new Set()),
+    })),
   clearPreviewDiagnosticsForTarget: (target) =>
     set((state) => {
       const diagnosticOrder = state.diagnosticOrder.filter((id) => {
@@ -303,6 +324,7 @@ export const usePreviewManagerStore = create<PreviewManagerState>()((set, get) =
         diagnosticsById: Object.fromEntries(
           diagnosticOrder.map((id) => [id, state.diagnosticsById[id]!]),
         ),
+        sessionsById: retainSessionDiagnosticIds(state.sessionsById, new Set(diagnosticOrder)),
       };
     }),
 

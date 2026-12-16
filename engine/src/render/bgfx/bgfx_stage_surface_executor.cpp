@@ -33,26 +33,24 @@ StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth)
                                  .message = "Invalid Stage surface raster extent"}});
     const RenderSurfaceExtent extent{static_cast<std::uint16_t>(width),
                                      static_cast<std::uint16_t>(height)};
-    auto allocated = with_depth ? m_render_host->create_color_depth_surface(extent)
-                                : m_render_host->create_color_surface(extent);
+    auto allocated = m_render_host->create_stage_surface(extent, with_depth);
     if (!allocated && allocated.error().code == "render_surface.pool_exhausted" &&
         !m_idle_shadow_targets.empty()) {
         m_idle_shadow_targets.clear();
-        allocated = with_depth ? m_render_host->create_color_depth_surface(extent)
-                               : m_render_host->create_color_surface(extent);
+        allocated = m_render_host->create_stage_surface(extent, with_depth);
     }
     if (!allocated)
         return Result::failure({allocated.error()});
     if (!m_surface_lifetime)
         m_surface_lifetime = std::make_shared<int>(0);
     const std::weak_ptr<int> lifetime = m_surface_lifetime;
-    return Result::success(
-        RenderSurfaceLease(new RetainedRenderSurface{allocated.value(), extent},
-                           [host = m_render_host, lifetime](const RetainedRenderSurface* resource) {
-                               if (!lifetime.expired())
-                                   (void)host->release_surface(resource->surface);
-                               delete resource;
-                           }));
+    return Result::success(RenderSurfaceLease(
+        new RetainedRenderSurface{allocated.value(), extent},
+        [host = m_render_host, lifetime](const RetainedRenderSurface* resource) {
+            if (!lifetime.expired())
+                (void)host->release_stage_surface(resource->surface, resource->extent);
+            delete resource;
+        }));
 }
 
 namespace {

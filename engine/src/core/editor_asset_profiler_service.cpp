@@ -147,6 +147,51 @@ AssetProfilerStateCounts state_counts(const std::vector<AssetProfilerEntry>& inv
     return counts;
 }
 
+// Large plans can contain hundreds of candidates with many repeated provenance strings.
+// Bound the variable-size part of history independently of the ordinary event count.
+constexpr std::size_t prediction_history_budget = 4 * 1024 * 1024;
+
+template<typename Provenance> std::size_t provenance_weight(const Provenance& value) noexcept
+{
+    std::size_t bytes = 128;
+    for (const auto* field : {&value.room, &value.exit, &value.supplemental_hint_id})
+        if (*field)
+            bytes += (*field)->size();
+    for (const auto& reason : value.reason_chain)
+        bytes += 32 + reason.size();
+    return bytes;
+}
+
+std::size_t diagnostic_weight(const Diagnostic& value) noexcept
+{
+    std::size_t bytes = 128 + value.code.size() + value.message.size() + value.source_path.size() +
+                        value.json_pointer.size();
+    for (const auto& cause : value.causes)
+        bytes += diagnostic_weight(cause);
+    return bytes;
+}
+
+std::size_t prediction_history_weight(const AssetProfilerChangePayload& payload) noexcept
+{
+    const auto* record = std::get_if<AssetProfilerPrefetchGenerationRecord>(&payload);
+    if (!record)
+        return 0;
+    std::size_t bytes = 0;
+    for (const auto& entry : record->prediction_plan) {
+        bytes += 256 + entry.cache_key.stable_identity.size();
+        for (const auto& provenance : entry.provenance)
+            bytes += provenance_weight(provenance);
+    }
+    for (const auto& frontier : record->opaque_frontiers)
+        bytes += provenance_weight(frontier) + frontier.attachment_point.size();
+    for (const auto& entry : record->submitted_entries)
+        bytes += 128 + entry.cache_key.stable_identity.size();
+    for (const auto& failure : record->submission_failures)
+        bytes +=
+            128 + failure.cache_key.stable_identity.size() + diagnostic_weight(failure.diagnostic);
+    return bytes;
+}
+
 constexpr auto renderer_sample_interval = std::chrono::seconds(1);
 
 } // namespace
@@ -168,6 +213,7 @@ struct EditorAssetProfilerService::Impl {
         change_start = 0;
         retained_change_count = 0;
         lost_change_count = 0;
+        prediction_history_bytes = 0;
         inventory.clear();
         inventory_revision = 0;
         inventory_dirty = true;
@@ -202,15 +248,22 @@ struct EditorAssetProfilerService::Impl {
         AssetProfilerChange change{.sequence = allocate_sequence_unlocked(),
                                    .timestamp_ns = elapsed_ns(session_started, clock_now()),
                                    .payload = std::move(payload)};
-        if (retained_change_count < changes.size()) {
-            const auto index = (change_start + retained_change_count) % changes.size();
-            changes[index] = std::move(change);
-            ++retained_change_count;
-        } else {
-            changes[change_start] = std::move(change);
+        const auto weight = prediction_history_weight(change.payload);
+        // Preserve a contiguous suffix so existing cursor-gap recovery remains correct.
+        // A single unusually large plan is retained rather than dropping the latest detail.
+        while (retained_change_count != 0 &&
+               (retained_change_count == changes.size() ||
+                (weight != 0 && prediction_history_bytes + weight > prediction_history_budget))) {
+            prediction_history_bytes -= prediction_history_weight(changes[change_start].payload);
+            changes[change_start] = {};
             change_start = (change_start + 1) % changes.size();
+            --retained_change_count;
             ++lost_change_count;
         }
+        const auto index = (change_start + retained_change_count) % changes.size();
+        changes[index] = std::move(change);
+        prediction_history_bytes += weight;
+        ++retained_change_count;
     }
 
     void enforce_generation_capacity_unlocked()
@@ -255,6 +308,7 @@ struct EditorAssetProfilerService::Impl {
     std::vector<AssetProfilerChange> changes;
     std::size_t change_start = 0;
     std::size_t retained_change_count = 0;
+    std::size_t prediction_history_bytes = 0;
     std::uint64_t lost_change_count = 0;
     std::function<std::vector<AssetProfilerEntry>()> inventory_provider;
     std::function<std::pair<assets::ResidencyAccountingSnapshot, assets::ResidencyCost>()>

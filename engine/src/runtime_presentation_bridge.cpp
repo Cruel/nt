@@ -1,4 +1,5 @@
 #include "noveltea/runtime_presentation_bridge.hpp"
+#include "model_phase_update.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
 #include "noveltea/world_transition.hpp"
 
@@ -941,6 +942,22 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     }
     if (m_pending_mandatory_snapshot && *m_pending_mandatory_snapshot == snapshot)
         return core::Result<void, core::Diagnostics>::success();
+    // Phase-only ticks neither acquire new assets nor change desired audio.
+    // Do not rotate demand/prefetch generations or re-prepare audio for them.
+    if (m_mandatory_asset_gate && m_published_snapshot && !m_pending_mandatory_snapshot &&
+        !m_reconciling_operation && !m_hold_mandatory_commit &&
+        std::ranges::none_of(m_coordinator.lifecycles(), live_lifecycle) &&
+        detail::model_phase_only_update(*m_published_snapshot, snapshot) &&
+        m_mandatory_asset_gate->can_reuse_model_phase_on_owner(snapshot)) {
+        if (m_snapshot_backend) {
+            auto reconciled = m_snapshot_backend(snapshot, {}, nullptr);
+            if (!reconciled)
+                return reconciled;
+        }
+        m_mandatory_asset_gate->commit_model_phase_on_owner(snapshot);
+        m_published_snapshot = snapshot;
+        return core::Result<void, core::Diagnostics>::success();
+    }
     if (m_mandatory_asset_gate) {
         const auto* cold_predecessor =
             !m_published_snapshot && m_reconciling_operation && m_primed_predecessor_snapshot

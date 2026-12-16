@@ -2082,6 +2082,8 @@ void merge_cost_upper_bound(ResidencyCost& target, const ResidencyCost& value) n
 same_provenance_set(const std::vector<runtime::FlowPredictionProvenance>& left,
                     const std::vector<runtime::FlowPredictionProvenance>& right) noexcept
 {
+    if (left == right)
+        return true;
     if (left.size() != right.size())
         return false;
     return std::all_of(left.begin(), left.end(), [&](const auto& item) {
@@ -2161,6 +2163,14 @@ struct NormalizedPlan {
 
 bool equivalent_prefetch_plans(const PrefetchPlan& left, const PrefetchPlan& right) noexcept
 {
+    if (left.structural_limit_reached == right.structural_limit_reached &&
+        left.candidates.size() == right.candidates.size() &&
+#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
+        left.opaque_frontiers == right.opaque_frontiers &&
+#endif
+        std::equal(left.candidates.begin(), left.candidates.end(), right.candidates.begin(),
+                   same_candidate))
+        return true;
     auto normalized_left = normalize_plan(left);
     auto normalized_right = normalize_plan(right);
     const bool left_structural_limit =

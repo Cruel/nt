@@ -102,7 +102,10 @@ export class AssetProfilerPollingController {
     this.panelVisible = visible;
     if (!this.transport || this.stoppedForProtocolError) return;
     if (visible) this.requestImmediate();
-    else if (!this.inFlight) this.scheduleNext();
+    else {
+      this.cancelTimer();
+      this.requestAfterFlight = false;
+    }
   }
 
   notifyProjectReplaced() {
@@ -133,6 +136,7 @@ export class AssetProfilerPollingController {
 
   private requestImmediate() {
     this.cancelTimer();
+    if (!this.panelVisible) return;
     if (this.inFlight) {
       this.requestAfterFlight = true;
       return;
@@ -142,7 +146,7 @@ export class AssetProfilerPollingController {
 
   private runNow() {
     const transport = this.transport;
-    if (!transport || this.inFlight || this.stoppedForProtocolError) return;
+    if (!this.panelVisible || !transport || this.inFlight || this.stoppedForProtocolError) return;
     this.cancelTimer();
     const generation = this.generation;
     const store = this.getStore();
@@ -179,7 +183,7 @@ export class AssetProfilerPollingController {
       })
       .finally(() => {
         this.inFlight = false;
-        if (!this.transport || this.stoppedForProtocolError) return;
+        if (!this.panelVisible || !this.transport || this.stoppedForProtocolError) return;
         if (this.requestAfterFlight) {
           this.requestAfterFlight = false;
           this.runNow();
@@ -202,14 +206,11 @@ export class AssetProfilerPollingController {
 
   private scheduleNext() {
     this.cancelTimer();
-    if (!this.transport || this.stoppedForProtocolError) return;
-    this.timer = this.scheduler.setTimeout(
-      () => {
-        this.timer = null;
-        this.runNow();
-      },
-      this.panelVisible ? 500 : 1000,
-    );
+    if (!this.panelVisible || !this.transport || this.stoppedForProtocolError) return;
+    this.timer = this.scheduler.setTimeout(() => {
+      this.timer = null;
+      this.runNow();
+    }, 500);
   }
 
   private cancelTimer() {

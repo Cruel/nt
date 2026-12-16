@@ -3381,6 +3381,16 @@ TEST_CASE(
     REQUIRE(current_transaction->commit_on_owner(false));
     CHECK(gate.active_prefetch_generation_on_owner().has_value());
     CHECK(fixture.manager.has_published_leases_on_owner());
+    const auto committed_generation = gate.active_prefetch_generation_on_owner();
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(42);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto equivalent_transaction = gate.take_ready_transaction_on_owner();
+    REQUIRE(equivalent_transaction);
+    REQUIRE(equivalent_transaction->commit_on_owner(false));
+    CHECK(gate.active_prefetch_generation_on_owner() == committed_generation);
     gate.clear_package_on_owner();
 }
 

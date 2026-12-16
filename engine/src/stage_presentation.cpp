@@ -5,6 +5,7 @@
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "stage_realizers.hpp"
+#include "model_phase_update.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
 
@@ -842,6 +843,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         {},
                         {},
                         core::default_model_clip_evaluator()});
+                    if (previous && !refresh_resources) {
+                        const auto old =
+                            previous->ambient_samples.eval.model_pose_inputs.find(node.occurrence);
+                        if (old != previous->ambient_samples.eval.model_pose_inputs.end() &&
+                            old->second && old->second->model == inputs->model)
+                            inputs->evaluator = old->second->evaluator;
+                    }
                     inputs->ik_evaluator = core::default_model_ik_evaluator();
                     inputs->spring_wind = model->spring_wind && *model->spring_wind != Vec3{}
                                               ? *model->spring_wind
@@ -1994,10 +2002,70 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
             previous->ambient_samples.eval.controllers,
             [&](const auto& sample) { return m_controller_samples.contains(sample.first); }) &&
         (previous->snapshot == snapshot || *previous->snapshot == *snapshot);
+    // For simple World Model playback, retain the admitted geometry/material
+    // owners and sample new poses. Keep a separate output generation for the
+    // candidate so a failed admission or retained transition cannot overwrite
+    // the previous revision. More complex Stages use full admission until they
+    // have a corresponding incremental sample path.
+    const bool phase_only =
+        previous && snapshot && metadata && previous_metadata && !m_focused_replacement &&
+        !m_resources_dirty && !hotspots_changed && previous->viewport == viewport &&
+        !previous->outputs.empty() && previous->layout_surfaces.empty() &&
+        previous->layout_surface_materials.empty() && previous->ambient_motions.empty() &&
+        previous->character_model_playbacks.empty() && previous->highlights.empty() &&
+        previous->region_highlights.empty() && previous->animated_regions.empty() &&
+        previous->ambient_samples.eval.controllers.empty() &&
+        std::ranges::all_of(previous->outputs,
+                            [](const auto& output) {
+                                return output.world && output.groups.empty() &&
+                                       output.world->layout_material_samples.empty();
+                            }) &&
+        previous->snapshot->model_motion_phases == snapshot->model_motion_phases &&
+        detail::model_phase_only_update(*previous_metadata, *metadata);
     std::shared_ptr<RealizedStageFrame> candidate;
     if (unchanged) {
         const auto current = m_frames.find(*m_revision);
         candidate = current->second;
+    } else if (phase_only) {
+        auto source = *previous;
+        source.snapshot = std::move(snapshot);
+        source.direct_replay.reset();
+        source.direct_input_sample.reset();
+        for (const auto& [key, playback] : source.snapshot->model_playback) {
+            const auto old = previous->snapshot->model_playback.find(key);
+            if (old != previous->snapshot->model_playback.end() && old->second == playback)
+                continue;
+            const auto* node = core::mounted_stage_node(*source.snapshot, key);
+            if (!node)
+                return failure<bool>("model.pose_invalid", "Missing Model playback node.");
+            auto input = source.ambient_samples.eval.model_pose_inputs.find(node->occurrence);
+            if (input == source.ambient_samples.eval.model_pose_inputs.end() || !input->second)
+                return failure<bool>("model.pose_invalid", "Missing admitted Model pose inputs.");
+            auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
+            if (!core::sample_model_playback_inputs(*sampled, playback))
+                return failure<bool>("model.pose_invalid",
+                                     "Model playback pose could not be evaluated.");
+            input->second = std::move(sampled);
+        }
+        // Install the candidate surface generations before sampling. The
+        // World composite batch is rebuilt from pass.target by sample_disposable;
+        // replacing the target afterward leaves it sampling the predecessor.
+        for (auto& output : source.outputs) {
+            std::get<WorldMeshBatch>(output.world->pass.content).shadow_revision = revision;
+            auto target = m_depth_surfaces(output.world->geometry.viewport);
+            if (!target)
+                return Result::failure(std::move(target).error());
+            if (!target.value())
+                return failure<bool>("stage.surface_allocator_invalid",
+                                     "World Camera output allocator returned an empty lease");
+            output.world->pass.target = target.value();
+            if (output.surface_id)
+                output.surface = target.value();
+        }
+        auto sampled = sample_disposable(source, {}, {});
+        if (!sampled)
+            return Result::failure(std::move(sampled).error());
+        candidate = std::make_shared<RealizedStageFrame>(std::move(sampled).value());
     } else {
         auto prepared =
             prepare(std::move(snapshot), viewport, revision, previous, m_resources_dirty, metadata);

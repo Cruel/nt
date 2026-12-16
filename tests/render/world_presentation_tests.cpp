@@ -1602,13 +1602,17 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
     StageOccurrences occurrences;
     REQUIRE(occurrences.recompose(spatial, {mount}));
     const StageNodeKey key{mount.key, {{}, {prop.id}}};
-    StagePresentationBackend backend(resources, {}, [](Rect) {
+    std::uint64_t surface_generation = 0;
+    StagePresentationBackend backend(resources, {}, [&](Rect) {
         return Result<RenderSurfaceLease, Diagnostics>::success(
-            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{1, ++surface_generation}, {100, 100}}));
     });
     const auto publish = [&](std::uint64_t revision) {
-        return backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
-                                 PresentationSnapshotRevision::from_number(revision), {100, 100});
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        return backend.reconcile(snapshot, {100, 100});
     };
     const auto color = [&] {
         return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
@@ -1628,6 +1632,38 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
     REQUIRE(playback.advance(.5, 0));
     REQUIRE(occurrences.bind_model_playback({{key, playback}}));
     REQUIRE(publish(2));
+    CHECK(color() == Color{1, .5f, .5f, 1});
+    // Phase-only playback samples the already-admitted VRMA lease even if
+    // a fresh resolver request would fail. The previous surface and sample
+    // remain intact for transition retention or a rejected admission.
+    const auto prior_revision = PresentationSnapshotRevision::from_number(2);
+    const auto* prior_frame = backend.frame();
+    const auto prior_surface = prior_frame->outputs.front().world->pass.target->surface;
+    auto next_phase = playback;
+    REQUIRE(next_phase.advance(.25, 0));
+    REQUIRE(occurrences.bind_model_playback({{key, next_phase}}));
+    resources.animation_libraries.erase(motion);
+    RuntimePresentationSnapshot phase;
+    phase.revision = PresentationSnapshotRevision::from_number(100);
+    phase.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE_FALSE(backend.reconcile(phase, {100, 100}, [](const auto&) {
+        return Result<void, Diagnostics>::failure({{"test.rejected", "Phase admission rejected"}});
+    }));
+    CHECK(backend.frame() == prior_frame);
+    REQUIRE(backend.reconcile(phase, {100, 100}));
+    CHECK(color() == Color{1, .25f, .25f, 1});
+    const auto& current_output = backend.frame()->outputs.front();
+    CHECK(current_output.world->pass.target->surface != prior_surface);
+    REQUIRE(current_output.batch.commands().size() == 1);
+    CHECK(current_output.batch.commands().front().surface_source ==
+          current_output.world->pass.target->surface);
+    REQUIRE(prior_frame->outputs.front().batch.commands().size() == 1);
+    CHECK(prior_frame->outputs.front().batch.commands().front().surface_source == prior_surface);
+    CHECK(backend.frame(prior_revision) == prior_frame);
+    REQUIRE(backend.restore_revision(prior_revision));
+    backend.retain_only({});
+    REQUIRE(occurrences.bind_model_playback({{key, playback}}));
+    resources.animation_libraries.emplace(motion, lease);
     CHECK(color() == Color{1, .5f, .5f, 1});
     const auto* committed = backend.frame();
     const auto committed_color = color();

@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe('asset profiler polling controller', () => {
-  it('uses an immediate full request, exact visible and hidden cadence, and bigint delta cursors', async () => {
+  it('polls only when visible and resumes with bigint delta cursors', async () => {
     const request = vi
       .fn()
       .mockResolvedValueOnce(assetProfilerFullPayload({ latestSequence: '9007199254740993' }))
@@ -50,8 +50,10 @@ describe('asset profiler polling controller', () => {
         }),
       );
     const controller = new AssetProfilerPollingController();
-    controller.setPanelVisible(true);
     controller.setTransport({ key: 'preview-1', request, connected: true, supported: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(request).not.toHaveBeenCalled();
+    controller.setPanelVisible(true);
     await flushPromises();
 
     expect(request).toHaveBeenNthCalledWith(1, undefined);
@@ -65,14 +67,37 @@ describe('asset profiler polling controller', () => {
     });
 
     controller.setPanelVisible(false);
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(5000);
     expect(request).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(1);
+    controller.setPanelVisible(true);
     await flushPromises();
     expect(request).toHaveBeenNthCalledWith(3, {
       sessionId: 1n,
       afterSequence: 9_007_199_254_740_994n,
     });
+    controller.dispose();
+  });
+
+  it('does not request hidden replacement data after an in-flight response', async () => {
+    const first = deferred<ReturnType<typeof assetProfilerFullPayload>>();
+    const request = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(assetProfilerFullPayload({ sessionId: '2' }));
+    const controller = new AssetProfilerPollingController();
+    controller.setPanelVisible(true);
+    controller.setTransport({ key: 'preview-1', request, connected: true, supported: true });
+    controller.setPanelVisible(false);
+    controller.notifyProjectReplaced();
+    first.resolve(assetProfilerFullPayload({ sessionId: '1' }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(request).toHaveBeenCalledOnce();
+    expect(useAssetProfilerStore.getState().payload).toBeNull();
+    controller.setPanelVisible(true);
+    await flushPromises();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenLastCalledWith(undefined);
+    expect(useAssetProfilerStore.getState().payload?.sessionId).toBe(2n);
     controller.dispose();
   });
 
@@ -84,6 +109,7 @@ describe('asset profiler polling controller', () => {
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(replacement.promise);
     const controller = new AssetProfilerPollingController();
+    controller.setPanelVisible(true);
     controller.setTransport({ key: 'preview-1', request, connected: true, supported: true });
     expect(request).toHaveBeenCalledTimes(1);
 
@@ -107,6 +133,7 @@ describe('asset profiler polling controller', () => {
     const oldRequest = vi.fn().mockReturnValue(oldResponse.promise);
     const newRequest = vi.fn().mockReturnValue(newResponse.promise);
     const controller = new AssetProfilerPollingController();
+    controller.setPanelVisible(true);
     controller.setTransport({
       key: 'preview-old',
       request: oldRequest,
@@ -150,9 +177,10 @@ describe('asset profiler polling controller', () => {
       )
       .mockReturnValueOnce(finalFull.promise);
     const controller = new AssetProfilerPollingController();
+    controller.setPanelVisible(true);
     controller.setTransport({ key: 'preview-1', request, connected: true, supported: true });
     await flushPromises();
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(500);
     await flushPromises();
 
     expect(request).toHaveBeenCalledTimes(3);
@@ -181,10 +209,11 @@ describe('asset profiler polling controller', () => {
         .mockRejectedValueOnce(mismatch)
         .mockReturnValueOnce(full.promise);
       const controller = new AssetProfilerPollingController();
+      controller.setPanelVisible(true);
       controller.setTransport({ key: 'preview-1', request, connected: true, supported: true });
       await flushPromises();
 
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(500);
       await flushPromises();
       expect(request).toHaveBeenCalledTimes(3);
       expect(request).toHaveBeenNthCalledWith(1, undefined);
@@ -204,6 +233,7 @@ describe('asset profiler polling controller', () => {
     });
     const request = vi.fn().mockRejectedValue(protocolError);
     const controller = new AssetProfilerPollingController();
+    controller.setPanelVisible(true);
     controller.setTransport({ key: 'preview-1', request, connected: true, supported: true });
     await flushPromises();
     await vi.advanceTimersByTimeAsync(10_000);

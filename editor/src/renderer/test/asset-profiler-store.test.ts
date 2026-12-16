@@ -73,6 +73,52 @@ describe('asset profiler client store', () => {
     expect(useAssetProfilerStore.getState().historyGapNotice).toBe(true);
   });
 
+  it('bounds large prediction records across successive deltas', () => {
+    const store = useAssetProfilerStore.getState;
+    store().applyPayload(assetProfilerFullPayload());
+    for (let n = 2; n <= 8; n++) {
+      const payload = assetProfilerDeltaPayload({
+        afterSequence: String(n - 1),
+        latestSequence: String(n),
+      });
+      payload.changes = [
+        {
+          kind: 'prefetch-generation-upsert',
+          sequence: String(n),
+          timestampNs: String(n),
+          generation: {
+            generation: String(n),
+            timestampNs: String(n),
+            presentationRevision: null,
+            expectedNextCount: '0',
+            possibleNextCount: '0',
+            horizonOutcome: 'useful-frontier-exhausted',
+            predictionPlan: [],
+            submittedEntries: [],
+            submissionFailures: [],
+            opaqueFrontiers: [
+              {
+                root: 'flow-execution',
+                room: null,
+                exit: null,
+                supplementalHintId: null,
+                attachmentPoint: 'scene',
+                reasonChain: ['x'.repeat(1024 * 1024)],
+              },
+            ],
+            usedCount: '0',
+            lateCount: '0',
+            unusedCount: '0',
+          },
+        },
+      ];
+      expect(store().applyPayload(payload)).toBe('accepted');
+    }
+    expect(store().changes.length).toBeLessThan(7);
+    expect(store().changes.at(-1)?.sequence).toBe(8n);
+    expect(store().historyGapNotice).toBe(true);
+  });
+
   it('keys the authoritative inventory by asset type, identity, and source generation', () => {
     const image = assetProfilerEntry('project:/shared.bin');
     const audio = { ...assetProfilerEntry('project:/shared.bin'), assetType: 'audio' as const };

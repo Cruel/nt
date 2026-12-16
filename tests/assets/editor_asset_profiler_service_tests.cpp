@@ -692,6 +692,31 @@ TEST_CASE("Editor asset profiler bounds detailed prefetch generation retention",
         after_outcome.retained_changes.back().payload));
 }
 
+TEST_CASE("Editor asset profiler bounds variable-size prediction history",
+          "[assets][telemetry-matrix][profiler][prefetch]")
+{
+    core::EditorAssetProfilerService service;
+    const auto initial = service.capture_on_owner();
+    for (std::uint64_t index = 1; index <= 12; ++index) {
+        service.record_prefetch_generation(
+            {.generation = {index},
+             .prediction_plan = {
+                 {.provenance = {{.reason_chain = {std::string(1024 * 1024, 'x')}}}}}});
+    }
+    const auto snapshot = service.capture_on_owner();
+    REQUIRE(snapshot.active_prefetch_generation);
+    CHECK(snapshot.active_prefetch_generation->generation.value == 12);
+    CHECK(snapshot.retained_changes.size() <= 4);
+    CHECK_FALSE(snapshot.history_complete);
+    CHECK(snapshot.lost_change_count > 0);
+    const auto gap = service.capture_delta_on_owner(initial.session_id, initial.latest_sequence);
+    REQUIRE(gap);
+    CHECK(gap.value().history_gap);
+    CHECK(gap.value().replacement_inventory.has_value());
+    REQUIRE_FALSE(gap.value().changes.empty());
+    CHECK(gap.value().changes.front().sequence == snapshot.earliest_retained_sequence);
+}
+
 TEST_CASE("Editor asset profiler snapshots preserve the active prediction plan after history rolls",
           "[assets][telemetry-matrix][profiler][prefetch][prediction]")
 {

@@ -8845,6 +8845,32 @@ TEST_CASE("Durable Light Controller batches reconstruct through Rollback and Rep
     check(dispatch_settled(*rewound.value(), core::EndPlaybackInput{}));
 }
 
+TEST_CASE("Looping Model phases coalesce checkpoints without losing the authoritative pose",
+          "[model-ozz]")
+{
+    using namespace std::chrono_literals;
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    const auto& service = fixture.session->checkpoint_service();
+    REQUIRE(service.latest_checkpoint());
+    const auto initial = service.latest_checkpoint()->revision;
+    const auto structural = service.generations().structural_generation;
+    for (int i = 1; i <= 10; ++i) {
+        REQUIRE(
+            dispatch_settled(*fixture.session, core::AdvanceTimeInput{100ms}).diagnostics.empty());
+        const auto& playback = playback_at(*fixture.session, "left");
+        REQUIRE(playback.find_clip(0));
+        CHECK(playback.time(*playback.find_clip(0)).value() == Catch::Approx(i * .1));
+        CHECK(service.generations().structural_generation == structural);
+        if (i < 10)
+            CHECK(service.latest_checkpoint()->revision == initial);
+    }
+    CHECK(service.latest_checkpoint()->revision.number() == initial.number() + 1);
+}
+
 TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
 {
     Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {

@@ -66,6 +66,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import { createStore, type StoreApi } from 'zustand/vanilla';
 import { Group, Panel as ResizePanel } from 'react-resizable-panels';
 import {
   analyzeConcreteInteractionResolution,
@@ -219,9 +221,10 @@ interface RuntimeLogEntry {
 }
 
 interface FullGamePreviewState {
-  snapshot: RuntimeDebugSnapshot | null;
   eventLog: RuntimeLogEntry[];
 }
+
+type RuntimeSnapshotStore = StoreApi<{ snapshot: RuntimeDebugSnapshot | null }>;
 
 interface FullGamePreviewCompiledProjectState {
   loadedSourceFingerprint: string | null;
@@ -353,7 +356,7 @@ function fastForwardSeverity(result: RuntimeFastForwardResult): RuntimeLogEntry[
 }
 
 function previewMessageLabel(message: PreviewToEditorMessage): Omit<RuntimeLogEntry, 'id'> | null {
-  if (message.type === 'runtime-debug-snapshot') {
+  if (message.type === 'runtime-debug-snapshot' && message.requestId) {
     return {
       label: 'Runtime snapshot refreshed',
       detail: message.snapshot.waiting.reason ?? message.snapshot.waiting.kind,
@@ -2330,7 +2333,7 @@ function RuntimeInspector({
   devtoolsSnapshot,
   debuggerSupported,
   debugReportSupported,
-  state,
+  snapshotStore,
   project,
   controlsContext,
   compiledProjectState,
@@ -2355,7 +2358,7 @@ function RuntimeInspector({
   devtoolsSnapshot: DevtoolsSnapshot | null;
   debuggerSupported: boolean;
   debugReportSupported: boolean;
-  state: FullGamePreviewState;
+  snapshotStore: RuntimeSnapshotStore;
   project: AuthoringProject | null;
   controlsContext: EnginePreviewControlsContext | null;
   compiledProjectState: FullGamePreviewCompiledProjectState;
@@ -2381,6 +2384,7 @@ function RuntimeInspector({
   onRecorderApplyExisting: () => void;
   onOpenSavedTest: () => void;
 }) {
+  const snapshot = useStore(snapshotStore, (state) => state.snapshot);
   const mutationDisabled = mode === 'recording';
   const projectReloadAvailable = canReloadLatestProject;
   return (
@@ -2390,8 +2394,8 @@ function RuntimeInspector({
           <div className="min-w-0">
             <div className="text-sm font-semibold">Play Inspector</div>
             <div className="truncate text-[11px] text-muted-foreground">
-              {state.snapshot?.currentRoomId
-                ? `In ${labelById(project, 'rooms', state.snapshot.currentRoomId)}`
+              {snapshot?.currentRoomId
+                ? `In ${labelById(project, 'rooms', snapshot.currentRoomId)}`
                 : 'Runtime tools and live state'}
             </div>
           </div>
@@ -2467,38 +2471,38 @@ function RuntimeInspector({
         {mode === 'debug' ? <DevtoolsInputPanel snapshot={devtoolsSnapshot} /> : null}
         {mode === 'debug' ? <DevtoolsRmlUiPanel snapshot={devtoolsSnapshot} /> : null}
         {mode === 'debug' ? <DevtoolsStagePanel snapshot={devtoolsSnapshot} /> : null}
-        <RuntimeSummaryPanel snapshot={state.snapshot} />
+        <RuntimeSummaryPanel snapshot={snapshot} />
         <InputAvailabilityPanel
-          snapshot={state.snapshot}
+          snapshot={snapshot}
           project={project}
           controlsContext={controlsContext}
           onCommand={onCommand}
         />
-        <ResolverAnalysisPanel snapshot={state.snapshot} project={project} />
+        <ResolverAnalysisPanel snapshot={snapshot} project={project} />
         {mode === 'debug' ? (
           <>
             <VariablesPanel
-              snapshot={state.snapshot}
+              snapshot={snapshot}
               project={project}
               controlsContext={controlsContext}
               mutationDisabled={mutationDisabled}
               onCommand={onCommand}
             />
             <InventoryPanel
-              snapshot={state.snapshot}
+              snapshot={snapshot}
               project={project}
               controlsContext={controlsContext}
               mutationDisabled={mutationDisabled}
               onCommand={onCommand}
             />
             <RoomObjectToolsPanel
-              snapshot={state.snapshot}
+              snapshot={snapshot}
               project={project}
               controlsContext={controlsContext}
               mutationDisabled={mutationDisabled}
               onCommand={onCommand}
             />
-            <SaveSnapshotPanel snapshot={state.snapshot} />
+            <SaveSnapshotPanel snapshot={snapshot} />
           </>
         ) : null}
       </div>
@@ -2602,7 +2606,7 @@ function FullGamePreviewTransportBar({
   playerGeneration,
   compiledProjectState,
   project,
-  snapshot,
+  snapshotStore,
   onRuntimeCommand,
   runtimeBlockers,
   assetMemoryTarget,
@@ -2615,7 +2619,7 @@ function FullGamePreviewTransportBar({
   playerGeneration: string;
   compiledProjectState: FullGamePreviewCompiledProjectState;
   project: AuthoringProject | null;
-  snapshot: RuntimeDebugSnapshot | null;
+  snapshotStore: RuntimeSnapshotStore;
   onRuntimeCommand: (
     command: RuntimeCommandFactory,
     label: string,
@@ -2627,6 +2631,7 @@ function FullGamePreviewTransportBar({
   onAssetMemoryTargetChange: (target: EnginePreviewAssetMemoryTarget) => void;
   onAssetMemoryChange: (selection: AssetMemoryProfile) => void;
 }) {
+  const snapshot = useStore(snapshotStore, (state) => state.snapshot);
   const runtimeDisabled = context.connectionState !== 'ready';
   const currentRuntimeBlocked = runtimeBlockers.length > 0;
   const currentRoom = snapshot?.currentRoomId
@@ -2776,7 +2781,11 @@ export function FullGamePreviewEditor({
   const [assetMemory, setAssetMemory] = useState<AssetMemoryProfile>(
     restoredAssetMemory?.assetMemory ?? { kind: 'builtin', preset: 'balanced' },
   );
-  const [state, setState] = useState<FullGamePreviewState>({ snapshot: null, eventLog: [] });
+  const [, setState] = useState<FullGamePreviewState>({ eventLog: [] });
+  // Live inspection must not rerender the preview host or its transport on each heartbeat.
+  const [snapshotStore] = useState(() =>
+    createStore<{ snapshot: RuntimeDebugSnapshot | null }>(() => ({ snapshot: null })),
+  );
   const [compiledProjectState, setCompiledProjectState] =
     useState<FullGamePreviewCompiledProjectState>({
       loadedSourceFingerprint: null,
@@ -3264,15 +3273,19 @@ export function FullGamePreviewEditor({
         setPreviewReadyGeneration((current) => current + 1);
       }
       const logEntry = previewMessageLabel(message);
-      setState((current) => ({
-        snapshot:
-          message.type === 'runtime-debug-snapshot'
-            ? message.snapshot
-            : message.type === 'runtime-fast-forward-result'
-              ? message.result.finalSnapshot
-              : current.snapshot,
-        eventLog: logEntry ? addLogEntry(current.eventLog, logEntry) : current.eventLog,
-      }));
+      // FPS, command acknowledgements, and unrelated telemetry do not
+      // change this inspector's state. Avoid scheduling a full Play render.
+      if (message.type === 'runtime-debug-snapshot') {
+        snapshotStore.setState({ snapshot: message.snapshot });
+      } else if (message.type === 'runtime-fast-forward-result') {
+        snapshotStore.setState({ snapshot: message.result.finalSnapshot });
+      }
+      if (logEntry) {
+        setState((current) => ({
+          ...current,
+          eventLog: addLogEntry(current.eventLog, logEntry),
+        }));
+      }
       if (logEntry) {
         setRecorderDraft((current) => {
           if (current.mode === 'idle' && current.actions.length === 0) return current;
@@ -3288,7 +3301,7 @@ export function FullGamePreviewEditor({
         requestDebugSnapshot(controlsRef.current);
       }
     },
-    [compiledProjectState.loadedSourceFingerprint, requestDebugSnapshot],
+    [compiledProjectState.loadedSourceFingerprint, requestDebugSnapshot, snapshotStore],
   );
 
   useEffect(() => {
@@ -3582,7 +3595,7 @@ export function FullGamePreviewEditor({
                   playerGeneration={`${projectSessionId}:${previewReadyGeneration}:${compiledProjectState.loadedSourceFingerprint}`}
                   compiledProjectState={compiledProjectState}
                   project={project}
-                  snapshot={state.snapshot}
+                  snapshotStore={snapshotStore}
                   onRuntimeCommand={handleRuntimeCommand}
                   runtimeBlockers={exportedCompiledProject.blockers}
                   assetMemoryTarget={assetMemoryTarget}
@@ -3648,7 +3661,7 @@ export function FullGamePreviewEditor({
           devtoolsSnapshot={devtoolsSnapshot}
           debuggerSupported={previewCapabilities.includes('rmlui-debugger-v1')}
           debugReportSupported={previewCapabilities.includes('devtools-debug-report-v1')}
-          state={state}
+          snapshotStore={snapshotStore}
           project={project}
           controlsContext={previewControls}
           compiledProjectState={compiledProjectState}
