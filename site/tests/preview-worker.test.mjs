@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import worker, { resolvePreviewUpstream } from "../public/_worker.js";
+import worker, {
+  resolvePreviewUpstream,
+  resolveRuntimePackageUpstream,
+} from "../public/_worker.js";
 
 const revision = "a".repeat(40);
 const token = `pr-42/${revision}`;
@@ -35,6 +38,60 @@ test("preview worker only maps strict immutable preview paths to R2", () => {
     ),
     null,
   );
+});
+
+test("oversized runtime package routes preserve the exact package path and channel", () => {
+  const relative = "playable/feature-lab/game.0123456789abcdef.ntpkg";
+  const path = `/examples/dev/assets/${relative}`;
+  const upstream = `https://assets.noveltea.dev/development/examples/${revision}/${revision}/${relative}`;
+  assert.equal(resolveRuntimePackageUpstream(path, { [path]: upstream }), upstream);
+  for (const wrong of [
+    upstream.replace("assets.noveltea.dev", "other.example"),
+    upstream.replace("development/examples", "releases/examples"),
+    upstream.replace("feature-lab", "materials"),
+    upstream + "?redirect=1",
+  ])
+    assert.equal(resolveRuntimePackageUpstream(path, { [path]: wrong }), null);
+  assert.equal(resolveRuntimePackageUpstream(path, {}), null);
+  const releasePath = `/examples/assets/${relative}`;
+  const release = `https://assets.noveltea.dev/releases/examples/v1.0.0/${revision}/${relative}`;
+  assert.equal(resolveRuntimePackageUpstream(releasePath, { [releasePath]: release }), release);
+});
+
+test("oversized runtime packages stream through their original same-origin URL", async () => {
+  const relative = "playable/feature-lab/game.0123456789abcdef.ntpkg";
+  const path = `/examples/dev/assets/${relative}`;
+  const upstream = `https://assets.noveltea.dev/development/examples/${revision}/${revision}/${relative}`;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, upstream);
+    assert.equal(options.headers.get("Range"), "bytes=0-3");
+    assert.equal(options.redirect, "error");
+    return new Response("game", { status: 206, headers: { "Set-Cookie": "bad=1" } });
+  };
+  try {
+    const env = {
+      ASSETS: {
+        fetch: async (req) => {
+          if (new URL(req.url).pathname.endsWith("/runtime-package-routes.json"))
+            return Response.json({ [path]: upstream });
+          return new Response("local");
+        },
+      },
+    };
+    const response = await worker.fetch(request(path, { headers: { Range: "bytes=0-3" } }), env);
+    assert.equal(response.status, 206);
+    assert.equal(await response.text(), "game");
+    assert.equal(response.headers.get("Set-Cookie"), null);
+    assert.equal(response.headers.get("Cross-Origin-Resource-Policy"), "cross-origin");
+    const local = await worker.fetch(
+      request(path.replace("0123456789abcdef", "fedcba9876543210")),
+      env,
+    );
+    assert.equal(await local.text(), "local");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("preview worker injects isolation headers and otherwise falls through to Pages assets", async () => {

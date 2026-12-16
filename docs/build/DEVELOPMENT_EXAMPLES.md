@@ -26,6 +26,13 @@ The published Project bundle includes the original model files and their
 distribution-notice attachments; the playable export carries the corresponding
 prepared models and notices. No public access to the source repository is needed.
 
+When a playable Runtime Package exceeds the Pages file limit, site preparation
+places it in the existing immutable R2 namespace and emits an exact
+`runtime-package-routes.json` mapping. The Pages worker streams that object
+under its original same-origin, content-hashed package path, preserving the
+relative path and checksum in the player's configuration. It accepts only
+catalogued routes in the corresponding development or release namespace.
+
 The resulting disposable `noveltea.publication-catalog` is the sole site input; old producer catalogs are not accepted at that boundary. It keeps the public external pin in `source`, records the global `publication.ntRevision`, and gives every example independent repository/revision/path provenance. Feature Lab's provenance points to `tests/projects/feature-lab` at the selected `nt` revision, not the external pin. The catalog contains exactly one Lab example, not an entry per scenario/check. Aggregation copies one shared `player/` and each example's separate launcher/config/content-hashed Web runtime payload and Project bundle, rechecking the assembled output. Producer temporaries are removed on success or failure.
 
 Site preparation projects this internal catalog into the existing public showcase model. Only external examples receive public `sourceUrl` navigation; the Lab's private repository/path provenance is omitted from public JSON and HTML. Play and Project download/editor handoff remain available for every example. Runtime `.ntpkg` files are playback resources, never a download action; the separate runtime export is not staged as a public artifact.

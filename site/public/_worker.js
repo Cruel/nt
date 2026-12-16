@@ -2,6 +2,34 @@ const previewHost = "noveltea.pages.dev";
 const storageOrigin = "https://assets.noveltea.dev";
 const previewPathPattern =
   /^\/examples\/dev\/preview-assets\/(pr-[1-9][0-9]*\/[0-9a-f]{40})\/([A-Za-z0-9._/-]+)$/;
+const runtimePackagePattern =
+  /^(\/examples(?:\/dev)?\/assets)\/(playable\/[a-z0-9-]+\/game\.[0-9a-f]{16}\.ntpkg)$/;
+
+export function resolveRuntimePackageUpstream(path, routes) {
+  const match = runtimePackagePattern.exec(path);
+  if (!match || !routes || !Object.hasOwn(routes, path) || typeof routes[path] !== "string")
+    return null;
+  try {
+    const url = new URL(routes[path]);
+    const prefix =
+      match[1] === "/examples/dev/assets"
+        ? /^\/development\/examples\/[0-9a-f]{40}\/[0-9a-f]{40}\//
+        : /^\/releases\/examples\/[A-Za-z0-9._-]+\/[0-9a-f]{40}\//;
+    if (
+      url.origin !== storageOrigin ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !prefix.test(url.pathname) ||
+      url.pathname.replace(prefix, "") !== match[2]
+    )
+      return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
 
 export function resolvePreviewUpstream(requestUrl) {
   const url = new URL(requestUrl);
@@ -54,6 +82,25 @@ export default {
         redirect: "error",
       });
       return isolatedResponse(response);
+    }
+    // A published player must keep its checksum-bound relative package path.
+    // Stream only exact, generated oversized-package routes from our R2 origin.
+    const runtimePackage = runtimePackagePattern.exec(url.pathname);
+    if (runtimePackage && (request.method === "GET" || request.method === "HEAD")) {
+      const routesUrl = new URL(`${runtimePackage[1]}/runtime-package-routes.json`, url.origin);
+      const routes = await env.ASSETS.fetch(new Request(routesUrl));
+      if (routes.ok && routes.headers.get("Content-Type")?.includes("application/json")) {
+        const packageUpstream = resolveRuntimePackageUpstream(url.pathname, await routes.json());
+        if (packageUpstream) {
+          return isolatedResponse(
+            await fetch(packageUpstream, {
+              method: request.method,
+              headers: upstreamHeaders(request),
+              redirect: "error",
+            }),
+          );
+        }
+      }
     }
     return env.ASSETS.fetch(request);
   },
