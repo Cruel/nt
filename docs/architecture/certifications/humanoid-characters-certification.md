@@ -255,6 +255,50 @@ clean-candidate NovelTea WebGL parity gate. The resumed Web build completed
 the domain library and reached 73% before its four-minute local limit
 interrupted the content linker source; the partial artifacts remain reusable.
 
+## Seed-san reference discrepancy and native MToon shadow review
+
+The larger 500 ms Seed-san side-by-side and foreground-difference overlay
+show a consistent small horizontal displacement in addition to lighting
+differences. The original VRM has rest hips translation `[0, 0.79557997,
+-0.033847]`; the original talking VRMA has rest hips translation
+`[0, 0.9015, 0]`. ADR 0017 scales the animation's hips **delta** and adds it
+to the target rest position. three-vrm-animation 3.4.2 instead scales its
+normalized absolute translation keys by the rest-height ratio. Thus the
+NovelTea rest Z offset predicts a 3.97 px leftward projection at the authored
+20-degree yaw and 2.1 m vertical size on a 720 px image. The observed
+foreground-centroid difference at 500 ms is 3.56 px.
+
+For diagnosis only, translating the native foreground mask right by the
+predicted four pixels (not fitting the images) increases its threshold-8 IoU
+from 0.8444 to 0.9277 at 500 ms and from 0.8441 to 0.9267 at 1200 ms.
+Using any non-background RGB value, rather than threshold 8, yields raw
+IoU 0.8796 at both times and offset-compensated IoU 0.9601 / 0.9596.
+The original unaligned comparison remains unchanged. This supports the
+documented rest-relative retarget convention as the principal geometric
+difference; it is not an RGB parity result. Do not change the authored
+rest-relative contract or align the NovelTea native/Web parity images to
+match this independent implementation. Visual shading differences remain
+qualitative reference evidence, not a failed independent RGB threshold.
+
+The existing native renderer section `Directional PCF shadow shifts MToon
+to its shade color` passed 28 assertions on the retained development
+renderer test executable (`/tmp/nt-827-mtoon-shadow.log`). This completes
+the direct native MToon shadow receiver check without another fixture;
+Web parity and clean candidate evidence remain required.
+
+## Editor control coverage development check
+
+The full Editor check initially failed the closed-world #607 control
+inventory: #826's humanoid metadata, audition, Model/Character playback,
+gaze/IK/wind and MToon controls had not been classified. Reviewed the
+preview-only versus authored ownership boundaries and updated the inventory
+and its documentation, without adding another test. Using Node 24.18.0,
+`pnpm -C editor run check` passed, including 92 modules / 1,968 classified
+callbacks, formatting, lint, typechecking, schema and graph metadata checks.
+The five existing affected Editor test files passed 75/75 tests (49.63 s).
+Logs: `/tmp/nt-827-editor-check-2.log` and `/tmp/nt-827-editor-focused.log`.
+Full Editor regression and exact clean-revision qualification remain required.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
@@ -273,9 +317,9 @@ interrupted the content linker source; the partial artifacts remain reusable.
   `build/linux-debug/reports/practical-model-reference/practical-s89gshe3/{constraint-twist,seed-san}/vrma-focused-report.json`.
   Direct capture review shows recognizable textured
   geometry, moving GLB limbs and rendered VRM characters; visual comparison
-  against upstream reference appearance has now been started using the
-  independent renderer above; Seed-san's lower foreground overlap and
-  lighting differences warrant further review. All 37 focused model test
+  against upstream reference appearance has been reviewed using the
+  independent renderer above; the Seed-san offset is explained by the
+  different rest-translation conventions as detailed above. All 37 focused model test
   cases (1,714 assertions) and five cache tests passed. The practical assets
   are mandatory for visual review; procedural witnesses remain supporting
   numerical and negative tests. Clean-candidate reruns, reference-renderer
@@ -305,7 +349,7 @@ interrupted the content linker source; the partial artifacts remain reusable.
   teleport and Character speech/blink have now been exercised as described
   above. Static-scrub spring neutralization, mutual targets and aggregate
   functional stress also passed. Optimized stress headroom and remaining
-  render evidence are still outstanding.
+  cross-target render evidence are still outstanding.
 
 ## Reproduction
 

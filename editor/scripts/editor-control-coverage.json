@@ -51,11 +51,11 @@
       "evidence": "src/renderer/test/archetype-editor.test.tsx"
     },
     "assets": {
-      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits; local Model inspection, scene selection, revision-qualified clip audition and binding/import drafts; manual-save Model binding edits; atomic auto-commit texture extraction and Stage import",
+      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits; read-only humanoid metadata; local Model inspection, scene selection, revision-qualified clip/VRMA/expression/spring audition and binding/import drafts; manual-save Model binding edits; atomic auto-commit texture extraction and Stage import",
       "evidence": "src/renderer/test/asset-editor.test.tsx, src/renderer/test/model-asset-inspector.test.tsx, src/renderer/test/model-stage-import-dialog.test.tsx, src/renderer/test/native-command-store.test.ts"
     },
     "characters": {
-      "disposition": "native record fields; semantic inventories and state; Model profile, Pose, Expression, Appearance, Gesture, Idle and automatic animation owner-scoped edits; local selector and numeric drafts; disposable profile preview",
+      "disposition": "native record fields; semantic inventories and state; Model profile, Pose, Expression, Appearance, Gesture, Idle, VRMA, gaze/IK/wind and automatic animation owner-scoped edits; local selector and numeric drafts; disposable profile preview",
       "evidence": "src/renderer/test/character-editor.test.tsx"
     },
     "comfyui": {
@@ -87,7 +87,7 @@
       "evidence": "src/renderer/test/map-editor-buffering.test.tsx"
     },
     "materials": {
-      "disposition": "native shader fields and semantic material edits",
+      "disposition": "native shader fields and semantic material edits, including coupled MToon pipeline parameters and texture slots",
       "evidence": "src/renderer/test/material-editor.test.tsx"
     },
     "placeholder": {
@@ -111,8 +111,8 @@
       "evidence": "src/renderer/test/room-editor.test.tsx"
     },
     "shared": {
-      "disposition": "shared native Scene/Dialogue field controls; local Model playback command drafts with validated atomic owner-scoped Apply",
-      "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/dialogue-editor.test.tsx"
+      "disposition": "shared native Scene/Dialogue field controls; local Model playback command drafts including humanoid intents and external VRMA selection with validated atomic owner-scoped Apply",
+      "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/dialogue-editor.test.tsx, src/renderer/test/model-playback-fields.test.tsx"
     },
     "scenes": {
       "disposition": "native fields and semantic timeline/event operations including atomic Model playback instruction Apply",
@@ -226,9 +226,10 @@
       "onPointerUp": 1,
       "onTimeUpdate": 1
     },
+    "assets/HumanoidAssetMetadata.tsx": {},
     "assets/ModelAssetInspector.tsx": {
       "onCancel": 1,
-      "onChange": 7,
+      "onChange": 10,
       "onClick": 10,
       "onCommit": 1,
       "onError": 3,
@@ -237,6 +238,7 @@
       "onLease": 1,
       "onPlayingChange": 1,
       "onRemove": 1,
+      "onToggle": 1,
       "onValueChange": 3
     },
     "assets/ModelStageImportDialog.tsx": {
@@ -248,13 +250,14 @@
     "characters/CharacterEditor.tsx": {
       "onChange": 45,
       "onClick": 26,
+      "onFocus": 1,
       "onShowUsages": 1,
       "onTraitStateChange": 1,
       "onValueChange": 18
     },
     "characters/ModelCharacterFields.tsx": {
       "onBlur": 1,
-      "onChange": 62,
+      "onChange": 67,
       "onClick": 6
     },
     "comfyui/ComfyUiWorkflowsEditor.tsx": {
@@ -345,7 +348,7 @@
     },
     "materials/MaterialEditor.tsx": {
       "onBlur": 1,
-      "onChange": 5,
+      "onChange": 10,
       "onClick": 12,
       "onReset": 1,
       "onSetPath": 1,
@@ -505,9 +508,10 @@
       "onKeyDown": 1
     },
     "ModelPlaybackFields.tsx": {
-      "onChange": 23,
-      "onClick": 1,
-      "onCommit": 1
+      "onChange": 29,
+      "onClick": 3,
+      "onCommit": 1,
+      "onFocus": 1
     },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
@@ -594,9 +598,13 @@
       "onChange": 23,
       "onClick": 6
     },
+    "stages/HumanoidModelFields.tsx": {
+      "onChange": 25,
+      "onClick": 6
+    },
     "stages/ModelPlaybackFields.tsx": {
       "onBlur": 1,
-      "onChange": 11,
+      "onChange": 12,
       "onClick": 4
     },
     "stages/StageControllerInspector.tsx": {
@@ -631,7 +639,7 @@
     },
     "stages/StageModelInspector.tsx": {
       "onBlur": 2,
-      "onChange": 23,
+      "onChange": 26,
       "onClick": 6,
       "onRemove": 2
     },

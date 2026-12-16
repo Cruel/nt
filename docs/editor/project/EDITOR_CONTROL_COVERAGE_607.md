@@ -194,15 +194,31 @@ and the Visual Focus editor retain their existing local/semantic boundary.
 The Room editor mount, slot-claim, reachability and region-binding tests cover
 these commands and undo; the Stage editor tests cover inline owner routing.
 
+#826 adds the humanoid asset metadata inspector (read-only, O), local
+revision-qualified VRMA catalog loading, expression/spring/clip audition (O),
+and humanoid fields in the Stage and Character editors. Gaze, IK and wind
+fields use local validated drafts followed by explicit owner-scoped semantic
+Apply (S); Character profile changes belong to the Character Save Unit and
+Stage attachment changes to the Stage/Composition owner. External VRMA
+selection and humanoid Expression/automatic animation edits preserve the
+same authored ownership. Scene/Dialogue playback instruction fields remain
+local drafts until the owning instruction's validated atomic Apply (S).
+The coupled MToon pipeline controls commit Material-owned parameter updates
+(S), not independent writes of the packed vector's components. Existing
+`model-asset-inspector.test.tsx`, `stage-editor.test.tsx`,
+`character-editor.test.tsx`, `model-playback-fields.test.tsx` and
+`material-editor.test.tsx` cover the relevant preview-only versus authored
+history boundaries, including sparse history restoration.
+
 This is the closed-world inventory of the editor's visible control callbacks
 following the immediate-native-field migrations in #603–#606. Its machine-readable
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **88 modules and 1,765 JSX callback
+callback. The inventory currently covers **92 modules and 1,968 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,765 distinct native mutations. The Stage focused-document failure callback
+1,968 distinct native mutations. The Stage focused-document failure callback
 retires a released speculative sample; it issues no Project mutation.
 
 Phase 5A (#766) adds Dialogue Window and seen identity fields, Scene Rollback
