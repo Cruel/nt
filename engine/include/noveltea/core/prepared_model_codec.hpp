@@ -8,10 +8,19 @@
 
 namespace noveltea::core {
 
+// An auxiliary Ozz track carries the low part of a half-float vector.
+// It is never an authored Model Node and never owns a playback channel.
+struct ModelClipCorrection {
+    std::uint32_t node;
+    std::uint32_t mask; // translation (1) and/or scale (4)
+    bool operator==(const ModelClipCorrection&) const = default;
+};
+
 struct ModelClipSections {
     std::span<const std::byte> masks, skeleton, animation;
     float duration;
     std::span<const std::byte> morph_section;
+    std::vector<ModelClipCorrection> corrections;
 };
 [[nodiscard]] std::optional<ModelClipSections>
 inspect_model_clip(std::span<const std::byte> bytes, std::uint32_t nodes,
@@ -20,7 +29,7 @@ inspect_model_clip(std::span<const std::byte> bytes, std::uint32_t nodes,
 decode_model_morph_tracks(const ModelClipSections& sections);
 [[nodiscard]] std::optional<std::vector<std::vector<ModelMorphTrack>>>
 decode_model_morph_catalog(const PreparedModel& model);
-// Append the mandatory node-scoped MRN section to an OZ1 frame.
+// Append the mandatory node-scoped MRN section to an OZ1/OZ2 frame.
 [[nodiscard]] bool append_model_morph_tracks(std::vector<std::byte>& bytes,
                                              std::span<const ModelMorphTrack> tracks);
 [[nodiscard]] std::optional<std::vector<std::byte>>

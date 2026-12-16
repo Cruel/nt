@@ -946,7 +946,14 @@ void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparati
         require(!image.uri || !std::string_view(image.uri).starts_with("data:") ||
                     std::string_view(image.uri).starts_with("data:" + mime + ";base64,"),
                 "Model image data URI MIME type mismatch.");
-        require(!image.mime_type || mime == image.mime_type, "Model image MIME type mismatch.");
+        // cgltf retains JSON escapes in strings, including the optional escaped
+        // slash in a MIME type (used by Seed-san). Compare decoded text without
+        // relaxing the actual format/signature check.
+        if (image.mime_type) {
+            std::string declared_mime(image.mime_type);
+            declared_mime.resize(cgltf_decode_string(declared_mime.data()));
+            require(mime == declared_mime, "Model image MIME type mismatch.");
+        }
         metadata.has_alpha = info.has_alpha;
         output.model.images.push_back({std::move(mime), info.width, info.height});
         metadata.bytes = std::move(bytes);
@@ -1939,11 +1946,24 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output,
             }
             budget(sampler.input->count <= model_limits::channel_keys,
                    "Model clip channel exceeds 16,384 keys.");
-            require(sampler.input->component_type == cgltf_component_type_r_32f &&
-                        sampler.output->component_type == cgltf_component_type_r_32f &&
-                        sampler.output->count ==
-                            sampler.input->count * multiplier * (morph ? components : 1),
-                    "Invalid model clip sampler accessors.");
+            // glTF permits normalized integer animation rotations. Decode them
+            // through the same accessor path as float keys (including sparse
+            // overrides), rather than requiring an exporter to rewrite them.
+            const auto output_type = sampler.output->component_type;
+            const bool integer_rotation = !morph && prepared.path == ModelChannelPath::Rotation &&
+                                          sampler.output->normalized && multiplier == 1 &&
+                                          (output_type == cgltf_component_type_r_8 ||
+                                           output_type == cgltf_component_type_r_8u ||
+                                           output_type == cgltf_component_type_r_16 ||
+                                           output_type == cgltf_component_type_r_16u);
+            require(
+                sampler.input->component_type == cgltf_component_type_r_32f &&
+                    !sampler.input->normalized &&
+                    ((output_type == cgltf_component_type_r_32f && !sampler.output->normalized) ||
+                     integer_rotation) &&
+                    sampler.output->count ==
+                        sampler.input->count * multiplier * (morph ? components : 1),
+                "Invalid model clip sampler accessors.");
             const auto bytes =
                 sampler.input->count * (morph ? components * sizeof(ModelMorphKeyframe)
                                               : (1 + multiplier * components) * sizeof(float));
@@ -1958,8 +1978,22 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output,
                     for (std::size_t component = 0; component < 4; ++component)
                         norm += static_cast<double>(prepared.values[start + component]) *
                                 prepared.values[start + component];
-                    require(std::abs(norm - 1) <= 1e-3,
+                    // A quantized unit quaternion can be slightly off the
+                    // unit sphere. Bound the rounding error, then restore unit
+                    // length before handing it to either the Ozz or VRMA path.
+                    const double tolerance =
+                        integer_rotation && (output_type == cgltf_component_type_r_8 ||
+                                             output_type == cgltf_component_type_r_8u)
+                            ? 0.017
+                            : 1e-3;
+                    require(std::abs(norm - 1) <= tolerance,
                             "Model clip rotation keys must be finite unit quaternions.");
+                    if (integer_rotation) {
+                        const auto length = std::sqrt(norm);
+                        for (std::size_t component = 0; component < 4; ++component)
+                            prepared.values[start + component] =
+                                static_cast<float>(prepared.values[start + component] / length);
+                    }
                 }
             }
             require(!prepared.times.empty() && prepared.times.front() >= 0 &&

@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "models": {
+    "cesium-man": {
+      "filename": "CesiumMan.glb",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CesiumMan/glTF-Binary/CesiumMan.glb",
+      "sha256": "b7001eaeea8254bd44773bcd247e78696d94169388fbb2a1800fc69434e777d9",
+      "attribution": "Cesium (2017); Cesium logo (2015)",
+      "license": "CC-BY-4.0; Cesium trademark/logo terms",
+      "licenseUrl": "https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CesiumMan/LICENSE.md"
+    },
+    "fox": {
+      "filename": "Fox.glb",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Fox/glTF-Binary/Fox.glb",
+      "sha256": "d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7",
+      "attribution": "PixelMannen (model), tomkranis (rigging and animation), AsoboStudio and scurest (glTF conversion)",
+      "license": "CC0-1.0; CC-BY-4.0",
+      "licenseUrl": "https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Fox/LICENSE.md"
+    },
+    "constraint-twist": {
+      "filename": "VRM1_Constraint_Twist_Sample.vrm",
+      "url": "https://raw.githubusercontent.com/vrm-c/vrm-specification/94e82dd346fa6cf0337c4421728640e5252dd38e/samples/VRM1_Constraint_Twist_Sample/vrm/VRM1_Constraint_Twist_Sample.vrm",
+      "sha256": "12c2b97e95e700783a6a550dc0eee2d7880aeedccef9ae67bc4c5a2f0f2631a2",
+      "attribution": "(c) 2022 pixiv Inc.",
+      "license": "VRM 1.0 embedded avatar permissions (redistribution and modification allowed)",
+      "licenseUrl": "https://vrm.dev/licenses/1.0/"
+    },
+    "seed-san": {
+      "filename": "Seed-san.vrm",
+      "url": "https://raw.githubusercontent.com/vrm-c/vrm-specification/94e82dd346fa6cf0337c4421728640e5252dd38e/samples/Seed-san/vrm/Seed-san.vrm",
+      "sha256": "624d0d554bc205bbdc33e22a68a2c3c20edebb3e573011ead8878a65e5329b23",
+      "attribution": "VirtualCast, Inc. (credit required)",
+      "license": "VRM 1.0 embedded avatar permissions (redistribution and modification allowed)",
+      "licenseUrl": "https://vrm.dev/licenses/1.0/"
+    },
+    "idle-talking": {
+      "filename": "Idle_Talking_Loop.vrma",
+      "url": "https://huggingface.co/datasets/Sanami/open-vrma/resolve/9c72828e908cc314200a9abff7e2dffcc7a47208/quaternius/ual1/Idle_Talking_Loop.vrma",
+      "sha256": "3d5dc4c24a0b1feef74a71e2c4c91636e2e1f07a4f2a8ec7cbaa2e84c433edec",
+      "attribution": "Universal Animation Library by Quaternius; converted by open-vrma",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://huggingface.co/datasets/Sanami/open-vrma/blob/9c72828e908cc314200a9abff7e2dffcc7a47208/quaternius/ual1/Idle_Talking_Loop.motion.json"
+    }
+  }
+}

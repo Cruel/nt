@@ -1,0 +1,52 @@
+# Practical model test corpus
+
+`models.lock.json` pins upstream revisions, content hashes and attribution for
+third-party GLB, VRM and VRMA assets. These models are the primary visual integration
+inputs for Model Foundation, Ozz animation, and humanoid certification. Do not
+commit the binaries or edit the cached originals. Procedural test inputs remain
+appropriate for exact mathematical oracles and malformed/budget boundary cases,
+but a procedural readback alone is not realistic visual certification.
+
+Populate the shared cache once, from any worktree:
+
+```sh
+python3 scripts/fetch-test-models.py
+```
+
+Defaults are `$XDG_CACHE_HOME/noveltea/model-cache` (or
+`~/.cache/noveltea/model-cache`) on Linux/WSL, `%LOCALAPPDATA%/NovelTea/model-cache`
+on Windows, and `~/Library/Caches/NovelTea/model-cache` on macOS. Set
+`NOVELTEA_MODEL_CACHE_ROOT` to override on any platform. All worktrees for the
+same user reuse the content-addressed `blobs/<sha256>` files; interprocess locks
+and checksum-verified atomic publication prevent duplicate or partial downloads.
+`--offline` fails on absent or corrupted blobs instead of using the network.
+`--import-dir <directory>` verifies and seeds already downloaded files.
+`--materialize <directory>` makes private copies for mutable test projects.
+There are no writable hard links into the shared cache. License/credit fields
+are included in the JSON report; preserve them when distributing captures.
+
+Run a native visual smoke suite after building the Model/Ozz/VRM-enabled CLI:
+
+```sh
+xvfb-run -a python3 tests/native_cli/practical_model_reference.py \
+  --cli build/linux-debug/tools/editor_tool/native-cli/noveltea \
+  --output-root build/reports/practical-model-reference --offline
+```
+
+Select models with repeated `--model` flags for focused development. The suite
+uses original unchanged sources; it authors only private Project records, camera,
+lighting and animation/expression intent. It retains original-size PNGs, CLI
+diagnostics, source revisions, renderer information and hashes. Inspect the
+actual captures, including animation poses, VRM three-quarter views and the same
+external VRMA gesture retargeted to both avatars, and
+record visual findings in the certification ledger. Pixel sanity and repeat
+checks do not prove fidelity against another implementation. For V2 also
+exercise the corresponding live-player and WebGL2 parity cases; this native
+smoke suite alone does not certify those targets or exact VRMA retargeting fidelity.
+
+The opt-in CTest `native_cli_practical_model_reference` is available with
+`-DNOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS=ON` and the Linux rendering targets.
+It runs offline: prepare the cache before invoking it. CI may restore the same
+cache directory keyed by the manifest digest, then fill missing blobs before
+certification. Ordinary builds and unit tests do not access the network for
+these assets. The cache tests run with local/mock data on all host platforms.

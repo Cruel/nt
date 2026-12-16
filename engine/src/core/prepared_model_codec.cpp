@@ -17,7 +17,7 @@
 namespace noveltea::core {
 namespace {
 constexpr std::uint32_t magic = 0x4d50544e;           // NTPM in little endian
-constexpr std::uint32_t humanoid_layout = 0x4d52564e; // NVRM in little endian
+constexpr std::uint32_t humanoid_layout = 0x3252564e; // NVR2 in little endian
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t max_artifact_bytes = prepared_model_max_artifact_bytes;
 

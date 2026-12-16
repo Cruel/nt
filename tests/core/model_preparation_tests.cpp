@@ -660,6 +660,124 @@ TEST_CASE("Model texture slot and source byte budgets fail closed", "[model]")
     CHECK(oversized.error().code == "model.budget_exceeded");
 }
 
+TEST_CASE("Model animation accepts normalized short rotation accessors", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    auto bytes = float_bytes({0, 1});
+    // Identity and an approximately 90-degree rotation about Z.
+    append_u32(bytes, 0);
+    append_u32(bytes, 32767u << 16);
+    append_u32(bytes, 0);
+    append_u32(bytes, 23170u | (23170u << 16));
+    fixture.write("rotation.bin", bytes);
+    source["buffers"] = Json::parse(R"([{"uri":"rotation.bin","byteLength":24}])");
+    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteOffset":0,"byteLength":8},
+        {"buffer":0,"byteOffset":8,"byteLength":16}])");
+    source["accessors"] =
+        Json::parse(R"([{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
+        {"bufferView":1,"componentType":5122,"normalized":true,"count":2,"type":"VEC4"}])");
+    source["animations"] = Json::parse(R"([{"name":"Turn","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]}])");
+    auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    const auto& values = prepared.value().clips.at(0).channels.at(0).values;
+    REQUIRE(values.size() == 8);
+    CHECK(values[3] == 1.f);
+    CHECK(values[6] == Catch::Approx(0.70710678f));
+    CHECK(values[7] == Catch::Approx(0.70710678f));
+#if NOVELTEA_TEST_OZZ
+    REQUIRE(convert_model_clips(prepared.value()));
+#endif
+    source["accessors"][1]["normalized"] = false;
+    CHECK_FALSE(fixture.prepare(source));
+}
+
+TEST_CASE("Host model preparation compares decoded image MIME declarations", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["images"] = Json::array(
+        {{{"mimeType", "image/png"},
+          {"uri",
+           "data:image/"
+           "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
+           "iZk9HQAAAABJRU5ErkJggg=="}}});
+    auto document = source.dump();
+    const std::string declaration = R"("mimeType":"image/png")";
+    const auto start = document.find(declaration);
+    REQUIRE(start != std::string::npos);
+    document.replace(start, declaration.size(), R"("mimeType":"image\/png")");
+    fixture.write("fixture.gltf", document);
+    const auto prepared = prepare_model_source(fixture.root / "fixture.gltf", fixture.root);
+    REQUIRE(prepared);
+    REQUIRE(prepared.value().model.images.size() == 1);
+    source["images"][0]["mimeType"] = "image/jpeg";
+    CHECK_FALSE(fixture.prepare(source));
+}
+
+#if NOVELTEA_TEST_OZZ
+TEST_CASE("Ozz vector correction tracks preserve large source translations", "[model][ozz]")
+{
+    ModelClipMetadata clip;
+    clip.name = "large-vector";
+    clip.duration = 1;
+    // Typical centimeter-authored glTF values (e.g. Khronos Fox). A single
+    // half-float track loses much more than the existing one-millimeter bound.
+    clip.channels = {
+        {0,
+         ModelChannelPath::Translation,
+         ModelInterpolation::Linear,
+         {0, 1},
+         {0.00123f, 24.551624f, 40.23827f, -1.12345f, 32.91034f, 44.64813f}},
+        {0,
+         ModelChannelPath::Scale,
+         ModelInterpolation::Linear,
+         {0, 1},
+         {1, 12.12345f, 1, 1, 15.98765f, 1}},
+        {1, ModelChannelPath::Translation, ModelInterpolation::Linear, {0, 1}, {0, 0, 0, 1, 0, 0}}};
+    const auto converted = convert_model_clip(clip, 2);
+    REQUIRE(converted);
+    const auto sections = inspect_model_clip(converted.value(), 2);
+    REQUIRE(sections);
+    REQUIRE(sections->corrections == std::vector<ModelClipCorrection>{{0, 5}});
+    CHECK(sections->masks[0] == std::byte{5});
+    CHECK(sections->masks[1] == std::byte{1});
+    for (const float t : {0.f, .125f, .5f, .875f, 1.f}) {
+        const auto sampled = sample_model_clip(converted.value(), 2, t);
+        REQUIRE(sampled);
+        REQUIRE((*sampled)[0].position);
+        REQUIRE((*sampled)[0].scale);
+        REQUIRE((*sampled)[1].position);
+        CHECK((*sampled)[0].position->z ==
+              Catch::Approx(std::lerp(40.23827, 44.64813, t)).margin(.001));
+        CHECK((*sampled)[0].position->y ==
+              Catch::Approx(std::lerp(24.551624, 32.91034, t)).margin(.001));
+        CHECK((*sampled)[0].scale->y ==
+              Catch::Approx(std::lerp(12.12345, 15.98765, t)).margin(.001));
+        CHECK((*sampled)[1].position->x == Catch::Approx(t).margin(.001));
+        CHECK_FALSE((*sampled)[1].scale);
+    }
+    // OZ2 header has 20 bytes, then the padded authored mask (4 bytes),
+    // followed by correction node and mask. Neither may refer to an
+    // unauthored channel or auxiliary node.
+    auto corrupt = converted.value();
+    corrupt[24] = std::byte{2};
+    CHECK_FALSE(inspect_model_clip(corrupt, 2));
+    corrupt = converted.value();
+    corrupt[28] = std::byte{2};
+    CHECK_FALSE(inspect_model_clip(corrupt, 2));
+    corrupt = converted.value();
+    corrupt[16] = std::byte{0};
+    CHECK_FALSE(inspect_model_clip(corrupt, 2));
+    // No extra Ozz track is allocated for ordinary exactly represented keys.
+    clip.channels.erase(clip.channels.begin(), clip.channels.begin() + 2);
+    const auto ordinary = convert_model_clip(clip, 2);
+    REQUIRE(ordinary);
+    CHECK(inspect_model_clip(ordinary.value(), 2)->corrections.empty());
+}
+#endif
+
 TEST_CASE("Host model preparation preserves PBR channels and emissive strength", "[model]")
 {
     Fixture fixture;

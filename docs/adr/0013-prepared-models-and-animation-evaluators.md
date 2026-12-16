@@ -28,6 +28,16 @@ if a source curve cannot meet the bound). If Ozz fails dependency admission or f
 verification, a narrow sparse native evaluator remains the contingency behind the same pluggable
 interface without changing authoring or playback contracts.
 
+When ordinary Ozz half-float translation or scale keys cannot meet these
+absolute tolerances, the converter may allocate a bounded auxiliary Ozz
+track containing the low part of each split high/low vector. Sampling adds
+the two interpolated vectors before returning the original authored channel.
+The auxiliary track has no Model Node or playback ownership and the complete
+reconstructed result must pass the same dense fidelity checks. Ordinary
+clips retain their original single-track representation. The prepared clip
+codec validates the correction mapping, archive dimensions and budgets before
+Ozz deserialization.
+
 Player templates advertise their compiled capabilities (`model-3d` and `model-3d-ozz`, alongside
 future optional modules such as `model-3d-vrm`, `spine-2d`, and `live2d`). Reject a missing
 evaluator before playback so preview, picking and runtime cannot silently disagree. Static models

@@ -227,11 +227,30 @@ std::optional<ModelClipSections> inspect_model_clip(Bytes bytes, uint32_t nodes,
     if (!nodes || nodes > model_limits::asset_nodes || bytes.size() > model_limits::source_bytes)
         return {};
     Reader r{bytes};
-    if (!r.tag("OZ1") || r.word() != nodes)
+    const auto tag = r.word();
+    const bool corrected = tag == 0x00325a4f; // OZ2
+    if ((!corrected && tag != 0x00315a4f) || r.word() != nodes)
         return {};
     auto skeleton_size = r.word(), animation_size = r.word();
+    const auto correction_count = corrected ? r.word() : 0u;
+    if ((corrected && !correction_count) || correction_count > nodes ||
+        correction_count > model_limits::asset_nodes - nodes)
+        return {};
     auto padded = (nodes + 3) & ~3u;
     auto masks = r.take(padded);
+    if (!r.ok)
+        return {};
+    std::vector<ModelClipCorrection> corrections;
+    corrections.reserve(correction_count);
+    for (uint32_t i = 0; i < correction_count; ++i) {
+        const ModelClipCorrection correction{r.word(), r.word()};
+        if (!r.ok || correction.node >= nodes || !correction.mask || (correction.mask & ~5u) ||
+            (correction.mask & std::to_integer<unsigned>(masks[correction.node])) !=
+                correction.mask ||
+            (!corrections.empty() && correction.node <= corrections.back().node))
+            return {};
+        corrections.push_back(correction);
+    }
     auto skeleton = r.take(skeleton_size);
     if (!r.ok || r.word((4 - skeleton_size % 4) % 4) != 0)
         return {};
@@ -245,8 +264,10 @@ std::optional<ModelClipSections> inspect_model_clip(Bytes bytes, uint32_t nodes,
         any |= masks[i] != std::byte{};
     }
     float duration = 0;
-    if (any ? (!valid_skeleton({skeleton}, nodes, padded) ||
-               !valid_animation({animation}, nodes, padded, duration))
+    const auto tracks = nodes + correction_count;
+    const auto padded_tracks = (tracks + 3) & ~3u;
+    if (any ? (!valid_skeleton({skeleton}, tracks, padded_tracks) ||
+               !valid_animation({animation}, tracks, padded_tracks, duration))
             : (!skeleton.empty() || !animation.empty()))
         return {};
     const auto morph_section = r.bytes;
@@ -254,8 +275,9 @@ std::optional<ModelClipSections> inspect_model_clip(Bytes bytes, uint32_t nodes,
     if (!read_morphs({morph_section}, nodes, model, morph_duration) ||
         (any && morph_duration > duration) || (!any && morph_duration <= 0))
         return {};
-    return ModelClipSections{masks.first(nodes), skeleton, animation,
-                             std::max(duration, morph_duration), morph_section};
+    return ModelClipSections{masks.first(nodes), skeleton,
+                             animation,          std::max(duration, morph_duration),
+                             morph_section,      std::move(corrections)};
 }
 
 std::optional<std::vector<ModelMorphTrack>>

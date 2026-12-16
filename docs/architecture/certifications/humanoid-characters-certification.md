@@ -33,6 +33,29 @@ of an exact #827 candidate build.
 
 ## Open findings
 
+- Practical corpus (maintainer-approved primary visual integration inputs):
+  see `tests/assets/models.lock.json` and `tests/assets/README.md`. Four models
+  and a CC0 talking VRMA clip are cached outside Git. Seed-san's JSON-escaped
+  MIME declaration, Fox's large-vector Ozz compression fidelity, and the
+  external clip's normalized integer rotation accessors exposed three import
+  gaps; focused regressions now cover these. Development reports
+  `build/linux-debug/reports/practical-model-reference/practical-6wco84p7/report.json`
+  (Cesium Man and both VRM expression witnesses) and
+  `build/linux-debug/reports/practical-model-reference/practical-64vd6jen/report.json`
+  (Fox Survey, Walk, Run and repeat scrubs) pass the corresponding cases on
+  rebuilt development CLIs. Both avatars also passed the external talking
+  clip's 0/500 ms renders and byte-identical 500 ms repeat after the integer
+  rotation fix; focused reports are under
+  `build/linux-debug/reports/practical-model-reference/practical-s89gshe3/{constraint-twist,seed-san}/vrma-focused-report.json`.
+  Direct capture review shows recognizable textured
+  geometry, moving GLB limbs and rendered VRM characters; visual comparison
+  against upstream reference appearance (including Seed-san's mechanical
+  appendage and animated hands) remains necessary. All 37 focused model test
+  cases (1,714 assertions) and five cache tests passed. The practical assets
+  are mandatory for visual review; procedural witnesses remain supporting
+  numerical and negative tests. Clean-candidate reruns, live practical model
+  and Web parity coverage remain outstanding.
+
 - Controller expression replay: retained-player probe accepted the key input
   but observed unchanged expression weight, zero recorded batches and rejected
   `replay-batches`. A disposable diagnostic probe using an update callback also

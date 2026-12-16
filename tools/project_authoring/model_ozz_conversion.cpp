@@ -8,8 +8,10 @@
 #include <ozz/animation/runtime/skeleton.h>
 #include <ozz/base/io/archive.h>
 #include <ozz/base/io/stream.h>
+#include <ozz/base/maths/simd_math.h>
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numeric>
 #include <numbers>
 #include <set>
@@ -31,7 +33,8 @@ template<class T> Bytes archive(const T& value)
     return bytes;
 }
 
-Bytes encode(const offline::RawAnimation& raw, Bytes masks)
+Bytes encode(const offline::RawAnimation& raw, Bytes masks,
+             std::span<const core::ModelClipCorrection> corrections)
 {
     offline::RawSkeleton skeleton;
     skeleton.roots.resize(raw.tracks.size());
@@ -47,13 +50,19 @@ Bytes encode(const offline::RawAnimation& raw, Bytes masks)
         for (int i = 0; i < 4; ++i)
             bytes.push_back(std::byte(n >> (8 * i)));
     };
-    word(0x00315a4f); // OZ1 followed by NUL
-    word(raw.tracks.size());
+    word(corrections.empty() ? 0x00315a4f : 0x00325a4f); // OZ1/OZ2 followed by NUL
+    word(masks.size());
     word(s.size());
     word(a.size());
+    if (!corrections.empty())
+        word(corrections.size());
     bytes.insert(bytes.end(), masks.begin(), masks.end());
     while (bytes.size() % 4)
         bytes.emplace_back();
+    for (const auto& correction : corrections) {
+        word(correction.node);
+        word(correction.mask);
+    }
     bytes.insert(bytes.end(), s.begin(), s.end());
     while (bytes.size() % 4)
         bytes.emplace_back();
@@ -181,7 +190,23 @@ struct Curve {
             }
         }
     }
-    bool write(offline::RawAnimation& raw) const
+    static float half(float value) { return ozz::math::HalfToFloat(ozz::math::FloatToHalf(value)); }
+    bool needs_correction() const
+    {
+        if (source.path == Path::Rotation)
+            return false;
+        // Leave ordinary vector tracks untouched. Reserve half the existing
+        // tolerance for compression so interpolation has room for refinement.
+        const double tolerance = source.interpolation == Mode::Step ? .00005 : .0005;
+        for (float t : keys) {
+            const auto value = reference(t);
+            if (std::hypot(value[0] - half(float(value[0])), value[1] - half(float(value[1])),
+                           value[2] - half(float(value[2]))) > tolerance)
+                return true;
+        }
+        return false;
+    }
+    bool write(offline::RawAnimation& raw, std::optional<std::uint32_t> correction_track) const
     {
         auto& track = raw.tracks[source.node];
         for (float t : keys) {
@@ -190,6 +215,20 @@ struct Curve {
                     v, [](double x) { return std::isfinite(x) && std::abs(x) <= 65504; }))
                 return false;
             float x = v[0], y = v[1], z = v[2];
+            if (correction_track) {
+                auto& residual = raw.tracks[*correction_track];
+                const float hx = half(x), hy = half(y), hz = half(z);
+                const ozz::math::Float3 low{x - hx, y - hy, z - hz};
+                if (source.path == Path::Translation)
+                    residual.translations.push_back({t, low});
+                else if (source.path == Path::Scale)
+                    residual.scales.push_back({t, low});
+                else
+                    return false;
+                x = hx;
+                y = hy;
+                z = hz;
+            }
             switch (source.path) {
             case Path::Translation:
                 track.translations.push_back({t, {x, y, z}});
@@ -218,6 +257,23 @@ struct Curve {
         auto v = source.path == Path::Translation ? *pose.position : *pose.scale;
         return std::hypot(expected[0] - v.x, expected[1] - v.y, expected[2] - v.z) <=
                (step ? .0001 : .001);
+    }
+    bool refine(float time)
+    {
+        if (source.interpolation == Mode::Step)
+            return false;
+        const auto [key, inserted] = keys.insert(time);
+        if (inserted)
+            return true;
+        // SamplingJob uses approximate reciprocal interpolation. At a
+        // segment's right endpoint, shortening the preceding vector segment
+        // can reduce residual interpolation error even when its key is exact.
+        // Never bypass verification or change a STEP discontinuity.
+        if (source.path == Path::Rotation || key == keys.begin())
+            return false;
+        const float before = *std::prev(key);
+        const float midpoint = std::midpoint(before, time);
+        return midpoint > before && midpoint < time && keys.insert(midpoint).second;
     }
 };
 } // namespace
@@ -262,17 +318,37 @@ ConvertedModelClip convert_model_clip(const ModelClipMetadata& clip, uint32_t no
         return failure();
     std::vector<float> times(probes.begin(), probes.end());
     for (int pass = 0; pass < 12; ++pass) {
+        std::map<std::uint32_t, std::uint32_t> correction_masks;
+        for (const auto& curve : curves)
+            if (curve.needs_correction())
+                correction_masks[curve.source.node] |= 1u
+                                                       << static_cast<unsigned>(curve.source.path);
+        if (correction_masks.size() > core::model_limits::asset_nodes - nodes)
+            return failure();
+        std::vector<core::ModelClipCorrection> corrections;
+        std::map<std::uint32_t, std::uint32_t> correction_tracks;
+        for (const auto& [node, mask] : correction_masks) {
+            correction_tracks.emplace(node, nodes + corrections.size());
+            corrections.push_back({node, mask});
+        }
         offline::RawAnimation raw;
         raw.duration = clip.duration;
-        raw.tracks.resize(nodes);
+        raw.tracks.resize(nodes + corrections.size());
+        if (probes.size() * raw.tracks.size() > 16 * 1024 * 1024)
+            return failure();
         // Keep all predecessor distances representable before entering Ozz's builder.
-        size_t key_count = 2 * ((nodes + 3) & ~3u);
+        size_t key_count = 2 * ((raw.tracks.size() + 3) & ~std::size_t{3u});
         for (auto& curve : curves) {
-            key_count += curve.keys.size();
-            if (key_count > 65535 || !curve.write(raw))
+            std::optional<std::uint32_t> correction_track;
+            if (const auto found = correction_masks.find(curve.source.node);
+                found != correction_masks.end() &&
+                (found->second & (1u << static_cast<unsigned>(curve.source.path))))
+                correction_track = correction_tracks.at(curve.source.node);
+            key_count += curve.keys.size() * (correction_track ? 2 : 1);
+            if (key_count > 65535 || !curve.write(raw, correction_track))
                 return failure();
         }
-        auto bytes = encode(raw, masks);
+        auto bytes = encode(raw, masks, corrections);
         if (bytes.empty() || !core::append_model_morph_tracks(bytes, clip.morph_tracks))
             return failure();
         bool refined = false;
@@ -281,7 +357,7 @@ ConvertedModelClip convert_model_clip(const ModelClipMetadata& clip, uint32_t no
                 for (auto& curve : curves) {
                     if (!curve.probes.contains(t) || curve.matches(t, pose[curve.source.node]))
                         continue;
-                    if (curve.source.interpolation == Mode::Step || !curve.keys.insert(t).second)
+                    if (!curve.refine(t))
                         return false;
                     refined = true;
                 }

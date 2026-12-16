@@ -42,8 +42,8 @@ bool visit_model_clip_samples(Bytes bytes, std::uint32_t nodes, std::span<const 
         return false;
     if (checked->animation.empty())
         return false;
-    const auto& [masks, skeleton, animation, duration, morph_section] = *checked;
-    const auto padded = (nodes + 3u) & ~3u;
+    const auto& [masks, skeleton, animation, duration, morph_section, corrections] = *checked;
+    const auto padded = (nodes + corrections.size() + 3u) & ~std::size_t{3u};
     ozz::animation::Skeleton joints;
     ozz::animation::Animation clip;
     if (!read_archive(skeleton, joints) || !read_archive(animation, clip))
@@ -61,23 +61,39 @@ bool visit_model_clip_samples(Bytes bytes, std::uint32_t nodes, std::span<const 
         job.output = ozz::make_span(output);
         if (!job.Run())
             return false;
+        const auto lane = [](ozz::math::SimdFloat4 value, std::size_t i) {
+            float values[4];
+            ozz::math::StorePtrU(value, values);
+            return values[i % 4u];
+        };
         for (std::uint32_t i = 0; i < nodes; ++i) {
             pose[i] = {};
             const auto& t = output[i / 4u];
-            const auto lane = [i](ozz::math::SimdFloat4 value) {
-                float values[4];
-                ozz::math::StorePtrU(value, values);
-                return values[i % 4u];
-            };
             const auto mask = std::to_integer<unsigned>(masks[i]);
             if (mask & 1u)
-                pose[i].position =
-                    Vec3{lane(t.translation.x), lane(t.translation.y), lane(t.translation.z)};
+                pose[i].position = Vec3{lane(t.translation.x, i), lane(t.translation.y, i),
+                                        lane(t.translation.z, i)};
             if (mask & 2u)
-                pose[i].rotation = Quaternion{lane(t.rotation.x), lane(t.rotation.y),
-                                              lane(t.rotation.z), lane(t.rotation.w)};
+                pose[i].rotation = Quaternion{lane(t.rotation.x, i), lane(t.rotation.y, i),
+                                              lane(t.rotation.z, i), lane(t.rotation.w, i)};
             if (mask & 4u)
-                pose[i].scale = Vec3{lane(t.scale.x), lane(t.scale.y), lane(t.scale.z)};
+                pose[i].scale = Vec3{lane(t.scale.x, i), lane(t.scale.y, i), lane(t.scale.z, i)};
+        }
+        for (std::size_t i = 0; i < corrections.size(); ++i) {
+            const auto& correction = corrections[i];
+            const auto track = nodes + i;
+            const auto& t = output[track / 4u];
+            auto& node = pose[correction.node];
+            if (correction.mask & 1u) {
+                node.position->x += lane(t.translation.x, track);
+                node.position->y += lane(t.translation.y, track);
+                node.position->z += lane(t.translation.z, track);
+            }
+            if (correction.mask & 4u) {
+                node.scale->x += lane(t.scale.x, track);
+                node.scale->y += lane(t.scale.y, track);
+                node.scale->z += lane(t.scale.z, track);
+            }
         }
         if (!visit(seconds, pose))
             return false;

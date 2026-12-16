@@ -19,10 +19,10 @@ Android templates advertise Model support when built with `NOVELTEA_ENABLE_MODEL
 
 Focused preview, Play and package export use the same pinned source revisions.
 The compiled Model path is `assets/.prepared-models/<asset-id>/model.ntpm`.
-NTPM V1 (current NDEF deformation layout) contains geometry, hierarchy (including exact signed glTF rest TRS where authored),
+NTPM V1 (current NVR2 humanoid layout) contains geometry, hierarchy (including exact signed glTF rest TRS where authored),
 materials, image metadata, skins and normalized joint influences, sparse morph targets and
 joint-local rest/delta envelopes. A required trailing clip count precedes length-prefixed clip
-sections, each with an MRN node-addressed scalar morph-track section and optional Ozz TRS payload. Static Models write zero.
+sections, each with an MRN node-addressed scalar morph-track section and optional Ozz TRS payload. OZ2 clips additionally map bounded auxiliary Ozz vector correction tracks to authored translation/scale channels; OZ1 clips need no corrections. Static Models write zero.
 A required layout discriminator rejects earlier development
 artifacts, which must be regenerated rather than migrated.
 Compiled Model attachments preserve sparse authored TRS channels and their blend, rather than

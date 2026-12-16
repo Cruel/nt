@@ -3,6 +3,12 @@ include(Catch)
 # Tests that construct JSON wire fixtures are explicit boundary consumers.
 find_package(nlohmann_json CONFIG REQUIRED)
 
+option(NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS "Run offline practical-model render tests" OFF)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME noveltea_test_model_cache
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/test_model_cache.py")
+set_tests_properties(noveltea_test_model_cache PROPERTIES LABELS "model;assets" TIMEOUT 60)
+
 add_test(
     NAME noveltea_rmlui_html4_baseline_hash
     COMMAND "${CMAKE_COMMAND}"
@@ -412,6 +418,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AN
             set_tests_properties(animated_model_reference_wasm PROPERTIES
                 LABELS "gpu;presentation;model;wasm" TIMEOUT 1200 SKIP_RETURN_CODE 77)
             if(NOVELTEA_ENABLE_MODEL_VRM)
+                if(NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS)
+                    add_test(NAME native_cli_practical_model_reference
+                        COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                            "${CMAKE_SOURCE_DIR}/tests/native_cli/practical_model_reference.py"
+                            --cli "$<TARGET_FILE:noveltea-native-cli>"
+                            --output-root "${CMAKE_BINARY_DIR}/reports/practical-model-reference"
+                            --offline)
+                    set_tests_properties(native_cli_practical_model_reference PROPERTIES
+                        LABELS "gpu;presentation;model;vrm;external-model" TIMEOUT 900)
+                endif()
                 add_test(NAME native_cli_humanoid_character_reference_render
                     COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
                         "${CMAKE_SOURCE_DIR}/tests/native_cli/humanoid_character_reference_wasm.py"
