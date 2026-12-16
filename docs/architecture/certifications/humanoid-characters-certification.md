@@ -223,6 +223,38 @@ before the four-minute local build limit interrupted `session_state.cpp`.
 No WASM parity result is claimed. Android, feature-disabled bootstrap,
 release isolation and optimized matched performance remain outstanding.
 
+## Independent practical model reference review
+
+The optional `practical_model_reference_renderer.cjs` renders the pinned
+original sources using Three.js 0.180.0, three-vrm 3.4.2 and its VRMA loader
+3.4.2 in Electron/SwiftShader, independently of NovelTea's importer, animation
+and renderer. Dependencies are installed in the user-wide model cache, not
+the repository. The `practical_model_reference_review.py` diagnostic verifies
+source/capture digests, exact repeated pixels and visible animation changes.
+The retained reference report and 500 ms comparison contact sheet are in
+`build/linux-debug/reports/practical-model-reference/three-vrm-review-82d79c65d/`;
+the matched native report is `practical-wasm-afp_alsc/report.json` under the
+same parent. Reference dependency-lock SHA-256:
+`41a05aa872ec4678fdd13b2e7e359ddc3a39ba25157f68641d00b65c03e113fa`.
+
+| Model | 500 ms foreground IoU | 1200 ms foreground IoU | Repeat |
+|---|---:|---:|---|
+| Cesium Man | 0.9626 | 0.9616 | Exact |
+| Fox | 0.9799 | 0.9792 | Exact |
+| Constraint Twist | 0.9686 | 0.9698 | Exact |
+| Seed-san | 0.8444 | 0.8441 | Exact |
+
+Direct inspection of the 500 ms comparison shows closely matching body
+poses, texture placement, and the Seed-san mechanical appendage. The reference
+lighting is visibly darker; the foreground mask is RGB-threshold based, so
+the lower Seed-san overlap warrants further review and is not proof of a
+geometry defect or a material-parity pass. No cross-renderer color equivalence
+is claimed. All four reference animations visibly change between samples.
+This is development evidence against an independent implementation, not the
+clean-candidate NovelTea WebGL parity gate. The resumed Web build completed
+the domain library and reached 73% before its four-minute local limit
+interrupted the content linker source; the partial artifacts remain reusable.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
@@ -241,8 +273,9 @@ release isolation and optimized matched performance remain outstanding.
   `build/linux-debug/reports/practical-model-reference/practical-s89gshe3/{constraint-twist,seed-san}/vrma-focused-report.json`.
   Direct capture review shows recognizable textured
   geometry, moving GLB limbs and rendered VRM characters; visual comparison
-  against upstream reference appearance (including Seed-san's mechanical
-  appendage and animated hands) remains necessary. All 37 focused model test
+  against upstream reference appearance has now been started using the
+  independent renderer above; Seed-san's lower foreground overlap and
+  lighting differences warrant further review. All 37 focused model test
   cases (1,714 assertions) and five cache tests passed. The practical assets
   are mandatory for visual review; procedural witnesses remain supporting
   numerical and negative tests. Clean-candidate reruns, reference-renderer

@@ -78,3 +78,35 @@ It runs offline: prepare the cache before invoking it. CI may restore the same
 cache directory keyed by the manifest digest, then fill missing blobs before
 certification. Ordinary builds and unit tests do not access the network for
 these assets. The cache tests run with local/mock data on all host platforms.
+
+### Independent reference renderer
+
+For visual review against another implementation, use the pinned Three.js
+and three-vrm render harness. Install its optional dependencies once in the
+user-wide cache (no changes to the Editor's dependencies):
+
+```sh
+ref_cache="${XDG_CACHE_HOME:-$HOME/.cache}/noveltea/model-cache/reference-renderer-v1"
+mkdir -p "$ref_cache"
+printf '%s\n' '{"private":true,"dependencies":{"three":"0.180.0","@pixiv/three-vrm":"3.4.2","@pixiv/three-vrm-animation":"3.4.2"}}' > "$ref_cache/package.json"
+npm install --prefix "$ref_cache" --ignore-scripts --no-audit --no-fund
+```
+
+Supply the retained report from `practical_model_reference_wasm.py` (its
+`--native-only` mode suffices). Use an absolute report path and an absolute
+output directory:
+
+```sh
+xvfb-run -a editor/node_modules/.bin/electron --no-sandbox \
+  tests/native_cli/practical_model_reference_renderer.cjs \
+  "$native_report" "$ref_cache" "$reference_output"
+python3 tests/native_cli/practical_model_reference_review.py \
+  "$native_report" "$reference_output/report.json"
+```
+
+The harness checks original asset digests against the corpus lock, records
+renderer versions and dependency-lock digest, and reloads the model at every
+sample. The review verifies capture digests, animation changes and identical
+repeat samples, and reports unaligned foreground-mask intersection over union.
+This mask is sensitive to lighting and antialiasing: it is a diagnostic for
+manual side-by-side review, not an independent-renderer RGB acceptance threshold.
