@@ -54,8 +54,25 @@ xvfb-run -a python3 tests/native_cli/practical_model_reference_player.py \
   --output-root build/reports/practical-model-reference
 ```
 
-The opt-in CTests `native_cli_practical_model_reference` and
-`native_cli_practical_model_reference_player` are available with
+The opt-in WebGL2 comparison uses the same pinned assets and animation
+sources. It samples the native model silhouette in named interior regions
+before looking at the Web readback (mean RGB delta <= 4, maximum channel
+delta <= 12 for VRM and <= 2 for non-VRM). It retains both readbacks and
+foreground overlap, and requires visible animation and deterministic repeat
+scrubs on both renderers. This is NovelTea cross-target parity, not an
+independent renderer comparison.
+
+```sh
+xvfb-run -a python3 tests/native_cli/practical_model_reference_wasm.py \
+  --cli build/linux-debug/tools/editor_tool/native-cli/noveltea \
+  --preparation build/linux-debug/tools/editor_tool/noveltea-focused-preparation-certify \
+  --web build/web-editor-preview/apps/editor_preview \
+  --output-root build/reports/practical-model-reference
+```
+
+The opt-in CTests `native_cli_practical_model_reference`,
+`native_cli_practical_model_reference_player` and
+`native_cli_practical_model_reference_wasm` are available with
 `-DNOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS=ON` and the Linux rendering targets.
 It runs offline: prepare the cache before invoking it. CI may restore the same
 cache directory keyed by the manifest digest, then fill missing blobs before

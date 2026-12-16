@@ -149,6 +149,44 @@ measurements. An eight-second development CPU profile (911 samples) attributed
 7.90% self time to matrix multiplication. Inclusive categories overlap;
 these findings do not isolate GPU time or establish release headroom.
 
+## Practical cross-target witness and native policy checks
+
+The practical Web driver `practical_model_reference_wasm.py` reuses the
+cached original GLBs, VRMs and VRMA, and the existing focused-preview
+transport and Electron readback harness. Deterministic 16x16 or 5x5 tiles
+cover the upper, middle and lower thirds of the native model, with a margin
+away from silhouette edges. Their selection never consults the Web capture.
+The same ticket RGB tolerances apply, with the non-VRM maximum reduced to 2.
+Both platforms must produce animated nonblank samples and repeat an earlier
+scrub exactly. Foreground overlap is retained as additional evidence.
+
+All four models passed native sampling at 500 and 1200 ms and repeated
+500 ms, covering 77 named regions. Report:
+`build/linux-debug/reports/practical-model-reference/practical-wasm-afp_alsc/report.json`.
+The 500 ms contact sheet (`review.jpg`) was visually inspected: recognizable
+Cesium Man, Fox, Constraint Twist and Seed-san with visible textures and
+plausible animated silhouettes. This is a NovelTea capture review, not
+approval against an independent reference renderer. The native focused
+preparation tool successfully emitted ESSL-300 transport for Cesium Man and
+Constraint Twist. No Web readback has yet been obtained. The fresh VRM/Ozz
+Web Editor Preview configuration succeeded; the 180 s build limit stopped
+compilation at 65% (engine domain sources), without a linked WASM binary.
+The registered practical Web CTest correctly returned Skipped, not Passed.
+
+Native focused preparation executable, schema-version policy, module and
+JSON boundary checks, dependency compiler policy and C++ language policy
+passed; pinned clang-format 18.1.8 checked all 924 files. The development CLI
+dynamic closure contains only the system C/C++ runtime, math and loader
+libraries, no graphics libraries. Exact clean-revision qualification remains
+required. The CLI used in this slice retains the development identity from
+the preceding build, not a new certified revision identity. A cold Feature
+Lab copy initially failed media preparation because the pinned FFmpeg was
+not in the worktree environment. With the existing FFmpeg 9.0.1 executable
+explicitly selected, the 120 s run timed out without a result; neither test
+success nor save-contract equivalence is established by that attempt.
+Artifacts and diagnostics are retained in
+`build/linux-debug/reports/humanoid-character-reference/feature-lab-dev-5f9df147d/`.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):

@@ -427,6 +427,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AN
                             --offline)
                     set_tests_properties(native_cli_practical_model_reference PROPERTIES
                         LABELS "gpu;presentation;model;vrm;external-model" TIMEOUT 900)
+                    add_test(NAME native_cli_practical_model_reference_wasm
+                        COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                            "${CMAKE_SOURCE_DIR}/tests/native_cli/practical_model_reference_wasm.py"
+                            --cli "$<TARGET_FILE:noveltea-native-cli>"
+                            --preparation "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                            --web "${CMAKE_SOURCE_DIR}/build/web-editor-preview/apps/editor_preview"
+                            --output-root "${CMAKE_BINARY_DIR}/reports/practical-model-reference"
+                            --skip-unbuilt-web)
+                    set_tests_properties(native_cli_practical_model_reference_wasm PROPERTIES
+                        LABELS "gpu;presentation;model;vrm;wasm;external-model" TIMEOUT 1200 SKIP_RETURN_CODE 77)
                 endif()
                 add_test(NAME native_cli_humanoid_character_reference_render
                     COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
