@@ -1,6 +1,8 @@
 #include "native_cli_platform_stage.hpp"
 #include "native_cli_web_shell.hpp"
 
+#include <noveltea/core/json_access.hpp>
+
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -11,6 +13,7 @@
 
 namespace {
 namespace fs = std::filesystem;
+namespace ja = noveltea::core::json_access;
 
 void require(bool condition, const std::string& message)
 {
@@ -382,24 +385,27 @@ int main()
         tools.resize_image = [](const auto&) { return noveltea::cli::PlatformJson::object(); };
         tools.physical_sources_current = [](const auto&) { return true; };
         noveltea::cli::PlatformPublicationLock cancel_lock(temp / "not-published");
+        using Json = noveltea::cli::PlatformJson;
+        const auto empty = Json::object();
+        const auto windows_profile = Json::object({{"target", "windows"}});
+        const auto web_profile = Json::object({{"target", "web"}});
         const noveltea::cli::PlatformResolvedExportSettings unsigned_settings{
-            {{"javaHome", "/unused/jdk"}}, noveltea::cli::PlatformJson::object(), false};
+            Json::object({{"javaHome", "/unused/jdk"}}), empty, false};
         const auto cancelled = noveltea::cli::stage_native_platform_export(
-            {{}}, {{"target", "windows"}}, {{}}, temp, temp / "icon.png", temp / "not-published",
-            false, false, false, false, unsigned_settings, cancel_lock, tools, [] { return true; });
-        require(cancelled.envelope.value("exitCode", 0) == 130 &&
-                    cancelled.envelope.value("cancelled", false) &&
-                    cancelled.envelope.at("diagnostics").front().at("code") == "export-cancelled",
+            empty, windows_profile, empty, temp, temp / "icon.png", temp / "not-published", false,
+            false, false, false, unsigned_settings, cancel_lock, tools, [] { return true; });
+        require(ja::value_or(cancelled.envelope, "exitCode", 0) == 130 &&
+                    ja::value_or(cancelled.envelope, "cancelled", false) &&
+                    cancelled.envelope.at("diagnostics").at(0).at("code") == "export-cancelled",
                 "Native platform cancellation must preserve CLI exit and JSON contracts.");
         require(!fs::exists(temp / "not-published"),
                 "Cancelled export must not publish a distribution.");
         const auto cancelled_web = noveltea::cli::stage_native_platform_export(
-            {{}}, {{"target", "web"}}, {{}}, temp, temp / "icon.png", temp / "not-published", false,
+            empty, web_profile, empty, temp, temp / "icon.png", temp / "not-published", false,
             false, false, false, unsigned_settings, cancel_lock, tools, [] { return true; });
-        require(cancelled_web.envelope.value("exitCode", 0) == 130 &&
-                    cancelled_web.envelope.value("cancelled", false) &&
-                    cancelled_web.envelope.at("diagnostics").front().at("code") ==
-                        "export-cancelled",
+        require(ja::value_or(cancelled_web.envelope, "exitCode", 0) == 130 &&
+                    ja::value_or(cancelled_web.envelope, "cancelled", false) &&
+                    cancelled_web.envelope.at("diagnostics").at(0).at("code") == "export-cancelled",
                 "Native Web cancellation must fail before publication with exit 130.");
         require(!fs::exists(temp / "not-published") && !fs::exists(temp / "not-published.zip"),
                 "Cancelled Web export must not leave published outputs.");
@@ -418,28 +424,27 @@ int main()
         // Signed requests must reach the common stage with their resolved
         // credentials and still fail closed before preparing or publishing.
         const noveltea::cli::PlatformResolvedExportSettings signed_settings{
-            {{"javaHome", "/unused/jdk"}},
-            {{"windows",
-              {{"command", "signtool"},
-               {"args", noveltea::cli::PlatformJson::array({"{subject}"})},
-               {"verifyCommand", "signtool"},
-               {"verifyArgs", noveltea::cli::PlatformJson::array({"{subject}"})}}}},
+            Json::object({{"javaHome", "/unused/jdk"}}),
+            Json::object({{"windows", Json::object({{"command", "signtool"},
+                                                    {"args", Json::array({"{subject}"})},
+                                                    {"verifyCommand", "signtool"},
+                                                    {"verifyArgs", Json::array({"{subject}"})}})}}),
             true};
         const auto not_signed = noveltea::cli::stage_native_platform_export(
-            {{}}, {{"target", "windows"}}, {{}}, temp, temp / "icon.png", temp / "not-published",
-            false, false, false, false, signed_settings, cancel_lock, tools, [] { return true; });
-        require(not_signed.envelope.value("exitCode", 0) == 130 &&
-                    not_signed.envelope.at("diagnostics").front().at("code") == "export-cancelled",
+            empty, windows_profile, empty, temp, temp / "icon.png", temp / "not-published", false,
+            false, false, false, signed_settings, cancel_lock, tools, [] { return true; });
+        require(ja::value_or(not_signed.envelope, "exitCode", 0) == 130 &&
+                    not_signed.envelope.at("diagnostics").at(0).at("code") == "export-cancelled",
                 "Resolved signing must preserve cancellation when passed to the common stage.");
         require(!fs::exists(temp / "not-published"),
                 "Unsupported signed export must not publish any output.");
         const auto no_signer = noveltea::cli::stage_native_platform_export(
-            {{}}, {{"target", "windows"}}, {{}}, temp, temp / "icon.png", temp / "not-published",
-            false, false, false, false,
+            empty, windows_profile, empty, temp, temp / "icon.png", temp / "not-published", false,
+            false, false, false,
             noveltea::cli::PlatformResolvedExportSettings{
                 noveltea::cli::PlatformJson::object(), noveltea::cli::PlatformJson::object(), true},
             cancel_lock, tools, [] { return true; });
-        require(no_signer.envelope.at("diagnostics").front().at("code") ==
+        require(no_signer.envelope.at("diagnostics").at(0).at("code") ==
                     "platform.signing_profile_required",
                 "Common stage must reject an unbound signed request.");
         std::cout << "Native platform publication recovery passed.\n";
