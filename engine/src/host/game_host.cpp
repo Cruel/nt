@@ -2303,12 +2303,16 @@ bool GameHost::dispatch_pending_runtime_inputs()
              std::holds_alternative<core::CancelAudioInput>(pending_input.input) ||
              std::holds_alternative<core::AcknowledgeAudioTerminationInput>(pending_input.input)))
             continue;
-        // Unscaled finite operations can cross markers while a Composition
-        // cut awaits mandatory resources. Preserve their FIFO order and
-        // delivery token until the candidate has settled.
+        // A queued input can begin mandatory admission mid-drain. Preserve
+        // subsequent inputs (including backend completion acknowledgements)
+        // instead of submitting them to the closed gate and losing them.
+        // Controller/Composition messages also require a settled logical
+        // snapshot even when the asset gate is open.
         if (defer_remaining ||
-            ((m_runtime_presentation.mandatory_assets_pending() ||
-              !m_running_game->session().controller_snapshot_settled()) &&
+            (m_runtime_presentation.mandatory_assets_pending() &&
+             !is_stop_input(pending_input.input) &&
+             !replaces_runtime_generation(pending_input.input)) ||
+            (!m_running_game->session().controller_snapshot_settled() &&
              (std::holds_alternative<core::CompositionSignalInput>(pending_input.input) ||
               std::holds_alternative<core::ControllerCommandBatchInput>(pending_input.input) ||
               std::holds_alternative<core::CompleteStageActivityInput>(pending_input.input)))) {

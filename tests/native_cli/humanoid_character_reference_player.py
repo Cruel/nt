@@ -310,6 +310,40 @@ def run(cli, player, directory, *, replay_only=False):
         # Observation follows one 60 Hz render tick after the reset.
         assert spring_deflection(models(skipped[50])[node]) <= .005
     mark("semantic-skip-authoritative-pose", log="skip.log")
+
+    windy = sample("wind-teleport-remount", enter + observe([48]) +
+                   [(49, "key:w")] + observe([65]) + [(66, "key:t")] +
+                   observe([67, 75]) + [(80, "navigate:humanoid")] + observe([85]) +
+                   [(86, "navigate:runtime")] + observe([89, 95]), 97)
+    for record in windy.values():
+        assert not record["diagnostics"], record["diagnostics"]
+    before = models(windy[48])["retarget"]
+    deflected = models(windy[65])["retarget"]
+    assert spring_deflection(before) > .05
+    assert any(sample.get("wind") == [2, 0, 0] for sample in windy[65]["controllers"])
+    equal(phase(deflected), phase(models(live[65])["retarget"]), 1e-8)
+    assert math.dist(spring_tip(deflected), spring_tip(models(live[65])["retarget"])) > .01
+    teleported = models(windy[67])["retarget"]
+    # At the teleport boundary the visual sample leads the last published
+    # input sample by one frame. Compare to the upstream pose translated by
+    # the actual visual root displacement, not the old picking origin.
+    offset = [v - a for v, a in zip(teleported["visualPose"]["head"][12:15],
+                                    teleported["pose"]["head"][12:15])]
+    equal(offset, [0, 3, 0], 1e-5)
+    hair = teleported["visualPose"]["hair"]
+    tip = [hair[12 + i] - .2 * hair[4 + i] for i in range(3)]
+    expected_tip = [v + d for v, d in zip(teleported["pose"]["hairTip"][12:15], offset)]
+    assert math.dist(tip, expected_tip) <= .005
+    equal(models(windy[75])["retarget"]["stageWorld"][12:15], [-3, 3, 0], 1e-6)
+    assert spring_deflection(models(windy[75])["retarget"]) > .005
+    output(windy[85], "humanoid")
+    remounted = models(windy[89])["retarget"]
+    equal(remounted["stageWorld"][12:15], [-3, 0, 0], 1e-6)
+    assert phase(remounted) < .1
+    assert not any("wind" in item for item in windy[89]["controllers"])
+    assert spring_deflection(remounted) < .03
+    assert spring_deflection(models(windy[95])["retarget"]) > spring_deflection(remounted)
+    mark("visual-spring-wind-teleport-remount", log="wind-teleport-remount.log")
     report["passed"] = True
     save()
 

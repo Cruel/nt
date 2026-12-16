@@ -78,6 +78,47 @@ The asset suite passed 259 cases / 7,589 assertions (mandatory-assets subset:
 1,716 assertions, including both obsolete layout signatures. These remain
 development witnesses, not clean-revision certification evidence.
 
+## Character speech, admission and spring lifecycle development evidence
+
+The expanded player fixture applies a disposable world-space wind vector
+`[2, 0, 0]`, then teleports the occurrence by 3 m and remounts it. The retained
+`player-n65r4_b7/witness/player/wind-teleport-remount.log` and `live.log`
+show 245.54 mm of wind-induced tip displacement, a teleport reset residual
+below 0.001 mm, renewed motion after teleport and a clean remount with no
+previous wind override. At the teleport frame, compare the displayed tip to
+the upstream pose translated by the visual root displacement; the retained
+picking sample still has the preceding root for that frame.
+
+The voiced and unvoiced Character fixtures in `humanoid_character_speech.py`
+exercise seven simultaneous occurrences with VRM `aa` (voice, auto, text,
+always), binary blink, neutral and combined overrides. Both 15-sample native
+player runs passed without runtime diagnostics. The dry voice morph weight
+was 0.03934 despite a playback gain of 0.5; the mixed expression produced
+0.04360 (neutral 0.02 plus 60% of the unattenuated mouth morph). A 0.6 blink
+blend prevents the binary expression from activating, and a block prevents
+blink for the mixed actor. Unvoiced auto matched text; voice stayed zero.
+All sampled channels remained unchanged during Gameplay pause. Reports:
+`build/linux-debug/reports/humanoid-character-reference/speech-n1z1zv1h/{voiced,unvoiced}/player/report.json`.
+CLI SHA-256 `3516c30e6100d4d96b1a9c3be23213a81d32cb5d24b3558f7e8fe1a18aef6a5b`;
+player SHA-256 `3a18d708ac69a90147c30b9eff07760bd7382d0c2e280dea72ed000715b44b1a`.
+
+These scene-start witnesses revealed two host admission issues: queued inputs
+could be rejected instead of retained if an earlier input opened a mandatory
+candidate, and ActiveText could submit reveal advances using a retained line
+while host admission was paused. Both paths now preserve their cursor/input
+until admission resumes. The complete native host suite passed 229 cases /
+26,730 assertions after the queued-input fix. The complete native RmlUi
+backend suite passed 110 cases / 2,752 assertions after the ActiveText fix.
+The stricter speech CTest passed (57.45 s; reports in
+`build/linux-debug/reports/humanoid-character-reference/speech-ouefrlnk/`),
+and replay CTest passed (12.15 s). The first expanded player CTest reached
+all six original witness groups, then failed on a test dictionary lookup
+in the teleport assertion; the corrected assertions pass against the
+retained current capture (`player-r9pxy77y`). The complete corrected player
+CTest then passed all seven witness groups (66.98 s; report at
+`build/linux-debug/reports/humanoid-character-reference/player-ob1_wa5n/witness/player/report.json`).
+Clean candidate qualification is still required.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
@@ -124,8 +165,9 @@ development witnesses, not clean-revision certification evidence.
   3.35 mm, tolerance 15 mm), gameplay freeze and passive Save preservation,
   ambient continuation, and Load/Rollback/Skip reset. It checks the actual
   displayed expression color and UV factors. Integrated wind, explicit remount,
-  teleport and static-scrub lifecycle witnesses remain outstanding, along with
-  Character speech/blink, mutual targets, stress and remaining render evidence.
+  teleport and Character speech/blink have now been exercised as described
+  above. Dedicated static-scrub spring neutralization, mutual targets, stress
+  and remaining render evidence are still outstanding.
 
 ## Reproduction
 

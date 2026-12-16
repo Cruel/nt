@@ -43,6 +43,10 @@ xvfb-run -a python3 tests/native_cli/humanoid_character_reference_player.py \
 
 The default driver also checks displayed skin-palette spring motion at 30,
 60 and 144 Hz, pause/Save/reset behavior, expression material binds and
-independent MToon clocks. Run it again with `--replay-only` to verify recorded
-Controller expression commands at a different cadence. Both are registered
-as separate CTest cases. See the certification ledger for outstanding gates.
+independent MToon clocks, wind, teleport and remount. Run it again with
+`--replay-only` to verify recorded Controller expression commands at a
+different cadence. `tests/native_cli/humanoid_character_speech.py` uses the
+same pinned fixture to build separate voiced and unvoiced Character scenes
+with seven profiles exercising automatic expressions, pause and arbitration.
+All three are registered as separate CTest cases. See the certification
+ledger for outstanding gates.

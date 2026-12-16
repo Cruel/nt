@@ -3162,8 +3162,12 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
             m_state->active_text_presenter->set_reveal_speed(preferences.text_reveal_speed);
             const auto* view = m_state->action_gateway ? m_state->action_gateway->view() : nullptr;
             auto reveal_input = m_state->active_text_presenter->advance(
-                view, delta_time, controller.skip_active(), frame.seen);
-            if (reveal_input && m_state->action_gateway) {
+                view, frame.paused ? 0.f : delta_time, !frame.paused && controller.skip_active(),
+                frame.seen);
+            // A retained line can still be visible while mandatory asset
+            // admission closes runtime input. Do not advance or acknowledge
+            // its reveal cursor until gameplay admission resumes.
+            if (reveal_input && m_state->action_gateway && !frame.paused) {
                 (void)controller.should_continue(frame, preferences, false, {});
                 (void)m_state->action_gateway->dispatch_input(*reveal_input);
             } else if (view && view->can_continue &&

@@ -3996,6 +3996,42 @@ TEST_CASE("RuntimeUI delegates ActiveText playback snapshot and completion to it
     CHECK(ui.active_text_presentation_phase() == noveltea::core::ActiveTextPresentationPhase::Fade);
 }
 
+TEST_CASE("RuntimeUI retains a dialogue reveal cursor while host admission is paused")
+{
+    noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    REQUIRE(RuntimeUiFacadeAccess::load_runtime_document(ui));
+    RecordingRuntimeUiInputSink sink;
+    ui.bind_input_sink(&sink);
+    noveltea::RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    values.view.can_continue = true;
+    values.view.dialogue = noveltea::core::DialogueView{
+        .frame = std::bit_cast<noveltea::core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = noveltea::core::DialogueId::create("intro").value(),
+        .segment = noveltea::core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.0,
+        .line = noveltea::core::PresentedTextState{std::nullopt, "Retained dialogue line.",
+                                                   noveltea::core::TextMarkup::Plain}};
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    noveltea::core::RuntimePlayerPreferences preferences;
+    preferences.text_reveal_speed = noveltea::core::InstantTextReveal{};
+    noveltea::host::VnPlaybackFrame playback{
+        .context = noveltea::host::VnPlaybackContext::Text, .generation = 1, .paused = true};
+    // Host admission is paused even though the frame clock has not yet been
+    // recomputed and the retained UI values still permit Continue.
+    ui.begin_frame({.gameplay_delta = std::chrono::seconds(1)}, false, preferences, playback);
+    CHECK(sink.gameplay_inputs == 0);
+    playback.paused = false;
+    ui.begin_frame({.gameplay_delta = std::chrono::seconds(1)}, false, preferences, playback);
+    REQUIRE(sink.last_gameplay_input);
+    CHECK(std::holds_alternative<noveltea::core::AdvanceDialogueRevealInput>(
+        *sink.last_gameplay_input));
+    ui.bind_input_sink(nullptr);
+}
+
 TEST_CASE("built-in Game HUD realizes system Messages after the first context update")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

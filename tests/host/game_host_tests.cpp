@@ -5707,7 +5707,7 @@ TEST_CASE("Stage Controller rollback discards disposable state while preserving 
     REQUIRE(assets.leased_font_on_owner(system_font));
 
     // Advance defers presentation flush, leaving the navigation candidate pending admission.
-    // The trailing AdvanceTimeInput is blocked by the pending mandatory publication.
+    // A subsequent queued input must survive that boundary without rejection.
     const auto exit_id = core::RoomExitId::create("north-exit");
     REQUIRE(exit_id);
     if (reject_hook) {
@@ -5726,14 +5726,21 @@ TEST_CASE("Stage Controller rollback discards disposable state while preserving 
         return;
     }
     host.enqueue_runtime_input(core::RuntimeInputMessage{core::NavigateRoomInput{exit_id.value()}});
+    host.enqueue_runtime_input(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     const auto frame = runtime_clock.advance(0.016, false, false);
     REQUIRE(frame);
-    (void)host.advance({.frame_clock = *frame.value_if(),
-                        .effective_gameplay_pause = {},
-                        .runtime_input_admitted = true});
+    REQUIRE(host.advance({.frame_clock = *frame.value_if(),
+                          .effective_gameplay_pause = {},
+                          .runtime_input_admitted = true}));
     for (const auto& diagnostic : host.runtime_diagnostics())
         UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
     REQUIRE(host.runtime_presentation().mandatory_assets_pending());
+    REQUIRE(host.pending_runtime_inputs().size() == 1);
+    CHECK(std::holds_alternative<core::AdvanceTimeInput>(host.pending_runtime_inputs()[0].input));
+    CHECK(std::ranges::none_of(host.runtime_diagnostics(), [](const auto& diagnostic) {
+        return diagnostic.code == "host.runtime_input_blocked_by_mandatory_assets";
+    }));
     CHECK(host.runtime_publication()->revision == initial_revision);
     CHECK(session.gateway().global_property(hook_count).value() ==
           core::RuntimeValue{std::int64_t{1}});
