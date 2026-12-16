@@ -451,6 +451,29 @@ Retain `build/linux-release` and resume its player target; the actual
 Release player symbol scan remains open. Logs are
 `/tmp/nt-827-release-config.log` and `/tmp/nt-827-release-build.log`.
 
+## Integration reconciliation with #837
+
+Master advanced to `f9dd53e36` during this certification, incorporating the
+native jsoncons migration. The #827 branch was reconciled at `b24061e9a`.
+The sole textual conflict was the engine smoke observer: the merged version
+retains the displayed pose/draw/material, wind, MToon and controller evidence
+while explicitly constructing jsoncons objects and numeric arrays and using
+the shared JSON boundary serializer. Review of the automatically merged
+model-preparation tests also migrated their normalized rotation and escaped
+MIME fixtures to the same JSON API. Both affected Debug C++ translation
+units compiled, and the module and JSON boundary source checks passed.
+Full executable rebuild and rerun remain required.
+
+The vcpkg manifest change invalidated the existing Debug CMake dependency
+fingerprint. The original Debug tree, including all previous evidence paths
+recorded above, was preserved as `build/linux-debug-pre837/`; substitute that
+prefix when locating historical `build/linux-debug/` reports or binaries.
+The standard `build/linux-debug/` preset now uses the reconciled dependencies.
+The interrupted pre-migration Release build remains development-only; the
+final Release, Web and benchmark artifacts must use the reconciled sources.
+No practical readback thresholds or #839 deferred fixture-consolidation
+decisions changed during this reconciliation.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
