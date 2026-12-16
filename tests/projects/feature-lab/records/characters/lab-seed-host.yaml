@@ -10,7 +10,7 @@ data:
       asset: lab-seed-san
       defaultPoseId: rest
       poses:
-        - {id: rest, label: Rest}
+        - {id: rest, label: Talking idle, clip: Idle_Talking_Loop, clipAsset: lab-idle-talking, loopMode: loop}
       automaticAnimations:
         blink: {mode: interval, intervalMs: 3000, vrm: true}
         speaking: {syncMode: text, vrm: true}
