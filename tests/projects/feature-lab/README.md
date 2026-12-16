@@ -28,6 +28,36 @@ are permitted. `ready` means the workflow exists, not that perceptual acceptance
 
 ## Web publication
 
+### Practical model assets
+
+Before opening, validating or testing a fresh source checkout, populate the
+gitignored third-party assets:
+
+```sh
+python3 scripts/fetch-test-models.py --feature-lab
+```
+
+Run from the NovelTea repository root. The command reuses #827's SHA-256-pinned
+user-wide cache and copies verified originals into `assets/models/`. Use
+`--offline` when the cache is already populated. Existing modified copies are
+rejected rather than overwritten. CI restores the same corpus from its model
+cache; publication also hydrates the disposable Project copy directly.
+
+The Animated GLB Models, VRM Humanoid Models and Hybrid 3D Conversation stations
+reuse Fox, Constraint Twist Sample, Seed-san and Idle Talking Loop. Each registered
+Model Asset has a distribution-notice attachment under `support/licenses/`.
+The original third-party asset licenses remain applicable regardless of any
+license for NovelTea or the Lab's own authored content. The original Cesium Man
+remains a certification input only until a debranded public derivative is reviewed.
+The License screen is accessible through the title and the Lab's pause menu.
+
+The downloadable `.ntproject` includes original assets and notice attachments;
+players receive prepared model resources and the exact notices in their runtime
+package. Downloaded Projects require no separate asset fetch or source repository
+access. The expanded Lab intentionally requires `model-3d`, `model-3d-ozz`,
+`model-3d-vrm`, and `spatial-3d`; its Save Contract differs from the historical
+model-free #827 witness. The pinned 2D performance fixture remains independent.
+
 Feature Lab is one example in the [unified publication pipeline](../../../docs/build/DEVELOPMENT_EXAMPLES.md), regardless of scenario/check count. Its ordinary `web-threaded` profile preserves all authored locales at development localization quality; platform export uses the existing reference button image as the application icon. Project export/import/validate is required before publication, just like the external examples. This adds no engine-only behavior or separate development/release mode. Public Play and Project actions are available; private source provenance stays in the qualification artifact rather than becoming a Source link.
 
 ## Android phone or emulator

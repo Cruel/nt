@@ -4,8 +4,10 @@ import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Readable } from "node:stream";
 
 import { chromium } from "playwright";
+import worker from "../public/_worker.js";
 
 const siteRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distRoot = resolve(siteRoot, "dist");
@@ -33,10 +35,47 @@ function resolveRequestPath(url) {
 }
 
 async function withServer(run) {
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
     const path = resolveRequestPath(request.url ?? "/");
     if (!path) {
+      // Exercise the same oversized package routing used by deployed Pages,
+      // including the real R2 object when running the deployable site check.
+      if (
+        /^\/examples(?:\/dev)?\/assets\/playable\/[a-z0-9-]+\/game\.[0-9a-f]{16}\.ntpkg$/.test(
+          pathname,
+        )
+      ) {
+        try {
+          const result = await worker.fetch(
+            new Request(new URL(request.url, "http://localhost"), {
+              method: request.method,
+              headers: request.headers,
+            }),
+            {
+              ASSETS: {
+                fetch: async (assetRequest) => {
+                  const asset = resolveRequestPath(assetRequest.url);
+                  return asset
+                    ? new Response(Readable.toWeb(createReadStream(asset)), {
+                        headers: {
+                          "Content-Type":
+                            contentTypes.get(extname(asset)) ?? "application/octet-stream",
+                        },
+                      })
+                    : new Response("Not found", { status: 404 });
+                },
+              },
+            },
+          );
+          response.writeHead(result.status, Object.fromEntries(result.headers));
+          if (result.body) Readable.fromWeb(result.body).pipe(response);
+          else response.end();
+        } catch (error) {
+          response.writeHead(502).end(String(error));
+        }
+        return;
+      }
       response.writeHead(404).end("Not found");
       return;
     }

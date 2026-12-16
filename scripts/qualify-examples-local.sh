@@ -54,7 +54,8 @@ template_archive="$PROJECT_ROOT/dist/noveltea-player-template-$release_tag-web-w
 template_descriptor="$PROJECT_ROOT/dist/web-wasm32-threads-release.template.json"
 
 echo "[examples] configuring canonical threaded Web player..."
-cmake --preset web-release -DBUILD_TESTING=OFF -DNOVELTEA_USE_LOCAL_RMLUI_BGFX=OFF
+cmake --preset web-release -DBUILD_TESTING=OFF -DNOVELTEA_USE_LOCAL_RMLUI_BGFX=OFF \
+  -DNOVELTEA_ENABLE_MODEL_3D=ON -DNOVELTEA_ENABLE_OZZ_ANIMATION=ON -DNOVELTEA_ENABLE_MODEL_VRM=ON
 
 echo "[examples] building canonical threaded Web player..."
 cmake --build --preset web-release --target noveltea-player

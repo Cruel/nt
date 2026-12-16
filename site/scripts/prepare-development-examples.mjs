@@ -94,6 +94,9 @@ mkdirSync(oversizedRoot, { recursive: true });
 mkdirSync(publicRoot, { recursive: true });
 
 const oversized = [];
+// The player validates a relative package path in player.json. Keep that
+// declaration intact even when Pages cannot host the package itself.
+const runtimePackageRoutes = {};
 const placement = (path, metadata) => {
   if (localMode || metadata.size <= pagesFileLimit) return `${assetBase}/${path}`;
   const url = remoteUrl(path);
@@ -160,6 +163,9 @@ for (const example of catalog.examples) {
   for (const [playableRelative, file] of playableFiles) {
     if (!localMode && file.metadata.size > pagesFileLimit) {
       writePreparedFile(file.source, resolve(oversizedRoot, file.publicPath));
+      if (/^game\.[0-9a-f]{16}\.ntpkg$/.test(playableRelative)) {
+        runtimePackageRoutes[`${assetBase}/${file.publicPath}`] = file.url;
+      }
       continue;
     }
     const transform =
@@ -186,6 +192,11 @@ for (const example of catalog.examples) {
 }
 
 writeFileSync(resolve(stagedRoot, "catalog.json"), `${JSON.stringify(model, null, 2)}\n`, "utf8");
+writeFileSync(
+  resolve(stagedRoot, "runtime-package-routes.json"),
+  `${JSON.stringify(runtimePackageRoutes, null, 2)}\n`,
+  "utf8",
+);
 writeFileSync(
   resolve(oversizedRoot, "manifest.json"),
   `${JSON.stringify({ format: "noveltea.site-example-oversized-assets", formatVersion: 1, assets: oversized }, null, 2)}\n`,

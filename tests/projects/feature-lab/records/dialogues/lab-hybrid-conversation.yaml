@@ -1,0 +1,18 @@
+id: lab-hybrid-conversation
+label: Hybrid conversation
+data:
+  displayName: Hybrid conversation
+  defaultSpeaker: lab-seed-host
+  entryBlockId: intro
+  blocks:
+    - id: intro
+      type: sequence
+      segments:
+        - id: greeting
+          type: line
+          speaker: lab-seed-host
+          text: Welcome to the hybrid presentation lab. I am a 3D Character with automatic facial animation.
+        - id: layers
+          type: line
+          speaker: lab-seed-host
+          text: The portrait is a separate 2D Canvas Stage. Our Dialogue uses the same ordinary NovelTea authoring model.

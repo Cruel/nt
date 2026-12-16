@@ -1,0 +1,38 @@
+id: lab-animated-models
+label: Three animation cycles
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 1.7, 5], rotationDeg: [-12, 0, 0]}
+      camera: {projection: orthographic-3d, verticalSize: 2.7, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, skyColor: "#ffffff", groundColor: "#b0b0b0", intensity: 0.35}
+    - id: key
+      transform: {position: [2, 3, 4], rotationDeg: [-35, -30, 0]}
+      light: {kind: directional, color: "#ffffff", intensity: 0.65, castShadows: true, shadowExtent: 6, shadowFar: 15, shadowResolution: 1024}
+    - id: floor
+      transform: {rotationDeg: [-90, 0, 0]}
+      mesh: {primitive: plane, size: [12, 12, 1], materialApplication: {material: lab-world-receiver}, receiveShadows: true}
+    - id: survey
+      transform: {position: [-1.5, 0, 0], scale: [0.012, 0.012, 0.012], rotationDeg: [0, 45, 0]}
+      model:
+        asset: lab-fox
+        clips:
+          - {clip: Survey, loopMode: loop, clock: gameplay}
+    - id: walk
+      transform: {position: [0, 0, 0], scale: [0.012, 0.012, 0.012], rotationDeg: [0, 45, 0]}
+      model:
+        asset: lab-fox
+        clips:
+          - {clip: Walk, loopMode: loop, clock: gameplay}
+    - id: run
+      transform: {position: [1.5, 0, 0], scale: [0.012, 0.012, 0.012], rotationDeg: [0, 45, 0]}
+      model:
+        asset: lab-fox
+        clips:
+          - {clip: Run, loopMode: loop, clock: gameplay}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

@@ -10,11 +10,22 @@ import {
   validateQualifiedExamplesCatalog,
   aggregateQualifiedExamples,
   verifyPinnedYamlExampleProjects,
+  verifyFeatureLabPlayerFeatures,
 } from "../../scripts/qualify-examples.mjs";
 
 const revision = "1".repeat(40);
 const ntRevision = "4".repeat(40);
 const digest = (character) => character.repeat(64);
+
+test("Feature Lab requires the complete model-enabled shared Web player", () => {
+  const features = ["spatial-3d", "model-3d", "model-3d-ozz", "model-3d-vrm"];
+  assert.doesNotThrow(() => verifyFeatureLabPlayerFeatures({ compiledFeatures: features }));
+  for (const feature of features) {
+    assert.throws(() => verifyFeatureLabPlayerFeatures({
+      compiledFeatures: features.filter((value) => value !== feature),
+    }), new RegExp(feature));
+  }
+});
 
 test("external examples must be converted and repinned atomically; asset JSON remains valid", () => {
   const root = mkdtempSync(resolve(tmpdir(), "nt-yaml-examples-"));

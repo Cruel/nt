@@ -1131,12 +1131,15 @@ int tests_from_native_runtime(const Arguments& incoming)
                        json_access::value_or(options, "shaderVariants", Json(Json::array()))}});
     if (flags)
         request["verifySpatial"] = true;
+    Json prepared_model_entries = Json::array();
     for (const auto values = json_access::value_or(options, "fileEntries", Json(Json::array()));
          const auto& item : values.array_range()) {
         const auto path = json_access::value_or(item, "packagePath", std::string{});
         if (path.starts_with("assets/.prepared-models/") && path.ends_with("/model.ntpm"))
-            request["preparedModelEntries"].push_back(item);
+            prepared_model_entries.push_back(item);
     }
+    if (!prepared_model_entries.empty())
+        request["preparedModelEntries"] = std::move(prepared_model_entries);
     for (const auto values = json_access::value_or(options, "textEntries", Json(Json::array()));
          const auto& item : values.array_range()) {
         if (json_access::value_or(item, "packagePath", std::string("")) ==

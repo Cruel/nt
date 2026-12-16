@@ -171,6 +171,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.source.outputs.source_sha }}
+      - uses: ./.github/actions/materialize-feature-lab
 
       - name: Set up Linux native dependencies
         uses: ./.github/actions/setup-linux-native
@@ -254,6 +255,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.source.outputs.source_sha }}
+      - uses: ./.github/actions/materialize-feature-lab
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6
@@ -416,6 +418,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.source.outputs.source_sha }}
+      - uses: ./.github/actions/materialize-feature-lab
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6
@@ -626,6 +629,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.source.outputs.source_sha }}
+      - uses: ./.github/actions/materialize-feature-lab
       - name: Set up MSVC
         if: runner.os == 'Windows'
         uses: TheMrMilchmann/setup-msvc-dev@v4
@@ -709,6 +713,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.source.outputs.source_sha }}
+      - uses: ./.github/actions/materialize-feature-lab
 
       - name: Set up Node
         uses: actions/setup-node@v6
@@ -945,6 +950,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.source.outputs.source_sha }}
+      - uses: ./.github/actions/materialize-feature-lab
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
@@ -978,6 +984,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.source.outputs.source_sha }}
+      - uses: ./.github/actions/materialize-feature-lab
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version

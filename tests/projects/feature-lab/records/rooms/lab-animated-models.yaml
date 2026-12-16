@@ -1,0 +1,9 @@
+id: lab-animated-models
+label: Animated GLB Models
+data:
+  displayName: Animated GLB Models
+  description: Compare three Fox occurrences with Survey, Walk and Run animations.
+  stages:
+    - {slotId: world, stage: lab-animated-models}
+  exits:
+    - {id: home, label: Feature Lab, direction: west, target: feature-lab-home}

@@ -35,6 +35,8 @@ PRESET="linux-debug"
 
 cd "$PROJECT_ROOT"
 
+python3 scripts/fetch-test-models.py --feature-lab
+
 if [ -z "${NOVELTEA_CLI:-}" ]; then
   NOVELTEA_CLI="$PROJECT_ROOT/build/cli/linux/noveltea"
 fi

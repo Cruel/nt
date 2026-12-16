@@ -1,0 +1,22 @@
+id: lab-seed-host
+label: Seed-san
+data:
+  displayName: Seed-san
+  defaults: {profileId: world, expressionId: neutral}
+  profiles:
+    - id: world
+      label: World
+      kind: model-3d
+      asset: lab-seed-san
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Talking idle, clip: Idle_Talking_Loop, clipAsset: lab-idle-talking, loopMode: loop}
+      automaticAnimations:
+        blink: {mode: interval, intervalMs: 3000, vrm: true}
+        speaking: {syncMode: text, vrm: true}
+  expressions:
+    - {id: neutral, label: Neutral, profiles: []}
+    - id: happy
+      label: Happy
+      profiles:
+        - {profileId: world, expressionWeights: {happy: 0.6}}

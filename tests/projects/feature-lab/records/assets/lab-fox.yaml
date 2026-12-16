@@ -1,0 +1,12 @@
+id: lab-fox
+label: Fox
+data:
+  kind: model
+  imageMetadata: null
+  source: {type: project-file, path: assets/models/Fox.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  byteSize: 162852
+  contentHash: sha256:d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7
+  attachments:
+    - {path: support/licenses/fox.md, purpose: distribution-notice, displayName: Fox}

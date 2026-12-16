@@ -1,0 +1,12 @@
+id: lab-seed-san
+label: Seed-san
+data:
+  kind: model
+  imageMetadata: null
+  source: {type: project-file, path: assets/models/Seed-san.vrm}
+  mimeType: model/gltf-binary
+  extension: .vrm
+  byteSize: 10917800
+  contentHash: sha256:624d0d554bc205bbdc33e22a68a2c3c20edebb3e573011ead8878a65e5329b23
+  attachments:
+    - {path: support/licenses/seed-san.md, purpose: distribution-notice, displayName: Seed-san}
