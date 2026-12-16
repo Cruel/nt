@@ -534,6 +534,43 @@ raw samples, backend and configuration. This is a proposed measurement
 route, not certified frame-time headroom. Keep the matched #653 benchmark
 separate in its required Debug configuration.
 
+## Reconciled Release isolation and practical native completion
+
+On clean `2987ee25a` (only ledger documentation changed since the CLI's
+`dd19332b1` build identity), the resumed `linux-release` player build
+completed with Model/Ozz/VRM enabled, editor viewport/devtools disabled and
+`-O3 -DNDEBUG`. The executable SHA-256 is
+`66ed9c51bdb09f4f4bb1e5116257901088148534d139c1c529b376be28f1b1e8`.
+Its ELF symbol table is present; the retained 70,762-line `nm -C` inventory
+has zero `ViewportEditOverlay` matches or concrete editor overlay submission
+symbols. The build and staged runtime shader inventories (also checked with
+symlinks followed) contain zero editor-only shader binaries. The enabled
+Web Editor Preview staging inventory contains 14 editor binaries as a
+positive shader control. Evidence is under
+`build/linux-debug/reports/humanoid-character-reference/release-isolation-2987ee25a/`;
+the final build log `/tmp/nt-827-release-resume3.log` records exit 0.
+
+Practical native certification completed in bounded per-model batches with
+the same reconciled CLI SHA-256
+`1759ff4ddb605679ddd6e6256086fa3719dbcdc92246b18ec8c01da3954ccdd1`.
+All four original assets passed admission, textured native captures,
+visible animation/expression changes and exact repeat scrubs (28 total
+captures). Both VRM models passed admission and animation of the pinned
+external Idle Talking VRMA, without modification of the upstream bytes.
+The retained reports under `build/linux-debug/reports/practical-model-reference/`
+are `practical-_s6bspix/report.json` (Cesium Man and Fox),
+`practical-3zec3nn1/report.json` (Constraint Twist; the later Seed-san case
+was interrupted), and `practical-zq5ryauz/report.json` (independent Seed-san
+retry, exit 0). All report records are clean checkouts; their revisions
+differ only in the certification ledger. Earlier direct visual review is
+retained, and practical live-player/Web parity remain separate gates.
+
+The benchmark's native ImGui package is already present in the Release
+configuration and enabling `NOVELTEA_BUILD_BENCHMARK_APP` only adds its
+target in the root CMake graph. Reuse the completed optimized engine
+objects for the aggregate benchmark, rather than rebuild a smoke-enabled
+Release player. Keep the matched #653 Debug benchmark separate.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
