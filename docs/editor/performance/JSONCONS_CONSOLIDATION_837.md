@@ -707,3 +707,39 @@ physical certification passed in full (31.61 seconds), including alpha media,
 package assembly/readback, source revision and cancellation checks
 (`/tmp/nt837-physical-final.log`). This final host-only correction requires
 an incremental Release rebuild before the final production seal is current.
+
+## Final Release refresh and verification disposition
+
+The normal production CLI staging script rebuilt all ten outstanding steps
+against clean `dedc40036172fb796ea42dfd676f07232d7dad7c`, including the
+locale-fallback correction and production seal. The installed closure,
+relocated smoke checks and complete public CLI contract passed. Cold/warm
+Feature Lab validation remained identical after root normalization; the
+entire 5,750,393-byte Runtime Package, all ZIP members and their order,
+compiled game, manifest and Save Contract again matched the pinned original
+baseline. CLI executable SHA-256:
+`c5b8a9c8f8e64dd2b749ee4186bcde8f6cfe62974ad1d4cacbc7edafcb9ad1ae`;
+size 77,182,120 bytes. The worker hash is unchanged from the preceding
+reconciled Release. Logs: `/tmp/nt837-final-release-build.log`,
+`/tmp/nt837-final-cli-closure.log`, `/tmp/nt837-final-release-compare.log`,
+`/tmp/nt837-final-release-public-contract.log`.
+
+The logical runtime-artifact certification passed again after the final
+locale-fallback fix (`/tmp/nt837-final-runtime-artifact.log`). The pinned
+clang-format 18.1.8 check passed for 927 files; JSON and module boundary
+policies and their self-tests, and schema-version policy and its self-test,
+completed successfully (`/tmp/nt837-final-format.log`,
+`/tmp/nt837-final-boundary-policies.log`).
+
+The standalone `noveltea-schema-certify` target was attempted again in the
+existing Linux Debug preset. Its single outstanding generated type-assertion
+translation unit consumed the full 330-second local build bound, with
+approximately 5.6 GiB peak observed compiler RSS and no reported diagnostic.
+The build was intentionally interrupted; neither the full target nor its
+CTest is counted as passed (`/tmp/nt837-final-schema-build.log`). Its
+`types_compile.cpp` source has no delta relative to master. Complete this
+unchanged expensive gate in CI rather than repeatedly interrupting it or
+removing the type assertions. All other completed verification and the
+existing unrelated #607 editor-control coverage failure remain as documented
+above. This final documentation-only commit does not change the certified
+native or editor source inputs.
