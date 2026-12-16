@@ -1248,11 +1248,14 @@ TEST_CASE("Stage 4.5 gaze overrides VRMA baseline while pointer gaze is visual o
           "[vrm][model-ozz]")
 {
     Model model{id<AssetId>("avatar"), {.scene = 0}, {}, {}};
-    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
     auto prepared = std::make_shared<PreparedModel>();
-    prepared->scenes = {{"avatar", {0}}};
-    prepared->nodes.resize(1);
-    prepared->nodes[0].rest_trs = Transform{};
+    prepared->scenes = {{"avatar", {0, 1, 2}}};
+    prepared->nodes.resize(3);
+    for (auto& node : prepared->nodes)
+        node.rest_trs = Transform{};
+    prepared->constraints.push_back(
+        {2, 1, ModelConstraintType::Rotation, ModelConstraintAxis::PositiveY, .5f});
     auto& avatar = prepared->vrm.emplace();
     avatar.humanoid.bones.emplace("head", PreparedHumanoidBone{0, {}, {}});
     auto& look_at = avatar.look_at.emplace();
@@ -1296,6 +1299,28 @@ TEST_CASE("Stage 4.5 gaze overrides VRMA baseline while pointer gaze is visual o
     samples.controllers[occurrence].model_pointer_gaze = ModelGazeIntent{ModelGazePointer{}};
     CHECK(evaluate().empty());
     CHECK(evaluate(true).at("lookLeft") == Approx(.5));
+
+    // A visual Stage transform and Model Node override must both affect the
+    // pointer ray without changing the authoritative gaze.
+    context.visual_model_to_world = *local_matrix(Transform{.position = {1, 0, 0}});
+    std::map<std::uint32_t, TransformOverride> overrides;
+    overrides[0].position = Vec3{1, 0, 0};
+    overrides[2].rotation = euler_yxz_degrees({0, 60, 0});
+    ModelHumanoidChannels displayed;
+    const auto displayed_pose = evaluate_sampled_model_pose(
+        model, occurrence, samples, identity_matrix, overrides, true, &context, &displayed);
+    REQUIRE(displayed_pose);
+    CHECK(displayed.expressions.at("lookRight") == Approx(.5));
+    CHECK(displayed.expressions.at("lookLeft") == Approx(0));
+    CHECK(evaluate().empty());
+    // Unrelated constrained targets retain their direct visual overrides.
+    CHECK(displayed_pose.value().nodes[2].world[0] == Approx(.5));
+    // A changed source still triggers exactly one weighted re-evaluation.
+    overrides[1].rotation = euler_yxz_degrees({0, 100, 0});
+    const auto affected = evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix,
+                                                      overrides, true, &context);
+    REQUIRE(affected);
+    CHECK(affected.value().nodes[2].world[0] == Approx(std::cos(50.f * 3.14159265f / 180.f)));
 }
 
 TEST_CASE("Explicit non-VRM gaze bindings use settled targets and disposable correction state",

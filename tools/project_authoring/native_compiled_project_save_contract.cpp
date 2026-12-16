@@ -339,6 +339,9 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
             for (auto& record : projection[field].array_range()) {
                 if (field_or(record, "toneMapping", "") == "aces")
                     record.erase("toneMapping");
+                if (record.contains("springWind") &&
+                    record.at("springWind") == Json::array({0, 0, 0}))
+                    record.erase("springWind");
                 normalize_nodes(normalize_nodes, record.at("nodes"));
                 if (record.contains("motionTracks") && record.at("motionTracks").empty())
                     record.erase("motionTracks");

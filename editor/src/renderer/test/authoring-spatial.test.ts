@@ -97,6 +97,30 @@ it('admits only kind-specific World3D Light fields and valid shadow bounds', () 
     stageDataSchema.safeParse({ kind: 'stage', space: 'canvas-2d', nodes: [], toneMapping: 'aces' })
       .success,
   ).toBe(false);
+  expect(
+    stageDataSchema.safeParse({
+      kind: 'stage',
+      space: 'world-3d',
+      nodes: [],
+      springWind: [1, 0, 0],
+    }).success,
+  ).toBe(true);
+  expect(
+    stageDataSchema.safeParse({
+      kind: 'stage',
+      space: 'canvas-2d',
+      nodes: [],
+      springWind: [0, 0, 0],
+    }).success,
+  ).toBe(false);
+  expect(
+    stageDataSchema.safeParse({
+      kind: 'stage',
+      space: 'world-3d',
+      nodes: [],
+      springWind: [1, Infinity, 0],
+    }).success,
+  ).toBe(false);
   expect(compositionDataSchema.safeParse({ kind: 'composition', nodes }).success).toBe(true);
 });
 

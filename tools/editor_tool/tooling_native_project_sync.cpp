@@ -955,8 +955,8 @@ native_working_localization_sources_for_record(const std::string& family, const 
     for (const auto& path : paths) {
         if (!path.starts_with(prefix))
             continue;
-        const auto& source = jsoncons::jsonpointer::get(
-            record, jsoncons::jsonpointer::json_pointer(path.substr(prefix.size())));
+        const jsoncons::jsonpointer::json_pointer pointer(path.substr(prefix.size()));
+        const auto& source = jsoncons::jsonpointer::get(record, pointer);
         const auto language = path.ends_with("/rml/sourceText") ? "rml" : "lua";
         const auto analysis = analyze_project_text("inline/" + path.substr(1) + "." + language,
                                                    source.as<std::string>());

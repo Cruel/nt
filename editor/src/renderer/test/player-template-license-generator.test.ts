@@ -74,20 +74,22 @@ function generate(root: string, android = false, env = process.env) {
   return { result, stage };
 }
 
-function pinDownloadedSource(root: string, name: string, version: string) {
+function pinDownloadedSource(root: string, name: string, version: string, downloadName?: string) {
   const build = path.join(root, 'build');
   const source = path.join(build, '_deps', `${name}-src`);
   const prefix = path.join(build, '_deps', `${name}-subbuild`, `${name}-populate-prefix`, 'src');
   mkdirSync(prefix, { recursive: true });
-  const archiveName = `${name}-${version}.tar.gz`;
+  const archiveName = downloadName ?? `${name}-${version}.tar.gz`;
   const archive = path.join(prefix, archiveName);
   execFileSync('tar', ['-czf', archive, '-C', source, '.']);
-  const url = `https://fixture.invalid/${archiveName}`;
+  const url = downloadName
+    ? 'https://fixture.invalid/tar.gz/pinned-commit'
+    : `https://fixture.invalid/${archiveName}`;
   const checksum = hash(readFileSync(archive));
   write(
     root,
     `repository/cmake/${name}.cmake`,
-    `FetchContent_Declare(\n  ${name}\n  URL ${url}\n  URL_HASH SHA256=${checksum}\n)\n`,
+    `FetchContent_Declare(\n  ${name}\n${downloadName ? `  # Pinned ${name} ${version}\n` : ''}  URL ${url}\n  URL_HASH SHA256=${checksum}\n${downloadName ? `  DOWNLOAD_NAME ${downloadName}\n` : ''})\n`,
   );
   write(
     prefix,
@@ -251,6 +253,21 @@ function getIndex(stage: string) {
 }
 
 describe('resolved player-template license generation', () => {
+  it('attests an extensionless jsoncons source URL using its explicit download name', () => {
+    const fixture = webFixture();
+    const name = 'noveltea_jsoncons';
+    const version = rules.fetched[name]!.version!;
+    const archiveName = `jsoncons-${version}.tar.gz`;
+    pinDownloadedSource(fixture.root, name, version, archiveName);
+    const { result, stage } = generate(fixture.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(getIndex(stage).components.find((item) => item.component === 'jsoncons')?.version).toBe(
+      version,
+    );
+    write(fixture.build, `_deps/${name}-src/LICENSE`, 'Modified jsoncons license');
+    expect(generate(fixture.root).result.stderr).toContain('modified license bytes');
+  });
+
   it.skipIf(process.platform === 'win32')(
     'attests a FreeType release pinned to a peeled Git commit',
     () => {

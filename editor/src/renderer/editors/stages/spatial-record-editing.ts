@@ -325,6 +325,39 @@ export function commitStageToneMapping(
   });
 }
 
+export function commitStageSpringWind(
+  stageId: string,
+  before: StageData['springWind'],
+  after: StageData['springWind'],
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, 'stages', stageId);
+    if (
+      latest.projectInstanceId !== projectId ||
+      !owner ||
+      owner.record.data.kind !== 'stage' ||
+      owner.record.data.space !== 'world-3d' ||
+      JSON.stringify(owner.record.data.springWind) !== JSON.stringify(before)
+    )
+      throw new Error('Stage spring wind changed before this edit was applied.');
+    const path = buildJsonPointer([...owner.dataPath, 'springWind']);
+    if (after === undefined)
+      return {
+        type: 'project.removeAtPath',
+        label: 'Clear Stage spring wind',
+        payload: { path },
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    return defaultProjectFieldCommand(
+      { path, saveUnitId: owner.saveUnitId, label: 'Set Stage spring wind' },
+      toJsonValue(after),
+    );
+  });
+}
+
 /** Sparse overrides belong to the mount's authored Stage, never its definition. */
 export function commitMountedCompositionInput(
   stageId: string,

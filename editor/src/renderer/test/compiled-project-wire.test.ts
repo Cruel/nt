@@ -67,6 +67,7 @@ nativeIt('strips default lighting fields from Save Contract but retains nondefau
       {
         ...stage,
         toneMapping: 'aces',
+        springWind: [0, 0, 0],
         nodes: [{ id: 'box', mesh: { primitive: 'box', castShadows: true, receiveShadows: true } }],
       },
     ],

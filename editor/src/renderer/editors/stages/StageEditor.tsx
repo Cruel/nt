@@ -33,12 +33,14 @@ import {
   commitSpatialNodes,
   commitSpatialNodeField,
   commitStageToneMapping,
+  commitStageSpringWind,
   commitSpatialController,
   commitSpatialReactiveDrivers,
   editSpatialChildren,
 } from './spatial-record-editing';
 import { StageTextInspector } from './StageTextInspector';
 import { StageOwnershipPanel } from './StageOwnershipPanel';
+import { SpringWindFields } from './HumanoidModelFields';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
 import { StageModelInspector } from './StageModelInspector';
 import { StageControllerInspector } from './StageControllerInspector';
@@ -1102,6 +1104,28 @@ export function StageEditor({
           )}
           {!composition && !inlineStageId && (
             <StageOwnershipPanel stageId={stageId} disabled={!edit} onError={setError} />
+          )}
+          {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
+            <fieldset disabled={!edit} className="mb-3">
+              <SpringWindFields
+                key={JSON.stringify(stage.data.springWind)}
+                value={stage.data.springWind}
+                onChange={(wind) => {
+                  if (stage.data.kind !== 'stage') return;
+                  void commitStageSpringWind(stageId, stage.data.springWind, wind)
+                    .then((result) =>
+                      setError(
+                        result.ok
+                          ? null
+                          : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                      ),
+                    )
+                    .catch((reason: unknown) =>
+                      setError(reason instanceof Error ? reason.message : String(reason)),
+                    );
+                }}
+              />
+            </fieldset>
           )}
           {selection ? (
             <>

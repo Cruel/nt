@@ -3132,7 +3132,7 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
             [&](const Json& value, const std::string& path) -> std::optional<Stage> {
                 if (!decoder.object(value, path,
                                     {"id", "space", "nodes", "outputs", "motionTracks",
-                                     "continuity", "cast", "toneMapping"}))
+                                     "continuity", "cast", "toneMapping", "springWind"}))
                     return std::nullopt;
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* space_value = decoder.member(value, "space", path);
@@ -3162,6 +3162,12 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                                                        {"reinhard", ToneMapping::Reinhard},
                                                        {"none", ToneMapping::None}})
                             .value_or(ToneMapping::Aces);
+                }
+                if (const auto* wind = field(value, "springWind")) {
+                    const auto p = pointer_child(path, "springWind");
+                    if (*space == StageSpace::Canvas2D)
+                        decoder.error(k_code_variant, "Spring wind requires World3D.", p);
+                    stage.spring_wind = vector3(decoder, *wind, p);
                 }
                 stage.motion_tracks = motion_tracks(decoder, value, path);
                 if (const auto* entries = field(value, "cast")) {

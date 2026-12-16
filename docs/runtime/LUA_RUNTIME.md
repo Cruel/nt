@@ -197,7 +197,11 @@ Pointer gaze follows a world point on the containing viewport's camera ray, one
 metre from the camera (clamped to its clipping interval), and falls back to the
 non-pointer gaze when the pointer leaves that viewport. It never changes picking.
 `node:set_wind({x,y,z})` supplies a disposable world-space wind vector to a Model
-with spring bones; `node:set_wind(nil)` removes that override.
+with spring bones; `node:set_wind(nil)` removes that override. A World3D Stage may author
+`springWind: [x, y, z]` as the default world-space wind for its spring-bone Models.
+A nonzero Character Profile wind takes precedence over the Stage default; a
+Controller occurrence override takes precedence over both (including explicit zero).
+Wind remains disposable and does not change authoritative picking.
 
 Use `node:morph_weight(key)` and `node:node_visibility(key)` to read the
 current sampled Model values, including earlier Controller samples and the

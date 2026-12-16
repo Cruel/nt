@@ -1293,6 +1293,32 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     }
 }
 
+TEST_CASE("Compiled Stage spring wind is a finite World3D default", "[spatial][vrm]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = noveltea::core::json_access::parse(R"([
+      {"id":"world","space":"world-3d","springWind":[1,0,-2],"nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d"}}
+      ]}
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
+      "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
+    })")
+                                      .value();
+    const auto decoded = decode_compiled_project(document);
+    REQUIRE(decoded);
+    const auto& stage = decoded.value().spatial()->stages.at(StageId::create("world").value());
+    CHECK(stage.spring_wind == Vec3{1, 0, -2});
+    SECTION("Malformed vector") { document["stages"][0]["springWind"] = true; }
+    SECTION("Canvas Stage")
+    {
+        document["stages"][0]["space"] = "canvas-2d";
+        document["stages"][0]["nodes"][0]["camera"]["projection"] = "canvas-2d";
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled World3D lighting validates kind bounds and expanded space",
           "[spatial][lighting]")
 {

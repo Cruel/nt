@@ -1888,7 +1888,7 @@ TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundari
     auto& spring = asset.model.spring_bones.emplace().springs.emplace_back();
     spring.joints = {{.node = 1,
                       .stiffness = 0,
-                      .gravity_power = 2,
+                      .gravity_power = 0,
                       .gravity_direction = {1, 0, 0},
                       .drag_force = .5f},
                      {.node = 2}};
@@ -1935,6 +1935,7 @@ TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundari
                          {camera, other_camera, prop},
                          {{{{}, {camera.id}}, ViewportOutput{.bounds = {0, 0, .5f, 1}}},
                           {{{}, {other_camera.id}}, ViewportOutput{.bounds = {.5f, 0, .5f, 1}}}}});
+        definitions.stages.at(stage).spring_wind = {2, 0, 0};
         REQUIRE(occurrences.recompose(definitions, {mount}));
         RuntimePresentationSnapshot snapshot;
         snapshot.revision = PresentationSnapshotRevision::from_number(revision);
@@ -1972,6 +1973,7 @@ TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundari
     tick(17ms, 17ms);
     const auto moving = visual();
     CHECK(moving != rest);
+    CHECK(moving[12] > rest[12]);
     tick(17ms, 34ms, true);
     const auto paused = visual();
     CHECK((paused == moving) == (domain == LayoutClockDomain::Gameplay));

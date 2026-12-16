@@ -7,6 +7,7 @@ if(NOT TARGET noveltea_jsoncons)
         # Pinned jsoncons 1.10.0
         URL https://codeload.github.com/danielaparker/jsoncons/tar.gz/d273865feb0d7e35a757c805dc4d1d9320eb6b72
         URL_HASH SHA256=698f41f9f3bd1bdb3127c0548139bb3b68c379fae452c514aec9f0cf92e82b5b
+        DOWNLOAD_NAME jsoncons-1.10.0.tar.gz
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_SUBDIR noveltea-no-upstream-build
     )

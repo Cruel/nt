@@ -3812,6 +3812,7 @@ export const compiledProjectWireSchema = strict({
           id: spatialStageId,
           space: z.enum(['canvas-2d', 'world-3d']),
           toneMapping: spatialToneMappingSchema.optional(),
+          springWind: spatialVec3Schema.optional(),
           continuity: z.enum(['room-local', 'continuous']).optional(),
           cast: z
             .array(

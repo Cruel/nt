@@ -1955,6 +1955,11 @@ Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& de
     if (stage.tone_mapping > ToneMapping::None ||
         (stage.space == StageSpace::Canvas2D && stage.tone_mapping != ToneMapping::Aces))
         return fail<void>("spatial.invalid_tone_mapping", "Tone mapping requires World3D");
+    if (!std::isfinite(stage.spring_wind.x) || !std::isfinite(stage.spring_wind.y) ||
+        !std::isfinite(stage.spring_wind.z) ||
+        (stage.space == StageSpace::Canvas2D && stage.spring_wind != Vec3{}))
+        return fail<void>("spatial.invalid_spring_wind",
+                          "Spring wind requires a finite World3D vector");
     auto expanded = StageExpansion(definitions, stage.space).expand(stage);
     return expanded ? Result<void, Diagnostics>::success()
                     : Result<void, Diagnostics>::failure(std::move(expanded.error()));
@@ -2610,6 +2615,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
         MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
                              stage.motion_tracks, {},       mount.reset};
         mounted.tone_mapping = stage.tone_mapping;
+        mounted.spring_wind = stage.spring_wind;
         const auto prior = std::ranges::find(m_snapshot.stages, mount.key, &MountedStage::key);
         const bool retain_mount = prior != m_snapshot.stages.end() && prior->reset == mount.reset &&
                                   prior->stage == mount.stage;
@@ -3794,7 +3800,7 @@ ModelPoseTargetContext model_pose_target_context(const MountedStage& stage,
     ModelPoseTargetContext result;
     const auto self = std::ranges::find(settled, occurrence, &EvaluatedStageNode::occurrence);
     if (self != settled.end())
-        result.model_to_world = self->transform.world;
+        result.model_to_world = result.visual_model_to_world = self->transform.world;
     // A Model occurrence has one authoritative pose even when rendered in
     // multiple viewports. Choose the first visible authored viewport, not
     // the camera of whichever output happened to evaluate the pose first.
@@ -4600,14 +4606,36 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     const auto inverse = inverse_affine(targets ? targets->model_to_world : world);
     if (!inverse)
         return invalid("Invalid Model target-space transform.");
-    const auto resolve_target = [&](const ModelIkTarget& target) -> std::optional<Vec3> {
-        std::optional<Vec3> point;
+    const auto resolve_world_target = [&](const ModelIkTarget& target) -> std::optional<Vec3> {
         if (const auto* position = std::get_if<ModelWorldPointTarget>(&target))
-            point = position->position;
-        else if (targets && targets->resolve)
-            point = targets->resolve(target);
+            return position->position;
+        if (targets && targets->resolve)
+            return targets->resolve(target);
+        return std::nullopt;
+    };
+    const auto resolve_target = [&](const ModelIkTarget& target) -> std::optional<Vec3> {
+        const auto point = resolve_world_target(target);
         return point ? std::optional{transform_point(*inverse, *point)} : std::nullopt;
     };
+    std::optional<Vec3> gaze_world;
+    if (pointer)
+        gaze_world = targets->pointer;
+    else if (gaze)
+        gaze_world = std::visit(
+            [&](const auto& value) -> std::optional<Vec3> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, ModelGazeActiveCamera>)
+                    return targets ? targets->active_camera : std::nullopt;
+                else if constexpr (std::is_same_v<T, ModelGazeNone> ||
+                                   std::is_same_v<T, ModelGazePointer>)
+                    return std::nullopt;
+                else
+                    return resolve_world_target(ModelIkTarget{value});
+            },
+            *gaze);
+    const bool visual_gaze =
+        gaze_world && (pointer || (visual_controller && visual_controller->model_gaze));
+    std::vector<std::uint32_t> gaze_changes;
     const auto find = [&](std::uint32_t node) -> const PreparedModelNodePose* {
         return node < selected.size() && selected[node] != missing
                    ? &pose.value().nodes[selected[node]]
@@ -4631,7 +4659,11 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         if (!sample || !sample->local_trs || !writable(node))
             return false;
         correction = std::get<Quaternion>(damp({phase, node}, correction, smooth));
-        solved[node].rotation = pose_rotation_product(sample->local_trs->rotation, correction);
+        const auto rotation = pose_rotation_product(sample->local_trs->rotation, correction);
+        solved[node].rotation = rotation;
+        if (visual_gaze && (phase == ModelDampingPhase::Aim || phase == ModelDampingPhase::Eye) &&
+            rotation != sample->local_trs->rotation)
+            gaze_changes.push_back(node);
         return true;
     };
     const auto refresh = [&]() {
@@ -4699,27 +4731,42 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
             !rotate(nodes->mid, corrections->mid, phase, intent.smooth_ms) || !refresh())
             return invalid("Model IK evaluation failed.");
     }
+    std::optional<std::vector<Transform>> before_constraints;
+    const auto apply_base_constraints = [&]() -> const char* {
+        if (prepared.constraints.empty())
+            return nullptr;
+        before_constraints = dense_constraint_pose(prepared, pose.value());
+        if (!before_constraints)
+            return "Invalid VRM pre-constraint pose.";
+        const auto constrained = vrm::evaluate_constraints(prepared, *before_constraints);
+        if (!constrained)
+            return "VRM node constraint evaluation failed.";
+        for (const auto& constraint : prepared.constraints)
+            if (find(constraint.node)) {
+                if (!writable(constraint.node) || !find(constraint.source))
+                    return "VRM constraint references an excluded or locked node.";
+                solved[constraint.node].rotation = (*constrained)[constraint.node].rotation;
+            }
+        return nullptr;
+    };
+    // Visual gaze follows the displayed root and constrained Model pose after
+    // disposable overrides. Only constraints with changed inputs run again.
+    if (visual_gaze) {
+        if (const auto* error = apply_base_constraints())
+            return invalid(error);
+        for (const auto& [node, value] : final)
+            overlay_model_channels(solved[node], value);
+        if ((!final.empty() || before_constraints) && !refresh())
+            return invalid("Visual gaze upstream recomposition failed.");
+    }
+    const auto gaze_inverse =
+        visual_gaze && targets ? inverse_affine(targets->visual_model_to_world) : inverse;
+    if (!gaze_inverse)
+        return invalid("Invalid Model visual gaze target-space transform.");
     ModelHumanoidChannels gaze_channels;
     if (gaze || channels.look_at || pointer) {
-        std::optional<Vec3> target;
-        if (pointer)
-            target = transform_point(*inverse, *targets->pointer);
-        else if (gaze)
-            target = std::visit(
-                [&](const auto& value) -> std::optional<Vec3> {
-                    using T = std::decay_t<decltype(value)>;
-                    if constexpr (std::is_same_v<T, ModelGazeActiveCamera>)
-                        return targets && targets->active_camera
-                                   ? std::optional{transform_point(*inverse,
-                                                                   *targets->active_camera)}
-                                   : std::nullopt;
-                    else if constexpr (std::is_same_v<T, ModelGazeNone> ||
-                                       std::is_same_v<T, ModelGazePointer>)
-                        return std::nullopt;
-                    else
-                        return resolve_target(ModelIkTarget{value});
-                },
-                *gaze);
+        auto target =
+            gaze_world ? std::optional{transform_point(*gaze_inverse, *gaze_world)} : std::nullopt;
         if (target && !prepared.vrm) {
             if (!model.gaze_binding || !source.ik_evaluator.aim)
                 return invalid("Gaze requires an explicit head binding and aim evaluator.");
@@ -4847,25 +4894,14 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
             }
         }
     }
-    std::optional<std::vector<Transform>> before_constraints;
-    if (!prepared.constraints.empty()) {
-        before_constraints = dense_constraint_pose(prepared, pose.value());
-        if (!before_constraints)
-            return invalid("Invalid VRM pre-constraint pose.");
-        auto constrained = vrm::evaluate_constraints(prepared, *before_constraints);
-        if (!constrained)
-            return invalid("VRM node constraint evaluation failed.");
-        for (const auto& constraint : prepared.constraints)
-            if (find(constraint.node)) {
-                if (!writable(constraint.node) || !find(constraint.source))
-                    return invalid("VRM constraint references an excluded or locked node.");
-                solved[constraint.node].rotation = (*constrained)[constraint.node].rotation;
-            }
-    }
+    if (!visual_gaze)
+        if (const auto* error = apply_base_constraints())
+            return invalid(error);
     if (visual || !final.empty()) {
-        for (const auto& [node, value] : final)
-            overlay_model_channels(solved[node], value);
-        if (before_constraints && !final.empty()) {
+        if (!visual_gaze)
+            for (const auto& [node, value] : final)
+                overlay_model_channels(solved[node], value);
+        if (before_constraints && (!final.empty() || !gaze_changes.empty())) {
             if (!refresh())
                 return invalid("VRM visual override recomposition failed.");
             auto visual_pose = dense_constraint_pose(prepared, pose.value());
@@ -4880,6 +4916,10 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                 if (!evaluated)
                     return invalid("Invalid VRM visual override.");
                 pre = evaluated->local;
+                changed.push_back(node);
+            }
+            for (const auto node : gaze_changes) {
+                (*before_constraints)[node].rotation = (*visual_pose)[node].rotation;
                 changed.push_back(node);
             }
             const auto constrained = vrm::reevaluate_visual_constraints(

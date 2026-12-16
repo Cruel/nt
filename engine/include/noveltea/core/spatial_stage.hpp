@@ -695,6 +695,7 @@ struct Stage {
     StageContinuity continuity = StageContinuity::RoomLocal;
     std::vector<StageCastEntry> cast = {};
     ToneMapping tone_mapping = ToneMapping::Aces;
+    Vec3 spring_wind = {};
 };
 
 [[nodiscard]] inline bool valid_dynamic_stage_target(const Stage& stage)
@@ -812,6 +813,7 @@ struct MountedStage {
     std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks = {};
     std::optional<RoomVisitInstanceId> reset = std::nullopt;
     ToneMapping tone_mapping = ToneMapping::Aces;
+    Vec3 spring_wind = {};
     bool operator==(const MountedStage&) const = default;
 };
 

@@ -843,7 +843,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         {},
                         core::default_model_clip_evaluator()});
                     inputs->ik_evaluator = core::default_model_ik_evaluator();
-                    inputs->spring_wind = model->spring_wind;
+                    inputs->spring_wind = model->spring_wind && *model->spring_wind != Vec3{}
+                                              ? *model->spring_wind
+                                              : stage.spring_wind;
                     inputs->morph_tracks =
                         std::shared_ptr<const std::vector<std::vector<core::ModelMorphTrack>>>(
                             pin, &asset.morph_tracks);

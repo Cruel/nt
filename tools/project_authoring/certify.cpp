@@ -117,6 +117,20 @@ int main(int argc, char** argv)
         const auto wrapped_stage = noveltea::authoring::validate_spatial_source(
             "stages",
             R"({"id":"world","label":"World","data":{"space":"canvas-2d","nodes":[{"id":"face","visual":{"kind":"image","image":{"$ref":{"collection":"assets","id":"sprite"}}}}]}})");
+        const auto stage_wind = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","springWind":[1,0,-2],"nodes":[]}})");
+        const auto canvas_wind = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"canvas-2d","springWind":[0,0,0],"nodes":[]}})");
+        const auto inline_wind = noveltea::authoring::validate_room_source(
+            R"({"id":"hall","label":"Hall","data":{"displayName":"Hall","stages":[{"inline":{"space":"world-3d","springWind":[1,0,-2],"nodes":[]}}]}})");
+        if (!stage_wind.accepted || canvas_wind.accepted || !inline_wind.accepted) {
+            std::cerr << noveltea::authoring::validation_result_json(stage_wind) << '\n'
+                      << noveltea::authoring::validation_result_json(canvas_wind) << '\n'
+                      << noveltea::authoring::validation_result_json(inline_wind) << '\n';
+            return 1;
+        }
         if (wrapped_stage.accepted || wrapped_stage.diagnostics.empty() ||
             wrapped_stage.diagnostics.front().code != "authoring.yaml.single_target_ref_wrapper" ||
             wrapped_stage.diagnostics.front().path != "/data/nodes/0/visual/image") {

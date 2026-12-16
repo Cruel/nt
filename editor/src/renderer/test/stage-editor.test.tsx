@@ -196,6 +196,27 @@ describe('Stage editor viewport command boundary', () => {
     expect(read().nodes[0]?.light?.kind).toBe('hemisphere');
     expect(read().nodes[1]).toEqual({ id: 'other' });
   });
+  it('authors and clears a World3D Stage spring wind through native history', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: { kind: 'stage', space: 'world-3d', nodes: [] },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data.springWind;
+    fireEvent.change(screen.getByLabelText('SpringBone world wind X'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply wind' }));
+    await waitFor(() => expect(read()).toEqual([2, 0, 0]));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toBeUndefined();
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toEqual([2, 0, 0]);
+    fireEvent.change(screen.getByLabelText('SpringBone world wind X'), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply wind' }));
+    await waitFor(() => expect(read()).toBeUndefined());
+  });
   beforeEach(() => {
     host.configure.mockClear();
     host.finish.mockClear();

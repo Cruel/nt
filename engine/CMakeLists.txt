@@ -32,6 +32,10 @@ target_link_libraries(noveltea_domain PRIVATE twink::math twink::evaluation Fast
 noveltea_module_sources(NOVELTEA_CONTENT_FILES noveltea_content)
 add_library(noveltea_content STATIC ${NOVELTEA_CONTENT_FILES})
 noveltea_configure_internal_module(noveltea_content)
+if(MSVC)
+    # The compiled-project linker exceeds the standard COFF section limit.
+    target_compile_options(noveltea_content PRIVATE /bigobj)
+endif()
 target_link_libraries(noveltea_content
     PUBLIC
         noveltea_domain

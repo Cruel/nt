@@ -1281,6 +1281,9 @@ class Validator {
             if (canvas && value->contains("toneMapping"))
                 issue(errors, path + "/toneMapping", "semantic." + id,
                       "Tone mapping requires World3D.");
+            if (canvas && value->contains("springWind"))
+                issue(errors, path + "/springWind", "semantic." + id,
+                      "Spring wind requires World3D.");
             const auto visit = [&](const auto& self, const Json& nodes,
                                    const std::string& base) -> void {
                 for (std::size_t i = 0; i < nodes.size(); ++i) {

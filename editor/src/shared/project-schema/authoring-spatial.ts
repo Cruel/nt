@@ -837,12 +837,23 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         mesh?: { transparent?: boolean; castShadows?: boolean; materialApplication?: unknown };
         children?: Node[];
       };
-      const value = raw as { space?: string; toneMapping?: unknown; nodes: Node[] };
+      const value = raw as {
+        space?: string;
+        toneMapping?: unknown;
+        springWind?: unknown;
+        nodes: Node[];
+      };
       if (value.space === 'canvas-2d' && value.toneMapping !== undefined)
         ctx.addIssue({
           code: 'custom',
           path: ['toneMapping'],
           message: 'Tone mapping requires World3D.',
+        });
+      if (value.space === 'canvas-2d' && value.springWind !== undefined)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['springWind'],
+          message: 'Spring wind requires World3D.',
         });
       let seen = false;
       const visit = (nodes: Node[], path: (string | number)[]) => {
@@ -888,6 +899,7 @@ const stageDataFields = z
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
     toneMapping: spatialToneMappingSchema.optional(),
+    springWind: vec3.optional(),
     continuity: z.enum(['room-local', 'continuous']).optional(),
     cast: z
       .array(
