@@ -641,6 +641,56 @@ should address repeated pose/layout evaluation and verify on an appropriate
 hardware renderer, without reducing the authored budgets or weakening the
 functional witnesses. Retain the separate matched #653 Debug comparison.
 
+## Reconciled cold Feature Lab and matched benchmark preparation
+
+The clean source at `3328d1332` differs from the CLI build revision
+`dd19332b1` only in this ledger. Feature Lab was extracted from the Git
+archive into a fresh report directory, not reused from a prior run. The
+first attempt without `NOVELTEA_FFMPEG` correctly rejected physical media
+preparation (`runtime-artifact.physical-preparation.failed`); a second fresh
+archive with the pinned FFmpeg 9.0.1 executable completed all 44 tests
+(zero blocked, errors or failures), with `runtimeCache.status=miss`,
+`reason=current-generation-missing`, and `published=true`.
+
+The initial package export rejected missing-localization warnings, as
+designed. The successful retry used `--allow-localization-warnings`, the
+same explicit fallback permission used in the matched baseline script.
+No authored files were changed. The actual exported ZIP manifest and
+compiled `game` JSON confirm `required_features=["spatial-3d"]` and
+`saveContract=sc2:9f3ce26570183f77a2a144b5d6c8aaeb`, matching #815. The
+complete exported ZIP SHA-256
+`acef361bbf519dd19fbd25b6c0ccf017e419a541c701cf7d214073a4302cf850`
+also exactly matches the pre-#837 #827 package. Retained `test.json`,
+`export.json` (expected warning rejection), `export-accepted-warnings.json`,
+`feature-lab.ntpkg` and independently verified `comparison.json` are in
+`build/linux-debug/reports/humanoid-character-reference/feature-lab-reconciled-dd19332b1-ffmpeg/`.
+The cold Feature Lab and Save Contract preservation gates pass.
+
+The historical #653 report's host and kernel match the current host,
+with GNU 12.2.0 Debug, devtools off, OpenGL 4.3, 1280x720, fixed-step,
+300 frames and three repeats. Its historical revision is
+`c1c7a9667812106ca9ae496bea812ad50d6c01b7`. The isolated
+`linux-benchmark-debug` preset configured successfully with Model/Ozz/VRM
+on, editor viewport off, devtools off and tests off. The comparator
+requires Debug even though the ticket's example command names a Release
+binary. Retain the historical configuration rather than change the
+comparator. The initial bounded build finished 150/284 steps; the resumed
+slice finished 107/134 remaining steps before interruption. No compiler
+error was reported. Resume the same build; benchmark timing has not yet
+been collected. Logs: `/tmp/nt-827-matched-{config,build,build-resume}.log`.
+
+Further inspection of the optimized stress hotspot identifies repeated
+full `evaluate_model_pose` calls in `evaluate_sampled_model_pose`: the
+initial humanoid compose, pre-spring compose, and final compose all build
+geometry envelopes, even though the intermediate solves use only the node
+transforms. The authoritative pose is also evaluated separately from the
+visual pose for picking. A candidate optimization is a validated
+transform-only intermediate composition path (preserving scene, override,
+finite-value and skin-admission checks), with final bounds computation
+unchanged. Do not merge authoritative and disposable poses or skip the
+fixed-tick spring work. This is a source-review finding, not a measured
+optimization; no production code was modified during baseline preparation.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
