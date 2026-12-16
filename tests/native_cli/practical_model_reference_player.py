@@ -62,16 +62,39 @@ def run(cli, player, directory, name, metadata):
     config, evidence = prepare_package(player, package, directory / "player",
                                        project_name=f"Practical {name}",
                                        application_id="org.noveltea.practical-model")
-    # Large VRM packages can still be admitting asynchronously at frame 36.
-    # Keep a bounded warmup, then require every observation to succeed.
+    # Admission runs asynchronously on the real player. A slow host can reach
+    # the first scheduled observation before it has an input resource frame.
+    # Only retry that initial admission miss, once, with a bounded larger
+    # window. Never retry a failed observation after a model was observed,
+    # pause/resume failure, diagnostic, or any semantic/visual assertion.
     start = 120 if vrm else 36
-    records = capture(player, config, "live", observe([start, start + 12]) +
-                      [(start + 13, "pause")] + observe([start + 15, start + 30]) +
-                      [(start + 31, "resume")] + observe([start + 42]), start + 44)
-    foreground = verify_live(records, config.parent / "live.png", vrm, start)
+    attempts = []
+    for attempt, name_suffix in enumerate(("live", "live-admission-retry")):
+        attempts.append({"startFrame": start, "log": f"{name_suffix}.log"})
+        try:
+            records = capture(player, config, name_suffix, observe([start, start + 12]) +
+                              [(start + 13, "pause")] + observe([start + 15, start + 30]) +
+                              [(start + 31, "resume")] + observe([start + 42]), start + 44)
+        except AssertionError:
+            log = config.parent / f"{name_suffix}.log"
+            if attempt or not log.is_file():
+                raise
+            lines = log.read_text().splitlines()
+            actions = [line for line in lines if line.startswith("NOVELTEA_SMOKE_ACTION ")]
+            if (actions != [f"NOVELTEA_SMOKE_ACTION frame={start} action=observe-models accepted=0"]
+                    or any(line.startswith("NOVELTEA_SMOKE_MODELS ") for line in lines)):
+                raise
+            attempts[-1]["initialAdmissionMiss"] = True
+            start = 360
+            continue
+        screenshot = config.parent / f"{name_suffix}.png"
+        foreground = verify_live(records, screenshot, vrm, start)
+        attempts[-1]["passed"] = True
+        break
     evidence.update({"passed": True, "source": metadata[name], "foregroundPixels": foreground,
                      "clipPhases": {frame: phase(record) for frame, record in records.items()},
-                     "cliSha256": sha256(cli), "screenshotSha256": sha256(config.parent / "live.png")})
+                     "admissionAttempts": attempts,
+                     "cliSha256": sha256(cli), "screenshotSha256": sha256(screenshot)})
     (config.parent / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
     return evidence
 

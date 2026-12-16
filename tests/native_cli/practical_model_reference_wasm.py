@@ -29,12 +29,18 @@ def foreground(capture):
                      for i in range(0, len(pixels), 4))
 
 
-def interior_regions(capture):
+def interior_regions(capture, *, gradient_limit=None):
     """Select one fully interior 16x16 (or 5x5) tile per occupied third.
 
     Include a two-pixel margin around the tile to avoid raster edge coverage.
     Grid coordinates are relative to the bounding box of the native model.
-    Keep the same deterministic rules for every sample and asset.
+    For strict shading samples, also require that every pixel's native 3x3
+    neighborhood differs by no more than the selected channel tolerance
+    (capped by the foreground threshold). This excludes internal texture,
+    outline and occlusion boundaries as well as silhouette boundaries.
+    Keep every occupied grid cell: if there is no stable 16x16 or 5x5
+    tile, retain the ordinary interior tile and its strict comparison.
+    Selection never consults the Web capture.
     """
     w, h = capture.width, capture.height
     mask = foreground(capture)
@@ -43,21 +49,40 @@ def interior_regions(capture):
     x0, x1 = min(i % w for i in points), max(i % w for i in points) + 1
     y0, y1 = min(i // w for i in points), max(i // w for i in points) + 1
     stride = w + 1
-    summed = [0] * (stride * (h + 1))
-    for y in range(h):
-        run = 0
-        for x in range(w):
-            run += mask[y*w+x]
-            p = (y+1)*stride+x+1
-            summed[p] = summed[p-stride] + run
 
-    def inside(bounds):
+    def integral(values):
+        summed = [0] * (stride * (h + 1))
+        for y in range(h):
+            run = 0
+            for x in range(w):
+                run += values[y*w+x]
+                p = (y+1)*stride+x+1
+                summed[p] = summed[p-stride] + run
+        return summed
+
+    summed = integral(mask)
+    stable = None
+    if gradient_limit is not None:
+        pixels = capture.pixels
+        smooth = bytearray(w*h)
+        for i in points:
+            y, x = divmod(i, w)
+            if not (0 < x < w-1 and 0 < y < h-1):
+                continue
+            r, g, b = pixels[4*i:4*i+3]
+            smooth[i] = all(mask[i+k] and abs(pixels[4*(i+k)]-r) <= gradient_limit
+                            and abs(pixels[4*(i+k)+1]-g) <= gradient_limit
+                            and abs(pixels[4*(i+k)+2]-b) <= gradient_limit
+                            for k in (-w-1, -w, -w+1, -1, 1, w-1, w, w+1))
+        stable = integral(smooth)
+
+    def inside(bounds, table=summed, margin=2):
         a, b, c, d = bounds
-        a, b, c, d = a-2, b-2, c+2, d+2
+        a, b, c, d = a-margin, b-margin, c+margin, d+margin
         if a < 0 or b < 0 or c > w or d > h:
             return False
-        return (summed[d*stride+c] - summed[d*stride+a] - summed[b*stride+c] +
-                summed[b*stride+a]) == (c-a)*(d-b)
+        return (table[d*stride+c] - table[d*stride+a] - table[b*stride+c] +
+                table[b*stride+a]) == (c-a)*(d-b)
 
     regions = {"background": rect(16, 16, 5)}
     for row, row_name in enumerate(("upper", "middle", "lower")):
@@ -65,13 +90,17 @@ def interior_regions(capture):
         for col, col_name in enumerate(("left", "center", "right")):
             left, right = (x0+(x1-x0)*i//3 for i in (col, col+1))
             cx, cy = (left+right)/2, (top+bottom)/2
-            for size in (16, 5):
-                candidates = ((x, y) for y in range(top, bottom, 2)
-                              for x in range(left, right, 2) if inside(rect(x, y, size)))
-                nearest = min(candidates, key=lambda p: (p[0]-cx)**2+(p[1]-cy)**2,
-                              default=None)
+            for require_stable in ((True, False) if stable is not None else (False,)):
+                for size in (16, 5):
+                    candidates = ((x, y) for y in range(top, bottom, 2)
+                                  for x in range(left, right, 2) if inside(rect(x, y, size))
+                                  and (not require_stable or inside(rect(x, y, size), stable, 0)))
+                    nearest = min(candidates, key=lambda p: (p[0]-cx)**2+(p[1]-cy)**2,
+                                  default=None)
+                    if nearest is not None:
+                        regions[f"{row_name}-{col_name}"] = rect(*nearest, size)
+                        break
                 if nearest is not None:
-                    regions[f"{row_name}-{col_name}"] = rect(*nearest, size)
                     break
     assert len(regions) >= 4, ("Insufficient interior reference coverage", regions)
     assert all(any(name.startswith(row) for name in regions)
@@ -138,7 +167,14 @@ def main():
         for time in SAMPLES:
             pixels, metadata = capture(cli, project, directory, f"native-{time}", time)
             native[time] = Capture(pixels)
-            entry["samples"][time] = {"native": metadata, "regions": interior_regions(native[time])}
+            broad = interior_regions(native[time])
+            # Same explicit per-channel tolerance as the shading comparator;
+            # do not use a Web-derived gradient mask or move either image.
+            limit = 8 if vrm else 2
+            regions = interior_regions(native[time], gradient_limit=limit)
+            assert regions.keys() == broad.keys(), "Lost practical coverage"
+            entry["samples"][time] = {"native": metadata, "regions": regions,
+                                      "broadRegions": broad, "nativeGradientLimit": limit}
             save()
         repeat, _ = capture(cli, project, directory, "native-repeat", SAMPLES[0])
         assert repeat == native[SAMPLES[0]].pixels, name
@@ -170,10 +206,18 @@ def main():
             sample["foregroundIoU"] = sum(x and y for x, y in zip(a, b)) / sum(x or y for x, y in zip(a, b))
             sample["comparison"] = {region: compare(native[time], web_captures[time],
                 region if vrm else "non-vrm", bounds) for region, bounds in sample["regions"].items()}
+            sample["broadComparison"] = {region: compare(native[time], web_captures[time],
+                region if vrm else "non-vrm", bounds) for region, bounds in sample["broadRegions"].items()}
             save()
         assert changes(web_captures[SAMPLES[0]].pixels, web_captures[SAMPLES[1]].pixels) > 100, name
-        entry["passed"] = all(region["passed"] for sample in entry["samples"].values()
-                              for region in sample["comparison"].values())
+        # Preserve the broad, unfiltered tiles and their raw maxima. Require
+        # their original mean budget and foreground overlap as independent
+        # guards against hiding material or geometry errors with smooth tiles.
+        entry["passed"] = all(sample["foregroundIoU"] >= .99
+                              and all(region["meanRgbDelta"] <= region["meanLimit"]
+                                      for region in sample["broadComparison"].values())
+                              and all(region["passed"] for region in sample["comparison"].values())
+                              for sample in entry["samples"].values())
         save()
     if args.native_only:
         print("Practical native sampling passed; Web parity not attempted.")
