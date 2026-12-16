@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/save_state_codec.hpp"
@@ -9,7 +10,7 @@
 #include "../runtime_test_services.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <fstream>
 #include <iterator>
@@ -28,7 +29,7 @@ template<class Id> Id id(std::string value)
     return std::move(result).value();
 }
 
-nlohmann::json load_fixture_document(std::string_view filename)
+jsoncons::json load_fixture_document(std::string_view filename)
 {
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -36,15 +37,15 @@ nlohmann::json load_fixture_document(std::string_view filename)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
-    for (auto& instance : document["interactableInstances"])
+    auto document = noveltea::core::json_access::parse(source).value();
+
+    for (auto& instance : (document["interactableInstances"]).array_range())
         if (!instance.contains("featureOverrides"))
-            instance["featureOverrides"] = nlohmann::json::array();
+            instance["featureOverrides"] = jsoncons::json::array();
     return document;
 }
 
-core::CompiledProject decode_fixture(nlohmann::json document, std::string_view filename)
+core::CompiledProject decode_fixture(jsoncons::json document, std::string_view filename)
 {
     auto decoded = core::decode_compiled_project(document, std::string(filename));
     if (!decoded)
@@ -63,45 +64,53 @@ core::CompiledProject load_fixture(std::string_view filename)
 core::CompiledProject load_fixture_with_runtime_archetypes()
 {
     auto document = load_fixture_document("comprehensive.json");
-    auto room = document["definitions"]["rooms"][0];
+    auto room = jsoncons::json(document["definitions"]["rooms"][0]);
     room.erase("id");
-    auto character = document["definitions"]["characters"][0];
+    auto character = jsoncons::json(document["definitions"]["characters"][0]);
     character.erase("id");
     character.erase("initialWorldState");
-    auto interactable = document["definitions"]["interactables"][0];
+    auto interactable = jsoncons::json(document["definitions"]["interactables"][0]);
     interactable.erase("id");
-    document["archetypes"] = nlohmann::json::array(
-        {{{"id", "runtime-room"}, {"instanceKind", "room"}, {"configuration", room}},
-         {{"id", "runtime-character"}, {"instanceKind", "character"}, {"configuration", character}},
-         {{"id", "runtime-interactable"},
-          {"instanceKind", "interactable"},
-          {"configuration", interactable}}});
-    document["stages"].push_back(nlohmann::json::parse(R"({
+    document["archetypes"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "runtime-room"}, {"instanceKind", "room"}, {"configuration", room}}),
+         jsoncons::json::object({{"id", "runtime-character"},
+                                 {"instanceKind", "character"},
+                                 {"configuration", character}}),
+         jsoncons::json::object({{"id", "runtime-interactable"},
+                                 {"instanceKind", "interactable"},
+                                 {"configuration", interactable}})});
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
       "id":"archetype:runtime-room:default","space":"canvas-2d",
       "nodes":[{"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1000,1000]}},
         {"id":"drop","bounds":{"x":100,"y":200,"width":100,"height":200},
          "dropSurface":{"kind":"canvas-region","bounds":{"x":100,"y":200,"width":100,"height":200}}}]
-    })"));
-    document["roomArchetypeStageMounts"]["runtime-room"] = nlohmann::json::parse(R"([
+    })")
+                                     .value());
+    document["roomArchetypeStageMounts"]["runtime-room"] = noveltea::core::json_access::parse(R"([
       {"slotId":"default","stage":{"kind":"stage","id":"archetype:runtime-room:default"},
        "slotClaims":[{"node":["drop"],"placementId":"drop-placement"}]}
-    ])");
-    document["roomArchetypeDropSurfaces"]["runtime-room"] = nlohmann::json::parse(R"([
+    ])")
+                                                               .value();
+    document["roomArchetypeDropSurfaces"]["runtime-room"] = noveltea::core::json_access::parse(R"([
       {"slotId":"default","node":{"compositionInstances":[],"terminal":["drop"]}}
-    ])");
+    ])")
+                                                                .value();
     return decode_fixture(std::move(document), "comprehensive-runtime-archetypes.json");
 }
 
-void add_hall_drop_surface(nlohmann::json& document)
+void add_hall_drop_surface(jsoncons::json& document)
 {
-    for (auto& stage : document["stages"])
+    for (auto& stage : (document["stages"]).array_range())
         if (stage["id"] == "room:hall:default")
-            for (auto& node : stage["nodes"])
+            for (auto& node : (stage["nodes"]).array_range())
                 if (node["id"] == "coin-placement")
-                    node["dropSurface"] = {{"kind", "canvas-region"}, {"bounds", node["bounds"]}};
-    document["roomDropSurfaces"]["hall"] = nlohmann::json::parse(R"([
+                    node["dropSurface"] = jsoncons::json::object(
+                        {{"kind", "canvas-region"}, {"bounds", node["bounds"]}});
+    document["roomDropSurfaces"]["hall"] = noveltea::core::json_access::parse(R"([
       {"slotId":"default","node":{"compositionInstances":[],"terminal":["coin-placement"]}}
-    ])");
+    ])")
+                                               .value();
 }
 
 void bind_hall_drop_surface(RuntimeWorld& world, const core::CompiledProject& project)
@@ -135,13 +144,13 @@ core::CompiledProject load_stackable_interactable_fixture()
 {
     auto document = load_fixture_document("comprehensive.json");
     add_hall_drop_surface(document);
-    for (auto& definition : document["definitions"]["interactables"]) {
+    for (auto& definition : (document["definitions"]["interactables"]).array_range()) {
         if (definition["id"] == "dust") {
             definition["stackable"] = true;
             definition["stackLimit"] = 3;
         }
     }
-    for (auto& instance : document["interactableInstances"]) {
+    for (auto& instance : (document["interactableInstances"]).array_range()) {
         if (instance["id"] == "dust")
             instance["quantity"] = 2;
     }
@@ -301,28 +310,44 @@ TEST_CASE("shared recursive Conditions inspect identity Trait Location slots and
 TEST_CASE("declared Interactable Instances specialize Definition Material Applications sparsely")
 {
     auto document = load_fixture_document("interaction-program.json");
-    auto definition = std::find_if(document["definitions"]["interactables"].begin(),
-                                   document["definitions"]["interactables"].end(),
+    auto definition = std::find_if((document["definitions"]["interactables"]).array_range().begin(),
+                                   (document["definitions"]["interactables"]).array_range().end(),
                                    [](const auto& value) { return value["id"] == "key"; });
-    REQUIRE(definition != document["definitions"]["interactables"].end());
-    (*definition)["presentation"]["materialParameters"] = nlohmann::json::array(
-        {{{"name", "u_amount"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.25}}}}}},
-         {{"name", "u_definition"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.5}}}}}}});
-    auto declaration = std::find_if(document["interactableInstances"].begin(),
-                                    document["interactableInstances"].end(),
+    REQUIRE(definition != (document["definitions"]["interactables"]).array_range().end());
+    (*definition)["presentation"]["materialParameters"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"name", "u_amount"},
+              {"type", "float"},
+              {"source",
+               jsoncons::json::object(
+                   {{"kind", "literal"},
+                    {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.25}})}})}}),
+         jsoncons::json::object(
+             {{"name", "u_definition"},
+              {"type", "float"},
+              {"source",
+               jsoncons::json::object(
+                   {{"kind", "literal"},
+                    {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.5}})}})}})});
+    auto declaration = std::find_if((document["interactableInstances"]).array_range().begin(),
+                                    (document["interactableInstances"]).array_range().end(),
                                     [](const auto& value) { return value["id"] == "key"; });
-    REQUIRE(declaration != document["interactableInstances"].end());
-    (*declaration)["materialParameters"] = nlohmann::json::array(
-        {{{"name", "u_amount"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 0.75}}}}}},
-         {{"name", "u_instance"},
-          {"type", "float"},
-          {"source", {{"kind", "literal"}, {"value", {{"type", "float"}, {"value", 1.0}}}}}}});
+    REQUIRE(declaration != (document["interactableInstances"]).array_range().end());
+    (*declaration)["materialParameters"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"name", "u_amount"},
+              {"type", "float"},
+              {"source",
+               jsoncons::json::object(
+                   {{"kind", "literal"},
+                    {"value", jsoncons::json::object({{"type", "float"}, {"value", 0.75}})}})}}),
+         jsoncons::json::object(
+             {{"name", "u_instance"},
+              {"type", "float"},
+              {"source",
+               jsoncons::json::object(
+                   {{"kind", "literal"},
+                    {"value", jsoncons::json::object({{"type", "float"}, {"value", 1.0}})}})}})});
 
     const auto project =
         decode_fixture(std::move(document), "instance-material-specialization.json");
@@ -353,21 +378,22 @@ TEST_CASE("declared Interactable Instances specialize Definition Material Applic
 TEST_CASE("declared Interactable Instances realize independent exact Features and Inventories")
 {
     auto document = load_fixture_document("interaction-program.json");
-    auto key_declaration = *std::find_if(
-        document["interactableInstances"].begin(), document["interactableInstances"].end(),
-        [](const auto& declaration) { return declaration["id"] == "key"; });
+    auto key_declaration =
+        *std::find_if((document["interactableInstances"]).array_range().begin(),
+                      (document["interactableInstances"]).array_range().end(),
+                      [](const auto& declaration) { return declaration["id"] == "key"; });
     key_declaration["id"] = "key-spare";
-    key_declaration["location"] = {{"kind", "unplaced"}};
-    key_declaration["featureOverrides"] = nlohmann::json::array();
+    key_declaration["location"] = jsoncons::json::object({{"kind", "unplaced"}});
+    key_declaration["featureOverrides"] = jsoncons::json::array();
     document["interactableInstances"].push_back(key_declaration);
-    for (auto& declaration : document["interactableInstances"]) {
+    for (auto& declaration : (document["interactableInstances"]).array_range()) {
         if (declaration["id"] == "key") {
-            declaration["featureOverrides"] = nlohmann::json::array(
-                {{{"featureId", "surface"},
-                  {"traitAdds", nlohmann::json::array()},
-                  {"traitRemoves", nlohmann::json::array()},
-                  {"propertyOverrides",
-                   nlohmann::json::array({{{"propertyId", "enabled"}, {"value", false}}})}}});
+            declaration["featureOverrides"] = jsoncons::json::array({jsoncons::json::object(
+                {{"featureId", "surface"},
+                 {"traitAdds", jsoncons::json::array()},
+                 {"traitRemoves", jsoncons::json::array()},
+                 {"propertyOverrides", jsoncons::json::array({jsoncons::json::object(
+                                           {{"propertyId", "enabled"}, {"value", false}})})}})});
         }
     }
 
@@ -587,9 +613,9 @@ TEST_CASE(
     "runtime world Interactable Matcher covers broad definition Trait Property and exact Instance")
 {
     auto document = load_fixture_document("comprehensive.json");
-    for (auto& definition : document["definitions"]["interactables"])
+    for (auto& definition : document["definitions"]["interactables"].array_range())
         if (definition["id"] == "key")
-            definition["traits"] = nlohmann::json::array({"currency"});
+            definition["traits"] = jsoncons::json::array({"currency"});
     const auto project = decode_fixture(std::move(document), "interactable-matcher.json");
     auto state_result = core::SessionState::create(project);
     REQUIRE(state_result);
@@ -686,7 +712,7 @@ TEST_CASE(
 TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[drop]")
 {
     auto document = load_fixture_document("comprehensive.json");
-    document["stages"].push_back(nlohmann::json::parse(R"json(
+    document["stages"].push_back(noveltea::core::json_access::parse(R"json(
         {"id":"drop-canvas","space":"canvas-2d","nodes":[
             {"id":"parent","transform":{"position":[100,200,0]},"children":[
                 {"id":"surface","transform":{"position":[10,20,0]},"dropSurface":{
@@ -696,19 +722,22 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
                         "minScale":1,"maxScale":3,"painterOrder":[0,10],"zpos":[0,100]}}}
             ]},{"id":"camera","camera":{"projection":"canvas-2d"}}
         ]}
-    )json"));
+    )json")
+                                     .value());
     auto& stages = document["stages"];
     stages.erase(
-        std::remove_if(stages.begin(), stages.end(),
+        std::remove_if(stages.array_range().begin(), stages.array_range().end(),
                        [](const auto& stage) { return stage["id"] == "room:hall:default"; }),
-        stages.end());
-    document["roomStageMounts"]["hall"] = nlohmann::json::parse(R"json(
+        stages.array_range().end());
+    document["roomStageMounts"]["hall"] = noveltea::core::json_access::parse(R"json(
         [{"slotId":"main","stage":{"kind":"stage","id":"drop-canvas"}}]
-    )json");
-    document["roomDropSurfaces"] = nlohmann::json::parse(R"json(
+    )json")
+                                              .value();
+    document["roomDropSurfaces"] = noveltea::core::json_access::parse(R"json(
         {"hall":[{"slotId":"main","node":{"compositionInstances":[],"terminal":["parent","surface"]}}],
          "start":[]}
-    )json");
+    )json")
+                                       .value();
     const auto project = decode_fixture(document, "drop-world.json");
     REQUIRE(project.spatial());
     auto state_result = core::SessionState::create(project);
@@ -850,7 +879,7 @@ TEST_CASE("splitting stackable Interactable in a Room inherits resolved presenta
 {
     auto document = load_fixture_document("comprehensive.json");
     add_hall_drop_surface(document);
-    for (auto& definition : document["definitions"]["interactables"])
+    for (auto& definition : document["definitions"]["interactables"].array_range())
         if (definition["id"] == "dust") {
             definition["stackable"] = true;
             definition["stackLimit"] = 3;
@@ -885,20 +914,24 @@ TEST_CASE("splitting stackable Interactable in a Room inherits resolved presenta
 TEST_CASE("split clone of an authored Room stack remains merge-compatible with its source")
 {
     auto document = load_fixture_document("comprehensive.json");
+    document["roomStageMounts"]["hall"][0]["slotClaims"][0]["occupants"] = jsoncons::json::array();
     document["roomStageMounts"]["hall"][0]["slotClaims"][0]["occupants"].push_back(
-        {{"id", "dust"},
-         {"interactable", {{"id", "dust"}, {"kind", "interactable"}}},
-         {"condition", {{"kind", "always"}}},
-         {"visible", true}});
-    for (auto& definition : document["definitions"]["interactables"])
+        jsoncons::json::object(
+            {{"id", "dust"},
+             {"interactable", jsoncons::json::object({{"id", "dust"}, {"kind", "interactable"}})},
+             {"condition", jsoncons::json::object({{"kind", "always"}})},
+             {"visible", true}}));
+    for (auto& definition : document["definitions"]["interactables"].array_range())
         if (definition["id"] == "dust") {
             definition["stackable"] = true;
             definition["stackLimit"] = 3;
         }
-    for (auto& instance : document["interactableInstances"])
+    for (auto& instance : document["interactableInstances"].array_range())
         if (instance["id"] == "dust") {
             instance["quantity"] = 2;
-            instance["location"] = {{"kind", "room"}, {"room", {{"id", "hall"}, {"kind", "room"}}}};
+            instance["location"] = jsoncons::json::object(
+                {{"kind", "room"},
+                 {"room", jsoncons::json::object({{"id", "hall"}, {"kind", "room"}})}});
         }
 
     const auto project = decode_fixture(std::move(document), "authored-room-stack-merge.json");
@@ -1039,22 +1072,25 @@ TEST_CASE("fully consumed declared non-stackable Interactable remains stale acro
 TEST_CASE("declared Interactable Instances sharing one definition save and restore independently")
 {
     auto document = load_fixture_document("comprehensive.json");
-    document["interactableInstances"].back()["propertyOverrides"][0]["value"] = "ordinary";
-    document["interactableInstances"].back()["localProperties"] =
-        nlohmann::json::array({{{"id", "serial"},
-                                {"label", "Serial"},
-                                {"description", ""},
-                                {"type", "string"},
-                                {"nullable", false},
-                                {"enumValues", nlohmann::json::array()},
-                                {"value", "wallet-001"}}});
-    for (auto& declaration : document["interactableInstances"])
+    document["interactableInstances"][document["interactableInstances"].size() - 1]
+            ["propertyOverrides"][0]["value"] = "ordinary";
+    document["interactableInstances"][document["interactableInstances"].size() -
+                                      1]["localProperties"] =
+        jsoncons::json::array({jsoncons::json::object({{"id", "serial"},
+                                                       {"label", "Serial"},
+                                                       {"description", ""},
+                                                       {"type", "string"},
+                                                       {"nullable", false},
+                                                       {"enumValues", jsoncons::json::array()},
+                                                       {"value", "wallet-001"}})});
+    for (auto& declaration : document["interactableInstances"].array_range())
         if (declaration["id"] == "key")
-            declaration["traitAdds"] = nlohmann::json::array({"currency"});
-    auto spare_declaration = document["interactableInstances"].back();
+            declaration["traitAdds"] = jsoncons::json::array({"currency"});
+    auto spare_declaration =
+        document["interactableInstances"][document["interactableInstances"].size() - 1];
     spare_declaration["id"] = "wallet-spare";
-    spare_declaration["propertyOverrides"] = nlohmann::json::array();
-    spare_declaration["traitRemoves"] = {"currency"};
+    spare_declaration["propertyOverrides"] = jsoncons::json::array();
+    spare_declaration["traitRemoves"] = jsoncons::json::array({"currency"});
     document["interactableInstances"].push_back(std::move(spare_declaration));
     const auto project = decode_fixture(std::move(document), "shared-interactable-definition.json");
     const auto wallet = id<core::InteractableInstanceId>("wallet");
@@ -1302,26 +1338,28 @@ TEST_CASE(
 TEST_CASE("runtime Interactable creation atomically requires effective Property Values")
 {
     auto document = load_fixture_document("comprehensive.json");
-    auto required = document["definitions"]["interactables"][0];
+    auto required = jsoncons::json(document["definitions"]["interactables"][0]);
     required["id"] = "required-interactable";
-    required["properties"] = nlohmann::json::array({{{"id", "runtime-state"},
-                                                     {"label", "Runtime State"},
+    required["properties"] =
+        jsoncons::json::array({jsoncons::json::object({{"id", "runtime-state"},
+                                                       {"label", "Runtime State"},
+                                                       {"description", ""},
+                                                       {"type", "string"},
+                                                       {"nullable", false},
+                                                       {"enumValues", jsoncons::json::array()}})});
+    required["features"] = jsoncons::json::array(
+        {jsoncons::json::object({{"id", "required-feature"},
+                                 {"label", "Required Feature"},
+                                 {"traits", jsoncons::json::array()},
+                                 {"propertyAssignments", jsoncons::json::array()},
+                                 {"properties", jsoncons::json::array({jsoncons::json::object(
+                                                    {{"id", "feature-state"},
+                                                     {"label", "Feature State"},
                                                      {"description", ""},
                                                      {"type", "string"},
                                                      {"nullable", false},
-                                                     {"enumValues", nlohmann::json::array()}}});
-    required["features"] = nlohmann::json::array(
-        {{{"id", "required-feature"},
-          {"label", "Required Feature"},
-          {"traits", nlohmann::json::array()},
-          {"propertyAssignments", nlohmann::json::array()},
-          {"properties", nlohmann::json::array({{{"id", "feature-state"},
-                                                 {"label", "Feature State"},
-                                                 {"description", ""},
-                                                 {"type", "string"},
-                                                 {"nullable", false},
-                                                 {"enumValues", nlohmann::json::array()}}})},
-          {"inventories", nlohmann::json::array()}}});
+                                                     {"enumValues", jsoncons::json::array()}})})},
+                                 {"inventories", jsoncons::json::array()}})});
     auto defaulted = required;
     defaulted["id"] = "defaulted-interactable";
     defaulted["properties"][0]["defaultValue"] = "ready";
@@ -1404,19 +1442,20 @@ TEST_CASE("runtime Room overlays clear back to immutable cloned birth configurat
 TEST_CASE("runtime structural replacement validates dynamic Properties before schema introduction")
 {
     auto document = load_fixture_document("comprehensive.json");
-    document["traits"].push_back(
+    document["traits"].push_back(jsoncons::json::object(
         {{"id", "runtime-schema"},
          {"label", "Runtime Schema"},
          {"description", ""},
-         {"ownerKinds", nlohmann::json::array({"room"})},
-         {"properties", nlohmann::json::array({{{"id", "runtime-value"},
-                                                {"label", "Runtime Value"},
-                                                {"description", ""},
-                                                {"type", "string"},
-                                                {"nullable", false},
-                                                {"enumValues", nlohmann::json::array()},
-                                                {"defaultValue", "fallback"}}})}});
-    for (auto& room : document["definitions"]["rooms"])
+         {"ownerKinds", jsoncons::json::array({"room"})},
+         {"properties",
+          jsoncons::json::array({jsoncons::json::object({{"id", "runtime-value"},
+                                                         {"label", "Runtime Value"},
+                                                         {"description", ""},
+                                                         {"type", "string"},
+                                                         {"nullable", false},
+                                                         {"enumValues", jsoncons::json::array()},
+                                                         {"defaultValue", "fallback"}})})}}));
+    for (auto& room : document["definitions"]["rooms"].array_range())
         if (room["id"] == "hall")
             room["traits"].push_back("runtime-schema");
     const auto project = decode_fixture(std::move(document), "dynamic-structural-schema.json");

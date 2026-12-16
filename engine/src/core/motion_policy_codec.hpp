@@ -5,23 +5,23 @@
 
 namespace noveltea::core {
 
-inline nlohmann::json encode_motion_policy(const MotionPlaybackPolicy& policy)
+inline jsoncons::json encode_motion_policy(const MotionPlaybackPolicy& policy)
 {
-    nlohmann::json result = {
-        {"repeat", policy.repeat == MotionRepeat::Once ? "once" : "loop"},
-        {"rate", policy.rate},
-        {"clock",
-         policy.clock == LayoutClockDomain::Gameplay ? "gameplay" : "unscaled-presentation"},
-        {"initialMarker",
-         policy.initial_marker ? nlohmann::json(*policy.initial_marker) : nlohmann::json(nullptr)}};
+    jsoncons::json result = jsoncons::json::object(
+        {{"repeat", policy.repeat == MotionRepeat::Once ? "once" : "loop"},
+         {"rate", policy.rate},
+         {"clock",
+          policy.clock == LayoutClockDomain::Gameplay ? "gameplay" : "unscaled-presentation"},
+         {"initialMarker", policy.initial_marker ? jsoncons::json(*policy.initial_marker)
+                                                 : jsoncons::json::null()}});
     if (policy.loop_range)
-        result["loopRange"] = {{"start", policy.loop_range->start},
-                               {"end", policy.loop_range->end}};
+        result["loopRange"] = jsoncons::json::object(
+            {{"start", policy.loop_range->start}, {"end", policy.loop_range->end}});
     return result;
 }
 
 inline std::optional<MotionPlaybackPolicy>
-decode_motion_policy(JsonDecoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_motion_policy(JsonDecoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"repeat", "rate", "clock", "initialMarker", "loopRange"}))
         return std::nullopt;

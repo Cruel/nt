@@ -17,11 +17,11 @@ bool has_unverified(const Json& value)
     if (value.is_object()) {
         if (value.contains("unverified"))
             return true;
-        for (const auto& child : value)
-            if (has_unverified(child))
+        for (const auto& child : value.object_range())
+            if (has_unverified(child.value()))
                 return true;
     } else if (value.is_array()) {
-        for (const auto& child : value)
+        for (const auto& child : value.array_range())
             if (has_unverified(child))
                 return true;
     }
@@ -72,7 +72,7 @@ std::string inclusion_code(const std::string& source_type, const std::string& po
 
 bool eligible_reverse(const Record& source, const std::string& pointer, const std::string& kind)
 {
-    const auto type = source.metadata["type"].get<std::string>();
+    const auto type = source.metadata["type"].as<std::string>();
     if (type == "authored-content")
         return begins(pointer, "/events/") || begins(pointer, "/revelations/");
     if (type == "puzzle")
@@ -102,7 +102,7 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
     std::map<std::string, const Record*> records;
     std::set<std::string> ambiguous;
     for (const auto& record : catalog.records) {
-        const auto id = record.metadata["id"].get<std::string>();
+        const auto id = record.metadata["id"].as<std::string>();
         if (!records.emplace(id, &record).second)
             ambiguous.insert(id);
     }
@@ -113,20 +113,21 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
                           const std::string& source = "", const std::string& pointer = "") {
         const auto key = code + "|" + id + "|" + source + "|" + pointer;
         if (unresolved_keys.insert(key).second)
-            unresolved.push_back(
-                {{"code", code}, {"id", id}, {"sourceId", source}, {"pointer", pointer}});
+            unresolved.push_back(Json::object(
+                {{"code", code}, {"id", id}, {"sourceId", source}, {"pointer", pointer}}));
     };
     const auto include = [&](const std::string& id, int priority, Json reason) {
         const auto found = records.find(id);
         if (found == records.end() || ambiguous.contains(id)) {
-            flag("unresolved-reference", id, reason.value("sourceId", ""),
-                 reason.value("pointer", ""));
+            flag("unresolved-reference", id,
+                 json_access::value_or(reason, "sourceId", std::string("")),
+                 json_access::value_or(reason, "pointer", std::string("")));
             return false;
         }
         auto& entry = selected[id];
         entry.record = found->second;
         entry.priority = std::min(entry.priority, priority);
-        const auto key = reason.dump();
+        const auto key = json_access::dump(reason);
         if (entry.seen.insert(key).second)
             entry.reasons.push_back(std::move(reason));
         return true;
@@ -136,7 +137,8 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
             flag("invalid-target-id", id);
             continue;
         }
-        include(id, 0, {{"code", "requested-id"}, {"sourceId", id}, {"targetId", id}});
+        include(id, 0,
+                Json::object({{"code", "requested-id"}, {"sourceId", id}, {"targetId", id}}));
     }
     if (!position.empty()) {
         const auto found = records.find(position);
@@ -144,15 +146,16 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
             found->second->metadata["type"] != "narrative-position") {
             flag("invalid-position-id", position);
         } else {
-            include(
-                position, 0,
-                {{"code", "requested-position"}, {"sourceId", position}, {"targetId", position}});
-            const auto event = found->second->metadata["event"].get<std::string>();
+            include(position, 0,
+                    Json::object({{"code", "requested-position"},
+                                  {"sourceId", position},
+                                  {"targetId", position}}));
+            const auto event = found->second->metadata["event"].as<std::string>();
             include(event, 0,
-                    {{"code", "position-event"},
-                     {"sourceId", position},
-                     {"targetId", event},
-                     {"pointer", "/event"}});
+                    Json::object({{"code", "position-event"},
+                                  {"sourceId", position},
+                                  {"targetId", event},
+                                  {"pointer", "/event"}}));
         }
     }
     // A task has a one-hop evidence neighborhood. The optional related scope adds
@@ -161,14 +164,14 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
     for (const auto& [id, entry] : selected)
         first.insert(id);
     const auto expand = [&](const std::set<std::string>& frontier, bool second) {
-        for (const auto& ref : catalog.references) {
-            const auto from = ref["source"].get<std::string>();
-            const auto to = ref["target"].get<std::string>();
-            const auto pointer = ref["pointer"].get<std::string>();
+        for (const auto& ref : catalog.references.array_range()) {
+            const auto from = ref["source"].as<std::string>();
+            const auto to = ref["target"].as<std::string>();
+            const auto pointer = ref["pointer"].as<std::string>();
             const auto found = records.find(from);
             if (found == records.end())
                 continue;
-            const auto type = found->second->metadata["type"].get<std::string>();
+            const auto type = found->second->metadata["type"].as<std::string>();
             const bool forward = frontier.contains(from);
             const bool reverse =
                 frontier.contains(to) && eligible_reverse(*found->second, pointer, kind);
@@ -183,8 +186,10 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
             const std::string selected_id = forward ? to : from;
             const auto code = inclusion_code(type, pointer, !forward);
             const int priority = (type == "arc" || type == "creative-direction") ? 2 : 1;
-            include(selected_id, priority,
-                    {{"code", code}, {"sourceId", from}, {"targetId", to}, {"pointer", pointer}});
+            include(
+                selected_id, priority,
+                Json::object(
+                    {{"code", code}, {"sourceId", from}, {"targetId", to}, {"pointer", pointer}}));
         }
     };
     const bool whole_story = kind == "review" && ids.empty() && position.empty();
@@ -200,11 +205,15 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
         for (const auto& [id, record] : records)
             if (record->metadata["type"] == "creative-direction" &&
                 record->metadata["status"] != "superseded")
-                include(id, 2, {{"code", "story-direction"}, {"sourceId", id}, {"targetId", id}});
+                include(id, 2,
+                        Json::object(
+                            {{"code", "story-direction"}, {"sourceId", id}, {"targetId", id}}));
     }
     if (whole_story)
         for (const auto& [id, record] : records)
-            include(id, 0, {{"code", "whole-story-review"}, {"sourceId", id}, {"targetId", id}});
+            include(
+                id, 0,
+                Json::object({{"code", "whole-story-review"}, {"sourceId", id}, {"targetId", id}}));
     constexpr std::size_t limit = 128;
     std::vector<std::pair<std::string, Inclusion>> items(selected.begin(), selected.end());
     std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
@@ -220,52 +229,57 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
         const auto& record = *item.record;
         const auto& metadata = record.metadata;
         auto& reasons = item.reasons;
-        std::sort(reasons.begin(), reasons.end(),
-                  [](const Json& a, const Json& b) { return a.dump() < b.dump(); });
+        std::sort(reasons.array_range().begin(), reasons.array_range().end(),
+                  [](const Json& a, const Json& b) {
+                      return json_access::dump(a) < json_access::dump(b);
+                  });
         std::string dependency = "resolved";
-        if (metadata.value("completeness", "complete") == "partial") {
+        if (json_access::value_or(metadata, "completeness", std::string("complete")) == "partial") {
             dependency = "incomplete";
             flag("partial-artifact", id);
         } else if (has_unverified(metadata)) {
             dependency = "indeterminate";
             flag("unverified-condition", id);
         }
-        for (const auto& ref : catalog.references)
+        for (const auto& ref : catalog.references.array_range())
             if (ref["source"] == id) {
-                const auto to = ref["target"].get<std::string>();
+                const auto to = ref["target"].as<std::string>();
                 if (!records.contains(to) || ambiguous.contains(to)) {
                     dependency = "indeterminate";
-                    flag("unresolved-reference", to, id, ref["pointer"]);
+                    flag("unresolved-reference", to, id, ref["pointer"].as<std::string>());
                 }
             }
-        files.push_back({{"path", record.path},
-                         {"id", id},
-                         {"sourceRevision", record.source_revision},
-                         {"status", metadata["status"]},
-                         {"completeness", metadata.value("completeness", "complete")},
-                         {"dependency", dependency},
-                         {"priority", item.priority == 0   ? "direct"
-                                      : item.priority == 1 ? "conditional"
-                                                           : "supplementary"},
-                         {"inclusions", reasons}});
+        files.push_back(
+            Json::object({{"path", record.path},
+                          {"id", id},
+                          {"sourceRevision", record.source_revision},
+                          {"status", metadata["status"]},
+                          {"completeness", json_access::value_or(metadata, "completeness",
+                                                                 std::string("complete"))},
+                          {"dependency", dependency},
+                          {"priority", item.priority == 0   ? "direct"
+                                       : item.priority == 1 ? "conditional"
+                                                            : "supplementary"},
+                          {"inclusions", reasons}}));
     }
-    std::sort(unresolved.begin(), unresolved.end(),
-              [](const Json& a, const Json& b) { return a.dump() < b.dump(); });
-    return {{"contractRevision", contract["revision"]},
-            {"taskKind", kind},
-            {"scope", scope},
-            {"position", position.empty() ? Json(nullptr) : Json(position)},
-            {"files", files},
-            {"unresolved", unresolved},
-            {"bounded",
-             {{"maxDepth", whole_story          ? 0
-                           : scope == "related" ? 2
-                                                : 1},
-              {"maxFiles", limit},
-              {"truncated", truncated}}},
-            {"catalogDiagnostics", catalog.diagnostics},
-            {"coverageStatus", coverage["search"]["truncated"] ? "unverified"
-                               : catalog.diagnostics.empty()   ? "structurally-assessed"
-                                                               : "indeterminate"}};
+    std::sort(
+        unresolved.array_range().begin(), unresolved.array_range().end(),
+        [](const Json& a, const Json& b) { return json_access::dump(a) < json_access::dump(b); });
+    return Json::object(
+        {{"contractRevision", contract["revision"]},
+         {"taskKind", kind},
+         {"scope", scope},
+         {"position", position.empty() ? Json(nullptr) : Json(position)},
+         {"files", files},
+         {"unresolved", unresolved},
+         {"bounded", Json::object({{"maxDepth", whole_story          ? 0
+                                                : scope == "related" ? 2
+                                                                     : 1},
+                                   {"maxFiles", limit},
+                                   {"truncated", truncated}})},
+         {"catalogDiagnostics", catalog.diagnostics},
+         {"coverageStatus", coverage["search"]["truncated"].as<bool>() ? "unverified"
+                            : catalog.diagnostics.empty()              ? "structurally-assessed"
+                                                                       : "indeterminate"}});
 }
 } // namespace noveltea::narrative

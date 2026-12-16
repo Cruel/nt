@@ -22,7 +22,7 @@ Diagnostic diagnostic(std::string code, std::string message, const std::string& 
                       .json_pointer = std::move(json_pointer)};
 }
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 template<class Token, class DecodeToken>
 bool decode_device(const Json* document, std::optional<std::vector<Token>>& result,
@@ -33,7 +33,7 @@ bool decode_device(const Json* document, std::optional<std::vector<Token>>& resu
     if (!document->is_array() || document->size() > 2)
         return false;
     result.emplace();
-    for (const auto& item : *document) {
+    for (const auto& item : document->array_range()) {
         const auto name = json_access::get<std::string_view>(item);
         if (!name)
             return false;
@@ -49,8 +49,8 @@ template<class Token, class EncodeToken>
 Json encode_device(const std::optional<std::vector<Token>>& tokens, EncodeToken encode_token)
 {
     if (!tokens)
-        return nullptr;
-    auto result = Json::array();
+        return Json::null();
+    Json result = Json::array();
     for (const auto& token : *tokens)
         result.push_back(encode_token(token));
     return result;
@@ -88,30 +88,30 @@ bool decode_bindings(const Json& document, InputBindingOverrides& result)
 {
     if (!document.is_object())
         return false;
-    for (auto item = document.cbegin(); item != document.cend(); ++item) {
-        if (!item->is_object() || item.key().empty())
+    for (const auto& item : document.object_range()) {
+        if (!item.value().is_object() || item.key().empty())
             return false;
-        for (auto field = item->cbegin(); field != item->cend(); ++field)
+        for (const auto& field : item.value().object_range())
             if (field.key() != "keyboard" && field.key() != "gamepad")
                 return false;
         InputBindingOverride bindings;
-        if (!decode_device(json_access::member(*item, "keyboard"), bindings.keyboard,
+        if (!decode_device(json_access::member(item.value(), "keyboard"), bindings.keyboard,
                            decode_desktop_token) ||
-            !decode_device(json_access::member(*item, "gamepad"), bindings.gamepad,
+            !decode_device(json_access::member(item.value(), "gamepad"), bindings.gamepad,
                            decode_gamepad_token))
             return false;
-        result.emplace(item.key(), std::move(bindings));
+        result.emplace(std::string(item.key()), std::move(bindings));
     }
     return true;
 }
 
 } // namespace
 
-Result<nlohmann::json, Diagnostics>
+Result<jsoncons::json, Diagnostics>
 encode_runtime_user_settings(const RuntimeUserSettings& settings)
 {
     const auto& preferences = settings.preferences();
-    auto bindings = Json::object();
+    Json bindings = Json::object();
     for (const auto& [action, override] : preferences.input_bindings) {
         bindings[action] = Json::object({
             {"keyboard", encode_device(override.keyboard, encode_desktop_token)},
@@ -119,17 +119,16 @@ encode_runtime_user_settings(const RuntimeUserSettings& settings)
         });
     }
     const auto* speed = std::get_if<double>(&preferences.text_reveal_speed);
-    return Result<nlohmann::json, Diagnostics>::success(nlohmann::json::object({
+    return Result<jsoncons::json, Diagnostics>::success(Json::object({
         {"schema", schema_name},
         {"schemaVersion", schema_version},
         {"uiScale", settings.ui_scale()},
         {"textScale", settings.text_scale()},
-        {"volumes",
-         {{"master", preferences.volumes.master},
-          {"music", preferences.volumes.music},
-          {"ambience", preferences.volumes.ambience},
-          {"voice", preferences.volumes.voice},
-          {"sfx", preferences.volumes.sfx}}},
+        {"volumes", Json::object({{"master", preferences.volumes.master},
+                                  {"music", preferences.volumes.music},
+                                  {"ambience", preferences.volumes.ambience},
+                                  {"voice", preferences.volumes.voice},
+                                  {"sfx", preferences.volumes.sfx}})},
         {"textRevealSpeed", speed ? Json(*speed) : Json("instant")},
         {"autoAdvanceDelayMs", preferences.auto_advance_delay_ms},
         {"autoWaitForVoice", preferences.auto_wait_for_voice},
@@ -137,13 +136,13 @@ encode_runtime_user_settings(const RuntimeUserSettings& settings)
         {"skipAfterChoices", preferences.skip_after_choices},
         {"touchGesturesEnabled", preferences.touch_gestures_enabled},
         {"textLocale", preferences.text_locale},
-        {"voiceLocale", preferences.voice_locale ? Json(*preferences.voice_locale) : Json(nullptr)},
+        {"voiceLocale", preferences.voice_locale ? Json(*preferences.voice_locale) : Json::null()},
         {"inputBindings", std::move(bindings)},
     }));
 }
 
 Result<RuntimeUserSettings, Diagnostics>
-decode_runtime_user_settings(const nlohmann::json& document,
+decode_runtime_user_settings(const jsoncons::json& document,
                              const compiled::AccessibilitySettings& accessibility,
                              std::string source_path)
 {
@@ -168,7 +167,7 @@ decode_runtime_user_settings(const nlohmann::json& document,
                                                          "textLocale",
                                                          "voiceLocale",
                                                          "inputBindings"};
-    for (auto item = document.cbegin(); item != document.cend(); ++item) {
+    for (const auto& item : document.object_range()) {
         bool known = false;
         for (const auto field : fields) {
             if (item.key() == field) {
@@ -178,8 +177,8 @@ decode_runtime_user_settings(const nlohmann::json& document,
         }
         if (!known) {
             diagnostics.push_back(diagnostic("runtime_user_settings.unknown_field",
-                                             "Unknown field '" + item.key() + "'.", source_path,
-                                             "/" + item.key()));
+                                             "Unknown field '" + std::string(item.key()) + "'.",
+                                             source_path, "/" + std::string(item.key())));
         }
     }
 
@@ -348,7 +347,7 @@ encode_runtime_user_settings_text(const RuntimeUserSettings& settings)
     const auto* document = encoded.value_if();
     if (document == nullptr)
         return Result<std::string, Diagnostics>::failure(encoded.error());
-    return Result<std::string, Diagnostics>::success(document->dump());
+    return Result<std::string, Diagnostics>::success(json_access::dump(*document));
 }
 
 Result<RuntimeUserSettings, Diagnostics>
@@ -356,13 +355,13 @@ decode_runtime_user_settings_text(std::string_view text,
                                   const compiled::AccessibilitySettings& accessibility,
                                   std::string source_path)
 {
-    auto document = nlohmann::json::parse(text.begin(), text.end(), nullptr, false);
-    if (document.is_discarded()) {
+    auto document = json_access::parse(text);
+    if (!document) {
         return Result<RuntimeUserSettings, Diagnostics>::failure(Diagnostics{
             diagnostic("runtime_user_settings.malformed_json",
                        "Runtime user settings do not contain valid JSON.", source_path)});
     }
-    return decode_runtime_user_settings(document, accessibility, std::move(source_path));
+    return decode_runtime_user_settings(*document, accessibility, std::move(source_path));
 }
 
 } // namespace noveltea::core

@@ -5,7 +5,7 @@
 #include "noveltea/runtime/runtime_contracts.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <array>
 #include <fstream>
@@ -20,8 +20,8 @@ core::CompiledProject load_project()
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(input.good());
-    auto document = nlohmann::json::parse(input, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(input).value();
+
     auto project = core::decode_compiled_project(document, "runtime-contract-test");
     REQUIRE(project);
     return std::move(project).value();

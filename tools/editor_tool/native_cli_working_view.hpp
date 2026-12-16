@@ -4,7 +4,7 @@
 #include "../project_authoring/yaml_codec.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -21,6 +21,7 @@
 
 namespace noveltea::cli {
 namespace fs = std::filesystem;
+namespace json_access = noveltea::core::json_access;
 
 struct WorkingViewError : std::runtime_error {
     std::string code;
@@ -138,13 +139,13 @@ struct WorkingValidationView {
         return bytes;
     }
 
-    static std::string required_string(const nlohmann::json& value, const char* key,
+    static std::string required_string(const jsoncons::json& value, const char* key,
                                        const std::string& owner)
     {
         if (!value.is_object() || !value.contains(key) || !value.at(key).is_string())
             throw WorkingViewError("WORKING_SOURCE_INVALID", owner,
                                    std::string("Working manifest has invalid ") + key + ".");
-        return value.at(key).get<std::string>();
+        return value.at(key).as<std::string>();
     }
 
     static bool digest(const std::string& text)
@@ -153,14 +154,15 @@ struct WorkingValidationView {
         return std::regex_match(text, pattern);
     }
 
-    static nlohmann::json checkpoint_body(std::string_view bytes, const fs::path& root,
+    static jsoncons::json checkpoint_body(std::string_view bytes, const fs::path& root,
                                           std::string_view project_id)
     {
         try {
-            const auto saved = nlohmann::json::parse(bytes);
-            if (!saved.is_object() || saved.size() != 4 || saved.value("version", 0) != 1 ||
-                saved.value("projectRoot", std::string{}) != utf8_path(root) ||
-                saved.value("projectId", std::string{}) != project_id ||
+            const auto saved = json_access::parse(bytes).value();
+            if (!saved.is_object() || saved.size() != 4 ||
+                json_access::value_or(saved, "version", 0) != 1 ||
+                json_access::value_or(saved, "projectRoot", std::string{}) != utf8_path(root) ||
+                json_access::value_or(saved, "projectId", std::string{}) != project_id ||
                 !saved.contains("checkpoint") || !saved["checkpoint"].is_object())
                 throw std::runtime_error("checkpoint identity");
             const auto& data = saved["checkpoint"];
@@ -177,7 +179,7 @@ struct WorkingValidationView {
         }
     }
 
-    static bool checkpoint_dirty(const nlohmann::json& data)
+    static bool checkpoint_dirty(const jsoncons::json& data)
     {
         return !data.at("batches").empty() || !data.at("textSources").empty() ||
                !data.at("pendingFields").empty() || !data.at("conflicts").empty() ||
@@ -217,8 +219,8 @@ struct WorkingValidationView {
         return "records/" + owner + ".yaml";
     }
 
-    static void verify_checkpoint_coverage(const nlohmann::json& checkpoint,
-                                           const nlohmann::json& entries)
+    static void verify_checkpoint_coverage(const jsoncons::json& checkpoint,
+                                           const jsoncons::json& entries)
     {
         if (!checkpoint["pendingFields"].empty())
             throw WorkingViewError(
@@ -234,25 +236,25 @@ struct WorkingValidationView {
                     "WORKING_SOURCE_UNTRUSTED", "manifest.json",
                     "Native checkpoint has dirty owner missing from working publication: " + owner);
         };
-        for (auto it = checkpoint["textSources"].begin(); it != checkpoint["textSources"].end();
-             ++it)
-            require_covered(it.key());
+        for (auto it = checkpoint["textSources"].object_range().begin();
+             it != checkpoint["textSources"].object_range().end(); ++it)
+            require_covered(it->key());
         if (checkpoint.contains("ownerEvidence"))
-            for (auto it = checkpoint["ownerEvidence"].begin();
-                 it != checkpoint["ownerEvidence"].end(); ++it)
-                require_covered(it.key());
-        for (const auto& batch : checkpoint["batches"]) {
+            for (auto it = checkpoint["ownerEvidence"].object_range().begin();
+                 it != checkpoint["ownerEvidence"].object_range().end(); ++it)
+                require_covered(it->key());
+        for (const auto& batch : checkpoint["batches"].array_range()) {
             if (!batch.is_object() || !batch.contains("diskPreconditions") ||
                 !batch["diskPreconditions"].is_object())
                 throw WorkingViewError("WORKING_SOURCE_UNTRUSTED", "manifest.json",
                                        "Native checkpoint has an invalid retained batch.");
-            for (auto it = batch["diskPreconditions"].begin();
-                 it != batch["diskPreconditions"].end(); ++it)
-                require_covered(it.key());
+            for (auto it = batch["diskPreconditions"].object_range().begin();
+                 it != batch["diskPreconditions"].object_range().end(); ++it)
+                require_covered(it->key());
         }
     }
 
-    static bool checkpoint_has_owner(const nlohmann::json& checkpoint, const std::string& owner,
+    static bool checkpoint_has_owner(const jsoncons::json& checkpoint, const std::string& owner,
                                      const std::string& representation,
                                      const std::string& disk_revision)
     {
@@ -262,26 +264,28 @@ struct WorkingValidationView {
         const auto native = native_owner(owner);
         if (checkpoint.at("textSources").contains(native)) {
             const auto& entry = checkpoint["textSources"][native];
-            if (entry.is_object() && entry.value("diskRevision", std::string{}) == disk_revision)
+            if (entry.is_object() &&
+                json_access::value_or(entry, "diskRevision", std::string{}) == disk_revision)
                 return true;
         }
         if (checkpoint.contains("ownerEvidence") && checkpoint["ownerEvidence"].contains(native)) {
             const auto& entry = checkpoint["ownerEvidence"][native];
-            if (entry.is_object() && entry.value("diskRevision", std::string{}) == disk_revision)
+            if (entry.is_object() &&
+                json_access::value_or(entry, "diskRevision", std::string{}) == disk_revision)
                 return true;
         }
         const auto prefix = native == "project" ? "/" : "/" + native + "/";
-        for (const auto& batch : checkpoint.at("batches")) {
+        for (const auto& batch : checkpoint.at("batches").array_range()) {
             if (!batch.is_object() || !batch.contains("patches") || !batch["patches"].is_array() ||
                 !batch.contains("diskPreconditions") || !batch["diskPreconditions"].is_object())
                 continue;
             if (!batch["diskPreconditions"].contains(native) ||
                 batch["diskPreconditions"][native] != disk_revision)
                 continue;
-            for (const auto& patch : batch["patches"]) {
+            for (const auto& patch : batch["patches"].array_range()) {
                 if (!patch.is_object() || !patch.contains("path") || !patch["path"].is_string())
                     continue;
-                const auto path = patch["path"].get<std::string>();
+                const auto path = patch["path"].as<std::string>();
                 if (native == "project" ? path.starts_with("/")
                                         : path == "/" + native || path.starts_with(prefix))
                     return true;
@@ -301,13 +305,14 @@ struct WorkingValidationView {
             const auto checkpoint =
                 read_safe(root, ".noveltea/editor/native-dirty-state.json", 24 * 1024 * 1024);
             if (checkpoint) {
-                const auto saved = nlohmann::json::parse(*checkpoint, nullptr, false);
+                const auto saved = json_access::parse(*checkpoint).value_or(jsoncons::json::null());
                 if (!saved.is_object() || !saved.contains("checkpoint") ||
                     !saved["checkpoint"].is_object())
                     throw WorkingViewError(
                         "WORKING_SOURCE_UNTRUSTED", "manifest.json",
                         "Working manifest is absent with unreadable recovery state.");
-                const auto data = checkpoint_body(*checkpoint, root, saved.value("projectId", ""));
+                const auto data = checkpoint_body(
+                    *checkpoint, root, json_access::value_or(saved, "projectId", std::string("")));
                 if (checkpoint_dirty(data))
                     throw WorkingViewError(
                         "WORKING_SOURCE_UNTRUSTED", "manifest.json",
@@ -327,9 +332,9 @@ struct WorkingValidationView {
             }
             return std::nullopt;
         }
-        nlohmann::json manifest;
+        jsoncons::json manifest;
         try {
-            manifest = nlohmann::json::parse(*raw);
+            manifest = json_access::parse(*raw).value();
         } catch (...) {
             throw WorkingViewError("WORKING_SOURCE_INVALID", "manifest.json",
                                    "Working-source manifest is malformed JSON.");
@@ -338,7 +343,7 @@ struct WorkingValidationView {
             required_string(manifest, "schema", "manifest.json") !=
                 "noveltea.editor.working-sources" ||
             required_string(manifest, "projectRoot", "manifest.json") != utf8_path(root) ||
-            !manifest.contains("publication") || !manifest["publication"].is_number_unsigned() ||
+            !manifest.contains("publication") || !manifest["publication"].is_uint64() ||
             !manifest.contains("entries") || !manifest["entries"].is_object())
             throw WorkingViewError("WORKING_SOURCE_UNTRUSTED", "manifest.json",
                                    "Working-source publication identity or shape is incompatible.");
@@ -357,8 +362,14 @@ struct WorkingValidationView {
             throw WorkingViewError("WORKING_SOURCE_UNTRUSTED", "manifest.json",
                                    "Saved Project identity cannot be decoded safely.");
         try {
-            const auto parsed = nlohmann::json::parse(decoded.source_json);
-            if (parsed.at("project").at("id") != project_id)
+            const auto parsed = json_access::parse(decoded.source_json);
+            const auto* project = parsed ? json_access::member(*parsed, "project") : nullptr;
+            const auto id =
+                project ? json_access::member_as<std::string>(*project, "id") : std::nullopt;
+            if (!id)
+                throw WorkingViewError("WORKING_SOURCE_UNTRUSTED", "manifest.json",
+                                       "Saved Project has no verifiable Project ID.");
+            if (*id != project_id)
                 throw WorkingViewError("WORKING_SOURCE_UNTRUSTED", "manifest.json",
                                        "Working files belong to a different Project ID.");
         } catch (const WorkingViewError&) {
@@ -372,8 +383,8 @@ struct WorkingValidationView {
         if (!checkpoint && !manifest["entries"].empty())
             throw WorkingViewError("WORKING_SOURCE_UNTRUSTED", "manifest.json",
                                    "Working files have no native recovery checkpoint.");
-        const auto evidence =
-            checkpoint ? checkpoint_body(*checkpoint, root, project_id) : nlohmann::json::object();
+        const auto evidence = checkpoint ? checkpoint_body(*checkpoint, root, project_id)
+                                         : jsoncons::json(jsoncons::json::object());
         if (!manifest["entries"].empty() && !checkpoint_dirty(evidence))
             throw WorkingViewError("WORKING_SOURCE_UNTRUSTED", "manifest.json",
                                    "Working manifest has no corresponding native dirty evidence.");
@@ -387,12 +398,13 @@ struct WorkingValidationView {
                             checkpoint ? std::optional(sha(*checkpoint)) : std::nullopt);
         std::map<std::string, std::optional<std::string>> replacements;
         std::set<std::string> expected_artifacts;
-        for (auto it = manifest["entries"].begin(); it != manifest["entries"].end(); ++it) {
-            const auto owner = it.key();
+        for (auto it = manifest["entries"].object_range().begin();
+             it != manifest["entries"].object_range().end(); ++it) {
+            const auto owner = it->key();
             if (!owner_path(owner))
                 throw WorkingViewError("WORKING_SOURCE_INVALID", owner,
                                        "Working manifest contains an unsupported source owner.");
-            const auto& entry = it.value();
+            const auto& entry = it->value();
             if (!entry.is_object() || entry.size() != 6)
                 throw WorkingViewError("WORKING_SOURCE_INVALID", owner,
                                        "Working manifest has an incompatible owner entry.");
@@ -408,7 +420,7 @@ struct WorkingValidationView {
                 !entry.contains("localStateRevision") ||
                 (!entry["localStateRevision"].is_null() &&
                  (!entry["localStateRevision"].is_string() ||
-                  !digest(entry["localStateRevision"].get<std::string>()))))
+                  !digest(entry["localStateRevision"].as<std::string>()))))
                 throw WorkingViewError("WORKING_SOURCE_INVALID", owner,
                                        "Working source has incompatible revision evidence.");
             if (!entry["localStateRevision"].is_null())
@@ -432,11 +444,11 @@ struct WorkingValidationView {
                                        "Working source revision fields must be hashes or null.");
             const auto published =
                 entry.contains("publishedRevision") && entry["publishedRevision"].is_string()
-                    ? entry["publishedRevision"].get<std::string>()
+                    ? entry["publishedRevision"].as<std::string>()
                     : "";
             const auto pending_revision =
                 entry.contains("pendingRevision") && entry["pendingRevision"].is_string()
-                    ? entry["pendingRevision"].get<std::string>()
+                    ? entry["pendingRevision"].as<std::string>()
                     : "";
             if ((!published.empty() && !digest(published)) ||
                 (!pending_revision.empty() && !digest(pending_revision)) ||

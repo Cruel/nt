@@ -1,7 +1,6 @@
 #include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <noveltea/script/script_runtime.hpp>
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -82,19 +81,19 @@ int main(int argc, char** argv)
     std::uint64_t json_guard = 0;
     const auto json_samples = measure(samples, [&] {
         for (std::size_t i = 0; i < iterations; ++i) {
-            const auto parsed = nlohmann::json::parse(project_text, nullptr, false);
-            if (parsed.is_discarded())
+            const auto parsed = noveltea::core::json_access::parse(project_text);
+            if (!parsed)
                 std::abort();
-            const auto decoded = noveltea::core::decode_compiled_project(parsed, "minimal.json");
-            json_guard += parsed.size() + (decoded ? 1U : 0U);
+            const auto decoded = noveltea::core::decode_compiled_project(*parsed, "minimal.json");
+            json_guard += parsed->size() + (decoded ? 1U : 0U);
         }
     });
     print_metric("json_compiled_project", iterations, json_samples);
 
     const auto invalid_json_samples = measure(samples, [&] {
         for (std::size_t i = 0; i < iterations; ++i) {
-            const auto parsed = nlohmann::json::parse("{\"rooms\":", nullptr, false);
-            if (!parsed.is_discarded())
+            const auto parsed = noveltea::core::json_access::parse("{\"rooms\":");
+            if (parsed)
                 std::abort();
         }
     });

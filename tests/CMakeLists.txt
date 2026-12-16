@@ -1,7 +1,6 @@
 include(Catch)
 
 # Tests that construct JSON wire fixtures are explicit boundary consumers.
-find_package(nlohmann_json CONFIG REQUIRED)
 
 option(NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS "Run offline practical-model render tests" OFF)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
@@ -196,7 +195,6 @@ target_include_directories(noveltea_content_tests PRIVATE
 )
 target_compile_definitions(noveltea_content_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
 )
 set_property(SOURCE core/player_bootstrap_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_ENABLE_MODEL_3D=$<BOOL:${NOVELTEA_ENABLE_MODEL_3D}>
@@ -205,7 +203,7 @@ set_property(SOURCE core/player_bootstrap_tests.cpp APPEND PROPERTY COMPILE_DEFI
 target_link_libraries(noveltea_content_tests PRIVATE
     noveltea_content
     noveltea_domain
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     # This lower-layer test binary has no bimg provider, so it intentionally links
     # the standalone miniz implementation used by the content codecs under test.
     miniz::miniz
@@ -247,13 +245,12 @@ add_executable(noveltea_runtime_tests
 target_include_directories(noveltea_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(noveltea_runtime_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
 )
 target_link_libraries(noveltea_runtime_tests PRIVATE
     noveltea_runtime
     noveltea_content
     noveltea_domain
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_runtime_tests)
@@ -285,14 +282,13 @@ endif()
 target_include_directories(noveltea_presentation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(noveltea_presentation_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
 )
 target_link_libraries(noveltea_presentation_tests PRIVATE
     noveltea_presentation
     noveltea_runtime
     noveltea_content
     noveltea_domain
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     Catch2::Catch2WithMain
 )
 if(TARGET ozz_offline AND TARGET noveltea_model_preparation)
@@ -321,7 +317,6 @@ target_compile_definitions(noveltea_script_lua_tests PRIVATE
     SOL_NO_EXCEPTIONS=1
     SOL_NO_RTTI=1
     SOL_ALL_SAFETIES_ON=1
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
 )
 target_link_libraries(noveltea_script_lua_tests PRIVATE
     noveltea_script_lua
@@ -331,7 +326,7 @@ target_link_libraries(noveltea_script_lua_tests PRIVATE
     noveltea_domain
     Lua::Lua
     sol2::sol2
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_script_lua_tests)
@@ -365,11 +360,9 @@ target_compile_definitions(noveltea_host_tests PRIVATE
 )
 target_link_libraries(noveltea_host_tests PRIVATE
     noveltea_engine
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     Catch2::Catch2WithMain
 )
-target_compile_definitions(noveltea_host_tests PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 noveltea_attach_runtime_assets(noveltea_host_tests)
 catch_discover_tests(noveltea_host_tests)
 # This standalone witness requires a freshly exported Fixture C package.
@@ -380,9 +373,9 @@ target_include_directories(noveltea_fixture_c_scrub_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src")
 target_compile_definitions(noveltea_fixture_c_scrub_tests PRIVATE
     NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    )
 target_link_libraries(noveltea_fixture_c_scrub_tests PRIVATE
-    noveltea_engine nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+    noveltea_engine noveltea_jsoncons Catch2::Catch2WithMain)
 noveltea_attach_runtime_assets(noveltea_fixture_c_scrub_tests)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AND
@@ -509,11 +502,8 @@ add_library(noveltea_player_bootstrap_test_support OBJECT
 target_include_directories(noveltea_player_bootstrap_test_support PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/include"
 )
-target_compile_definitions(noveltea_player_bootstrap_test_support PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
-)
 target_link_libraries(noveltea_player_bootstrap_test_support PRIVATE
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     miniz::miniz
 )
 noveltea_apply_runtime_compiler_policy(noveltea_player_bootstrap_test_support)
@@ -528,27 +518,14 @@ target_include_directories(noveltea_daemon_test_support PUBLIC
     "${CMAKE_SOURCE_DIR}/tools/editor_tool"
     "${CMAKE_SOURCE_DIR}/engine/include"
 )
-target_compile_definitions(noveltea_daemon_test_support PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
-)
 target_link_libraries(noveltea_daemon_test_support PRIVATE
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     miniz::miniz
     noveltea_xxhash
 )
 if(WIN32)
     target_compile_definitions(noveltea_daemon_test_support PRIVATE
         NOVELTEA_DAEMON_TEST_SUPPORT=1)
-    # This test support library compiles the same daemon broker translation unit
-    # as noveltea_tooling_native. Keep its Windows JSON syntax verifier bound to
-    # the same pinned jsoncons headers (not just the production target).
-    include(FetchContent)
-    FetchContent_GetProperties(noveltea_jsoncons)
-    if(NOT noveltea_jsoncons_SOURCE_DIR)
-        message(FATAL_ERROR "Pinned jsoncons source is unavailable for daemon tests")
-    endif()
-    target_include_directories(noveltea_daemon_test_support SYSTEM PRIVATE
-        "${noveltea_jsoncons_SOURCE_DIR}/include")
     target_link_libraries(noveltea_daemon_test_support PRIVATE advapi32)
 endif()
 noveltea_apply_policy_warnings(noveltea_daemon_test_support)
@@ -561,11 +538,10 @@ target_include_directories(noveltea_daemon_tests PRIVATE
 )
 target_compile_definitions(noveltea_daemon_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
 )
 target_link_libraries(noveltea_daemon_tests PRIVATE
     noveltea_daemon_test_support
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     Catch2::Catch2WithMain
 )
 noveltea_apply_policy_warnings(noveltea_daemon_tests)
@@ -581,7 +557,7 @@ target_include_directories(noveltea_windows_project_watcher_tests PRIVATE
 )
 target_link_libraries(noveltea_windows_project_watcher_tests PRIVATE
     noveltea_daemon_test_support
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
 )
 noveltea_apply_runtime_compiler_policy(noveltea_windows_project_watcher_tests)
 noveltea_apply_policy_warnings(noveltea_windows_project_watcher_tests)
@@ -603,13 +579,10 @@ target_include_directories(noveltea_runtime_cache_test_support PUBLIC
     "${CMAKE_SOURCE_DIR}/tools/editor_tool"
     "${CMAKE_SOURCE_DIR}/engine/include"
 )
-target_compile_definitions(noveltea_runtime_cache_test_support PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
-)
 target_link_libraries(noveltea_runtime_cache_test_support PRIVATE
     noveltea_project_authoring_session
     noveltea_content
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     miniz::miniz
 )
 noveltea_apply_policy_warnings(noveltea_runtime_cache_test_support)
@@ -623,13 +596,12 @@ target_include_directories(noveltea_runtime_cache_probe_tests PRIVATE
 )
 target_compile_definitions(noveltea_runtime_cache_probe_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
 )
 target_link_libraries(noveltea_runtime_cache_probe_tests PRIVATE
     noveltea_runtime_cache_test_support
     noveltea_project_authoring_session
     noveltea_content
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
     Catch2::Catch2WithMain
 )
 noveltea_apply_policy_warnings(noveltea_runtime_cache_probe_tests)
@@ -658,11 +630,10 @@ if(TARGET noveltea_tooling_native)
     target_compile_definitions(noveltea_tooling_tests PRIVATE
         NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         NOVELTEA_TEST_ENGINE_WORKER="$<TARGET_FILE:noveltea-engine-worker>"
-        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
     )
     target_link_libraries(noveltea_tooling_tests PRIVATE
         noveltea_tooling_native
-        nlohmann_json::nlohmann_json
+        noveltea_jsoncons
         Catch2::Catch2WithMain
     )
     noveltea_apply_policy_warnings(noveltea_tooling_tests)
@@ -739,6 +710,7 @@ target_compile_definitions(noveltea_asset_tests PRIVATE
 )
 target_link_libraries(noveltea_asset_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     bgfx::bgfx
     miniz::miniz
     Catch2::Catch2WithMain
@@ -777,6 +749,7 @@ target_compile_definitions(noveltea_asset_telemetry_tests PRIVATE
 )
 target_link_libraries(noveltea_asset_telemetry_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     bgfx::bgfx
     miniz::miniz
     Catch2::Catch2WithMain
@@ -818,6 +791,7 @@ target_compile_definitions(noveltea_render_backend_tests PRIVATE
     NOVELTEA_ENABLE_MODEL_VRM=$<BOOL:${NOVELTEA_ENABLE_MODEL_VRM}>)
 target_link_libraries(noveltea_render_backend_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     bgfx::bgfx
     Catch2::Catch2WithMain
 )
@@ -892,6 +866,7 @@ target_compile_definitions(noveltea_ui_tests PRIVATE
 )
 target_link_libraries(noveltea_ui_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_ui_tests)
@@ -916,6 +891,7 @@ target_compile_definitions(noveltea_ui_backend_tests PRIVATE
 )
 target_link_libraries(noveltea_ui_backend_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     miniz::miniz
     RmlUi::Core
     rmlui_bgfx::rmlui_bgfx
@@ -1350,10 +1326,8 @@ if(NOVELTEA_BUILD_FUZZERS)
         target_link_libraries("${_noveltea_fuzz_target}" PRIVATE
             noveltea_domain
             noveltea_content
-            nlohmann_json::nlohmann_json
+            noveltea_jsoncons
         )
-        target_compile_definitions("${_noveltea_fuzz_target}" PRIVATE
-            ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
         noveltea_configure_fuzz_target("${_noveltea_fuzz_target}")
         if(NOT NOVELTEA_USE_LIBFUZZER)
             add_test(NAME "${_noveltea_fuzz_target}_smoke" COMMAND "${_noveltea_fuzz_target}")
@@ -1369,10 +1343,8 @@ if(NOVELTEA_BUILD_FUZZERS)
     target_link_libraries(noveltea_fuzz_compiled_project_decoder PRIVATE
         noveltea_domain
         noveltea_content
-        nlohmann_json::nlohmann_json
+        noveltea_jsoncons
     )
-    target_compile_definitions(noveltea_fuzz_compiled_project_decoder PRIVATE
-        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
     noveltea_configure_fuzz_target(noveltea_fuzz_compiled_project_decoder)
     if(NOT NOVELTEA_USE_LIBFUZZER)
         add_test(

@@ -197,6 +197,9 @@ data:
     duplicate_story.unlink()
     assert coverage('--test-report', story / 'not-a-report.json', code=1)['diagnostics'][0][
         'code'] == 'coverage.test-report-invalid'
+    test_report.write_text('{malformed')
+    assert any(d['code'] == 'coverage.test-report-invalid'
+               for d in coverage('--test-report', test_report, code=1)['diagnostics'])
     scene.write_text(scene.read_text().replace(
         'narrativeRefs: [event.question-ivo, milestone.accept-investigation]',
         'narrativeRefs: event.question-ivo'))

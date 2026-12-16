@@ -1,6 +1,7 @@
+#include "../support/json_catch_string_makers.hpp"
 #include <catch2/catch_test_macros.hpp>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <noveltea/core/package_export.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
@@ -47,9 +48,9 @@ void write_file(const std::filesystem::path& path, std::string_view text)
     REQUIRE(file.good());
 }
 
-nlohmann::json make_material_metadata()
+jsoncons::json make_material_metadata()
 {
-    return nlohmann::json::parse(R"json({
+    return noveltea::core::json_access::parse(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
         "ui/noise_panel":{
@@ -84,7 +85,8 @@ nlohmann::json make_material_metadata()
       "materials":{
         "ui/noise_panel":{"role":"rmlui-decorator","shader":"ui/noise_panel"}
       }
-    })json");
+    })json")
+        .value();
 }
 
 std::set<std::string> required_paths_for(const ShaderMaterialProject& project,
@@ -115,16 +117,16 @@ void write_required_shader_bins(const std::filesystem::path& root,
     }
 }
 
-void pin_required_shader_hashes(nlohmann::json& metadata)
+void pin_required_shader_hashes(jsoncons::json& metadata)
 {
     constexpr std::string_view prefix = "project:/";
-    for (auto& [name, shader] : metadata.at("shaders").items()) {
-        (void)name;
-        for (auto& [stage_name, stage] : shader.at("stages").items()) {
-            (void)stage_name;
-            for (auto& [variant, compiled] : stage.at("compiled").items()) {
-                (void)variant;
-                const auto logical_path = compiled.at("runtimePath").get<std::string>();
+    for (auto& shader_entry : metadata.at("shaders").object_range()) {
+        auto& shader = shader_entry.value();
+        for (auto& stage_entry : shader.at("stages").object_range()) {
+            auto& stage = stage_entry.value();
+            for (auto& compiled_entry : stage.at("compiled").object_range()) {
+                auto& compiled = compiled_entry.value();
+                const auto logical_path = compiled.at("runtimePath").as<std::string>();
                 REQUIRE(std::string_view(logical_path).starts_with(prefix));
                 const auto bytes = "shader-bytes:" + logical_path.substr(prefix.size());
                 compiled["byteHash"] = "sha256:" + noveltea::core::sha256_hex(std::as_bytes(
@@ -135,13 +137,13 @@ void pin_required_shader_hashes(nlohmann::json& metadata)
     }
 }
 
-nlohmann::json make_project()
+jsoncons::json make_project()
 {
     std::ifstream fixture(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                           "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(fixture.good());
-    auto project = nlohmann::json::parse(fixture, nullptr, false);
-    REQUIRE_FALSE(project.is_discarded());
+    auto project = noveltea::core::json_access::parse(fixture).value();
+
     return project;
 }
 
@@ -169,7 +171,7 @@ std::map<std::string, std::vector<std::byte>> read_package_entries(std::span<con
 
 TEST_CASE("ProjectPackageWriter exports runtime shader material metadata and required variants")
 {
-    nlohmann::json metadata = make_material_metadata();
+    jsoncons::json metadata = make_material_metadata();
     pin_required_shader_hashes(metadata);
     const auto parsed = parse_shader_material_project_json_value(metadata);
     REQUIRE(parsed.project.has_value());
@@ -183,12 +185,15 @@ TEST_CASE("ProjectPackageWriter exports runtime shader material metadata and req
     options.project_name = "Material Package";
     options.project_version = "1.0";
     options.created_by = "test";
-    options.display = nlohmann::json{{"reference_resolution", {{"width", 1920}, {"height", 1080}}},
-                                     {"world_raster_policy", "capped"},
-                                     {"bar_color", "#000000"}};
-    options.accessibility =
-        nlohmann::json{{"ui_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}},
-                       {"text_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}}};
+    options.display = jsoncons::json(jsoncons::json::object(
+        {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+         {"world_raster_policy", "capped"},
+         {"bar_color", "#000000"}}));
+    options.accessibility = jsoncons::json(jsoncons::json::object(
+        {{"ui_scale",
+          jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+         {"text_scale",
+          jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}}));
     options.shader_asset_root = temp / "shaders";
     options.shader_variants = {"glsl-330", "essl-300"};
     options.shader_material_metadata = metadata;
@@ -211,11 +216,11 @@ TEST_CASE("ProjectPackageWriter exports runtime shader material metadata and req
     const auto& metadata_bytes = entries.at("shader-materials.json");
     const std::string metadata_text(reinterpret_cast<const char*>(metadata_bytes.data()),
                                     metadata_bytes.size());
-    const auto runtime_metadata = nlohmann::json::parse(metadata_text);
+    const auto runtime_metadata = noveltea::core::json_access::parse(metadata_text).value();
     CHECK(runtime_metadata["shaders"]["ui/noise_panel"]["stages"]["vertex"].find("source") ==
-          runtime_metadata["shaders"]["ui/noise_panel"]["stages"]["vertex"].end());
+          (runtime_metadata["shaders"]["ui/noise_panel"]["stages"]["vertex"]).object_range().end());
     CHECK(runtime_metadata["shaders"]["ui/noise_panel"]["stages"]["vertex"].find("source_text") ==
-          runtime_metadata["shaders"]["ui/noise_panel"]["stages"]["vertex"].end());
+          (runtime_metadata["shaders"]["ui/noise_panel"]["stages"]["vertex"]).object_range().end());
 
     const auto reparsed = parse_shader_material_project_json(metadata_text);
     REQUIRE(reparsed.project.has_value());
@@ -230,20 +235,20 @@ TEST_CASE("ProjectPackageWriter exports runtime shader material metadata and req
 
 TEST_CASE("ProjectPackageWriter exports required derived source-program shader binaries")
 {
-    nlohmann::json metadata = make_material_metadata();
+    jsoncons::json metadata = make_material_metadata();
     auto& shader = metadata["shaders"]["ui/noise_panel"];
-    shader["stages"]["vertex"]["compiled"] = nlohmann::json::object({
+    shader["stages"]["vertex"]["compiled"] = jsoncons::json::object({
         {"glsl-330",
-         nlohmann::json::object({
+         jsoncons::json::object({
              {"runtimePath", "project:/shaders/derived/glsl-330/program-abc.vs.bin"},
              {"byteHash",
               "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
              {"byteSize", std::uint64_t{1}},
          })},
     });
-    shader["stages"]["fragment"]["compiled"] = nlohmann::json::object({
+    shader["stages"]["fragment"]["compiled"] = jsoncons::json::object({
         {"glsl-330",
-         nlohmann::json::object({
+         jsoncons::json::object({
              {"runtimePath", "project:/shaders/derived/glsl-330/program-abc.fs.bin"},
              {"byteHash",
               "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
@@ -265,12 +270,15 @@ TEST_CASE("ProjectPackageWriter exports required derived source-program shader b
     options.project_name = "Derived Material Package";
     options.project_version = "1.0";
     options.created_by = "test";
-    options.display = nlohmann::json{{"reference_resolution", {{"width", 1920}, {"height", 1080}}},
-                                     {"world_raster_policy", "capped"},
-                                     {"bar_color", "#000000"}};
-    options.accessibility =
-        nlohmann::json{{"ui_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}},
-                       {"text_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}}};
+    options.display = jsoncons::json(jsoncons::json::object(
+        {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+         {"world_raster_policy", "capped"},
+         {"bar_color", "#000000"}}));
+    options.accessibility = jsoncons::json(jsoncons::json::object(
+        {{"ui_scale",
+          jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+         {"text_scale",
+          jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}}));
     options.shader_asset_root = temp / "shaders";
     options.shader_variants = {"glsl-330"};
     options.shader_material_metadata = metadata;
@@ -291,7 +299,7 @@ TEST_CASE("ProjectPackageWriter exports required derived source-program shader b
 
 TEST_CASE("ProjectPackageWriter fails when required material shader binaries are missing")
 {
-    const nlohmann::json metadata = make_material_metadata();
+    const jsoncons::json metadata = make_material_metadata();
     const auto parsed = parse_shader_material_project_json_value(metadata);
     REQUIRE(parsed.project.has_value());
 
@@ -306,12 +314,15 @@ TEST_CASE("ProjectPackageWriter fails when required material shader binaries are
     PackageExportOptions options;
     options.project_name = "Material Package";
     options.project_version = "1.0";
-    options.display = nlohmann::json{{"reference_resolution", {{"width", 1920}, {"height", 1080}}},
-                                     {"world_raster_policy", "capped"},
-                                     {"bar_color", "#000000"}};
-    options.accessibility =
-        nlohmann::json{{"ui_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}},
-                       {"text_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}}};
+    options.display = jsoncons::json(jsoncons::json::object(
+        {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+         {"world_raster_policy", "capped"},
+         {"bar_color", "#000000"}}));
+    options.accessibility = jsoncons::json(jsoncons::json::object(
+        {{"ui_scale",
+          jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+         {"text_scale",
+          jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}}));
     options.shader_asset_root = temp / "shaders";
     options.shader_variants = {"glsl-330", "essl-300"};
     options.shader_material_metadata = metadata;

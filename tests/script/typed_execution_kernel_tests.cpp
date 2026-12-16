@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
@@ -13,14 +14,14 @@
 #include <string>
 #include <string_view>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace noveltea::script::test {
 namespace {
 
 using TypedExecutionKernel = runtime::RuntimeExecutor;
 
-nlohmann::json load_fixture_document(std::string_view filename)
+jsoncons::json load_fixture_document(std::string_view filename)
 {
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -28,12 +29,12 @@ nlohmann::json load_fixture_document(std::string_view filename)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     return document;
 }
 
-core::CompiledProject decode_fixture_document(nlohmann::json document, std::string_view filename)
+core::CompiledProject decode_fixture_document(jsoncons::json document, std::string_view filename)
 {
     auto decoded = core::decode_compiled_project(document, std::string(filename));
     if (!decoded)
@@ -146,47 +147,62 @@ TEST_CASE("Scene gameplay effect batches commit atomically and preserve earlier 
     RuntimeFixture fixture;
     auto document = load_fixture_document("scene-program.json");
     auto& scenes = document["definitions"]["scenes"];
-    auto opening = std::find_if(scenes.begin(), scenes.end(), [](const nlohmann::json& scene) {
-        return scene.value("id", "") == "opening";
-    });
-    REQUIRE(opening != scenes.end());
-    (*opening)["program"]["events"] = nlohmann::json::array(
-        {{{"completionDependencies", nlohmann::json::array()},
-          {"id", "first-commit"},
-          {"instruction",
-           {{"id", "first-commit"},
-            {"kind", "gameplay-effect-batch"},
-            {"operations",
-             nlohmann::json::array(
-                 {{{"id", "branch"},
-                   {"kind", "if"},
-                   {"condition", {{"kind", "always"}}},
-                   {"then",
-                    nlohmann::json::array({{{"id", "set-count"},
-                                            {"kind", "set-global-property"},
-                                            {"property", {{"id", "count"}, {"kind", "property"}}},
-                                            {"value", 4}}})},
-                   {"else", nlohmann::json::array()}}})}}},
-          {"timeline", {{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}}}},
-         {{"completionDependencies", nlohmann::json::array()},
-          {"id", "atomic-failure"},
-          {"instruction",
-           {{"id", "atomic-failure"},
-            {"kind", "gameplay-effect-batch"},
-            {"operations", nlohmann::json::array(
-                               {{{"id", "set-count"},
-                                 {"kind", "set-global-property"},
-                                 {"property", {{"id", "count"}, {"kind", "property"}}},
-                                 {"value", 9}},
-                                {{"id", "consume-key"},
-                                 {"kind", "consume-quantity"},
-                                 {"mode", "exact"},
-                                 {"source",
-                                  {{"kind", "interactable"},
-                                   {"interactable", {{"id", "key"}, {"kind", "interactable"}}}}},
-                                 {"quantity", 2}}})}}},
-          {"timeline", {{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}}}}});
-    (*opening)["terminal"] = {{"kind", "complete-game"}};
+    auto opening = std::find_if((scenes).array_range().begin(), (scenes).array_range().end(),
+                                [](const jsoncons::json& scene) {
+                                    return noveltea::core::json_access::value_or(
+                                               scene, "id", std::string("")) == "opening";
+                                });
+    REQUIRE(opening != (scenes).array_range().end());
+    (*opening)["program"]["events"] = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"completionDependencies", jsoncons::json::array()},
+              {"id", "first-commit"},
+              {"instruction",
+               jsoncons::json::object(
+                   {{"id", "first-commit"},
+                    {"kind", "gameplay-effect-batch"},
+                    {"operations",
+                     jsoncons::json::array({jsoncons::json::object(
+                         {{"id", "branch"},
+                          {"kind", "if"},
+                          {"condition", jsoncons::json::object({{"kind", "always"}})},
+                          {"then", jsoncons::json::array({jsoncons::json::object(
+                                       {{"id", "set-count"},
+                                        {"kind", "set-global-property"},
+                                        {"property", jsoncons::json::object(
+                                                         {{"id", "count"}, {"kind", "property"}})},
+                                        {"value", 4}})})},
+                          {"else", jsoncons::json::array()}})})}})},
+              {"timeline",
+               jsoncons::json::object({{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}})}}),
+         jsoncons::json::object(
+             {{"completionDependencies", jsoncons::json::array()},
+              {"id", "atomic-failure"},
+              {"instruction",
+               jsoncons::json::object(
+                   {{"id", "atomic-failure"},
+                    {"kind", "gameplay-effect-batch"},
+                    {"operations",
+                     jsoncons::json::array(
+                         {jsoncons::json::object(
+                              {{"id", "set-count"},
+                               {"kind", "set-global-property"},
+                               {"property",
+                                jsoncons::json::object({{"id", "count"}, {"kind", "property"}})},
+                               {"value", 9}}),
+                          jsoncons::json::object(
+                              {{"id", "consume-key"},
+                               {"kind", "consume-quantity"},
+                               {"mode", "exact"},
+                               {"source", jsoncons::json::object(
+                                              {{"kind", "interactable"},
+                                               {"interactable",
+                                                jsoncons::json::object(
+                                                    {{"id", "key"}, {"kind", "interactable"}})}})},
+                               {"quantity", 2}})})}})},
+              {"timeline", jsoncons::json::object(
+                               {{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}})}})});
+    (*opening)["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
 
     auto project = decode_fixture_document(std::move(document), "scene-atomic-batch.json");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
@@ -205,35 +221,44 @@ TEST_CASE("root Scene return preserves a committed directed Room change")
     RuntimeFixture fixture;
     auto document = load_fixture_document("comprehensive.json");
     auto& start = *std::find_if(
-        document["definitions"]["rooms"].begin(), document["definitions"]["rooms"].end(),
-        [](const nlohmann::json& room) { return room.value("id", "") == "start"; });
-    start["lifecycle"]["canLeave"] = {
+        (document["definitions"]["rooms"]).array_range().begin(),
+        (document["definitions"]["rooms"]).array_range().end(), [](const jsoncons::json& room) {
+            return noveltea::core::json_access::value_or(room, "id", std::string("")) == "start";
+        });
+    start["lifecycle"]["canLeave"] = jsoncons::json::object({
         {"kind", "global-property-comparison"},
-        {"property", {{"id", "count"}, {"kind", "property"}}},
+        {"property", jsoncons::json::object({{"id", "count"}, {"kind", "property"}})},
         {"operator", "greater"},
         {"value", 999},
-    };
+    });
     auto& hall = *std::find_if(
-        document["definitions"]["rooms"].begin(), document["definitions"]["rooms"].end(),
-        [](const nlohmann::json& room) { return room.value("id", "") == "hall"; });
-    hall["description"] = {{"markup", "plain"},
-                           {"source", {{"kind", "inline"}, {"text", "Hall."}}}};
-    for (auto& exit : hall["exits"])
-        exit["condition"] = {{"kind", "always"}};
+        (document["definitions"]["rooms"]).array_range().begin(),
+        (document["definitions"]["rooms"]).array_range().end(), [](const jsoncons::json& room) {
+            return noveltea::core::json_access::value_or(room, "id", std::string("")) == "hall";
+        });
+    hall["description"] = jsoncons::json::object(
+        {{"markup", "plain"},
+         {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Hall."}})}});
+    for (auto& exit : (hall["exits"]).array_range())
+        exit["condition"] = jsoncons::json::object({{"kind", "always"}});
 
     auto opening = std::find_if(
-        document["definitions"]["scenes"].begin(), document["definitions"]["scenes"].end(),
-        [](const nlohmann::json& scene) { return scene.value("id", "") == "opening"; });
-    REQUIRE(opening != document["definitions"]["scenes"].end());
-    (*opening)["program"]["events"] = nlohmann::json::array(
-        {{{"completionDependencies", nlohmann::json::array()},
-          {"id", "change-room"},
-          {"instruction",
-           {{"id", "change-room"},
-            {"kind", "directed-room-change"},
-            {"room", {{"kind", "room"}, {"id", "hall"}}}}},
-          {"timeline", {{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}}}}});
-    (*opening)["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+        (document["definitions"]["scenes"]).array_range().begin(),
+        (document["definitions"]["scenes"]).array_range().end(), [](const jsoncons::json& scene) {
+            return noveltea::core::json_access::value_or(scene, "id", std::string("")) == "opening";
+        });
+    REQUIRE(opening != (document["definitions"]["scenes"]).array_range().end());
+    (*opening)["program"]["events"] = jsoncons::json::array({jsoncons::json::object(
+        {{"completionDependencies", jsoncons::json::array()},
+         {"id", "change-room"},
+         {"instruction",
+          jsoncons::json::object(
+              {{"id", "change-room"},
+               {"kind", "directed-room-change"},
+               {"room", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})}})},
+         {"timeline",
+          jsoncons::json::object({{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}})}})});
+    (*opening)["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
 
     auto project = decode_fixture_document(std::move(document), "scene-change-room-return.json");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);

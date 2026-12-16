@@ -2,6 +2,7 @@
 #include "native_cli_platform_stage.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <miniz/miniz.h>
 
 #include <array>
@@ -16,6 +17,7 @@
 namespace {
 namespace fs = std::filesystem;
 using Json = noveltea::cli::PlatformJson;
+namespace ja = noveltea::core::json_access;
 
 void require(bool condition, std::string_view message)
 {
@@ -134,78 +136,85 @@ void cross_host_export(const fs::path& root)
     write(template_root / "bin/player", player_bytes);
     write(template_root / "symbols/player.dSYM/Contents/Resources/DWARF/player", symbol_bytes);
     write(root / "icon.png", "fixture-icon");
-    Json descriptor{
-        {"templateId", "macos-fixture"},
-        {"buildId", "build-123"},
-        {"capabilities", Json::array({"external-url"})},
-        {"macosDependencies", Json::array({"/usr/lib/libSystem.B.dylib"})},
-        {"macosRpaths", Json::array({"@executable_path/../Frameworks"})},
-        {"macosMachO", Json::array({{{"path", "bin/player"},
+    Json descriptor = Json::object(
+        {{"templateId", "macos-fixture"},
+         {"buildId", "build-123"},
+         {"capabilities", Json::array({"external-url"})},
+         {"macosDependencies", Json::array({"/usr/lib/libSystem.B.dylib"})},
+         {"macosRpaths", Json::array({"@executable_path/../Frameworks"})},
+         {"macosMachO",
+          Json::array({Json::object({{"path", "bin/player"},
                                      {"dependencies", Json::array({"/usr/lib/libSystem.B.dylib"})},
                                      {"rpaths", Json::array({"@executable_path/../Frameworks"})},
-                                     {"uuid", "01020304-0506-0708-090a-0b0c0d0e0f10"}}})},
-        {"files", Json::array({{{"path", "bin/player"},
-                                {"role", "player"},
-                                {"size", player_bytes.size()},
-                                {"sha256", sha(player_bytes)},
-                                {"mode", 0755}},
-                               {{"path", "symbols/player.dSYM/Contents/Resources/DWARF/player"},
-                                {"role", "symbol"},
-                                {"size", symbol_bytes.size()},
-                                {"sha256", sha(symbol_bytes)},
-                                {"mode", 0644}}})}};
-    write(template_root / "template.json", descriptor.dump());
+                                     {"uuid", "01020304-0506-0708-090a-0b0c0d0e0f10"}})})},
+         {"files",
+          Json::array(
+              {Json::object({{"path", "bin/player"},
+                             {"role", "player"},
+                             {"size", player_bytes.size()},
+                             {"sha256", sha(player_bytes)},
+                             {"mode", 0755}}),
+               Json::object({{"path", "symbols/player.dSYM/Contents/Resources/DWARF/player"},
+                             {"role", "symbol"},
+                             {"size", symbol_bytes.size()},
+                             {"sha256", sha(symbol_bytes)},
+                             {"mode", 0644}})})}});
+    write(template_root / "template.json", ja::dump(descriptor));
     write(template_root / ".noveltea-template.json", "{}");
-    Json admission{{"profile", Json::object()},
-                   {"project",
-                    {{"settings",
-                      {{"app",
-                        {{"applicationId", "com.example.fixture"},
-                         {"displayName", "Tea Fixture"},
-                         {"saveNamespace", "tea-fixture"},
-                         {"versionName", "1.0.0"},
-                         {"defaultLocale", "en"}}}}}}}};
-    Json profile{{"target", "macos"},
-                 {"architecture", "arm64"},
-                 {"buildFlavor", "release"},
-                 {"desktop", {{"artifact", "app-bundle"}, {"executableName", "Tea"}}},
-                 {"packageAccess", "bundle-resource"},
-                 {"localization", Json::object()},
-                 {"assetMemory", {{"kind", "builtin"}, {"preset", "balanced"}}},
-                 {"includeDebugSymbols", true}};
-    const Json package_options{{"kind", "runtime"},
-                               {"display",
-                                {{"reference_resolution", {{"width", 1280}, {"height", 720}}},
-                                 {"world_raster_policy", "pixel-perfect"},
-                                 {"bar_color", "#000000"}}},
-                               {"accessibility", {{"ui_scale", 1.0}, {"text_scale", 1.0}}}};
+    Json admission = Json::object(
+        {{"profile", Json::object()},
+         {"project",
+          Json::object(
+              {{"settings",
+                Json::object({{"app", Json::object({{"applicationId", "com.example.fixture"},
+                                                    {"displayName", "Tea Fixture"},
+                                                    {"saveNamespace", "tea-fixture"},
+                                                    {"versionName", "1.0.0"},
+                                                    {"defaultLocale", "en"}})}})}})}});
+    Json profile = Json::object(
+        {{"target", "macos"},
+         {"architecture", "arm64"},
+         {"buildFlavor", "release"},
+         {"desktop", Json::object({{"artifact", "app-bundle"}, {"executableName", "Tea"}})},
+         {"packageAccess", "bundle-resource"},
+         {"localization", Json::object()},
+         {"assetMemory", Json::object({{"kind", "builtin"}, {"preset", "balanced"}})},
+         {"includeDebugSymbols", true}});
+    const Json package_options = Json::object(
+        {{"kind", "runtime"},
+         {"display",
+          Json::object({{"reference_resolution", Json::object({{"width", 1280}, {"height", 720}})},
+                        {"world_raster_policy", "pixel-perfect"},
+                        {"bar_color", "#000000"}})},
+         {"accessibility", Json::object({{"ui_scale", 1.0}, {"text_scale", 1.0}})}});
     noveltea::cli::PlatformExportTools tools;
     tools.cancelled = [] { return false; };
     tools.prepare_package = [&](const Json&, const Json&, const fs::path& path) {
         write(path, "package-contents");
-        return Json{{"ok", true},
-                    {"artifact",
-                     {{"compiledProject", Json::object()}, {"packageOptions", package_options}}}};
+        return Json(
+            Json::object({{"ok", true},
+                          {"artifact", Json::object({{"compiledProject", Json::object()},
+                                                     {"packageOptions", package_options}})}}));
     };
     tools.resize_image = [&](const Json& request) {
-        write(request.at("outputPath").get<std::string>(), "\x89PNG\r\n\x1a\nfixture");
-        return Json{{"ok", true}};
+        write(request.at("outputPath").as<std::string>(), "\x89PNG\r\n\x1a\nfixture");
+        return Json(Json::object({{"ok", true}}));
     };
     tools.create_archive = [&](const Json& request) {
         mz_zip_archive zip{};
-        const auto filename = request.at("outputPath").get<std::string>();
+        const auto filename = request.at("outputPath").as<std::string>();
         require(mz_zip_writer_init_file(&zip, filename.c_str(), 0) != 0,
                 "Cannot create fixture ZIP.");
-        for (const auto& entry : request.at("entries")) {
-            const auto src = entry.at("sourcePath").get<std::string>();
-            const auto dst = entry.at("archivePath").get<std::string>();
+        for (const auto& entry : request.at("entries").array_range()) {
+            const auto src = entry.at("sourcePath").as<std::string>();
+            const auto dst = entry.at("archivePath").as<std::string>();
             require(mz_zip_writer_add_file(&zip, dst.c_str(), src.c_str(), nullptr, 0,
                                            MZ_DEFAULT_LEVEL) != 0,
                     "Cannot add fixture ZIP entry.");
         }
         require(mz_zip_writer_finalize_archive(&zip) != 0, "Cannot finalize fixture ZIP.");
         mz_zip_writer_end(&zip);
-        return Json{{"ok", true}};
+        return Json(Json::object({{"ok", true}}));
     };
     tools.physical_sources_current = [](const Json&) { return true; };
     const noveltea::cli::PlatformResolvedExportSettings settings{};
@@ -215,7 +224,7 @@ void cross_host_export(const fs::path& root)
         const auto result = noveltea::cli::stage_native_platform_export(
             admission, profile, descriptor, template_root, root / "icon.png", destination, false,
             false, false, false, settings, lock, tools, [] { return true; });
-        require(result.envelope.value("success", false), result.envelope.dump());
+        require(ja::value_or(result.envelope, "success", false), ja::dump(result.envelope));
     }
     require(fs::exists(destination / "Contents/MacOS/Tea"), "macOS player missing.");
     require(fs::exists(destination / "Contents/Resources/game.ntpkg"), "macOS package missing.");
@@ -229,14 +238,14 @@ void cross_host_export(const fs::path& root)
 
     auto bad = descriptor;
     bad["macosMachO"][0]["uuid"] = "deadbeef-0000-0000-0000-000000000000";
-    write(template_root / "template.json", bad.dump());
+    write(template_root / "template.json", ja::dump(bad));
     const auto bad_destination = root / "Tampered.app";
     {
         noveltea::cli::PlatformPublicationLock lock(bad_destination);
         const auto result = noveltea::cli::stage_native_platform_export(
             admission, profile, bad, template_root, root / "icon.png", bad_destination, false,
             false, false, false, settings, lock, tools, [] { return true; });
-        require(!result.envelope.value("success", true), "Tampered Mach-O was accepted.");
+        require(!ja::value_or(result.envelope, "success", true), "Tampered Mach-O was accepted.");
         require(result.envelope.at("diagnostics")[0]["code"] == "platform-template-macho",
                 "Tampered Mach-O failed at the wrong boundary.");
     }

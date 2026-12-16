@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/flow_executor.hpp>
 #include <noveltea/core/layout_policies.hpp>
@@ -14,7 +15,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <chrono>
 #include <algorithm>
@@ -40,7 +41,7 @@ template<class Id> Id id(std::string value)
 }
 
 CompiledProject load_fixture(std::string_view filename,
-                             const std::function<void(nlohmann::json&)>& amend = {})
+                             const std::function<void(jsoncons::json&)>& amend = {})
 {
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -48,8 +49,8 @@ CompiledProject load_fixture(std::string_view filename,
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     if (amend)
         amend(document);
     auto decoded = decode_compiled_project(document, std::string(filename));
@@ -202,20 +203,20 @@ TEST_CASE("SaveState persists desired Camera View but no finite interpolation pr
     REQUIRE(encoded.value()["presentation"]["stageNodes"].size() == 1);
     const auto& record = encoded.value()["presentation"]["stageNodes"][0];
     CHECK(record["slot"] == "default");
-    CHECK(record["address"]["terminal"] == nlohmann::json::array({"camera"}));
+    CHECK(record["address"]["terminal"] == jsoncons::json::array({"camera"}));
     CHECK(record["feature"]["kind"] == "camera");
     CHECK(record["transform"].is_null());
     CHECK_FALSE(encoded.value()["presentation"].contains("cameraViews"));
     auto wrong_address = encoded.value();
     wrong_address["presentation"]["stageNodes"][0]["address"]["terminal"] =
-        nlohmann::json::array({"other"});
+        jsoncons::json::array({"other"});
     CHECK_FALSE(decode_save_state_wire(wrong_address, "mismatched-camera-node.json"));
     CHECK(encoded.value()["presentation"].find("cameraInterpolation") ==
-          encoded.value()["presentation"].end());
+          (encoded.value()["presentation"]).object_range().end());
 
     auto retired_shape = encoded.value();
     retired_shape["presentation"].erase("stageNodes");
-    retired_shape["presentation"]["cameraViews"] = nlohmann::json::array();
+    retired_shape["presentation"]["cameraViews"] = jsoncons::json::array();
     CHECK_FALSE(decode_save_state_wire(retired_shape, "camera-view-retired-shape.json"));
 
     auto decoded = decode_save_state(project, encoded.value(), "camera-view-save.json");
@@ -234,16 +235,18 @@ TEST_CASE("SaveState persists desired Camera View but no finite interpolation pr
 TEST_CASE("Sparse desired Light overrides survive Save V1 and session restoration",
           "[lighting][save]")
 {
-    const auto project = load_fixture("minimal.json", [](nlohmann::json& document) {
-        document["stages"].push_back(nlohmann::json::parse(R"({
+    const auto project = load_fixture("minimal.json", [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
             "id":"light-stage","space":"world-3d","nodes":[
                 {"id":"camera","camera":{"projection":"perspective-3d"}},
                 {"id":"lamp","light":{"kind":"spot","castShadows":true}}
             ]
-        })"));
-        document["sessionStages"] = nlohmann::json::parse(R"([
+        })")
+                                         .value());
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
             {"slotId":"lighting","stage":{"kind":"stage","id":"light-stage"}}
-        ])");
+        ])")
+                                        .value();
     });
     auto state = make_state(project);
     const StageNodeKey key{{state.session_presentation_owner(), id<StageMountSlotId>("lighting")},
@@ -266,11 +269,11 @@ TEST_CASE("Sparse desired Light overrides survive Save V1 and session restoratio
             UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
     REQUIRE(encoded);
     const auto& records = encoded.value()["presentation"]["stageNodes"];
-    const auto record =
-        std::ranges::find_if(records, [](const auto& row) { return row.contains("light"); });
-    REQUIRE(record != records.end());
-    CHECK((*record)["light"] ==
-          nlohmann::json{{"enabled", false}, {"intensity", 2.5}, {"range", 12}});
+    const auto record = std::find_if((records).array_range().begin(), (records).array_range().end(),
+                                     [](const auto& row) { return row.contains("light"); });
+    REQUIRE(record != (records).array_range().end());
+    CHECK((*record)["light"] == jsoncons::json(jsoncons::json::object(
+                                    {{"enabled", false}, {"intensity", 2.5}, {"range", 12}})));
     CHECK((*record)["transform"].is_null());
     auto decoded = decode_save_state(project, encoded.value(), "light-save.json");
     REQUIRE(decoded);
@@ -280,8 +283,8 @@ TEST_CASE("Sparse desired Light overrides survive Save V1 and session restoratio
     REQUIRE(restored.value().stage_light_state().size() == 1);
     CHECK(restored.value().stage_light_state().begin()->second == expected);
     auto malformed = encoded.value();
-    const auto index = static_cast<std::size_t>(record - records.begin());
-    malformed["presentation"]["stageNodes"][index]["light"] = nlohmann::json::object();
+    const auto index = static_cast<std::size_t>(record - (records).array_range().begin());
+    malformed["presentation"]["stageNodes"][index]["light"] = jsoncons::json::object();
     CHECK_FALSE(decode_save_state_wire(malformed, "empty-light.json"));
     malformed = encoded.value();
     malformed["presentation"]["stageNodes"][index]["light"]["range"] = 0;
@@ -369,23 +372,26 @@ TEST_CASE("native SaveState projects all typed Property overrides")
 TEST_CASE("owner-local Property overrides survive save encode decode and restore")
 {
     const auto project =
-        load_fixture("trait-properties-localization.json", [](nlohmann::json& document) {
-            document["properties"].push_back(
+        load_fixture("trait-properties-localization.json", [](jsoncons::json& document) {
+            document["properties"].push_back(jsoncons::json::object(
                 {{"id", "local-state"},
                  {"label", "Local state"},
                  {"description", ""},
                  {"type", "boolean"},
                  {"nullable", false},
-                 {"enumValues", nlohmann::json::array()},
-                 {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
-                 {"scope", "identity"}});
+                 {"enumValues", jsoncons::json::array()},
+                 {"owner",
+                  jsoncons::json::object(
+                      {{"kind", "room"},
+                       {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}})},
+                 {"scope", "identity"}}));
             auto& rooms = document["definitions"]["rooms"];
             const auto start =
-                std::find_if(rooms.begin(), rooms.end(),
-                             [](const nlohmann::json& room) { return room["id"] == "start"; });
-            REQUIRE(start != rooms.end());
+                std::find_if((rooms).array_range().begin(), (rooms).array_range().end(),
+                             [](const jsoncons::json& room) { return room["id"] == "start"; });
+            REQUIRE(start != (rooms).array_range().end());
             (*start)["propertyAssignments"].push_back(
-                {{"propertyId", "local-state"}, {"value", true}});
+                jsoncons::json::object({{"propertyId", "local-state"}, {"value", true}}));
         });
     auto state = make_state(project);
     PropertyResolver properties(project, state);
@@ -461,21 +467,22 @@ TEST_CASE("save snapshots use distinct stable records for every live frame varia
 
 TEST_CASE("Scene inputs and returned Outcomes round-trip through save restore")
 {
-    const auto project = load_fixture("scene-program.json", [](nlohmann::json& document) {
+    const auto project = load_fixture("scene-program.json", [](jsoncons::json& document) {
         auto& scenes = document["definitions"]["scenes"];
-        auto closing = std::find_if(scenes.begin(), scenes.end(), [](const nlohmann::json& scene) {
-            return scene["id"] == "closing";
-        });
-        auto opening = std::find_if(scenes.begin(), scenes.end(), [](const nlohmann::json& scene) {
-            return scene["id"] == "opening";
-        });
-        REQUIRE(closing != scenes.end());
-        REQUIRE(opening != scenes.end());
-        (*opening)["terminal"] = {{"kind", "complete-game"}};
-        (*closing)["inputs"] = nlohmann::json::array(
-            {{{"id", "name"}, {"label", "Name"}, {"type", "string"}, {"nullable", false}}});
-        (*closing)["outcomes"] = nlohmann::json::array({{{"id", "done"}, {"label", "Done"}}});
-        (*closing)["terminal"] = {{"kind", "return"}, {"outcome", "done"}};
+        auto closing =
+            std::find_if((scenes).array_range().begin(), (scenes).array_range().end(),
+                         [](const jsoncons::json& scene) { return scene["id"] == "closing"; });
+        auto opening =
+            std::find_if((scenes).array_range().begin(), (scenes).array_range().end(),
+                         [](const jsoncons::json& scene) { return scene["id"] == "opening"; });
+        REQUIRE(closing != (scenes).array_range().end());
+        REQUIRE(opening != (scenes).array_range().end());
+        (*opening)["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+        (*closing)["inputs"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "name"}, {"label", "Name"}, {"type", "string"}, {"nullable", false}})});
+        (*closing)["outcomes"] =
+            jsoncons::json::array({jsoncons::json::object({{"id", "done"}, {"label", "Done"}})});
+        (*closing)["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", "done"}});
     });
     auto state = make_state(project);
     FlowExecutor flow(project, state);
@@ -522,34 +529,38 @@ TEST_CASE("Scene inputs and returned Outcomes round-trip through save restore")
 
 TEST_CASE("Dialogue Stage and Media Slot state round-trips through save restore")
 {
-    const auto project = load_fixture("dialogue-program.json", [](nlohmann::json& document) {
-        for (auto& dialogue : document["definitions"]["dialogues"]) {
+    const auto project = load_fixture("dialogue-program.json", [](jsoncons::json& document) {
+        for (auto& dialogue : (document["definitions"]["dialogues"]).array_range()) {
             if (dialogue["id"] != "intro")
                 continue;
-            dialogue["stageSlots"] = nlohmann::json::array({
-                {{"id", "speaker"},
-                 {"speakerSync", true},
-                 {"initial",
-                  {{"character", {{"kind", "character"}, {"id", "hero"}}},
-                   {"profileId", "stage"},
-                   {"poseId", "default"},
-                   {"expressionId", "neutral"},
-                   {"appearanceId", nullptr},
-                   {"position", "left"},
-                   {"offset", {{"x", 0.0}, {"y", 0.0}}},
-                   {"scale", 1.0},
-                   {"visible", true}}}},
+            dialogue["stageSlots"] = jsoncons::json::array({
+                jsoncons::json::object(
+                    {{"id", "speaker"},
+                     {"speakerSync", true},
+                     {"initial", jsoncons::json::object(
+                                     {{"character", jsoncons::json::object(
+                                                        {{"kind", "character"}, {"id", "hero"}})},
+                                      {"profileId", "stage"},
+                                      {"poseId", "default"},
+                                      {"expressionId", "neutral"},
+                                      {"appearanceId", nullptr},
+                                      {"position", "left"},
+                                      {"offset", jsoncons::json::object({{"x", 0.0}, {"y", 0.0}})},
+                                      {"scale", 1.0},
+                                      {"visible", true}})}}),
             });
-            dialogue["mediaSlots"] = nlohmann::json::array({
-                {{"id", "portrait"},
-                 {"visible", true},
-                 {"initial",
-                  {{"kind", "character"},
-                   {"character", {{"kind", "character"}, {"id", "hero"}}},
-                   {"profileId", "stage"},
-                   {"poseId", "default"},
-                   {"expressionId", "neutral"},
-                   {"appearanceId", nullptr}}}},
+            dialogue["mediaSlots"] = jsoncons::json::array({
+                jsoncons::json::object(
+                    {{"id", "portrait"},
+                     {"visible", true},
+                     {"initial", jsoncons::json::object(
+                                     {{"kind", "character"},
+                                      {"character", jsoncons::json::object(
+                                                        {{"kind", "character"}, {"id", "hero"}})},
+                                      {"profileId", "stage"},
+                                      {"poseId", "default"},
+                                      {"expressionId", "neutral"},
+                                      {"appearanceId", nullptr}})}}),
             });
         }
     });
@@ -608,8 +619,10 @@ TEST_CASE("Dialogue Stage and Media Slot state round-trips through save restore"
 
 TEST_CASE("Dialogue Handoff identity and payload round-trip through save restore")
 {
-    const auto project = load_fixture("dialogue-program.json", [](nlohmann::json& document) {
-        document["entrypoint"] = {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+    const auto project = load_fixture("dialogue-program.json", [](jsoncons::json& document) {
+        document["entrypoint"] = jsoncons::json::object(
+            {{"kind", "room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
     });
     auto state = make_state(project);
     FlowExecutor executor(project, state);
@@ -647,19 +660,22 @@ TEST_CASE("Dialogue Handoff identity and payload round-trip through save restore
 
 TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue positions")
 {
-    const auto project = load_fixture("dialogue-program.json", [](nlohmann::json& document) {
-        for (auto& dialogue : document["definitions"]["dialogues"]) {
+    const auto project = load_fixture("dialogue-program.json", [](jsoncons::json& document) {
+        for (auto& dialogue : (document["definitions"]["dialogues"]).array_range()) {
             if (dialogue["id"] != "intro")
                 continue;
             auto& line = dialogue["program"]["blocks"][0]["segments"][0];
-            line["cues"] = nlohmann::json::array({{{"id", "expression-1"},
-                                                   {"kind", "speaker-expression"},
-                                                   {"position", {{"offset", 2}, {"order", 0}}},
-                                                   {"expressionId", "neutral"}},
-                                                  {{"id", "expression-2"},
-                                                   {"kind", "speaker-expression"},
-                                                   {"position", {{"offset", 5}, {"order", 0}}},
-                                                   {"expressionId", "neutral"}}});
+            line["cues"] = jsoncons::json::array(
+                {jsoncons::json::object(
+                     {{"id", "expression-1"},
+                      {"kind", "speaker-expression"},
+                      {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})},
+                      {"expressionId", "neutral"}}),
+                 jsoncons::json::object(
+                     {{"id", "expression-2"},
+                      {"kind", "speaker-expression"},
+                      {"position", jsoncons::json::object({{"offset", 5}, {"order", 0}})},
+                      {"expressionId", "neutral"}})});
         }
     });
     auto state = make_state(project);
@@ -749,12 +765,12 @@ TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue 
 
 TEST_CASE("current save-state round-trips the Project undefined Interaction fallback stage")
 {
-    const auto project = load_fixture("interaction-program.json", [](nlohmann::json& document) {
-        document["undefinedInteractionProgram"] = {
-            {"instructions", nlohmann::json::array()},
-            {"completion", {{"kind", "return"}}},
+    const auto project = load_fixture("interaction-program.json", [](jsoncons::json& document) {
+        document["undefinedInteractionProgram"] = jsoncons::json::object({
+            {"instructions", jsoncons::json::array()},
+            {"completion", jsoncons::json::object({{"kind", "return"}})},
             {"outcome", "unhandled"},
-        };
+        });
     });
     auto state = make_state(project);
     FlowExecutor flow(project, state);
@@ -773,7 +789,7 @@ TEST_CASE("current save-state round-trips the Project undefined Interaction fall
     REQUIRE(encoded);
     REQUIRE(encoded.value()["flowStack"].size() == 1);
     CHECK(encoded.value()["flowStack"][0]["program"] ==
-          nlohmann::json{{"kind", "project-undefined"}});
+          jsoncons::json(jsoncons::json::object({{"kind", "project-undefined"}})));
 
     auto decoded = decode_save_state(project, encoded.value(), "project-fallback-save.json");
     REQUIRE(decoded);
@@ -805,12 +821,12 @@ TEST_CASE("current save-state round-trips owner-qualified Feature interaction su
     REQUIRE(encoded.value()["flowStack"].size() == 1);
     CHECK_FALSE(encoded.value()["flowStack"][0]["invocation"].contains("hotspot"));
     CHECK(encoded.value()["flowStack"][0]["invocation"]["bindings"][0] ==
-          nlohmann::json{{"slotId", "target"},
-                         {"subject",
-                          {{"kind", "feature"},
-                           {"ownerKind", "interactable"},
-                           {"ownerId", "key"},
-                           {"featureId", "surface"}}}});
+          jsoncons::json(jsoncons::json::object(
+              {{"slotId", "target"},
+               {"subject", jsoncons::json::object({{"kind", "feature"},
+                                                   {"ownerKind", "interactable"},
+                                                   {"ownerId", "key"},
+                                                   {"featureId", "surface"}})}})));
 
     auto decoded = decode_save_state(project, encoded.value(), "feature-save.json");
     REQUIRE(decoded);
@@ -834,25 +850,28 @@ TEST_CASE("current save-state round-trips owner-qualified Feature interaction su
 
 TEST_CASE("Layout Mount bindings and signal connections survive save restore with fresh occurrence")
 {
-    const auto project = load_fixture("interaction-program.json", [](nlohmann::json& document) {
+    const auto project = load_fixture("interaction-program.json", [](jsoncons::json& document) {
         auto& layouts = document["resources"]["layouts"];
-        auto layout = std::find_if(layouts.begin(), layouts.end(), [](const nlohmann::json& value) {
-            return value["id"] == "hud-inline";
-        });
-        REQUIRE(layout != layouts.end());
+        auto layout =
+            std::find_if((layouts).array_range().begin(), (layouts).array_range().end(),
+                         [](const jsoncons::json& value) { return value["id"] == "hud-inline"; });
+        REQUIRE(layout != (layouts).array_range().end());
         auto contract_layout = *layout;
         contract_layout["id"] = "contract-layout";
-        contract_layout["contract"] = {
-            {"inputs", nlohmann::json::array({{{"id", "count"},
-                                               {"type", "integer"},
-                                               {"nullable", false},
-                                               {"hasDefault", false},
-                                               {"defaultValue", nullptr}}})},
-            {"signals",
-             nlohmann::json::array({{{"id", "confirm"}, {"fields", nlohmann::json::array()}}})},
-            {"state",
-             {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 1}}},
-        };
+        contract_layout["contract"] = jsoncons::json::object({
+            {"inputs",
+             jsoncons::json::array({jsoncons::json::object({{"id", "count"},
+                                                            {"type", "integer"},
+                                                            {"nullable", false},
+                                                            {"hasDefault", false},
+                                                            {"defaultValue", nullptr}})})},
+            {"signals", jsoncons::json::array({jsoncons::json::object(
+                            {{"id", "confirm"}, {"fields", jsoncons::json::array()}})})},
+            {"state", jsoncons::json::object({{"type", "integer"},
+                                              {"nullable", false},
+                                              {"hasDefault", true},
+                                              {"defaultValue", 1}})},
+        });
         layouts.push_back(std::move(contract_layout));
     });
     auto state = make_state(project);
@@ -897,13 +916,15 @@ TEST_CASE("Layout Mount bindings and signal connections survive save restore wit
 
     auto encoded = encode_save_state(project, saved.value());
     REQUIRE(encoded);
-    const auto encoded_mount = std::find_if(
-        encoded.value()["presentation"]["mountedLayouts"].begin(),
-        encoded.value()["presentation"]["mountedLayouts"].end(), [](const nlohmann::json& value) {
-            return value.contains("inputs") && !value["inputs"].empty();
-        });
-    REQUIRE(encoded_mount != encoded.value()["presentation"]["mountedLayouts"].end());
-    CHECK((*encoded_mount)["connectedSignals"] == nlohmann::json::array({"confirm"}));
+    const auto encoded_mount =
+        std::find_if((encoded.value()["presentation"]["mountedLayouts"]).array_range().begin(),
+                     (encoded.value()["presentation"]["mountedLayouts"]).array_range().end(),
+                     [](const jsoncons::json& value) {
+                         return value.contains("inputs") && !value["inputs"].empty();
+                     });
+    REQUIRE(encoded_mount !=
+            (encoded.value()["presentation"]["mountedLayouts"]).array_range().end());
+    CHECK((*encoded_mount)["connectedSignals"] == jsoncons::json::array({"confirm"}));
     REQUIRE(encoded.value()["presentation"]["layoutStateSlots"].size() == 1);
     CHECK(encoded.value()["presentation"]["layoutStateSlots"][0]["value"] == 7);
 
@@ -1153,7 +1174,7 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
     REQUIRE(encoded);
     const auto& records = encoded.value()["presentation"]["desiredAudio"];
     REQUIRE(records.size() == 3);
-    for (const auto& record : records) {
+    for (const auto& record : (records).array_range()) {
         CHECK(record.contains("instance"));
         CHECK(record.contains("owner"));
         CHECK(record.contains("purpose"));
@@ -1169,7 +1190,8 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
         REQUIRE(record.contains("loopRange"));
         CHECK_FALSE(record.contains("startMs"));
         if (record["instance"] == "background-music")
-            CHECK((record["loopRange"] == nlohmann::json{{"startMs", 125}, {"endMs", 1500}}));
+            CHECK((record["loopRange"] ==
+                   jsoncons::json(jsoncons::json::object({{"startMs", 125}, {"endMs", 1500}}))));
         else if (record["instance"] == "rain-near")
             CHECK(record["loopRange"] == "full");
         else
@@ -1215,10 +1237,14 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
     SECTION("missing required loop range") { record.erase("loopRange"); }
     SECTION("retired start offset in save") { record["startMs"] = 100; }
     SECTION("noncanonical inherit spelling") { record["loopRange"] = "inherit"; }
-    SECTION("reversed range") { record["loopRange"] = {{"startMs", 1500}, {"endMs", 125}}; }
+    SECTION("reversed range")
+    {
+        record["loopRange"] = jsoncons::json::object({{"startMs", 1500}, {"endMs", 125}});
+    }
     SECTION("unknown range field")
     {
-        record["loopRange"] = {{"startMs", 125}, {"endMs", 1500}, {"extra", true}};
+        record["loopRange"] =
+            jsoncons::json::object({{"startMs", 125}, {"endMs", 1500}, {"extra", true}});
     }
     CHECK_FALSE(decode_save_state_wire(malformed, "invalid-audio-save.json"));
 }
@@ -1237,7 +1263,7 @@ TEST_CASE("Audio Filter save V1 preserves declaring and target owners and reject
     REQUIRE(empty);
     auto empty_wire = encode_save_state(project, empty.value());
     REQUIRE(empty_wire);
-    CHECK(empty_wire.value()["presentation"]["desiredAudioFilters"] == nlohmann::json::array());
+    CHECK(empty_wire.value()["presentation"]["desiredAudioFilters"] == jsoncons::json::array());
 
     REQUIRE(state.upsert_desired_audio_filter(
         project, {session, target, AudioFilterKind::LowPass, AudioPassFilter{1600.0, 2, 0.8}}));
@@ -1251,7 +1277,7 @@ TEST_CASE("Audio Filter save V1 preserves declaring and target owners and reject
     REQUIRE(encoded);
     const auto& rows = encoded.value()["presentation"]["desiredAudioFilters"];
     REQUIRE(rows.size() == 3);
-    for (const auto& row : rows) {
+    for (const auto& row : (rows).array_range()) {
         CHECK(row.size() == 4);
         CHECK(row.contains("owner"));
         CHECK(row.contains("target"));
@@ -1297,8 +1323,8 @@ TEST_CASE("Audio Filter save V1 preserves declaring and target owners and reject
     malformed["presentation"]["desiredAudioFilters"][0]["filterKind"] = "all";
     CHECK_FALSE(decode_save_state_wire(malformed, "all-audio-filters.json"));
     malformed = encoded.value();
-    malformed["presentation"]["desiredAudioFilters"][0]["target"] = {{"kind", "bus"},
-                                                                     {"purpose", "ui-sound"}};
+    malformed["presentation"]["desiredAudioFilters"][0]["target"] =
+        jsoncons::json::object({{"kind", "bus"}, {"purpose", "ui-sound"}});
     CHECK_FALSE(decode_save_state_wire(malformed, "ui-audio-filter.json"));
     malformed = encoded.value();
     malformed["presentation"]["desiredAudioFilters"][0]["params"]["wet"] = 2.0;
@@ -1313,13 +1339,14 @@ TEST_CASE("Audio Filter save V1 preserves declaring and target owners and reject
 
 TEST_CASE("actor idle selection persists while loop phase remains backend local")
 {
-    const auto project = load_fixture("scene-program.json", [](nlohmann::json& document) {
+    const auto project = load_fixture("scene-program.json", [](jsoncons::json& document) {
         auto& character = document["definitions"]["characters"][0];
-        character["idles"] = nlohmann::json::array({{{"id", "breathing"},
-                                                     {"kind", "bob"},
-                                                     {"amplitude", 0.01},
-                                                     {"periodMs", 1600},
-                                                     {"clock", "gameplay"}}});
+        character["idles"] =
+            jsoncons::json::array({jsoncons::json::object({{"id", "breathing"},
+                                                           {"kind", "bob"},
+                                                           {"amplitude", 0.01},
+                                                           {"periodMs", 1600},
+                                                           {"clock", "gameplay"}})});
         character["defaults"]["idleId"] = "breathing";
     });
     auto state = make_state(project);
@@ -1389,22 +1416,24 @@ TEST_CASE("invalid environment restoration is failure atomic")
 TEST_CASE(
     "Session Stage mounts preserve canonical equal-order sequence across save and Room visits")
 {
-    const auto project = load_fixture("comprehensive.json", [](nlohmann::json& document) {
-        auto stage = document["stages"][0];
+    const auto project = load_fixture("comprehensive.json", [](jsoncons::json& document) {
+        auto stage = jsoncons::json(document["stages"][0]);
         stage["id"] = "compass";
         const auto camera = std::ranges::find_if(
-            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
-        REQUIRE(camera != stage["nodes"].end());
+            stage["nodes"].array_range().begin(), stage["nodes"].array_range().end(),
+            [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE((camera != stage["nodes"].array_range().end()));
         const auto camera_node = *camera;
-        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage["nodes"] = jsoncons::json::array({camera_node});
         stage.erase("cast");
         stage.erase("motionTracks");
         document["stages"].push_back(std::move(stage));
-        document["sessionStages"] = nlohmann::json::parse(R"([
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
             {"slotId":"z-first","stage":{"kind":"stage","id":"compass"},"order":4,
              "bounds":{"x":0.75,"y":0,"width":0.25,"height":0.25}},
             {"slotId":"a-second","stage":{"kind":"stage","id":"compass"},"order":4}
-        ])");
+        ])")
+                                        .value();
     });
     auto state = make_state(project);
     FlowExecutor flow(project, state);
@@ -1503,8 +1532,8 @@ TEST_CASE(
 TEST_CASE("Stage cast Character humanoid intents round-trip without playback phase",
           "[model][character][save-contract]")
 {
-    const auto project = load_fixture("comprehensive.json", [](nlohmann::json& document) {
-        document["resources"]["assets"].push_back(nlohmann::json::parse(R"({
+    const auto project = load_fixture("comprehensive.json", [](jsoncons::json& document) {
+        document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
           "id":"hero-model","kind":"model","path":"assets/.prepared-models/hero-model/model.ntpm",
           "aliases":[],"modelSpawn":{
             "sourceRevision":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1518,23 +1547,27 @@ TEST_CASE("Stage cast Character humanoid intents round-trip without playback pha
                   "morphChannels":[{"node":0,"target":0}],"morphKeys":{"Smile":[{"node":0,"target":0}]},
                   "clips":[{"duration":1,"channels":[],"morphChannels":[{"node":0,"target":0}]}]}}}]
           }
-        })"));
-        auto& hero = document["definitions"]["characters"][0];
-        hero["profiles"].push_back(nlohmann::json::parse(R"({
+        })")
+                                                      .value());
+        auto& hero = document.at("definitions").at("characters").at(0);
+        hero["profiles"].push_back(noveltea::core::json_access::parse(R"({
           "id":"world","kind":"model-3d","asset":{"kind":"asset","id":"hero-model"},
           "scene":"Scene","defaultPoseId":"idle","poses":[{"id":"idle","clip":"Idle"}],
           "gazeBinding":{"head":"End","neck":"Mid","chest":"Root"},
           "gaze":{"kind":"activeCamera"}
-        })"));
-        document["stages"].push_back(nlohmann::json::parse(R"({
+        })")
+                                       .value());
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"humanoid-world","space":"world-3d","nodes":[
             {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":50}},
             {"id":"hero-anchor"}],"cast":[{"id":"hero-cast","node":["hero-anchor"],
               "character":{"kind":"character","id":"hero"},"profileId":"world","condition":{"kind":"always"}}]
-        })"));
-        document["roomStageMounts"]["start"].push_back(nlohmann::json::parse(R"({
+        })")
+                                         .value());
+        document["roomStageMounts"]["start"].push_back(noveltea::core::json_access::parse(R"({
           "slotId":"humanoid","stage":{"kind":"stage","id":"humanoid-world"}
-        })"));
+        })")
+                                                           .value());
     });
     auto state = make_state(project);
     FlowExecutor flow(project, state);
@@ -1608,34 +1641,37 @@ TEST_CASE("Stage cast Character humanoid intents round-trip without playback pha
 
 TEST_CASE("immutable Room loops and Character idles reconstruct after load without save records")
 {
-    const auto project = load_fixture("comprehensive.json", [](nlohmann::json& document) {
+    const auto project = load_fixture("comprehensive.json", [](jsoncons::json& document) {
         auto& character = document["definitions"]["characters"][0];
-        character["idles"] = nlohmann::json::array({{{"id", "breathing"},
-                                                     {"kind", "pulse"},
-                                                     {"amplitude", 0.02},
-                                                     {"periodMs", 1800},
-                                                     {"clock", "gameplay"}}});
+        character["idles"] =
+            jsoncons::json::array({jsoncons::json::object({{"id", "breathing"},
+                                                           {"kind", "pulse"},
+                                                           {"amplitude", 0.02},
+                                                           {"periodMs", 1800},
+                                                           {"clock", "gameplay"}})});
         character["defaults"]["idleId"] = "breathing";
         auto& rooms = document["definitions"]["rooms"];
-        auto room = std::find_if(rooms.begin(), rooms.end(), [](const nlohmann::json& value) {
-            return value["id"] == "start";
-        });
-        REQUIRE(room != rooms.end());
-        (*room)["scriptHooks"] = nlohmann::json::array();
-        auto stage = std::ranges::find_if(document["stages"], [](const auto& value) {
-            return value["id"] == "room:start:default";
-        });
-        REQUIRE(stage != document["stages"].end());
-        (*stage)["cast"] = nlohmann::json::parse(R"([
+        auto room =
+            std::find_if(rooms.array_range().begin(), rooms.array_range().end(),
+                         [](const jsoncons::json& value) { return value["id"] == "start"; });
+        REQUIRE((room != rooms.array_range().end()));
+        (*room)["scriptHooks"] = jsoncons::json::array();
+        auto stage = std::ranges::find_if(
+            document["stages"].array_range().begin(), document["stages"].array_range().end(),
+            [](const auto& value) { return value["id"] == "room:start:default"; });
+        REQUIRE((stage != document["stages"].array_range().end()));
+        (*stage)["cast"] = noveltea::core::json_access::parse(R"([
             {"id":"hero-cast","node":["key-placement"],"character":{"kind":"character","id":"hero"},
                 "condition":{"kind":"always"}}
-        ])");
-        (*stage)["nodes"].push_back(nlohmann::json::parse(R"({
+        ])")
+                               .value();
+        (*stage)["nodes"].push_back(noveltea::core::json_access::parse(R"({
             "id":"rain","visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
             "materialApplication":{"material":{"kind":"material","id":"sprite-material"},"parameters":[],"textures":[]},
             "bounds":{"x":0,"y":0,"width":1920,"height":1080},"plane":"world-overlay",
             "painterOrder":4,"visualClock":"gameplay","scrollPerSecond":[0,0.1],"visualOpacity":0.6
-        })"));
+        })")
+                                        .value());
     });
     auto state = make_state(project);
     FlowExecutor flow(project, state);
@@ -1756,7 +1792,8 @@ TEST_CASE("save preflight permits logical blockers and rejects unsafe session st
         REQUIRE(before);
         auto encoded = encode_save_state(project, before.value());
         REQUIRE(encoded);
-        encoded.value()["blocker"] = {{"kind", "stage-activity"}, {"owner", 1}};
+        encoded.value()["blocker"] =
+            jsoncons::json::object({{"kind", "stage-activity"}, {"owner", 1}});
         CHECK_FALSE(decode_save_state_wire(encoded.value(), "illegal-activity-save.json"));
         REQUIRE(flow.block_top(FlowBlockerKind::StageActivity));
         auto snapshot = make_save_state(project, state);
@@ -1822,14 +1859,14 @@ TEST_CASE("typed save codec strictly decodes and links a save against its Compil
         CHECK_FALSE(decode_save_state_wire(invalid, "save-fixture.json"));
 
         invalid = encoded.value();
-        invalid["itemStacks"] = nlohmann::json::array();
+        invalid["itemStacks"] = jsoncons::json::array();
         CHECK_FALSE(decode_save_state_wire(invalid, "save-fixture.json"));
 
         invalid = encoded.value();
-        invalid["propertyOverrides"].push_back(
-            {{"target", {{"kind", "item-stack"}, {"id", "ended-stack"}}},
+        invalid["propertyOverrides"].push_back(jsoncons::json::object(
+            {{"target", jsoncons::json::object({{"kind", "item-stack"}, {"id", "ended-stack"}})},
              {"property", "quality"},
-             {"value", "ordinary"}});
+             {"value", "ordinary"}}));
         CHECK_FALSE(decode_save_state(project, invalid, "save-fixture.json"));
     }
 
@@ -1852,7 +1889,7 @@ TEST_CASE("typed save codec strictly decodes and links a save against its Compil
         "Project version metadata may change when Project identity and Save Contract remain exact")
     {
         const auto version_changed =
-            load_fixture("trait-properties-localization.json", [](nlohmann::json& document) {
+            load_fixture("trait-properties-localization.json", [](jsoncons::json& document) {
                 document["project"]["version"] = "99.0.0";
             });
         CHECK(version_changed.identity().id == project.identity().id);
@@ -1877,7 +1914,8 @@ TEST_CASE("typed save codec strictly decodes and links a save against its Compil
     SECTION("zero-duration logical timers remain valid save values")
     {
         auto valid = encoded.value();
-        valid["logicalTimers"].push_back({{"id", 1}, {"remainingMs", 0}, {"repeatMs", nullptr}});
+        valid["logicalTimers"].push_back(
+            jsoncons::json::object({{"id", 1}, {"remainingMs", 0}, {"repeatMs", nullptr}}));
         auto timer_save = decode_save_state(project, valid, "save-fixture.json");
         REQUIRE(timer_save);
         REQUIRE(timer_save.value().logical_timers.size() == 1);
@@ -2114,24 +2152,29 @@ TEST_CASE("typed restore supports completed Room and nested Scene to Dialogue fl
 
 TEST_CASE("motion save records contain reconstructible intent and reject disposable playback state")
 {
-    const auto project = load_fixture("scene-program.json", [](nlohmann::json& document) {
-        nlohmann::json motion = {{"id", "idle"}, {"kind", "sprite-sequence"}};
-        motion["markers"] = nlohmann::json::array({{{"id", "open"}, {"timeMs", 50}}});
-        motion["frames"] = nlohmann::json::array(
-            {{{"image", {{"kind", "asset"}, {"id", "image-main"}}}, {"durationMs", 100}}});
-        document["resources"]["animations"] =
-            nlohmann::json::array({{{"id", "key-motion"},
-                                    {"canvas", {{"width", 64}, {"height", 32}}},
-                                    {"defaultMotionId", "idle"},
-                                    {"motions", nlohmann::json::array({motion})}}});
-        auto key = std::ranges::find_if(document["definitions"]["interactables"],
-                                        [](const auto& value) { return value["id"] == "key"; });
-        REQUIRE(key != document["definitions"]["interactables"].end());
-        (*key)["presentation"]["visual"] = {
-            {"kind", "animation"},
-            {"animation", {{"kind", "animation"}, {"id", "key-motion"}}},
-            {"motionId", nullptr},
-            {"playback", nullptr}};
+    const auto project = load_fixture("scene-program.json", [](jsoncons::json& document) {
+        jsoncons::json motion =
+            jsoncons::json::object({{"id", "idle"}, {"kind", "sprite-sequence"}});
+        motion["markers"] =
+            jsoncons::json::array({jsoncons::json::object({{"id", "open"}, {"timeMs", 50}})});
+        motion["frames"] = jsoncons::json::array({jsoncons::json::object(
+            {{"image", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})},
+             {"durationMs", 100}})});
+        document["resources"]["animations"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "key-motion"},
+             {"canvas", jsoncons::json::object({{"width", 64}, {"height", 32}})},
+             {"defaultMotionId", "idle"},
+             {"motions", jsoncons::json::array({motion})}})});
+        auto key =
+            std::ranges::find_if(document["definitions"]["interactables"].array_range().begin(),
+                                 document["definitions"]["interactables"].array_range().end(),
+                                 [](const auto& value) { return value["id"] == "key"; });
+        REQUIRE((key != document["definitions"]["interactables"].array_range().end()));
+        (*key)["presentation"]["visual"] = jsoncons::json::object(
+            {{"kind", "animation"},
+             {"animation", jsoncons::json::object({{"kind", "animation"}, {"id", "key-motion"}})},
+             {"motionId", nullptr},
+             {"playback", nullptr}});
     });
     auto state = make_state(project);
     const PresentationOwner owner{state.session_presentation_owner()};
@@ -2186,13 +2229,14 @@ TEST_CASE("motion save records contain reconstructible intent and reject disposa
 
 TEST_CASE("Material Parameter and postprocess Desired State round-trips through save restore")
 {
-    const auto project = load_fixture("scene-program.json", [](nlohmann::json& document) {
+    const auto project = load_fixture("scene-program.json", [](jsoncons::json& document) {
         auto material = std::ranges::find_if(
-            document["resources"]["materialInterfaces"],
+            document["resources"]["materialInterfaces"].array_range().begin(),
+            document["resources"]["materialInterfaces"].array_range().end(),
             [](const auto& value) { return value["id"] == "sprite-material"; });
-        REQUIRE(material != document["resources"]["materialInterfaces"].end());
-        (*material)["parameters"].push_back(
-            {{"name", "u_runtime"}, {"type", "float"}, {"rendererBinding", nullptr}});
+        REQUIRE((material != document["resources"]["materialInterfaces"].array_range().end()));
+        (*material)["parameters"].push_back(jsoncons::json::object(
+            {{"name", "u_runtime"}, {"type", "float"}, {"rendererBinding", nullptr}}));
         auto alternate = *material;
         alternate["id"] = "alternate-material";
         document["resources"]["materialInterfaces"].push_back(std::move(alternate));
@@ -2326,13 +2370,14 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
 
 TEST_CASE("saved Material integers reject values outside the exact Shader range")
 {
-    const auto project = load_fixture("scene-program.json", [](nlohmann::json& document) {
+    const auto project = load_fixture("scene-program.json", [](jsoncons::json& document) {
         auto& interfaces = document["resources"]["materialInterfaces"];
         auto material = std::ranges::find_if(
-            interfaces, [](const auto& value) { return value["id"] == "sprite-material"; });
-        REQUIRE(material != interfaces.end());
-        (*material)["parameters"].push_back(
-            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}});
+            interfaces.array_range().begin(), interfaces.array_range().end(),
+            [](const auto& value) { return value["id"] == "sprite-material"; });
+        REQUIRE((material != interfaces.array_range().end()));
+        (*material)["parameters"].push_back(jsoncons::json::object(
+            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}}));
     });
     auto state = make_state(project);
     const PresentationOwner owner{state.session_presentation_owner()};

@@ -21,7 +21,7 @@ function(write_base_fixture fixture_root)
     file(WRITE "${fixture_root}/engine/include/noveltea/core/domain.hpp" "#pragma once\n")
     file(WRITE "${fixture_root}/engine/src/domain.cpp" "#include <noveltea/core/domain.hpp>\n")
     file(WRITE "${fixture_root}/engine/include/noveltea/core/content.hpp"
-        "#pragma once\n#include <noveltea/core/domain.hpp>\n#include <nlohmann/json_fwd.hpp>\n")
+        "#pragma once\n#include <noveltea/core/domain.hpp>\n#include <jsoncons/json.hpp>\n")
     file(WRITE "${fixture_root}/engine/include/noveltea/runtime/runtime.hpp"
         "#pragma once\n#include <noveltea/core/domain.hpp>\n#include <noveltea/core/content.hpp>\n")
     file(WRITE "${fixture_root}/engine/include/noveltea/presentation/presentation.hpp"
@@ -54,7 +54,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/engine.hpp)
 ]=])
     file(WRITE "${fixture_root}/engine/CMakeLists.txt" [=[
-target_link_libraries(noveltea_content PUBLIC noveltea_domain PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(noveltea_content PUBLIC noveltea_domain PRIVATE noveltea_jsoncons)
 target_link_libraries(noveltea_runtime PUBLIC noveltea_domain noveltea_content)
 target_link_libraries(noveltea_presentation PUBLIC noveltea_domain noveltea_runtime)
 target_link_libraries(noveltea_script_lua PUBLIC noveltea_domain noveltea_runtime PRIVATE Lua::Lua sol2::sol2)

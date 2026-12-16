@@ -2,7 +2,7 @@
 
 namespace noveltea::core::compiled::wire::detail {
 
-std::optional<Condition> decode_optional_condition(Decoder& decoder, const nlohmann::json& object,
+std::optional<Condition> decode_optional_condition(Decoder& decoder, const jsoncons::json& object,
                                                    std::string_view pointer, bool& valid)
 {
     const auto* value = json_access::member(object, "condition");
@@ -15,26 +15,26 @@ std::optional<Condition> decode_optional_condition(Decoder& decoder, const nlohm
     return condition;
 }
 
-std::optional<std::vector<Effect>> decode_effects(Decoder& decoder, const nlohmann::json& value,
+std::optional<std::vector<Effect>> decode_effects(Decoder& decoder, const jsoncons::json& value,
                                                   std::string_view pointer)
 {
     return decoder.array<Effect>(
-        value, pointer, [&](const nlohmann::json& effect, const std::string& item_pointer) {
+        value, pointer, [&](const jsoncons::json& effect, const std::string& item_pointer) {
             return decode_effect_impl(decoder, effect, item_pointer);
         });
 }
 
 std::optional<std::vector<GameplayCommand>>
-decode_gameplay_commands(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_gameplay_commands(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     return decoder.array<GameplayCommand>(
-        value, pointer, [&](const nlohmann::json& command, const std::string& item_pointer) {
+        value, pointer, [&](const jsoncons::json& command, const std::string& item_pointer) {
             return decode_gameplay_command_impl(decoder, command, item_pointer);
         });
 }
 
 std::optional<InteractionProgram>
-decode_interaction_program(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_interaction_program(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"completion", "instructions", "outcome"}))
         return std::nullopt;
@@ -63,7 +63,7 @@ decode_interaction_program(Decoder& decoder, const nlohmann::json& value, std::s
     return InteractionProgram{std::move(*instructions), std::move(*completion), *outcome};
 }
 
-std::optional<SubjectFamily> decode_subject_family(Decoder& decoder, const nlohmann::json& value,
+std::optional<SubjectFamily> decode_subject_family(Decoder& decoder, const jsoncons::json& value,
                                                    std::string_view pointer)
 {
     return decoder.enumeration<SubjectFamily>(value, pointer,
@@ -73,7 +73,7 @@ std::optional<SubjectFamily> decode_subject_family(Decoder& decoder, const nlohm
 }
 
 std::optional<SubjectSelector>
-decode_subject_selector(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_subject_selector(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected a Subject Selector object.", std::string(pointer));
@@ -174,10 +174,10 @@ decode_subject_selector(Decoder& decoder, const nlohmann::json& value, std::stri
 }
 
 std::optional<std::vector<SubjectSelector>>
-decode_subject_selectors(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_subject_selectors(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     auto selectors = decoder.array<SubjectSelector>(
-        value, pointer, [&](const nlohmann::json& selector, const std::string& selector_pointer) {
+        value, pointer, [&](const jsoncons::json& selector, const std::string& selector_pointer) {
             return decode_subject_selector(decoder, selector, selector_pointer);
         });
     if (selectors && selectors->empty()) {
@@ -188,7 +188,7 @@ decode_subject_selectors(Decoder& decoder, const nlohmann::json& value, std::str
     return selectors;
 }
 
-std::optional<VerbDefinition> decode_verb(Decoder& decoder, const nlohmann::json& value,
+std::optional<VerbDefinition> decode_verb(Decoder& decoder, const jsoncons::json& value,
                                           std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -213,7 +213,7 @@ std::optional<VerbDefinition> decode_verb(Decoder& decoder, const nlohmann::json
         slots_value
             ? decoder.array<VerbSlot>(
                   *slots_value, pointer_child(pointer, "slots"),
-                  [&](const nlohmann::json& slot,
+                  [&](const jsoncons::json& slot,
                       const std::string& slot_pointer) -> std::optional<VerbSlot> {
                       if (!decoder.object(slot, slot_pointer,
                                           {"id", "label", "prompt", "selectors"}))
@@ -251,7 +251,7 @@ std::optional<VerbDefinition> decode_verb(Decoder& decoder, const nlohmann::json
     auto binding_order =
         binding_order_value ? decoder.array<VerbSlotId>(
                                   *binding_order_value, pointer_child(pointer, "bindingOrder"),
-                                  [&](const nlohmann::json& item, const std::string& item_pointer) {
+                                  [&](const jsoncons::json& item, const std::string& item_pointer) {
                                       return decoder.id<VerbSlotId>(item, item_pointer);
                                   })
                             : std::nullopt;
@@ -259,7 +259,7 @@ std::optional<VerbDefinition> decode_verb(Decoder& decoder, const nlohmann::json
         offers_value
             ? decoder.array<VerbOffer>(
                   *offers_value, pointer_child(pointer, "offers"),
-                  [&](const nlohmann::json& offer,
+                  [&](const jsoncons::json& offer,
                       const std::string& offer_pointer) -> std::optional<VerbOffer> {
                       if (!decoder.object(
                               offer, offer_pointer,
@@ -324,7 +324,7 @@ std::optional<VerbDefinition> decode_verb(Decoder& decoder, const nlohmann::json
 }
 
 std::optional<InteractionDefinition>
-decode_interaction(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_interaction(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"id", "rules"}))
         return std::nullopt;
@@ -334,7 +334,7 @@ decode_interaction(Decoder& decoder, const nlohmann::json& value, std::string_vi
         rules_value
             ? decoder.array<InteractionRule>(
                   *rules_value, pointer_child(pointer, "rules"),
-                  [&](const nlohmann::json& rule,
+                  [&](const jsoncons::json& rule,
                       const std::string& rule_pointer) -> std::optional<InteractionRule> {
                       if (!decoder.object(
                               rule, rule_pointer,
@@ -368,7 +368,7 @@ decode_interaction(Decoder& decoder, const nlohmann::json& value, std::string_vi
                           slots_value
                               ? decoder.array<InteractionSlotSelector>(
                                     *slots_value, pointer_child(rule_pointer, "slots"),
-                                    [&](const nlohmann::json& slot, const std::string& slot_pointer)
+                                    [&](const jsoncons::json& slot, const std::string& slot_pointer)
                                         -> std::optional<InteractionSlotSelector> {
                                         if (!decoder.object(slot, slot_pointer,
                                                             {"selectors", "slotId"}))

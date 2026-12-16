@@ -54,12 +54,13 @@
 #include <variant>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include "native_cli_render_json.hpp"
 
 namespace {
 
 using namespace noveltea::core;
 using namespace noveltea::core::editor;
+using Json = jsoncons::json;
 
 class HeadlessPresentationRuntime final : public noveltea::runtime::PresentationRuntimePort {
 public:
@@ -374,7 +375,7 @@ struct HeadlessRuntimeInput {
 };
 
 Result<HeadlessRuntimeInput, Diagnostics>
-make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> shader_materials,
+make_running_game_input(Json gameplay, std::optional<Json> shader_materials,
                         std::string runtime_locale, std::vector<std::string> shader_variants = {},
                         PreparedMediaCatalog prepared_media = {})
 {
@@ -383,11 +384,11 @@ make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> s
         return Result<HeadlessRuntimeInput, Diagnostics>::failure(
             std::move(decoded_project).error());
 
-    nlohmann::json entries = nlohmann::json::array({{{"path", "game"}, {"size", 0}}});
+    Json entries = Json::array({Json::object({{"path", "game"}, {"size", 0}})});
     std::vector<RuntimePackageFile> files{{"game", 0, std::nullopt}};
     for (const auto& asset : decoded_project.value_if()->assets()) {
         const auto package_path = runtime_package_entry_path(asset.path);
-        entries.push_back({{"path", package_path}, {"size", 0}});
+        entries.push_back(Json::object({{"path", package_path}, {"size", 0}}));
         files.push_back({package_path, 0, std::nullopt});
     }
 
@@ -395,49 +396,59 @@ make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> s
         if (!locale.catalog_path)
             continue;
         const auto path = runtime_package_entry_path(*locale.catalog_path);
-        entries.push_back({{"path", path}, {"size", 0}});
+        entries.push_back(Json::object({{"path", path}, {"size", 0}}));
         files.push_back({path, 0, std::nullopt});
     }
 
     for (const auto& motion : prepared_media.motions) {
         if (motion.browser_video) {
-            entries.push_back({{"path", motion.browser_video->path}, {"size", 0}});
+            entries.push_back(Json::object({{"path", motion.browser_video->path}, {"size", 0}}));
             files.push_back({motion.browser_video->path, 0, std::nullopt});
         }
     }
 
-    nlohmann::json manifest = {
+    Json manifest = Json::object({
         {"format", "noveltea.runtime-package"},
         {"runtime_api_version", player_runtime_api_version},
         {"kind", "runtime"},
         {"created_by", "noveltea"},
-        {"project",
-         {{"name", decoded_project.value_if()->identity().name},
-          {"version", decoded_project.value_if()->identity().version}}},
+        {"project", Json::object({{"name", decoded_project.value_if()->identity().name},
+                                  {"version", decoded_project.value_if()->identity().version}})},
         {"display",
-         {{"reference_resolution",
-           {{"width", decoded_project.value_if()->settings().display.reference_resolution.width},
-            {"height",
-             decoded_project.value_if()->settings().display.reference_resolution.height}}},
-          {"world_raster_policy",
-           decoded_project.value_if()->settings().display.world_raster_policy ==
-                   compiled::WorldRasterPolicy::Native
-               ? "native"
-               : "capped"},
-          {"bar_color", decoded_project.value_if()->settings().display.bar_color}}},
+         Json::object(
+             {{"reference_resolution",
+               Json::object(
+                   {{"width",
+                     decoded_project.value_if()->settings().display.reference_resolution.width},
+                    {"height",
+                     decoded_project.value_if()->settings().display.reference_resolution.height}})},
+              {"world_raster_policy",
+               decoded_project.value_if()->settings().display.world_raster_policy ==
+                       compiled::WorldRasterPolicy::Native
+                   ? "native"
+                   : "capped"},
+              {"bar_color", decoded_project.value_if()->settings().display.bar_color}})},
         {"accessibility",
-         {{"ui_scale",
-           {{"enabled", decoded_project.value_if()->settings().accessibility.ui_scale.enabled},
-            {"minimum", decoded_project.value_if()->settings().accessibility.ui_scale.minimum},
-            {"maximum", decoded_project.value_if()->settings().accessibility.ui_scale.maximum}}},
-          {"text_scale",
-           {{"enabled", decoded_project.value_if()->settings().accessibility.text_scale.enabled},
-            {"minimum", decoded_project.value_if()->settings().accessibility.text_scale.minimum},
-            {"maximum",
-             decoded_project.value_if()->settings().accessibility.text_scale.maximum}}}}},
-        {"shader_variants", nlohmann::json::array()},
+         Json::object(
+             {{"ui_scale",
+               Json::object(
+                   {{"enabled",
+                     decoded_project.value_if()->settings().accessibility.ui_scale.enabled},
+                    {"minimum",
+                     decoded_project.value_if()->settings().accessibility.ui_scale.minimum},
+                    {"maximum",
+                     decoded_project.value_if()->settings().accessibility.ui_scale.maximum}})},
+              {"text_scale",
+               Json::object(
+                   {{"enabled",
+                     decoded_project.value_if()->settings().accessibility.text_scale.enabled},
+                    {"minimum",
+                     decoded_project.value_if()->settings().accessibility.text_scale.minimum},
+                    {"maximum",
+                     decoded_project.value_if()->settings().accessibility.text_scale.maximum}})}})},
+        {"shader_variants", Json::array()},
         {"entries", entries},
-    };
+    });
 
     if (shader_materials) {
         auto decoded_materials =
@@ -470,21 +481,21 @@ make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> s
                         continue;
                     const auto package_path = runtime_package_entry_path(binary.path);
                     if (binary_paths.insert(package_path).second) {
-                        entries.push_back({{"path", package_path}, {"size", 0}});
+                        entries.push_back(Json::object({{"path", package_path}, {"size", 0}}));
                         files.push_back({package_path, 0, std::nullopt});
                     }
                 }
             }
         }
-        entries.push_back({{"path", "shader-materials.json"}, {"size", 0}});
+        entries.push_back(Json::object({{"path", "shader-materials.json"}, {"size", 0}}));
         files.push_back({"shader-materials.json", 0, std::nullopt});
         manifest["entries"] = entries;
         manifest["shader_variants"] = std::move(shader_variants);
         if (has_shader_sources)
             manifest["kind"] = "editable";
-        manifest["shader_materials"] = {{"entry", "shader-materials.json"},
-                                        {"schema", "noveltea.shader-materials"},
-                                        {"sources_stripped", !has_shader_sources}};
+        manifest["shader_materials"] = Json::object({{"entry", "shader-materials.json"},
+                                                     {"schema", "noveltea.shader-materials"},
+                                                     {"sources_stripped", !has_shader_sources}});
     }
     auto typed_manifest = decode_runtime_package_manifest(manifest, "manifest.json");
     if (!typed_manifest)
@@ -516,25 +527,24 @@ load_running_game(HeadlessRuntimeInput input, noveltea::script::ScriptRuntime& s
                                                   std::move(input.runtime_locale));
 }
 
-nlohmann::json diagnostics_json(const Diagnostics& diagnostics)
+Json diagnostics_json(const Diagnostics& diagnostics)
 {
-    auto result = nlohmann::json::array();
+    Json result = Json::array();
     for (const auto& diagnostic : diagnostics) {
-        result.push_back({{"code", diagnostic.code},
-                          {"message", diagnostic.message},
-                          {"path", diagnostic.source_path}});
+        result.push_back(Json::object({{"code", diagnostic.code},
+                                       {"message", diagnostic.message},
+                                       {"path", diagnostic.source_path}}));
     }
     return result;
 }
 
-nlohmann::json fail(std::string message, nlohmann::json diagnostics = nlohmann::json::array())
+Json fail(std::string message, Json diagnostics = Json::array())
 {
-    return {{"ok", false}, {"error", std::move(message)}, {"diagnostics", std::move(diagnostics)}};
+    return Json::object(
+        {{"ok", false}, {"error", std::move(message)}, {"diagnostics", std::move(diagnostics)}});
 }
 
-nlohmann::json
-compiled_project_admission_failure(std::string message,
-                                   nlohmann::json diagnostics = nlohmann::json::array())
+Json compiled_project_admission_failure(std::string message, Json diagnostics = Json::array())
 {
     auto result = fail(std::move(message), std::move(diagnostics));
     result["compiledProjectAdmissionRejected"] = true;
@@ -641,42 +651,42 @@ resolve_system_asset_root(const std::filesystem::path& executable_path)
     return std::nullopt;
 }
 
-nlohmann::json run_ui_test(const nlohmann::json& request,
-                           const std::filesystem::path& system_asset_root)
+Json run_ui_test(const Json& request, const std::filesystem::path& system_asset_root)
 {
-    const auto project_it = request.find("project");
-    if (project_it == request.end())
+    const auto* project_it = json_access::member(request, "project");
+    if (!project_it)
         return compiled_project_admission_failure("Request requires compiled project.");
-    nlohmann::json project_json = *project_it;
-    if (project_json.is_string())
-        project_json = nlohmann::json::parse(json_access::get_or<std::string>(project_json, {}),
-                                             nullptr, false);
-    if (project_json.is_discarded())
-        return compiled_project_admission_failure("Compiled project JSON is malformed.");
+    Json project_json = *project_it;
+    if (project_json.is_string()) {
+        auto parsed = json_access::parse(project_json.as_string_view());
+        if (!parsed)
+            return compiled_project_admission_failure("Compiled project JSON is malformed.");
+        project_json = std::move(*parsed);
+    }
     auto decoded_project = decode_compiled_project(project_json, "game");
     if (!decoded_project)
         return compiled_project_admission_failure("Compiled project validation failed.",
                                                   diagnostics_json(decoded_project.error()));
 
-    const auto spec_it = request.find("spec");
-    if (spec_it == request.end())
+    const auto* spec_it = json_access::member(request, "spec");
+    if (!spec_it)
         return fail("Request requires a playback spec.");
-    auto decoded_spec = decode_editor_playback_text(spec_it->dump());
+    auto decoded_spec = decode_editor_playback_text(json_access::dump(*spec_it));
     if (!decoded_spec)
         return fail("Playback spec parse failed.", diagnostics_json(decoded_spec.error()));
     if (decoded_spec.value_if()->requires_headless_runner())
         return fail("Phase 5A Test operations currently require the headless runtime runner.");
 
-    std::optional<nlohmann::json> shader_materials;
-    if (const auto materials = request.find("shaderMaterialMetadata");
-        materials != request.end() && !materials->is_null()) {
+    std::optional<Json> shader_materials;
+    if (const auto* materials = json_access::member(request, "shaderMaterialMetadata");
+        materials && !materials->is_null()) {
         if (!materials->is_object())
             return fail("Runtime UI Test shaderMaterialMetadata must be an object or null.");
         shader_materials = *materials;
     }
 
     std::optional<std::filesystem::path> project_root;
-    if (const auto root = request.find("projectRoot"); root != request.end() && !root->is_null()) {
+    if (const auto* root = json_access::member(request, "projectRoot"); root && !root->is_null()) {
         if (!root->is_string())
             return fail("Runtime UI Test projectRoot must be a string or null.");
         const auto candidate = std::filesystem::path(json_access::get_or<std::string>(*root, {}));
@@ -687,14 +697,14 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
 
     auto project_assets = std::make_shared<noveltea::assets::MemoryAssetSource>();
     bool has_project_text_sources = false;
-    if (const auto provided = request.find("projectTextSources"); provided != request.end()) {
+    if (const auto* provided = json_access::member(request, "projectTextSources"); provided) {
         if (!provided->is_object())
             return fail("Runtime UI Test projectTextSources must be an object.");
-        for (const auto& [relative, source] : provided->items()) {
+        for (const auto& [relative, source] : provided->object_range()) {
             const auto logical_path = "project:/" + relative;
             if (!source.is_string() || !noveltea::assets::AssetPath::parse(logical_path))
                 return fail("Runtime UI Test projectTextSources contains an invalid entry.");
-            const auto text = source.get<std::string>();
+            const auto text = source.as<std::string>();
             project_assets->add(logical_path,
                                 noveltea::assets::AssetBytes(text.begin(), text.end()),
                                 "pinned Project text source");
@@ -720,21 +730,21 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
     TypedMemorySaveSlotStore saves;
     HeadlessPresentationRuntime presentation;
     std::vector<std::string> shader_variants;
-    if (const auto variants = request.find("shaderVariants"); variants != request.end()) {
+    if (const auto* variants = json_access::member(request, "shaderVariants"); variants) {
         if (!variants->is_array())
             return fail("Runtime UI Test shaderVariants must be an array.");
-        for (const auto& variant : *variants) {
-            if (!variant.is_string() || variant.get_ref<const std::string&>().empty())
+        for (const auto& variant : variants->array_range()) {
+            if (!variant.is_string() || variant.as_string_view().empty())
                 return fail("Runtime UI Test shaderVariants contains an invalid entry.");
-            shader_variants.push_back(variant.get<std::string>());
+            shader_variants.push_back(variant.as<std::string>());
         }
     }
     PreparedMediaCatalog prepared_media;
-    if (const auto media = request.find("preparedMediaManifest"); media != request.end()) {
+    if (const auto* media = json_access::member(request, "preparedMediaManifest"); media) {
         if (!media->is_string())
             return compiled_project_admission_failure(
                 "Runtime UI Test preparedMediaManifest must be a string.");
-        auto decoded = decode_prepared_media_catalog_json(media->get_ref<const std::string&>(),
+        auto decoded = decode_prepared_media_catalog_json(media->as_string_view(),
                                                           "assets/.prepared-media/manifest.json");
         if (!decoded)
             return compiled_project_admission_failure("Invalid prepared media for Runtime UI Test.",
@@ -811,8 +821,7 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         return fail("RuntimeUI font configuration failed.");
     runtime_ui.bind_message_localization(
         decoded_project.value_if()->localization(),
-        std::string(running_game.value_if()->get()->runtime_locale()),
-        decoded_project.value_if());
+        std::string(running_game.value_if()->get()->runtime_locale()), decoded_project.value_if());
     if (!executor.run_until_idle(64))
         return fail("RuntimeUI asset initialization did not settle.");
 
@@ -1267,14 +1276,14 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
 
     const auto report_text = encode_editor_playback_report_text(
         decoded_spec.value().id, steps, final_expectations, *final_publication, passed);
-    auto report = nlohmann::json::parse(report_text, nullptr, false);
-    if (report.is_discarded())
+    auto report = json_access::parse(report_text);
+    if (!report)
         return fail("Playback report encoding failed.");
 
     runtime_ui.bind_input_sink(nullptr);
     runtime_ui.shutdown();
     frontend_scripts.shutdown();
-    return {{"ok", true}, {"report", std::move(report)}};
+    return Json::object({{"ok", true}, {"report", std::move(*report)}});
 }
 
 std::optional<std::string> read_worker_request(std::istream& stream)
@@ -1296,15 +1305,14 @@ std::optional<std::string> read_worker_request(std::istream& stream)
 // Acceptance witness for the *actual exported* filesystem and Runtime Package. Use the
 // production AssetManager, catalog and built-in RmlUi Licenses document, not a copied
 // TypeScript catalog parser or a hand-constructed Project notice index.
-nlohmann::json inspect_exported_license_viewer(
-    const nlohmann::json& request,
-    const std::optional<std::filesystem::path>& bundled_system_asset_root)
+Json inspect_exported_license_viewer(
+    const Json& request, const std::optional<std::filesystem::path>& bundled_system_asset_root)
 {
     if (!request.contains("systemAssetsRoot") || !request["systemAssetsRoot"].is_string() ||
         !request.contains("packagePath") || !request["packagePath"].is_string())
         return fail("License acceptance requires systemAssetsRoot and packagePath.");
-    const auto system_root_text = request["systemAssetsRoot"].get<std::string>();
-    const auto package_text = request["packagePath"].get<std::string>();
+    const auto system_root_text = request["systemAssetsRoot"].as<std::string>();
+    const auto package_text = request["packagePath"].as<std::string>();
     const auto system_root =
         std::filesystem::path(std::u8string(system_root_text.begin(), system_root_text.end()));
     const auto package =
@@ -1398,7 +1406,7 @@ nlohmann::json inspect_exported_license_viewer(
             rendered.push_back(button);
     if (rendered.size() != catalog.notices.size())
         return fail("The Licenses list does not render every exported notice.");
-    nlohmann::json entries = nlohmann::json::array();
+    Json entries = Json::array();
     for (std::size_t index = 0; index < catalog.notices.size(); ++index) {
         const auto& notice = catalog.notices[index];
         auto content = catalog.read_notice(assets, index);
@@ -1418,15 +1426,16 @@ nlohmann::json inspect_exported_license_viewer(
         if (!rendered_text || rendered_text->GetText() != *content)
             return fail("The Licenses text pane does not display exact notice contents: " +
                         notice.path);
-        entries.push_back({{"group", notice.group},
-                           {"label", notice.label},
-                           {"path", notice.path},
-                           {"sha256", notice.sha256},
-                           {"size", content->size()}});
+        entries.push_back(Json::object({{"group", notice.group},
+                                        {"label", notice.label},
+                                        {"path", notice.path},
+                                        {"sha256", notice.sha256},
+                                        {"size", content->size()}}));
     }
     ui.shutdown();
     scripts.shutdown();
-    return {{"ok", true}, {"notices", std::move(entries)}, {"viewer", "runtime_licenses"}};
+    return Json::object(
+        {{"ok", true}, {"notices", std::move(entries)}, {"viewer", "runtime_licenses"}});
 }
 
 } // namespace
@@ -1458,43 +1467,28 @@ int main(int argc, char** argv)
         const auto request_text = read_worker_request(input);
         if (!request_text)
             return 2;
-        bool duplicate = false;
-        std::vector<std::set<std::string>> objects;
-        const auto request = nlohmann::json::parse(
-            *request_text,
-            [&](int, nlohmann::json::parse_event_t event, nlohmann::json& parsed) {
-                using Event = nlohmann::json::parse_event_t;
-                if (event == Event::object_start)
-                    objects.emplace_back();
-                else if (event == Event::key) {
-                    if (!objects.back().insert(parsed.get<std::string>()).second)
-                        duplicate = true;
-                } else if (event == Event::object_end)
-                    objects.pop_back();
-                return true;
-            },
-            false);
-        if (duplicate)
+        const auto request = noveltea::cli::render_transport::decode_unique_object(*request_text);
+        if (!request)
             return 2;
-        return noveltea::cli::run_engine_worker_render(request, request_path, response_path,
+        return noveltea::cli::run_engine_worker_render(*request, request_path, response_path,
                                                        system_asset_root);
     }
     // UI Tests can carry a full compiled Project. Do not impose the focused
     // document size limit on their existing, distinct private operation.
-    const auto request = nlohmann::json::parse(input, nullptr, false);
-    if (request.is_object() && request.contains("schema") &&
-        request["schema"] == "noveltea.engine-render-request")
+    const auto request = json_access::parse(input);
+    if (request && request->is_object() && request->contains("schema") &&
+        request->at("schema") == "noveltea.engine-render-request")
         return 2;
-    const auto response = request.is_discarded() ? fail("Request JSON is malformed.")
-                          : request.is_object() && request.value("operation", std::string{}) ==
-                                                       "license-export-acceptance"
-                              ? inspect_exported_license_viewer(request, system_asset_root)
-                          : !system_asset_root
-                              ? fail("Runtime UI Test system assets are unavailable.")
-                              : run_ui_test(request, *system_asset_root);
+    const auto response =
+        !request ? fail("Request JSON is malformed.")
+        : request->is_object() && json_access::value_or(*request, "operation", std::string{}) ==
+                                      "license-export-acceptance"
+            ? inspect_exported_license_viewer(*request, system_asset_root)
+        : !system_asset_root ? fail("Runtime UI Test system assets are unavailable.")
+                             : run_ui_test(*request, *system_asset_root);
     std::ofstream output(response_path, std::ios::binary | std::ios::trunc);
     if (!output)
         return 2;
-    output << response.dump();
-    return response.value("ok", false) ? 0 : 1;
+    output << json_access::dump(response);
+    return json_access::value_or(response, "ok", false) ? 0 : 1;
 }

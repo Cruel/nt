@@ -33,7 +33,7 @@ audio_filter_bus_from_name(std::string_view name) noexcept
 
 inline std::optional<AudioFilterParameters>
 decode_audio_filter_parameters(JsonDecoder& decoder, AudioFilterKind kind,
-                               const nlohmann::json& value, std::string_view path,
+                               const jsoncons::json& value, std::string_view path,
                                std::string_view invalid_code)
 {
     const auto number = [&](std::string_view key) -> std::optional<double> {

@@ -39,15 +39,15 @@ public:
                                            .json_pointer = std::move(pointer)});
     }
 
-    bool object(const nlohmann::json& value, std::string_view pointer,
+    bool object(const jsoncons::json& value, std::string_view pointer,
                 std::initializer_list<std::string_view> fields)
     {
         if (!value.is_object()) {
             error(m_codes.type, "Expected an object.", std::string(pointer));
             return false;
         }
-        for (auto iterator = value.begin(); iterator != value.end(); ++iterator) {
-            const std::string& key = iterator.key();
+        for (const auto& entry : value.object_range()) {
+            const std::string key(entry.key());
             if (std::find(fields.begin(), fields.end(), std::string_view(key)) == fields.end()) {
                 error(m_codes.unknown_field, "Unknown field '" + key + "'.", child(pointer, key));
             }
@@ -55,7 +55,7 @@ public:
         return true;
     }
 
-    const nlohmann::json* member(const nlohmann::json& object, std::string_view key,
+    const jsoncons::json* member(const jsoncons::json& object, std::string_view key,
                                  std::string_view pointer)
     {
         const auto* value = json_access::member(object, key);
@@ -66,13 +66,13 @@ public:
         return value;
     }
 
-    const nlohmann::json* required(const nlohmann::json& object, std::string_view key,
+    const jsoncons::json* required(const jsoncons::json& object, std::string_view key,
                                    std::string_view pointer)
     {
         return member(object, key, pointer);
     }
 
-    std::optional<std::string> string(const nlohmann::json& value, std::string_view pointer,
+    std::optional<std::string> string(const jsoncons::json& value, std::string_view pointer,
                                       bool nonempty = false, bool trim_nonempty = false)
     {
         auto decoded = json_access::get<std::string>(value);
@@ -96,7 +96,7 @@ public:
         return decoded;
     }
 
-    std::optional<bool> boolean(const nlohmann::json& value, std::string_view pointer)
+    std::optional<bool> boolean(const jsoncons::json& value, std::string_view pointer)
     {
         auto decoded = json_access::get<bool>(value);
         if (!decoded)
@@ -104,7 +104,7 @@ public:
         return decoded;
     }
 
-    std::optional<double> finite_number(const nlohmann::json& value, std::string_view pointer)
+    std::optional<double> finite_number(const jsoncons::json& value, std::string_view pointer)
     {
         auto decoded = json_access::get<double>(value);
         if (!decoded) {
@@ -120,7 +120,7 @@ public:
     }
 
     template<class T>
-    std::optional<T> integer(const nlohmann::json& value, std::string_view pointer,
+    std::optional<T> integer(const jsoncons::json& value, std::string_view pointer,
                              bool positive = false)
     {
         auto decoded = json_access::get<T>(value);
@@ -135,7 +135,7 @@ public:
     }
 
     template<class T>
-    std::optional<T> unsigned_integer(const nlohmann::json& value, std::string_view pointer,
+    std::optional<T> unsigned_integer(const jsoncons::json& value, std::string_view pointer,
                                       bool positive = false)
     {
         auto decoded = json_access::get<T>(value);
@@ -151,7 +151,7 @@ public:
         return decoded;
     }
 
-    template<class Id> std::optional<Id> id(const nlohmann::json& value, std::string_view pointer)
+    template<class Id> std::optional<Id> id(const jsoncons::json& value, std::string_view pointer)
     {
         auto text = string(value, pointer, true);
         if (!text)
@@ -171,7 +171,7 @@ public:
     };
 
     template<class Id>
-    OptionalId<Id> optional_id(const nlohmann::json& value, std::string_view pointer)
+    OptionalId<Id> optional_id(const jsoncons::json& value, std::string_view pointer)
     {
         if (value.is_null())
             return OptionalId<Id>{true, std::nullopt};
@@ -181,7 +181,7 @@ public:
     }
 
     template<class Enum>
-    std::optional<Enum> enumeration(const nlohmann::json& value, std::string_view pointer,
+    std::optional<Enum> enumeration(const jsoncons::json& value, std::string_view pointer,
                                     std::initializer_list<std::pair<std::string_view, Enum>> values)
     {
         auto text = string(value, pointer);
@@ -196,7 +196,7 @@ public:
     }
 
     template<class T, class Function>
-    std::optional<std::vector<T>> array(const nlohmann::json& value, std::string_view pointer,
+    std::optional<std::vector<T>> array(const jsoncons::json& value, std::string_view pointer,
                                         Function&& function)
     {
         if (!value.is_array()) {

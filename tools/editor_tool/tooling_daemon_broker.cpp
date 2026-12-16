@@ -7,9 +7,8 @@
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/fingerprint.hpp>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #if defined(_WIN32)
-#include <jsoncons/json.hpp>
 #if defined(NOVELTEA_DAEMON_TEST_SUPPORT)
 #include <future>
 #endif
@@ -66,7 +65,8 @@
 namespace noveltea::tooling::daemon {
 namespace {
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 using Clock = std::chrono::steady_clock;
 using IoDeadline = std::optional<Clock::time_point>;
 #if defined(_WIN32) && defined(NOVELTEA_DAEMON_TEST_SUPPORT)
@@ -167,49 +167,49 @@ struct Endpoint {
 std::optional<BrokerContext> parse_context(const Json& request, std::string& error)
 {
     if (!request.contains("build") || !request["build"].is_string() ||
-        request["build"].get_ref<const std::string&>().empty()) {
+        request["build"].as_string_view().empty()) {
         error = "daemon request requires a non-empty build identity";
         return std::nullopt;
     }
-    if (!request.contains("protocol") || !request["protocol"].is_number_unsigned()) {
+    if (!request.contains("protocol") || !request["protocol"].is_uint64()) {
         error = "daemon request requires an unsigned protocol version";
         return std::nullopt;
     }
-    const auto protocol = request["protocol"].get<std::uint64_t>();
+    const auto protocol = request["protocol"].as<std::uint64_t>();
     if (protocol > UINT32_MAX) {
         error = "daemon protocol version is out of range";
         return std::nullopt;
     }
     BrokerContext context;
-    context.build = request["build"].get<std::string>();
+    context.build = request["build"].as<std::string>();
     context.protocol = static_cast<std::uint32_t>(protocol);
     if (request.contains("daemonIdleMs")) {
-        if (!request["daemonIdleMs"].is_number_unsigned()) {
+        if (!request["daemonIdleMs"].is_uint64()) {
             error = "daemonIdleMs must be an unsigned integer";
             return std::nullopt;
         }
-        context.daemon_idle_ms = request["daemonIdleMs"].get<std::uint64_t>();
+        context.daemon_idle_ms = request["daemonIdleMs"].as<std::uint64_t>();
     }
     if (request.contains("projectSessionIdleMs")) {
-        if (!request["projectSessionIdleMs"].is_number_unsigned()) {
+        if (!request["projectSessionIdleMs"].is_uint64()) {
             error = "projectSessionIdleMs must be an unsigned integer";
             return std::nullopt;
         }
-        context.project_session_idle_ms = request["projectSessionIdleMs"].get<std::uint64_t>();
+        context.project_session_idle_ms = request["projectSessionIdleMs"].as<std::uint64_t>();
     }
     if (request.contains("disposableExtraIdleMs")) {
-        if (!request["disposableExtraIdleMs"].is_number_unsigned()) {
+        if (!request["disposableExtraIdleMs"].is_uint64()) {
             error = "disposableExtraIdleMs must be an unsigned integer";
             return std::nullopt;
         }
-        context.disposable_extra_idle_ms = request["disposableExtraIdleMs"].get<std::uint64_t>();
+        context.disposable_extra_idle_ms = request["disposableExtraIdleMs"].as<std::uint64_t>();
     }
     if (request.contains("projectSnapshotBudgetBytes")) {
-        if (!request["projectSnapshotBudgetBytes"].is_number_unsigned()) {
+        if (!request["projectSnapshotBudgetBytes"].is_uint64()) {
             error = "projectSnapshotBudgetBytes must be an unsigned integer";
             return std::nullopt;
         }
-        const auto budget = request["projectSnapshotBudgetBytes"].get<std::uint64_t>();
+        const auto budget = request["projectSnapshotBudgetBytes"].as<std::uint64_t>();
         if (budget > std::numeric_limits<std::size_t>::max()) {
             error = "projectSnapshotBudgetBytes is out of range";
             return std::nullopt;
@@ -217,11 +217,11 @@ std::optional<BrokerContext> parse_context(const Json& request, std::string& err
         context.project_snapshot_budget_bytes = static_cast<std::size_t>(budget);
     }
     if (request.contains("exactValidationBudgetBytes")) {
-        if (!request["exactValidationBudgetBytes"].is_number_unsigned()) {
+        if (!request["exactValidationBudgetBytes"].is_uint64()) {
             error = "exactValidationBudgetBytes must be an unsigned integer";
             return std::nullopt;
         }
-        const auto budget = request["exactValidationBudgetBytes"].get<std::uint64_t>();
+        const auto budget = request["exactValidationBudgetBytes"].as<std::uint64_t>();
         if (budget > std::numeric_limits<std::size_t>::max()) {
             error = "exactValidationBudgetBytes is out of range";
             return std::nullopt;
@@ -230,11 +230,11 @@ std::optional<BrokerContext> parse_context(const Json& request, std::string& err
     }
     if (request.contains("runtimeRoot")) {
         if (!request["runtimeRoot"].is_string() ||
-            request["runtimeRoot"].get_ref<const std::string&>().empty()) {
+            request["runtimeRoot"].as_string_view().empty()) {
             error = "runtimeRoot must be a non-empty path";
             return std::nullopt;
         }
-        const auto& root = request["runtimeRoot"].get_ref<const std::string&>();
+        const auto& root = request["runtimeRoot"].as_string_view();
 #if defined(_WIN32)
         // Resolve relative paths before spawning a broker in the installed
         // executable's directory. Preserve UTF-8 instead of the ANSI codepage.
@@ -252,28 +252,28 @@ std::optional<BrokerContext> parse_context(const Json& request, std::string& err
     }
     if (request.contains("validationPublicationTestGate")) {
         if (!request["validationPublicationTestGate"].is_string() ||
-            request["validationPublicationTestGate"].get_ref<const std::string&>().empty()) {
+            request["validationPublicationTestGate"].as_string_view().empty()) {
             error = "validationPublicationTestGate must be a non-empty path";
             return std::nullopt;
         }
         context.validation_publication_test_gate =
-            std::filesystem::path(request["validationPublicationTestGate"].get<std::string>());
+            std::filesystem::path(request["validationPublicationTestGate"].as<std::string>());
     }
     if (request.contains("disableDisposableWorkerProcessesForTests")) {
-        if (!request["disableDisposableWorkerProcessesForTests"].is_boolean()) {
+        if (!request["disableDisposableWorkerProcessesForTests"].is_bool()) {
             error = "disableDisposableWorkerProcessesForTests must be a boolean";
             return std::nullopt;
         }
         context.disposable_worker_processes_enabled =
-            !request["disableDisposableWorkerProcessesForTests"].get<bool>();
+            !request["disableDisposableWorkerProcessesForTests"].as<bool>();
     }
     if (request.contains("simulateWorkerProcessesForTests")) {
-        if (!request["simulateWorkerProcessesForTests"].is_boolean()) {
+        if (!request["simulateWorkerProcessesForTests"].is_bool()) {
             error = "simulateWorkerProcessesForTests must be a boolean";
             return std::nullopt;
         }
         context.simulate_worker_processes_for_tests =
-            request["simulateWorkerProcessesForTests"].get<bool>();
+            request["simulateWorkerProcessesForTests"].as<bool>();
     }
     if (context.validation_publication_test_gate && !context.simulate_worker_processes_for_tests) {
         error = "validationPublicationTestGate is available only with simulated test workers";
@@ -905,8 +905,8 @@ std::optional<Json> read_publication_transaction(const std::filesystem::path& tr
         return std::nullopt;
     const std::string text((std::istreambuf_iterator<char>(input)),
                            std::istreambuf_iterator<char>());
-    auto record = Json::parse(text, nullptr, false);
-    if (record.is_discarded())
+    auto record = json_access::parse(text).value_or(Json::null());
+    if (record.is_null())
         return std::nullopt;
     return record;
 }
@@ -918,11 +918,12 @@ bool recover_publication_transaction(const std::filesystem::path& transaction_pa
         return false;
     const auto& record = *loaded;
     if (!record.is_object() ||
-        record.value("format", std::string{}) != "noveltea.output-publication-transaction" ||
-        record.value("version", 0) != 1 || !record.contains("entries") ||
+        json_access::value_or(record, "format", std::string{}) !=
+            "noveltea.output-publication-transaction" ||
+        json_access::value_or(record, "version", 0) != 1 || !record.contains("entries") ||
         !record["entries"].is_array())
         return false;
-    const auto accepted = record.value("state", std::string{}) == "accepted";
+    const auto accepted = json_access::value_or(record, "state", std::string{}) == "accepted";
     const auto remove_path = [](const std::filesystem::path& path) {
         std::error_code error;
         std::filesystem::remove_all(path, error);
@@ -930,21 +931,21 @@ bool recover_publication_transaction(const std::filesystem::path& transaction_pa
     const auto recover_entry = [&](const Json& entry) {
         if (!entry.is_object() || !entry.contains("finalPath") || !entry["finalPath"].is_string() ||
             !entry.contains("backupPath") || !entry["backupPath"].is_string() ||
-            !entry.contains("hadPrevious") || !entry["hadPrevious"].is_boolean())
+            !entry.contains("hadPrevious") || !entry["hadPrevious"].is_bool())
             return;
 #if defined(_WIN32)
-        const auto final_path = utf8_to_wide(entry["finalPath"].get<std::string>());
-        const auto backup_path = utf8_to_wide(entry["backupPath"].get<std::string>());
+        const auto final_path = utf8_to_wide(entry["finalPath"].as<std::string>());
+        const auto backup_path = utf8_to_wide(entry["backupPath"].as<std::string>());
 #else
-        const std::filesystem::path final_path = entry["finalPath"].get<std::string>();
-        const std::filesystem::path backup_path = entry["backupPath"].get<std::string>();
+        const std::filesystem::path final_path = entry["finalPath"].as<std::string>();
+        const std::filesystem::path backup_path = entry["backupPath"].as<std::string>();
 #endif
         std::optional<std::filesystem::path> staged_path;
         if (entry.contains("stagedPath") && entry["stagedPath"].is_string()) {
 #if defined(_WIN32)
-            staged_path = utf8_to_wide(entry["stagedPath"].get<std::string>());
+            staged_path = utf8_to_wide(entry["stagedPath"].as<std::string>());
 #else
-            staged_path = entry["stagedPath"].get<std::string>();
+            staged_path = entry["stagedPath"].as<std::string>();
 #endif
         }
         std::error_code error;
@@ -955,7 +956,7 @@ bool recover_publication_transaction(const std::filesystem::path& transaction_pa
             return;
         }
         const auto backup_exists = std::filesystem::exists(backup_path, error) && !error;
-        if (entry["hadPrevious"].get<bool>()) {
+        if (entry["hadPrevious"].as<bool>()) {
             if (backup_exists) {
                 remove_path(final_path);
                 std::filesystem::rename(backup_path, final_path, error);
@@ -967,11 +968,12 @@ bool recover_publication_transaction(const std::filesystem::path& transaction_pa
             remove_path(*staged_path);
     };
     if (accepted) {
-        for (const auto& entry : record["entries"])
+        for (const auto& entry : record["entries"].array_range())
             recover_entry(entry);
     } else {
-        for (auto entry = record["entries"].rbegin(); entry != record["entries"].rend(); ++entry)
-            recover_entry(*entry);
+        const auto& entries = record["entries"];
+        for (std::size_t i = entries.size(); i != 0; --i)
+            recover_entry(entries.at(i - 1));
     }
     remove_path(transaction_path);
     return true;
@@ -984,38 +986,40 @@ bool activate_publication_transaction(const std::filesystem::path& transaction_p
         return false;
     const auto& record = *loaded;
     if (!record.is_object() ||
-        record.value("format", std::string{}) != "noveltea.output-publication-transaction" ||
-        record.value("version", 0) != 1 || record.value("state", std::string{}) != "prepared" ||
+        json_access::value_or(record, "format", std::string{}) !=
+            "noveltea.output-publication-transaction" ||
+        json_access::value_or(record, "version", 0) != 1 ||
+        json_access::value_or(record, "state", std::string{}) != "prepared" ||
         !record.contains("entries") || !record["entries"].is_array())
         return false;
     try {
-        for (const auto& entry : record["entries"]) {
+        for (const auto& entry : record["entries"].array_range()) {
             if (!entry.is_object() || !entry.contains("finalPath") ||
                 !entry["finalPath"].is_string() || !entry.contains("backupPath") ||
                 !entry["backupPath"].is_string() || !entry.contains("hadPrevious") ||
-                !entry["hadPrevious"].is_boolean())
+                !entry["hadPrevious"].is_bool())
                 throw std::runtime_error("publication transaction entry is malformed");
 #if defined(_WIN32)
-            const auto final_path = utf8_to_wide(entry["finalPath"].get<std::string>());
-            const auto backup_path = utf8_to_wide(entry["backupPath"].get<std::string>());
+            const auto final_path = utf8_to_wide(entry["finalPath"].as<std::string>());
+            const auto backup_path = utf8_to_wide(entry["backupPath"].as<std::string>());
 #else
-            const std::filesystem::path final_path = entry["finalPath"].get<std::string>();
-            const std::filesystem::path backup_path = entry["backupPath"].get<std::string>();
+            const std::filesystem::path final_path = entry["finalPath"].as<std::string>();
+            const std::filesystem::path backup_path = entry["backupPath"].as<std::string>();
 #endif
-            if (entry["hadPrevious"].get<bool>())
+            if (entry["hadPrevious"].as<bool>())
                 std::filesystem::rename(final_path, backup_path);
         }
-        for (const auto& entry : record["entries"]) {
+        for (const auto& entry : record["entries"].array_range()) {
             if (!entry.contains("stagedPath") || entry["stagedPath"].is_null())
                 continue;
             if (!entry["stagedPath"].is_string() || !entry["finalPath"].is_string())
                 throw std::runtime_error("publication transaction staged path is malformed");
 #if defined(_WIN32)
-            const auto staged_path = utf8_to_wide(entry["stagedPath"].get<std::string>());
-            const auto final_path = utf8_to_wide(entry["finalPath"].get<std::string>());
+            const auto staged_path = utf8_to_wide(entry["stagedPath"].as<std::string>());
+            const auto final_path = utf8_to_wide(entry["finalPath"].as<std::string>());
 #else
-            const std::filesystem::path staged_path = entry["stagedPath"].get<std::string>();
-            const std::filesystem::path final_path = entry["finalPath"].get<std::string>();
+            const std::filesystem::path staged_path = entry["stagedPath"].as<std::string>();
+            const std::filesystem::path final_path = entry["finalPath"].as<std::string>();
 #endif
             std::filesystem::rename(staged_path, final_path);
         }
@@ -1033,8 +1037,10 @@ bool accept_publication_transaction(const std::filesystem::path& transaction_pat
         return false;
     auto record = *loaded;
     if (!record.is_object() ||
-        record.value("format", std::string{}) != "noveltea.output-publication-transaction" ||
-        record.value("version", 0) != 1 || record.value("state", std::string{}) != "prepared" ||
+        json_access::value_or(record, "format", std::string{}) !=
+            "noveltea.output-publication-transaction" ||
+        json_access::value_or(record, "version", 0) != 1 ||
+        json_access::value_or(record, "state", std::string{}) != "prepared" ||
         !record.contains("entries") || !record["entries"].is_array())
         return false;
     record["state"] = "accepted";
@@ -1042,7 +1048,7 @@ bool accept_publication_transaction(const std::filesystem::path& transaction_pat
         std::ofstream output(transaction_path, std::ios::binary | std::ios::trunc);
         if (!output)
             return false;
-        output << record.dump() << '\n';
+        output << json_access::dump(record) << '\n';
         output.flush();
         if (!output)
             return false;
@@ -1053,16 +1059,17 @@ bool accept_publication_transaction(const std::filesystem::path& transaction_pat
 void recover_owner_publication_transaction(const Json& payload)
 {
     if (!payload.is_object() ||
-        payload.value("internalOperation", std::string{}) != "comfyui-asset-publication" ||
+        json_access::value_or(payload, "internalOperation", std::string{}) !=
+            "comfyui-asset-publication" ||
         !payload.contains("publicationTransactionPath") ||
         !payload["publicationTransactionPath"].is_string())
         return;
 #if defined(_WIN32)
     const auto transaction_path =
-        utf8_to_wide(payload["publicationTransactionPath"].get<std::string>());
+        utf8_to_wide(payload["publicationTransactionPath"].as<std::string>());
 #else
     const std::filesystem::path transaction_path =
-        payload["publicationTransactionPath"].get<std::string>();
+        payload["publicationTransactionPath"].as<std::string>();
 #endif
     (void)recover_publication_transaction(transaction_path);
 }
@@ -1145,7 +1152,7 @@ public:
                            state_.load() == State::stopped;
                 });
                 if (queued_.empty())
-                    return {{"ok", true}, {"stopped", true}};
+                    return Json::object({{"ok", true}, {"stopped", true}});
                 queued = std::move(queued_.front());
                 queued_.erase(queued_.begin());
             }
@@ -1170,12 +1177,12 @@ public:
                                        });
             }
             touch();
-            return {{"ok", true},
-                    {"stopped", false},
-                    {"token", token},
-                    {"requestId", queued.request_id},
-                    {"method", queued.method},
-                    {"payload", std::move(queued.payload)}};
+            return Json::object({{"ok", true},
+                                 {"stopped", false},
+                                 {"token", token},
+                                 {"requestId", queued.request_id},
+                                 {"method", queued.method},
+                                 {"payload", std::move(queued.payload)}});
         }
     }
 
@@ -1199,12 +1206,12 @@ public:
                 const auto found = project_owners_.find(owner_worker_id);
                 if (state_.load() == State::draining || state_.load() == State::stopped ||
                     found == project_owners_.end() || found->second.retiring)
-                    return {{"ok", true}, {"stopped", true}};
+                    return Json::object({{"ok", true}, {"stopped", true}});
                 if (!awakened &&
                     exact_validation_probe_roots_.contains(found->second.canonical_root))
                     continue;
                 if (!awakened)
-                    return {{"ok", true}, {"stopped", false}, {"idle", true}};
+                    return Json::object({{"ok", true}, {"stopped", false}, {"idle", true}});
                 if (found->second.queued.empty())
                     continue;
                 // Foreground owner-bound reads/mutations outrank disposable-heavy preparation.
@@ -1223,16 +1230,16 @@ public:
             const auto client = queued.client.lock();
             if (!client || client->current() == invalid_connection) {
                 if (queued.payload.is_object() &&
-                    queued.payload.value("internalOperation", std::string{}) ==
+                    json_access::value_or(queued.payload, "internalOperation", std::string{}) ==
                         "comfyui-asset-publication" &&
                     queued.payload.contains("publicationTransactionPath") &&
                     queued.payload["publicationTransactionPath"].is_string()) {
 #if defined(_WIN32)
                     const auto transaction_path = utf8_to_wide(
-                        queued.payload["publicationTransactionPath"].get<std::string>());
+                        queued.payload["publicationTransactionPath"].as<std::string>());
 #else
                     const std::filesystem::path transaction_path =
-                        queued.payload["publicationTransactionPath"].get<std::string>();
+                        queued.payload["publicationTransactionPath"].as<std::string>();
 #endif
                     (void)recover_publication_transaction(transaction_path);
                 }
@@ -1266,13 +1273,13 @@ public:
                 owner->second.last_activity_millis = now_millis();
             }
             touch();
-            return {{"ok", true},
-                    {"stopped", false},
-                    {"token", token},
-                    {"requestId", queued.request_id},
-                    {"method", queued.method},
-                    {"prepareDisposable", queued.prepare_disposable},
-                    {"payload", std::move(queued.payload)}};
+            return Json::object({{"ok", true},
+                                 {"stopped", false},
+                                 {"token", token},
+                                 {"requestId", queued.request_id},
+                                 {"method", queued.method},
+                                 {"prepareDisposable", queued.prepare_disposable},
+                                 {"payload", std::move(queued.payload)}});
         }
     }
 
@@ -1299,21 +1306,21 @@ public:
         }
         if (active.prepare_disposable) {
             if (active.cancelled)
-                return complete_request(token, false, Json(), "request cancelled");
+                return complete_request(token, false, Json::null(), "request cancelled");
             if (!ok)
                 return complete_request(token, false, result, error);
-            if (!result.is_array() || result.size() != 3 || !result[0].is_number_integer())
-                return complete_request(token, false, Json(),
+            if (!result.is_array() || result.size() != 3 || !result[0].is_int64())
+                return complete_request(token, false, Json::null(),
                                         "Project owner returned a malformed preparation result");
-            if (result[0].get<std::int64_t>() != 0)
+            if (result[0].as<std::int64_t>() != 0)
                 return complete_request(token, true, result, {});
             if (canonical_root.empty() || !active_generation)
                 return complete_request(
-                    token, false, Json(),
+                    token, false, Json::null(),
                     "Project owner did not publish a generation for disposable work");
             if (!project_snapshots_.pin_current(canonical_root, *active_generation, now_millis()))
                 return complete_request(
-                    token, false, Json(),
+                    token, false, Json::null(),
                     "Project owner did not publish the requested portable snapshot");
             {
                 std::scoped_lock lock(queue_mutex_);
@@ -1340,21 +1347,21 @@ public:
             touch();
             active_cv_.notify_all();
             disposable_cv_.notify_all();
-            return {{"ok", true}, {"delivered", false}, {"queuedDisposable", true}};
+            return Json::object({{"ok", true}, {"delivered", false}, {"queuedDisposable", true}});
         }
         bool completion_ok = ok;
         std::string completion_error(error);
         if (active.payload.is_object() &&
-            active.payload.value("internalOperation", std::string{}) ==
+            json_access::value_or(active.payload, "internalOperation", std::string{}) ==
                 "comfyui-asset-publication" &&
             active.payload.contains("publicationTransactionPath") &&
             active.payload["publicationTransactionPath"].is_string()) {
 #if defined(_WIN32)
             const auto transaction_path =
-                utf8_to_wide(active.payload["publicationTransactionPath"].get<std::string>());
+                utf8_to_wide(active.payload["publicationTransactionPath"].as<std::string>());
 #else
             const std::filesystem::path transaction_path =
-                active.payload["publicationTransactionPath"].get<std::string>();
+                active.payload["publicationTransactionPath"].as<std::string>();
 #endif
             if (completion_ok) {
                 if (!accept_publication_transaction(transaction_path)) {
@@ -1367,7 +1374,7 @@ public:
             }
         }
         auto completed = complete_request(token, completion_ok, result, completion_error);
-        if (completed.value("ok", false))
+        if (json_access::value_or(completed, "ok", false))
             touch_owner(owner_worker_id);
         return completed;
     }
@@ -1376,8 +1383,8 @@ public:
                                         Json structured_result)
     {
         if (!structured_result.is_object() || !structured_result.contains("success") ||
-            !structured_result["success"].is_boolean() || !structured_result.contains("exitCode") ||
-            !structured_result["exitCode"].is_number_integer() ||
+            !structured_result["success"].is_bool() || !structured_result.contains("exitCode") ||
+            !structured_result["exitCode"].is_int64() ||
             !structured_result.contains("diagnostics") ||
             !structured_result["diagnostics"].is_array() ||
             !structured_result.contains("editorDiagnostics") ||
@@ -1401,15 +1408,16 @@ public:
         const auto external_revision = context_.simulate_worker_processes_for_tests
                                            ? std::optional<std::string>("simulated-worker")
                                            : bundled_validation_inputs_revision();
-        if (!external_revision || (!context_.simulate_worker_processes_for_tests &&
-                                   structured_result.value("externalInputsRevision",
-                                                           std::string{}) != *external_revision))
+        if (!external_revision ||
+            (!context_.simulate_worker_processes_for_tests &&
+             json_access::value_or(structured_result, "externalInputsRevision", std::string{}) !=
+                 *external_revision))
             return error_json("Installed validation inputs changed during validation.");
         RetainedExactValidationResult retained{
             .canonical_root = canonical_root,
             .semantic_key = std::move(semantic_key),
             .authority = *checkpoint,
-            .semantic_result_json = structured_result.dump(),
+            .semantic_result_json = json_access::dump(structured_result),
             .human_renderable = structured_result.contains("humanMessage") &&
                                 structured_result.at("humanMessage").is_string(),
             .external_inputs_revision = *external_revision,
@@ -1420,7 +1428,7 @@ public:
             std::scoped_lock lock(validation_publication_state_->mutex);
             validation_publication_state_->pending[canonical_root] = std::move(retained);
         }
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
 
     Json retain_owner_validation_result(std::uint64_t owner_worker_id, std::uint64_t token,
@@ -1437,10 +1445,12 @@ public:
                     "exact validation result does not belong to an active owner request");
             const auto& payload = active->second.payload;
             if (!payload.is_object() ||
-                payload.value("authoringValidationSemanticKey", std::string{}) != semantic_key ||
+                json_access::value_or(payload, "authoringValidationSemanticKey", std::string{}) !=
+                    semantic_key ||
                 !payload.contains("argv") || !payload["argv"].is_array() ||
-                std::find(payload["argv"].begin(), payload["argv"].end(), "validate") ==
-                    payload["argv"].end())
+                std::find(payload["argv"].array_range().begin(),
+                          payload["argv"].array_range().end(),
+                          "validate") == payload["argv"].array_range().end())
                 return error_json(
                     "exact validation result does not match the active validate request");
             canonical_root = owner->second.canonical_root;
@@ -1474,7 +1484,7 @@ public:
         }
         auto result = retain_exact_validation_result(canonical_root, std::move(semantic_key),
                                                      std::move(structured_result));
-        if (result.value("ok", false))
+        if (json_access::value_or(result, "ok", false))
             idle_validation_publications_.fetch_add(1);
         return result;
     }
@@ -1496,8 +1506,9 @@ public:
         std::scoped_lock lock(queue_mutex_);
         const auto found = active_.find(token);
         if (found == active_.end() || found->second.owner_worker_id != owner_worker_id)
-            return {{"ok", true}, {"active", false}, {"cancelled", true}};
-        return {{"ok", true}, {"active", true}, {"cancelled", found->second.cancelled}};
+            return Json::object({{"ok", true}, {"active", false}, {"cancelled", true}});
+        return Json::object(
+            {{"ok", true}, {"active", true}, {"cancelled", found->second.cancelled}});
     }
 
     Json mark_disposable_ready(std::uint64_t worker_id)
@@ -1513,7 +1524,7 @@ public:
         assign_disposable_jobs_locked();
         ensure_disposable_standby_locked();
         disposable_cv_.notify_all();
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
 
     Json take_disposable_request(std::uint64_t worker_id)
@@ -1530,7 +1541,7 @@ public:
         if (state_.load() == State::draining || state_.load() == State::stopped ||
             worker == disposable_workers_.end() ||
             worker->second.state == DisposableWorkerState::retiring)
-            return {{"ok", true}, {"stopped", true}};
+            return Json::object({{"ok", true}, {"stopped", true}});
         if (!worker->second.assignment)
             return error_json("daemon disposable worker has no assignment");
         auto assignment = std::move(*worker->second.assignment);
@@ -1542,7 +1553,7 @@ public:
                                                now_millis());
             worker->second.state = DisposableWorkerState::retiring;
             disposable_cv_.notify_all();
-            return {{"ok", true}, {"stopped", true}};
+            return Json::object({{"ok", true}, {"stopped", true}});
         }
         const auto token = next_request_token_.fetch_add(1);
         active_.emplace(token, ActiveRequest{
@@ -1560,13 +1571,13 @@ public:
                                });
         worker->second.last_activity_millis = now_millis();
         touch();
-        Json result{{"ok", true},
-                    {"stopped", false},
-                    {"token", token},
-                    {"requestId", assignment.request.request_id},
-                    {"method", assignment.request.method},
-                    {"payload", std::move(assignment.request.payload)},
-                    {"hasProjectSnapshot", assignment.identity.has_value()}};
+        Json result = Json::object({{"ok", true},
+                                    {"stopped", false},
+                                    {"token", token},
+                                    {"requestId", assignment.request.request_id},
+                                    {"method", assignment.request.method},
+                                    {"payload", std::move(assignment.request.payload)},
+                                    {"hasProjectSnapshot", assignment.identity.has_value()}});
         if (!assignment.identity)
             return result;
         const auto snapshot =
@@ -1602,7 +1613,7 @@ public:
         const auto chunk = project_snapshots_.chunk(root, identity, index, now_millis());
         if (!chunk)
             return error_json("daemon disposable snapshot chunk is unavailable");
-        return {{"ok", true}, {"chunk", *chunk}};
+        return Json::object({{"ok", true}, {"chunk", *chunk}});
     }
 
     Json disposable_cancellation_status(std::uint64_t worker_id, std::uint64_t token)
@@ -1610,8 +1621,9 @@ public:
         std::scoped_lock lock(queue_mutex_);
         const auto active = active_.find(token);
         if (active == active_.end() || active->second.disposable_worker_id != worker_id)
-            return {{"ok", true}, {"active", false}, {"cancelled", true}};
-        return {{"ok", true}, {"active", true}, {"cancelled", active->second.cancelled}};
+            return Json::object({{"ok", true}, {"active", false}, {"cancelled", true}});
+        return Json::object(
+            {{"ok", true}, {"active", true}, {"cancelled", active->second.cancelled}});
     }
 
     Json register_disposable_staged_output(std::uint64_t worker_id, std::uint64_t token,
@@ -1635,7 +1647,7 @@ public:
             status.type() != std::filesystem::file_type::not_found)
             return error_json("staged output must name a new absolute file path");
         worker->second.staged_outputs.push_back(staged);
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
 
     Json emit_disposable_request_event(std::uint64_t worker_id, std::uint64_t token,
@@ -1682,7 +1694,7 @@ public:
         std::scoped_lock lock(queue_mutex_);
         const auto owner = project_owners_.find(owner_worker_id);
         if (owner == project_owners_.end() || owner->second.retiring)
-            return {{"ok", false}, {"error", "daemon Project owner is not active"}};
+            return Json::object({{"ok", false}, {"error", "daemon Project owner is not active"}});
         const bool active = std::any_of(active_.begin(), active_.end(), [&](const auto& item) {
             return item.second.owner_worker_id == owner_worker_id;
         });
@@ -1690,7 +1702,7 @@ public:
                              !owner->second.dispatching && !active &&
                              owner->second.critical_sections == 0 && !owner->second.reconciling &&
                              !exact_validation_probe_roots_.contains(owner->second.canonical_root);
-        return {{"ok", true}, {"allowed", allowed}};
+        return Json::object({{"ok", true}, {"allowed", allowed}});
     }
 
     Json owner_reconciliation_status(std::uint64_t owner_worker_id)
@@ -1700,9 +1712,11 @@ public:
             std::scoped_lock lock(queue_mutex_);
             const auto owner = project_owners_.find(owner_worker_id);
             if (owner == project_owners_.end() || owner->second.retiring)
-                return {{"ok", false}, {"error", "daemon Project owner is not active"}};
+                return Json::object(
+                    {{"ok", false}, {"error", "daemon Project owner is not active"}});
             if (owner->second.reconciling)
-                return {{"ok", false}, {"error", "daemon Project owner is already reconciling"}};
+                return Json::object(
+                    {{"ok", false}, {"error", "daemon Project owner is already reconciling"}});
             owner->second.reconciling = true;
             root = owner->second.canonical_root;
         }
@@ -1731,7 +1745,7 @@ public:
                 owner->second.reconciling = false;
             owner_cv_.notify_all();
         }
-        return {{"ok", true}, {"needsReconcile", needed}};
+        return Json::object({{"ok", true}, {"needsReconcile", needed}});
     }
 
     Json complete_owner_reconciliation(std::uint64_t owner_worker_id, bool advanced)
@@ -1748,7 +1762,7 @@ public:
         owner_cv_.notify_all();
         if (advanced)
             touch();
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
 
     Json complete_request(std::uint64_t token, bool ok, const Json& result, std::string_view error)
@@ -1764,7 +1778,7 @@ public:
         bool delivered = false;
         const auto client = active.client.lock();
         if (client && client->current() != invalid_connection) {
-            const auto result_text = result.dump();
+            const auto result_text = json_access::dump(result);
             auto event = result_event_json(active.request_id, ok, result_text, error);
             if (event.size() > max_frame_bytes)
                 event = result_event_json(active.request_id, false, "null",
@@ -1778,7 +1792,7 @@ public:
         touch();
         active_cv_.notify_all();
         owner_cv_.notify_all();
-        return {{"ok", true}, {"delivered", delivered}};
+        return Json::object({{"ok", true}, {"delivered", delivered}});
     }
 
     Json emit_request_event(std::uint64_t token, const Json& event)
@@ -1793,23 +1807,24 @@ public:
         }
         const auto client = active.client.lock();
         if (!client || client->current() == invalid_connection)
-            return {{"ok", true}, {"delivered", false}};
-        const auto type = event.value("type", std::string{});
+            return Json::object({{"ok", true}, {"delivered", false}});
+        const auto type = json_access::value_or(event, "type", std::string{});
         std::string payload;
         if (type == "stdout" || type == "stderr") {
             if (!event.contains("text") || !event["text"].is_string())
                 return error_json("daemon text event requires text");
-            payload = text_event_json(type, active.request_id, event["text"].get<std::string>());
+            payload = text_event_json(type, active.request_id, event["text"].as<std::string>());
         } else if (type == "progress") {
             if (!event.contains("message") || !event["message"].is_string())
                 return error_json("daemon progress event requires message");
-            payload = progress_event_json(active.request_id, event["message"].get<std::string>(),
-                                          event.value("completed", std::uint64_t{0}),
-                                          event.value("total", std::uint64_t{0}));
+            payload =
+                progress_event_json(active.request_id, event["message"].as<std::string>(),
+                                    json_access::value_or(event, "completed", std::uint64_t{0}),
+                                    json_access::value_or(event, "total", std::uint64_t{0}));
         } else {
             return error_json("unsupported daemon event type");
         }
-        return {{"ok", true}, {"delivered", client->send(payload)}};
+        return Json::object({{"ok", true}, {"delivered", client->send(payload)}});
     }
 
     Json cancellation_status(std::uint64_t token)
@@ -1817,8 +1832,9 @@ public:
         std::scoped_lock lock(queue_mutex_);
         const auto found = active_.find(token);
         if (found == active_.end())
-            return {{"ok", true}, {"active", false}, {"cancelled", true}};
-        return {{"ok", true}, {"active", true}, {"cancelled", found->second.cancelled}};
+            return Json::object({{"ok", true}, {"active", false}, {"cancelled", true}});
+        return Json::object(
+            {{"ok", true}, {"active", true}, {"cancelled", found->second.cancelled}});
     }
 
     Json enter_critical_section()
@@ -2018,7 +2034,7 @@ public:
         owner->second.active_generation = identity;
         if (promoted)
             generation_promotions_.fetch_add(1);
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
 
     Json begin_owner_snapshot(std::uint64_t owner_worker_id, ProjectGenerationIdentity identity,
@@ -2039,7 +2055,7 @@ public:
             .owner_metadata = std::move(owner_metadata),
             .chunks = {},
         };
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
 
     Json append_owner_snapshot_chunk(std::uint64_t owner_worker_id, std::string chunk)
@@ -2052,7 +2068,8 @@ public:
             !owner->second.pending_snapshot)
             return error_json("portable Project snapshot upload is not active");
         owner->second.pending_snapshot->chunks.push_back(std::move(chunk));
-        return {{"ok", true}, {"chunkCount", owner->second.pending_snapshot->chunks.size()}};
+        return Json::object(
+            {{"ok", true}, {"chunkCount", owner->second.pending_snapshot->chunks.size()}});
     }
 
     Json commit_owner_snapshot(std::uint64_t owner_worker_id)
@@ -2091,9 +2108,9 @@ public:
             if (owner != project_owners_.end() && !owner->second.retiring)
                 owner->second.active_session_epoch = pending.identity.session_epoch;
         }
-        return {{"ok", true},
-                {"snapshotCount", project_snapshots_.snapshot_count()},
-                {"snapshotBytes", project_snapshots_.retained_bytes()}};
+        return Json::object({{"ok", true},
+                             {"snapshotCount", project_snapshots_.snapshot_count()},
+                             {"snapshotBytes", project_snapshots_.retained_bytes()}});
     }
 
     Json describe_owner_snapshot(std::uint64_t owner_worker_id)
@@ -2110,18 +2127,18 @@ public:
         }
         const auto snapshot = project_snapshots_.latest(canonical_root, now_millis());
         if (!snapshot)
-            return {{"ok", true},
-                    {"found", false},
-                    {"canonicalRoot", canonical_root},
-                    {"coldSessionEpoch", cold_session_epoch}};
-        return {{"ok", true},
-                {"found", true},
-                {"canonicalRoot", canonical_root},
-                {"coldSessionEpoch", cold_session_epoch},
-                {"sessionEpoch", snapshot->identity.session_epoch},
-                {"generation", snapshot->identity.generation},
-                {"chunkCount", snapshot->chunk_count},
-                {"ownerMetadata", snapshot->opaque_owner_metadata}};
+            return Json::object({{"ok", true},
+                                 {"found", false},
+                                 {"canonicalRoot", canonical_root},
+                                 {"coldSessionEpoch", cold_session_epoch}});
+        return Json::object({{"ok", true},
+                             {"found", true},
+                             {"canonicalRoot", canonical_root},
+                             {"coldSessionEpoch", cold_session_epoch},
+                             {"sessionEpoch", snapshot->identity.session_epoch},
+                             {"generation", snapshot->identity.generation},
+                             {"chunkCount", snapshot->chunk_count},
+                             {"ownerMetadata", snapshot->opaque_owner_metadata}});
     }
 
     Json read_owner_snapshot_chunk(std::uint64_t owner_worker_id,
@@ -2138,7 +2155,7 @@ public:
         const auto chunk = project_snapshots_.chunk(canonical_root, identity, index, now_millis());
         if (!chunk)
             return error_json("portable Project snapshot chunk is unavailable");
-        return {{"ok", true}, {"chunk", *chunk}};
+        return Json::object({{"ok", true}, {"chunk", *chunk}});
     }
 
     Json wait()
@@ -2177,14 +2194,14 @@ public:
 
     Json status_json() const
     {
-        Json result = {{"ok", true},
-                       {"running", state_.load() != State::stopped},
-                       {"state", state_name(state_.load())},
-                       {"build", context_.build},
-                       {"protocol", context_.protocol},
-                       {"pid", current_pid()},
-                       {"projectSessionIdleMs", context_.project_session_idle_ms},
-                       {"daemonIdleMs", context_.daemon_idle_ms}};
+        Json result = Json::object({{"ok", true},
+                                    {"running", state_.load() != State::stopped},
+                                    {"state", state_name(state_.load())},
+                                    {"build", context_.build},
+                                    {"protocol", context_.protocol},
+                                    {"pid", current_pid()},
+                                    {"projectSessionIdleMs", context_.project_session_idle_ms},
+                                    {"daemonIdleMs", context_.daemon_idle_ms}});
         {
             std::scoped_lock lock(queue_mutex_);
             result["queuedRequests"] = queued_.size();
@@ -2213,17 +2230,19 @@ public:
             for (const auto& [id, owner] : project_owners_) {
 #if defined(_WIN32)
                 result["engineeringOwnerPids"].push_back(owner.process.pid);
-                result["engineeringOwners"].push_back({{"workerId", id},
-                                                       {"canonicalRoot", owner.canonical_root},
-                                                       {"pid", owner.process.pid},
-                                                       { "retiring",
-                                                         owner.retiring }});
+                result["engineeringOwners"].push_back(
+                    Json::object({{"workerId", id},
+                                  {"canonicalRoot", owner.canonical_root},
+                                  {"pid", owner.process.pid},
+                                  { "retiring",
+                                    owner.retiring }}));
 #else
                 result["engineeringOwnerPids"].push_back(owner.process.pid);
-                result["engineeringOwners"].push_back({{"workerId", id},
-                                                       {"canonicalRoot", owner.canonical_root},
-                                                       {"pid", owner.process.pid},
-                                                       {"retiring", owner.retiring}});
+                result["engineeringOwners"].push_back(
+                    Json::object({{"workerId", id},
+                                  {"canonicalRoot", owner.canonical_root},
+                                  {"pid", owner.process.pid},
+                                  {"retiring", owner.retiring}}));
 #endif
             }
             result["engineeringDisposablePids"] = Json::array();
@@ -2241,8 +2260,8 @@ public:
                     state = "busy";
                 else if (worker.state == DisposableWorkerState::retiring)
                     state = "retiring";
-                result["engineeringDisposableWorkers"].push_back(
-                    {{"workerId", id}, {"pid", worker.process.pid}, {"state", state}});
+                result["engineeringDisposableWorkers"].push_back(Json::object(
+                    {{"workerId", id}, {"pid", worker.process.pid}, {"state", state}}));
             }
         }
         result["projectAuthorities"] = project_authority_.tracked_project_count();
@@ -2250,7 +2269,7 @@ public:
         result["projectSnapshotBytes"] = project_snapshots_.retained_bytes();
         result["exactValidationResults"] = exact_validation_results_.result_count();
         result["exactValidationBytes"] = exact_validation_results_.retained_bytes();
-        result["engineeringCounters"] = {
+        result["engineeringCounters"] = Json::object({
             {"authorityObservations", authority_observations_.load()},
             {"authorityFullRescans", authority_full_rescans_.load()},
             {"filesObserved", files_observed_.load()},
@@ -2268,7 +2287,7 @@ public:
             {"disposableQueues", disposable_queues_.load()},
             {"ownerRetirements", owner_retirements_.load()},
             {"disposableRetirements", disposable_retirements_.load()},
-        };
+        });
         return result;
     }
 
@@ -2292,7 +2311,7 @@ public:
         }
         owner_cv_.notify_all();
         disposable_cv_.notify_all();
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
 
     Json start_extra_disposable_for_tests()
@@ -2303,7 +2322,7 @@ public:
         const auto worker_id = next_disposable_worker_id_.load();
         if (!start_disposable_worker_locked())
             return error_json("scheduler test could not admit an extra disposable worker");
-        return {{"ok", true}, {"workerId", worker_id}};
+        return Json::object({{"ok", true}, {"workerId", worker_id}});
     }
 
     Json cancel_active_disposable_for_tests(std::uint64_t worker_id, std::uint64_t token)
@@ -2318,7 +2337,7 @@ public:
         active->second.cancelled = true;
         active->second.cancellation_requested_millis = now_millis();
         disposable_cv_.notify_all();
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
 
 private:
@@ -2361,7 +2380,7 @@ private:
 
     static Json error_json(std::string message)
     {
-        return {{"ok", false}, {"error", std::move(message)}};
+        return Json::object({{"ok", false}, {"error", std::move(message)}});
     }
 
     void touch() { last_activity_millis_.store(now_millis()); }
@@ -2621,10 +2640,11 @@ private:
                                                     const Json& payload)
     {
         if (!payload.is_object() || !payload.contains("argv") || !payload["argv"].is_array() ||
-            std::find(payload["argv"].begin(), payload["argv"].end(), "validate") ==
-                payload["argv"].end())
+            std::find(payload["argv"].array_range().begin(), payload["argv"].array_range().end(),
+                      "validate") == payload["argv"].array_range().end())
             return std::nullopt;
-        const auto semantic_key = payload.value("authoringValidationSemanticKey", std::string{});
+        const auto semantic_key =
+            json_access::value_or(payload, "authoringValidationSemanticKey", std::string{});
         if (semantic_key.empty())
             return std::nullopt;
 
@@ -2683,7 +2703,7 @@ private:
         // dormant state instead of leaving watcher coverage alive indefinitely.
         if (!active_owner)
             (void)project_authority_.suspend(root);
-        if (payload.value("outputMode", std::string{}) == "human" &&
+        if (json_access::value_or(payload, "outputMode", std::string{}) == "human" &&
             !proof.result->human_renderable)
             return std::nullopt;
         // This result was validated on retention and proved current above.
@@ -2738,14 +2758,15 @@ private:
             payload["ownerProjectRoot"].is_null())
             return std::string{};
         if (!payload["ownerProjectRoot"].is_string() ||
-            payload["ownerProjectRoot"].get_ref<const std::string&>().empty())
+            payload["ownerProjectRoot"].as_string_view().empty())
             return "daemon Project owner root is malformed";
 
         std::string canonical_root;
         try {
-            const bool explicit_project = payload.value("ownerProjectRootExplicit", false);
+            const bool explicit_project =
+                json_access::value_or(payload, "ownerProjectRootExplicit", false);
             canonical_root = canonical_project_owner_root(
-                payload["ownerProjectRoot"].get_ref<const std::string&>(), !explicit_project);
+                payload["ownerProjectRoot"].as_string_view(), !explicit_project);
             if (canonical_root.empty())
                 return std::string{};
         } catch (const std::exception& error) {
@@ -2754,8 +2775,9 @@ private:
 
         if (context_.build.find(":cert:") != std::string::npos && payload.contains("environment") &&
             payload["environment"].is_object() &&
-            payload["environment"].value("NOVELTEA_CLI_CERTIFICATION_FORCE_AUTHORITY_UNKNOWN",
-                                         std::string{}) == "1")
+            json_access::value_or(payload["environment"],
+                                  "NOVELTEA_CLI_CERTIFICATION_FORCE_AUTHORITY_UNKNOWN",
+                                  std::string{}) == "1")
             project_authority_.notify_watcher_unknown(canonical_root);
 
         ProjectAdmissionPriority admission_priority(pending_project_admissions_, disposable_cv_);
@@ -2797,8 +2819,8 @@ private:
                     }
                 }
                 if (!dead_owner) {
-                    const auto semantic_key =
-                        payload.value("authoringValidationSemanticKey", std::string{});
+                    const auto semantic_key = json_access::value_or(
+                        payload, "authoringValidationSemanticKey", std::string{});
                     const bool exact_candidate =
                         !semantic_key.empty() &&
                         exact_validation_results_.contains(canonical_root, semantic_key);
@@ -2904,8 +2926,8 @@ private:
                                 .method = method,
                                 .payload = payload,
                                 .prepare_disposable =
-                                    payload.value("executionClass", std::string{}) ==
-                                    "disposable-heavy",
+                                    json_access::value_or(payload, "executionClass",
+                                                          std::string{}) == "disposable-heavy",
                             });
                             owner.last_activity_millis = now_millis();
                             owner_cv_.notify_all();
@@ -3356,13 +3378,16 @@ private:
                                                    *retirement.active->pinned_generation,
                                                    now_millis());
                 if (const auto client = retirement.active->client.lock()) {
-                    Json event = Json::parse(result_event_json(
-                        retirement.active->request_id, false, "null",
-                        retirement.cancelled ? "request cancelled"
-                                             : "daemon disposable worker exited unexpectedly"));
+                    Json event =
+                        json_access::parse(
+                            result_event_json(retirement.active->request_id, false, "null",
+                                              retirement.cancelled
+                                                  ? "request cancelled"
+                                                  : "daemon disposable worker exited unexpectedly"))
+                            .value();
                     if (retirement.cancelled)
                         event["cancelled"] = true;
-                    client->send(event.dump());
+                    client->send(json_access::dump(event));
                 }
             }
             if (retirement.assignment) {
@@ -3475,26 +3500,28 @@ private:
                 persistable = false;
                 break;
             }
-            inputs.push_back({{"path", entry.path},
+            inputs.push_back(
+                Json::object({{"path", entry.path},
                               {"sourceIdentity", entry.source_identity},
                               {"byteSize", entry.byte_size},
-                              {"mtimeNanoseconds", std::to_string(*entry.mtime_nanoseconds)}});
+                              {"mtimeNanoseconds", std::to_string(*entry.mtime_nanoseconds)}}));
         }
         Json scopes = Json::array();
         for (const auto& scope : pending.authority.discovery_scopes)
-            scopes.push_back({{"root", scope.root},
-                              {"extensions", scope.extensions},
-                              {"excludedPrefixes", scope.excluded_prefixes}});
+            scopes.push_back(Json::object({{"root", scope.root},
+                                           {"extensions", scope.extensions},
+                                           {"excludedPrefixes", scope.excluded_prefixes}}));
         if (persistable) {
-            const Json manifest = {{"schema", "noveltea.authoring-cache"},
-                                   {"semanticKey", pending.semantic_key},
-                                   {"projectRoot", pending.canonical_root},
-                                   {"discoveryScopes", std::move(scopes)},
-                                   {"inputs", std::move(inputs)},
-                                   {"result", Json::parse(pending.semantic_result_json)}};
+            const Json manifest = Json::object(
+                {{"schema", "noveltea.authoring-cache"},
+                 {"semanticKey", pending.semantic_key},
+                 {"projectRoot", pending.canonical_root},
+                 {"discoveryScopes", std::move(scopes)},
+                 {"inputs", std::move(inputs)},
+                 {"result", json_access::parse(pending.semantic_result_json).value()}});
             if (const auto directory = authoring_cache_directory(root))
-                (void)write_text_atomic(*directory / "current.json", manifest.dump() + "\n",
-                                        pending.revision);
+                (void)write_text_atomic(*directory / "current.json",
+                                        json_access::dump(manifest) + "\n", pending.revision);
         }
         if (validation_publication_test_gate) {
             auto finished_path = *validation_publication_test_gate;
@@ -3719,11 +3746,11 @@ private:
             const auto payload = client->receive();
             if (!payload)
                 break;
-            const auto message = Json::parse(*payload, nullptr, false);
-            if (message.is_discarded() || !message.is_object())
+            const auto message = json_access::parse(*payload).value_or(Json::null());
+            if (message.is_null() || !message.is_object())
                 break;
-            const auto type = message.value("type", std::string{});
-            const auto request_id = message.value("requestId", std::string{});
+            const auto type = json_access::value_or(message, "type", std::string{});
+            const auto request_id = json_access::value_or(message, "requestId", std::string{});
             if (request_id.empty())
                 break;
             if (type == "cancel") {
@@ -3733,20 +3760,20 @@ private:
             }
             if (type != "request")
                 break;
-            const auto method = message.value("method", std::string{});
+            const auto method = json_access::value_or(message, "method", std::string{});
             if (method.starts_with("owner-") || method.starts_with("disposable-"))
                 native_boundary_calls_.fetch_add(1);
             if (!method.starts_with("owner-"))
                 touch();
             if (method == "status") {
-                client->send(result_event_json(request_id, true, status_json().dump()));
+                client->send(result_event_json(request_id, true, json_access::dump(status_json())));
                 continue;
             }
             if (method == "stop") {
                 begin_drain();
                 wait_for_drain();
                 finish_if_safe();
-                client->send(result_event_json(request_id, true, status_json().dump()));
+                client->send(result_event_json(request_id, true, json_access::dump(status_json())));
                 // Close persistent owner/control channels so serve-wait cannot remain joined to
                 // idle clients. Keep the stop caller's response pipe alive until it drains.
                 close_clients(client);
@@ -3755,44 +3782,47 @@ private:
                 client->close(true);
                 break;
             }
-            const auto message_payload = message.value("payload", Json::object());
+            const auto message_payload =
+                json_access::value_or(message, "payload", Json(Json::object()));
             if (method == "owner-next") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned()) {
+                    !message_payload["ownerWorkerId"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "owner-next requires ownerWorkerId"));
                     continue;
                 }
                 const auto result =
-                    take_owner_request(message_payload["ownerWorkerId"].get<std::uint64_t>());
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    take_owner_request(message_payload["ownerWorkerId"].as<std::uint64_t>());
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-complete") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned()) {
+                    !message_payload["ownerWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "owner-complete requires worker and token"));
                     continue;
                 }
-                const auto result =
-                    complete_owner_request(message_payload["ownerWorkerId"].get<std::uint64_t>(),
-                                           message_payload["token"].get<std::uint64_t>(),
-                                           message_payload.value("requestOk", false),
-                                           message_payload.value("result", Json(nullptr)),
-                                           message_payload.value("error", std::string{}));
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                const auto result = complete_owner_request(
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>(),
+                    json_access::value_or(message_payload, "requestOk", false),
+                    json_access::value_or(message_payload, "result", Json::null()),
+                    json_access::value_or(message_payload, "error", std::string{}));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-validation-result") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64() ||
                     !message_payload.contains("semanticKey") ||
                     !message_payload["semanticKey"].is_string() ||
                     !message_payload.contains("validationResult")) {
@@ -3802,21 +3832,23 @@ private:
                     continue;
                 }
                 const auto result = retain_owner_validation_result(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>(),
-                    message_payload["token"].get<std::uint64_t>(),
-                    message_payload["semanticKey"].get<std::string>(),
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>(),
+                    message_payload["semanticKey"].as<std::string>(),
                     message_payload["validationResult"]);
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-idle-validation-result") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
                     !message_payload.contains("sessionEpoch") ||
-                    !message_payload["sessionEpoch"].is_number_unsigned() ||
+                    !message_payload["sessionEpoch"].is_uint64() ||
                     !message_payload.contains("generation") ||
-                    !message_payload["generation"].is_number_unsigned() ||
+                    !message_payload["generation"].is_uint64() ||
                     !message_payload.contains("semanticKey") ||
                     !message_payload["semanticKey"].is_string() ||
                     !message_payload.contains("validationResult")) {
@@ -3826,68 +3858,72 @@ private:
                     continue;
                 }
                 const auto result = retain_owner_idle_validation_result(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>(),
-                    {message_payload["sessionEpoch"].get<std::uint64_t>(),
-                     message_payload["generation"].get<std::uint64_t>()},
-                    message_payload["semanticKey"].get<std::string>(),
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
+                    {message_payload["sessionEpoch"].as<std::uint64_t>(),
+                     message_payload["generation"].as<std::uint64_t>()},
+                    message_payload["semanticKey"].as<std::string>(),
                     message_payload["validationResult"]);
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-cancelled") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned()) {
+                    !message_payload["ownerWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "owner-cancelled requires worker and token"));
                     continue;
                 }
                 const auto result =
-                    owner_cancellation_status(message_payload["ownerWorkerId"].get<std::uint64_t>(),
-                                              message_payload["token"].get<std::uint64_t>());
-                client->send(result_event_json(request_id, true, result.dump()));
+                    owner_cancellation_status(message_payload["ownerWorkerId"].as<std::uint64_t>(),
+                                              message_payload["token"].as<std::uint64_t>());
+                client->send(result_event_json(request_id, true, json_access::dump(result)));
                 continue;
             }
             if (method == "owner-maintenance-permit") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned()) {
+                    !message_payload["ownerWorkerId"].is_uint64()) {
                     client->send(
                         result_event_json(request_id, false, "null",
                                           "Project-owner maintenance permit requires worker"));
                     continue;
                 }
                 const auto result = owner_idle_maintenance_permit(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>());
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["ownerWorkerId"].as<std::uint64_t>());
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-needs-reconcile" || method == "owner-reconcile-complete") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned()) {
+                    !message_payload["ownerWorkerId"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "Project-owner maintenance requires worker"));
                     continue;
                 }
-                const auto owner_worker_id = message_payload["ownerWorkerId"].get<std::uint64_t>();
+                const auto owner_worker_id = message_payload["ownerWorkerId"].as<std::uint64_t>();
                 Json result;
                 if (method == "owner-needs-reconcile") {
                     result = owner_reconciliation_status(owner_worker_id);
                 } else {
                     result = complete_owner_reconciliation(
-                        owner_worker_id, message_payload.value("advanced", false));
+                        owner_worker_id, json_access::value_or(message_payload, "advanced", false));
                 }
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-event") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64() ||
                     !message_payload.contains("event") || !message_payload["event"].is_object()) {
                     client->send(
                         result_event_json(request_id, false, "null",
@@ -3895,35 +3931,39 @@ private:
                     continue;
                 }
                 const auto result = emit_owner_request_event(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>(),
-                    message_payload["token"].get<std::uint64_t>(), message_payload["event"]);
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>(), message_payload["event"]);
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-enter-critical" || method == "owner-leave-critical") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned()) {
+                    !message_payload["ownerWorkerId"].is_uint64()) {
                     client->send(
                         result_event_json(request_id, false, "null",
                                           "Project-owner critical request requires worker"));
                     continue;
                 }
-                const auto owner_worker_id = message_payload["ownerWorkerId"].get<std::uint64_t>();
+                const auto owner_worker_id = message_payload["ownerWorkerId"].as<std::uint64_t>();
                 const auto result = method == "owner-enter-critical"
                                         ? enter_owner_critical_section(owner_worker_id)
                                         : leave_owner_critical_section(owner_worker_id);
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-project-sessions") {
-                client->send(result_event_json(request_id, true, status_json().dump()));
+                client->send(result_event_json(request_id, true, json_access::dump(status_json())));
                 continue;
             }
             if (method == "owner-project-observe") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned()) {
+                    !message_payload["ownerWorkerId"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "Project-owner observation requires worker"));
                     continue;
@@ -3936,8 +3976,9 @@ private:
                     continue;
                 }
                 try {
-                    const bool profile = message_payload.value("profileWork", false) &&
-                                         noveltea::authoring::validation_counters_enabled;
+                    const bool profile =
+                        json_access::value_or(message_payload, "profileWork", false) &&
+                        noveltea::authoring::validation_counters_enabled;
                     noveltea::authoring::ValidationWorkCounters observed_work;
                     // This scope belongs to the broker thread, not the owner process.
                     // It captures only this authority request; concurrent owners stay separate.
@@ -3946,9 +3987,10 @@ private:
                     if (profile)
                         measure.emplace(observed_work);
                     const auto observation = observe_owner_project(
-                        message_payload["ownerWorkerId"].get<std::uint64_t>(), *authority_request);
+                        message_payload["ownerWorkerId"].as<std::uint64_t>(), *authority_request);
                     auto result = project_observation_json(
-                        observation, message_payload.value("compactManifest", false));
+                        observation,
+                        json_access::value_or(message_payload, "compactManifest", false));
                     if (profile) {
                         Json counts = Json::object();
                         for (const auto& [name, value] : observed_work.fields())
@@ -3960,7 +4002,7 @@ private:
                                 .count();
                         result["work"] = std::move(counts);
                     }
-                    client->send(result_event_json(request_id, true, result.dump()));
+                    client->send(result_event_json(request_id, true, json_access::dump(result)));
                 } catch (const std::exception& error) {
                     client->send(result_event_json(request_id, false, "null", error.what()));
                 }
@@ -3968,7 +4010,7 @@ private:
             }
             if (method == "owner-project-release") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
                     !message_payload.contains("projectRoot") ||
                     !message_payload["projectRoot"].is_string()) {
                     client->send(
@@ -3978,45 +4020,46 @@ private:
                 }
 #if defined(_WIN32)
                 const std::filesystem::path root =
-                    utf8_to_wide(message_payload["projectRoot"].get_ref<const std::string&>());
+                    utf8_to_wide(message_payload["projectRoot"].as_string_view());
 #else
-                const std::filesystem::path root =
-                    message_payload["projectRoot"].get<std::string>();
+                const std::filesystem::path root = message_payload["projectRoot"].as<std::string>();
 #endif
                 const auto released = release_owner_project(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>(), root);
-                const Json result = {{"ok", true}, {"released", released}};
-                client->send(result_event_json(request_id, true, result.dump()));
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(), root);
+                const Json result = Json::object({{"ok", true}, {"released", released}});
+                client->send(result_event_json(request_id, true, json_access::dump(result)));
                 continue;
             }
             if (method == "owner-project-generation") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
                     !message_payload.contains("sessionEpoch") ||
-                    !message_payload["sessionEpoch"].is_number_unsigned() ||
+                    !message_payload["sessionEpoch"].is_uint64() ||
                     !message_payload.contains("generation") ||
-                    !message_payload["generation"].is_number_unsigned()) {
+                    !message_payload["generation"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "resident Project generation is malformed"));
                     continue;
                 }
                 const auto result = declare_owner_generation(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>(),
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
                     ProjectGenerationIdentity{
-                        .session_epoch = message_payload["sessionEpoch"].get<std::uint64_t>(),
-                        .generation = message_payload["generation"].get<std::uint64_t>(),
+                        .session_epoch = message_payload["sessionEpoch"].as<std::uint64_t>(),
+                        .generation = message_payload["generation"].as<std::uint64_t>(),
                     });
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-snapshot-begin") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
                     !message_payload.contains("sessionEpoch") ||
-                    !message_payload["sessionEpoch"].is_number_unsigned() ||
+                    !message_payload["sessionEpoch"].is_uint64() ||
                     !message_payload.contains("generation") ||
-                    !message_payload["generation"].is_number_unsigned() ||
+                    !message_payload["generation"].is_uint64() ||
                     !message_payload.contains("ownerMetadata") ||
                     !message_payload["ownerMetadata"].is_string()) {
                     client->send(result_event_json(request_id, false, "null",
@@ -4024,107 +4067,116 @@ private:
                     continue;
                 }
                 const auto result = begin_owner_snapshot(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>(),
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
                     ProjectGenerationIdentity{
-                        .session_epoch = message_payload["sessionEpoch"].get<std::uint64_t>(),
-                        .generation = message_payload["generation"].get<std::uint64_t>(),
+                        .session_epoch = message_payload["sessionEpoch"].as<std::uint64_t>(),
+                        .generation = message_payload["generation"].as<std::uint64_t>(),
                     },
-                    message_payload["ownerMetadata"].get<std::string>());
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["ownerMetadata"].as<std::string>());
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-snapshot-chunk") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
                     !message_payload.contains("chunk") || !message_payload["chunk"].is_string()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "portable Project snapshot chunk is malformed"));
                     continue;
                 }
                 const auto result = append_owner_snapshot_chunk(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>(),
-                    message_payload["chunk"].get<std::string>());
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
+                    message_payload["chunk"].as<std::string>());
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-snapshot-commit" || method == "owner-snapshot-describe") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned()) {
+                    !message_payload["ownerWorkerId"].is_uint64()) {
                     client->send(
                         result_event_json(request_id, false, "null",
                                           "portable Project snapshot request requires worker"));
                     continue;
                 }
-                const auto owner_worker_id = message_payload["ownerWorkerId"].get<std::uint64_t>();
+                const auto owner_worker_id = message_payload["ownerWorkerId"].as<std::uint64_t>();
                 const auto result = method == "owner-snapshot-commit"
                                         ? commit_owner_snapshot(owner_worker_id)
                                         : describe_owner_snapshot(owner_worker_id);
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "owner-snapshot-read") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
                     !message_payload.contains("sessionEpoch") ||
-                    !message_payload["sessionEpoch"].is_number_unsigned() ||
+                    !message_payload["sessionEpoch"].is_uint64() ||
                     !message_payload.contains("generation") ||
-                    !message_payload["generation"].is_number_unsigned() ||
-                    !message_payload.contains("index") ||
-                    !message_payload["index"].is_number_unsigned()) {
+                    !message_payload["generation"].is_uint64() ||
+                    !message_payload.contains("index") || !message_payload["index"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "portable Project snapshot read is malformed"));
                     continue;
                 }
                 const auto result = read_owner_snapshot_chunk(
-                    message_payload["ownerWorkerId"].get<std::uint64_t>(),
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
                     ProjectGenerationIdentity{
-                        .session_epoch = message_payload["sessionEpoch"].get<std::uint64_t>(),
-                        .generation = message_payload["generation"].get<std::uint64_t>(),
+                        .session_epoch = message_payload["sessionEpoch"].as<std::uint64_t>(),
+                        .generation = message_payload["generation"].as<std::uint64_t>(),
                     },
-                    message_payload["index"].get<std::size_t>());
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["index"].as<std::size_t>());
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "disposable-ready" || method == "disposable-next") {
                 if (!message_payload.contains("disposableWorkerId") ||
-                    !message_payload["disposableWorkerId"].is_number_unsigned()) {
+                    !message_payload["disposableWorkerId"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "disposable worker request requires worker"));
                     continue;
                 }
-                const auto worker_id = message_payload["disposableWorkerId"].get<std::uint64_t>();
+                const auto worker_id = message_payload["disposableWorkerId"].as<std::uint64_t>();
                 const auto result = method == "disposable-ready"
                                         ? mark_disposable_ready(worker_id)
                                         : take_disposable_request(worker_id);
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "disposable-cancelled") {
                 if (!message_payload.contains("disposableWorkerId") ||
-                    !message_payload["disposableWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned()) {
+                    !message_payload["disposableWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "disposable cancellation request is malformed"));
                     continue;
                 }
                 const auto result = disposable_cancellation_status(
-                    message_payload["disposableWorkerId"].get<std::uint64_t>(),
-                    message_payload["token"].get<std::uint64_t>());
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["disposableWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>());
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "disposable-register-staged-output") {
                 if (!message_payload.contains("disposableWorkerId") ||
-                    !message_payload["disposableWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned() ||
+                    !message_payload["disposableWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64() ||
                     !message_payload.contains("stagedOutputPath") ||
                     !message_payload["stagedOutputPath"].is_string()) {
                     client->send(result_event_json(request_id, false, "null",
@@ -4132,19 +4184,20 @@ private:
                     continue;
                 }
                 const auto result = register_disposable_staged_output(
-                    message_payload["disposableWorkerId"].get<std::uint64_t>(),
-                    message_payload["token"].get<std::uint64_t>(),
-                    message_payload["stagedOutputPath"].get<std::string>());
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["disposableWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>(),
+                    message_payload["stagedOutputPath"].as<std::string>());
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "disposable-owner-mutation") {
                 if (!message_payload.contains("disposableWorkerId") ||
-                    !message_payload["disposableWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned() ||
-                    message_payload.value("operation", std::string{}) !=
+                    !message_payload["disposableWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64() ||
+                    json_access::value_or(message_payload, "operation", std::string{}) !=
                         "comfyui-asset-publication" ||
                     !message_payload.contains("requestText") ||
                     !message_payload["requestText"].is_string()) {
@@ -4154,9 +4207,10 @@ private:
                 }
                 std::string canonical_root;
                 Json original_payload = Json::object();
-                const auto owner_request = Json::parse(
-                    message_payload["requestText"].get_ref<const std::string&>(), nullptr, false);
-                if (owner_request.is_discarded() || !owner_request.is_object()) {
+                const auto owner_request =
+                    json_access::parse(message_payload["requestText"].as_string_view())
+                        .value_or(Json::null());
+                if (owner_request.is_null() || !owner_request.is_object()) {
                     client->send(
                         result_event_json(request_id, false, "null",
                                           "disposable owner mutation request is malformed"));
@@ -4171,11 +4225,11 @@ private:
                         continue;
                     }
 #if defined(_WIN32)
-                    publication_transaction_path = utf8_to_wide(
-                        owner_request["publicationTransactionPath"].get<std::string>());
+                    publication_transaction_path =
+                        utf8_to_wide(owner_request["publicationTransactionPath"].as<std::string>());
 #else
                     publication_transaction_path =
-                        owner_request["publicationTransactionPath"].get<std::string>();
+                        owner_request["publicationTransactionPath"].as<std::string>();
 #endif
                 }
                 // A Projectless ComfyUI run has no resident owner or Project
@@ -4184,9 +4238,9 @@ private:
                 // grant this branch to an invocation carrying Project authority.
                 if (publication_transaction_path && owner_request.size() == 1) {
                     bool projectless = false;
-                    const auto token = message_payload["token"].get<std::uint64_t>();
+                    const auto token = message_payload["token"].as<std::uint64_t>();
                     const auto worker_id =
-                        message_payload["disposableWorkerId"].get<std::uint64_t>();
+                        message_payload["disposableWorkerId"].as<std::uint64_t>();
                     {
                         std::scoped_lock lock(queue_mutex_);
                         const auto active = active_.find(token);
@@ -4196,9 +4250,10 @@ private:
                             !active->second.cancelled &&
                             active->second.pinned_project_root.empty() &&
                             !active->second.pinned_generation &&
-                            active->second.payload.value("nativeDisposableKind", std::string{}) ==
-                                "comfyui" &&
-                            active->second.payload.value("ownerProjectRoot", Json(nullptr))
+                            json_access::value_or(active->second.payload, "nativeDisposableKind",
+                                                  std::string{}) == "comfyui" &&
+                            json_access::value_or(active->second.payload, "ownerProjectRoot",
+                                                  Json::null())
                                 .is_null() &&
                             worker != disposable_workers_.end()) {
                             const auto found = std::find(worker->second.staged_outputs.begin(),
@@ -4228,17 +4283,19 @@ private:
                             (void)recover_publication_transaction(*publication_transaction_path);
                         client->send(result_event_json(
                             request_id, accepted,
-                            accepted ? Json{{"ok", true}, {"result", {{"ok", true}}}}.dump()
-                                     : "null",
+                            accepted
+                                ? json_access::dump(Json::object(
+                                      {{"ok", true}, {"result", Json::object({{"ok", true}})}}))
+                                : "null",
                             accepted ? "" : "Projectless ComfyUI publication failed"));
                         continue;
                     }
                 }
                 {
                     std::scoped_lock lock(queue_mutex_);
-                    const auto token = message_payload["token"].get<std::uint64_t>();
+                    const auto token = message_payload["token"].as<std::uint64_t>();
                     const auto worker_id =
-                        message_payload["disposableWorkerId"].get<std::uint64_t>();
+                        message_payload["disposableWorkerId"].as<std::uint64_t>();
                     const auto active = active_.find(token);
                     if (active == active_.end() ||
                         active->second.disposable_worker_id != worker_id ||
@@ -4291,22 +4348,25 @@ private:
                         "disposable publication transaction could not be activated"));
                     continue;
                 }
-                Json owner_payload = {
+                Json owner_payload = Json::object({
                     {"argv", Json::array({"comfyui", "__owner-asset-publication"})},
-                    {"bootstrapArgv", original_payload.value("argv", Json::array())},
+                    {"bootstrapArgv",
+                     json_access::value_or(original_payload, "argv", Json(Json::array()))},
                     {"executionClass", "owner-mutation"},
                     {"ownerProjectRoot", canonical_root},
                     {"ownerProjectRootExplicit", true},
-                    {"cwd", original_payload.value("cwd", canonical_root)},
-                    {"environment", original_payload.value("environment", Json::object())},
-                    {"outputMode", original_payload.value("outputMode", std::string("json"))},
+                    {"cwd", json_access::value_or(original_payload, "cwd", canonical_root)},
+                    {"environment",
+                     json_access::value_or(original_payload, "environment", Json(Json::object()))},
+                    {"outputMode",
+                     json_access::value_or(original_payload, "outputMode", std::string("json"))},
                     {"replaySafe", false},
                     {"streamedEvents", false},
                     {"forceRuntimeCacheRebuild", false},
                     {"authoringValidationSemanticKey", ""},
                     {"internalOperation", "comfyui-asset-publication"},
-                    {"internalRequestText", owner_request.dump()},
-                };
+                    {"internalRequestText", json_access::dump(owner_request)},
+                });
                 if (publication_transaction_path)
                     owner_payload["publicationTransactionPath"] =
                         owner_request["publicationTransactionPath"];
@@ -4329,84 +4389,87 @@ private:
             }
             if (method == "owner-internal-complete") {
                 if (!message_payload.contains("ownerWorkerId") ||
-                    !message_payload["ownerWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned() ||
+                    !message_payload["ownerWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64() ||
                     !message_payload.contains("resultText") ||
                     !message_payload["resultText"].is_string()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "internal owner completion is malformed"));
                     continue;
                 }
-                const auto result_text = message_payload["resultText"].get<std::string>();
-                const auto mutation_result = Json::parse(result_text, nullptr, false);
-                if (mutation_result.is_discarded() || !mutation_result.is_object()) {
+                const auto result_text = message_payload["resultText"].as<std::string>();
+                const auto mutation_result = json_access::parse(result_text).value_or(Json::null());
+                if (mutation_result.is_null() || !mutation_result.is_object()) {
                     client->send(
                         result_event_json(request_id, false, "null",
                                           "internal owner completion result is malformed"));
                     continue;
                 }
-                const auto result =
-                    complete_owner_request(message_payload["ownerWorkerId"].get<std::uint64_t>(),
-                                           message_payload["token"].get<std::uint64_t>(), true,
-                                           Json{{"ok", true}, {"result", mutation_result}}, "");
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                const auto result = complete_owner_request(
+                    message_payload["ownerWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>(), true,
+                    Json(Json::object({{"ok", true}, {"result", mutation_result}})), "");
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "disposable-event") {
                 if (!message_payload.contains("disposableWorkerId") ||
-                    !message_payload["disposableWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned() ||
+                    !message_payload["disposableWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64() ||
                     !message_payload.contains("event") || !message_payload["event"].is_object()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "disposable event request is malformed"));
                     continue;
                 }
                 const auto result = emit_disposable_request_event(
-                    message_payload["disposableWorkerId"].get<std::uint64_t>(),
-                    message_payload["token"].get<std::uint64_t>(), message_payload["event"]);
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["disposableWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>(), message_payload["event"]);
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "disposable-snapshot-read") {
                 if (!message_payload.contains("disposableWorkerId") ||
-                    !message_payload["disposableWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned() ||
-                    !message_payload.contains("index") ||
-                    !message_payload["index"].is_number_unsigned()) {
+                    !message_payload["disposableWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64() ||
+                    !message_payload.contains("index") || !message_payload["index"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "disposable snapshot request is malformed"));
                     continue;
                 }
                 const auto result = read_disposable_snapshot_chunk(
-                    message_payload["disposableWorkerId"].get<std::uint64_t>(),
-                    message_payload["token"].get<std::uint64_t>(),
-                    message_payload["index"].get<std::size_t>());
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["disposableWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>(),
+                    message_payload["index"].as<std::size_t>());
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "disposable-complete") {
                 if (!message_payload.contains("disposableWorkerId") ||
-                    !message_payload["disposableWorkerId"].is_number_unsigned() ||
-                    !message_payload.contains("token") ||
-                    !message_payload["token"].is_number_unsigned()) {
+                    !message_payload["disposableWorkerId"].is_uint64() ||
+                    !message_payload.contains("token") || !message_payload["token"].is_uint64()) {
                     client->send(result_event_json(request_id, false, "null",
                                                    "disposable completion request is malformed"));
                     continue;
                 }
                 const auto result = complete_disposable_request(
-                    message_payload["disposableWorkerId"].get<std::uint64_t>(),
-                    message_payload["token"].get<std::uint64_t>(),
-                    message_payload.value("requestOk", false),
-                    message_payload.value("result", Json()),
-                    message_payload.value("error", std::string{}));
-                client->send(result_event_json(request_id, result.value("ok", false), result.dump(),
-                                               result.value("error", std::string{})));
+                    message_payload["disposableWorkerId"].as<std::uint64_t>(),
+                    message_payload["token"].as<std::uint64_t>(),
+                    json_access::value_or(message_payload, "requestOk", false),
+                    json_access::value_or(message_payload, "result", Json::null()),
+                    json_access::value_or(message_payload, "error", std::string{}));
+                client->send(
+                    result_event_json(request_id, json_access::value_or(result, "ok", false),
+                                      json_access::dump(result),
+                                      json_access::value_or(result, "error", std::string{})));
                 continue;
             }
             if (method == "invoke") {
@@ -4416,8 +4479,7 @@ private:
                                                    "daemon execution class is malformed"));
                     continue;
                 }
-                const auto execution_class =
-                    message_payload["executionClass"].get_ref<const std::string&>();
+                const auto execution_class = message_payload["executionClass"].as_string_view();
                 if (execution_class != "owner-short" && execution_class != "owner-mutation" &&
                     execution_class != "disposable-heavy") {
                     client->send(result_event_json(request_id, false, "null",
@@ -4463,7 +4525,7 @@ private:
                         .client = client,
                         .request_id = request_id,
                         .method = method,
-                        .payload = message.value("payload", Json::object()),
+                        .payload = json_access::value_or(message, "payload", Json(Json::object())),
                         .prepare_disposable = false,
                     });
                     queue_cv_.notify_one();
@@ -4484,7 +4546,7 @@ private:
                         .client = client,
                         .request_id = request_id,
                         .method = method,
-                        .payload = message.value("payload", Json::object()),
+                        .payload = json_access::value_or(message, "payload", Json(Json::object())),
                         .prepare_disposable = false,
                     });
                     queue_cv_.notify_one();
@@ -4557,10 +4619,11 @@ private:
             }
         }
         if (removed) {
-            Json event =
-                Json::parse(result_event_json(request_id, false, "null", "request cancelled"));
+            Json event = json_access::parse(
+                             result_event_json(request_id, false, "null", "request cancelled"))
+                             .value();
             event["cancelled"] = true;
-            client->send(event.dump());
+            client->send(json_access::dump(event));
             return;
         }
         std::scoped_lock lock(queue_mutex_);
@@ -4646,9 +4709,10 @@ private:
         for (const auto& request : queued) {
             if (const auto client = request.client.lock()) {
                 Json event =
-                    Json::parse(result_event_json(request.request_id, false, "null", reason));
+                    json_access::parse(result_event_json(request.request_id, false, "null", reason))
+                        .value();
                 event["cancelled"] = true;
-                client->send(event.dump());
+                client->send(json_access::dump(event));
             }
         }
         for (const auto& request : prepared) {
@@ -4656,10 +4720,11 @@ private:
                 (void)project_snapshots_.unpin(request.canonical_root, *request.identity,
                                                now_millis());
             if (const auto client = request.request.client.lock()) {
-                Json event = Json::parse(
-                    result_event_json(request.request.request_id, false, "null", reason));
+                Json event = json_access::parse(result_event_json(request.request.request_id, false,
+                                                                  "null", reason))
+                                 .value();
                 event["cancelled"] = true;
-                client->send(event.dump());
+                client->send(json_access::dump(event));
             }
         }
         {
@@ -5013,7 +5078,7 @@ Json client_request(const BrokerContext& context, std::string_view method, std::
     try {
         endpoint = make_endpoint(context);
     } catch (const std::exception& error) {
-        return {{"ok", false}, {"error", error.what()}};
+        return Json::object({{"ok", false}, {"error", error.what()}});
     }
 #if defined(_WIN32)
     // A named-pipe listener has one pending instance at a time. Concurrent clients can win the
@@ -5031,31 +5096,32 @@ Json client_request(const BrokerContext& context, std::string_view method, std::
 #endif
     if (connection == invalid_connection) {
         if (method == "status")
-            return {{"ok", true},
-                    {"running", false},
-                    {"state", "stopped"},
-                    {"build", context.build},
-                    {"protocol", context.protocol},
-                    {"pid", nullptr}};
+            return Json::object({{"ok", true},
+                                 {"running", false},
+                                 {"state", "stopped"},
+                                 {"build", context.build},
+                                 {"protocol", context.protocol},
+                                 {"pid", nullptr}});
         if (method == "stop")
-            return {{"ok", true},
-                    {"running", false},
-                    {"state", "stopped"},
-                    {"build", context.build},
-                    {"protocol", context.protocol},
-                    {"pid", nullptr}};
+            return Json::object({{"ok", true},
+                                 {"running", false},
+                                 {"state", "stopped"},
+                                 {"build", context.build},
+                                 {"protocol", context.protocol},
+                                 {"pid", nullptr}});
         // Distinguish a failed connection (nothing dispatched) from a broker
         // or transport failure after dispatch, when replay is unsafe.
-        return {
-            {"ok", false}, {"error", "daemon broker is not reachable"}, {"connectionFailed", true}};
+        return Json::object({{"ok", false},
+                             {"error", "daemon broker is not reachable"},
+                             {"connectionFailed", true}});
     }
-    const Json request = {{"type", "request"},
-                          {"requestId", request_id},
-                          {"method", std::string(method)},
-                          {"payload", std::move(request_payload)}};
-    if (!send_payload(connection, request.dump(), deadline)) {
+    const Json request = Json::object({{"type", "request"},
+                                       {"requestId", request_id},
+                                       {"method", std::string(method)},
+                                       {"payload", std::move(request_payload)}});
+    if (!send_payload(connection, json_access::dump(request), deadline)) {
         close_outbound_connection(connection);
-        return {{"ok", false}, {"error", "failed to send daemon request"}};
+        return Json::object({{"ok", false}, {"error", "failed to send daemon request"}});
     }
     std::optional<std::jthread> interrupt_watcher;
     if (interrupt_scope.enabled()) {
@@ -5081,27 +5147,31 @@ Json client_request(const BrokerContext& context, std::string_view method, std::
         std::this_thread::sleep_for(std::chrono::milliseconds(*cancel_after_ms));
         if (!send_payload(connection, cancellation_event_json(request_id), deadline)) {
             close_outbound_connection(connection);
-            return {{"ok", false}, {"error", "failed to send daemon cancellation"}};
+            return Json::object({{"ok", false}, {"error", "failed to send daemon cancellation"}});
         }
     }
     for (;;) {
         const auto response = receive_payload(connection, deadline);
         if (!response) {
             close_outbound_connection(connection);
-            return {{"ok", false}, {"error", "daemon broker closed without a result"}};
+            return Json::object(
+                {{"ok", false}, {"error", "daemon broker closed without a result"}});
         }
-        auto event = Json::parse(*response, nullptr, false);
-        if (event.is_discarded() || event.value("requestId", std::string{}) != request_id) {
+        auto event = json_access::parse(*response).value_or(Json::null());
+        if (event.is_null() ||
+            json_access::value_or(event, "requestId", std::string{}) != request_id) {
             close_outbound_connection(connection);
-            return {{"ok", false}, {"error", "daemon broker returned an invalid result frame"}};
+            return Json::object(
+                {{"ok", false}, {"error", "daemon broker returned an invalid result frame"}});
         }
-        const auto type = event.value("type", std::string{});
+        const auto type = json_access::value_or(event, "type", std::string{});
         if (type == "stdout" || type == "stderr") {
             if (!event.contains("text") || !event["text"].is_string()) {
                 close_outbound_connection(connection);
-                return {{"ok", false}, {"error", "daemon broker returned an invalid text frame"}};
+                return Json::object(
+                    {{"ok", false}, {"error", "daemon broker returned an invalid text frame"}});
             }
-            const auto& text = event["text"].get_ref<const std::string&>();
+            const auto& text = event["text"].as_string_view();
             auto* stream = type == "stdout" ? stdout : stderr;
             if (!text.empty()) {
                 std::fwrite(text.data(), 1, text.size(), stream);
@@ -5112,10 +5182,10 @@ Json client_request(const BrokerContext& context, std::string_view method, std::
         if (type == "progress") {
             if (!event.contains("message") || !event["message"].is_string()) {
                 close_outbound_connection(connection);
-                return {{"ok", false},
-                        {"error", "daemon broker returned an invalid progress frame"}};
+                return Json::object(
+                    {{"ok", false}, {"error", "daemon broker returned an invalid progress frame"}});
             }
-            const auto& message = event["message"].get_ref<const std::string&>();
+            const auto& message = event["message"].as_string_view();
             if (!message.empty()) {
                 std::fwrite(message.data(), 1, message.size(), stderr);
                 if (message.back() != '\n')
@@ -5126,10 +5196,11 @@ Json client_request(const BrokerContext& context, std::string_view method, std::
         }
         if (type != "result") {
             close_outbound_connection(connection);
-            return {{"ok", false}, {"error", "daemon broker returned an invalid result frame"}};
+            return Json::object(
+                {{"ok", false}, {"error", "daemon broker returned an invalid result frame"}});
         }
         close_outbound_connection(connection);
-        if ((method == "status" || method == "stop") && event.value("ok", false) &&
+        if ((method == "status" || method == "stop") && json_access::value_or(event, "ok", false) &&
             event.contains("result") && event["result"].is_object())
             return event["result"];
         return event;
@@ -5140,14 +5211,15 @@ Json start_local_server(const BrokerContext& context)
 {
     std::scoped_lock lock(server_mutex);
     if (local_server)
-        return {{"ok", false}, {"error", "daemon broker is already running in this process"}};
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is already running in this process"}});
     try {
         auto server = std::make_shared<BrokerServer>(context, make_endpoint(context));
         auto result = server->start();
         local_server = std::move(server);
         return result;
     } catch (const std::exception& error) {
-        return {{"ok", false}, {"error", error.what()}};
+        return Json::object({{"ok", false}, {"error", error.what()}});
     }
 }
 
@@ -5159,7 +5231,8 @@ Json mark_local_ready()
         server = local_server;
     }
     return server ? server->mark_ready()
-                  : Json{{"ok", false}, {"error", "daemon broker is not running in this process"}};
+                  : Json(Json::object({{"ok", false},
+                                       {"error", "daemon broker is not running in this process"}}));
 }
 
 Json take_local_request()
@@ -5170,7 +5243,8 @@ Json take_local_request()
         server = local_server;
     }
     return server ? server->take_next_request()
-                  : Json{{"ok", false}, {"error", "daemon broker is not running in this process"}};
+                  : Json(Json::object({{"ok", false},
+                                       {"error", "daemon broker is not running in this process"}}));
 }
 
 Json complete_local_request(const Json& request)
@@ -5181,12 +5255,14 @@ Json complete_local_request(const Json& request)
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
-    if (!request.contains("token") || !request["token"].is_number_unsigned())
-        return {{"ok", false}, {"error", "daemon completion requires request token"}};
-    return server->complete_request(
-        request["token"].get<std::uint64_t>(), request.value("requestOk", false),
-        request.value("result", Json(nullptr)), request.value("error", std::string{}));
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
+    if (!request.contains("token") || !request["token"].is_uint64())
+        return Json::object({{"ok", false}, {"error", "daemon completion requires request token"}});
+    return server->complete_request(request["token"].as<std::uint64_t>(),
+                                    json_access::value_or(request, "requestOk", false),
+                                    json_access::value_or(request, "result", Json::null()),
+                                    json_access::value_or(request, "error", std::string{}));
 }
 
 Json emit_local_request_event(const Json& request)
@@ -5197,12 +5273,13 @@ Json emit_local_request_event(const Json& request)
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
-    if (!request.contains("token") || !request["token"].is_number_unsigned())
-        return {{"ok", false}, {"error", "daemon event requires request token"}};
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
+    if (!request.contains("token") || !request["token"].is_uint64())
+        return Json::object({{"ok", false}, {"error", "daemon event requires request token"}});
     if (!request.contains("event") || !request["event"].is_object())
-        return {{"ok", false}, {"error", "daemon event requires event payload"}};
-    return server->emit_request_event(request["token"].get<std::uint64_t>(), request["event"]);
+        return Json::object({{"ok", false}, {"error", "daemon event requires event payload"}});
+    return server->emit_request_event(request["token"].as<std::uint64_t>(), request["event"]);
 }
 
 Json local_cancellation_status(const Json& request)
@@ -5213,10 +5290,12 @@ Json local_cancellation_status(const Json& request)
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
-    if (!request.contains("token") || !request["token"].is_number_unsigned())
-        return {{"ok", false}, {"error", "daemon cancellation probe requires request token"}};
-    return server->cancellation_status(request["token"].get<std::uint64_t>());
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
+    if (!request.contains("token") || !request["token"].is_uint64())
+        return Json::object(
+            {{"ok", false}, {"error", "daemon cancellation probe requires request token"}});
+    return server->cancellation_status(request["token"].as<std::uint64_t>());
 }
 
 Json enter_local_critical_section()
@@ -5227,7 +5306,8 @@ Json enter_local_critical_section()
         server = local_server;
     }
     return server ? server->enter_critical_section()
-                  : Json{{"ok", false}, {"error", "daemon broker is not running in this process"}};
+                  : Json(Json::object({{"ok", false},
+                                       {"error", "daemon broker is not running in this process"}}));
 }
 
 Json leave_local_critical_section()
@@ -5238,7 +5318,8 @@ Json leave_local_critical_section()
         server = local_server;
     }
     return server ? server->leave_critical_section()
-                  : Json{{"ok", false}, {"error", "daemon broker is not running in this process"}};
+                  : Json(Json::object({{"ok", false},
+                                       {"error", "daemon broker is not running in this process"}}));
 }
 
 Json set_local_project_session_count(const Json& request)
@@ -5249,10 +5330,12 @@ Json set_local_project_session_count(const Json& request)
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
-    if (!request.contains("projectSessions") || !request["projectSessions"].is_number_unsigned())
-        return {{"ok", false}, {"error", "daemon project session update requires projectSessions"}};
-    return server->set_project_session_count(request["projectSessions"].get<std::uint64_t>());
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
+    if (!request.contains("projectSessions") || !request["projectSessions"].is_uint64())
+        return Json::object(
+            {{"ok", false}, {"error", "daemon project session update requires projectSessions"}});
+    return server->set_project_session_count(request["projectSessions"].as<std::uint64_t>());
 }
 
 Json simulate_local_worker_exit_for_tests(const Json& request)
@@ -5263,15 +5346,17 @@ Json simulate_local_worker_exit_for_tests(const Json& request)
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
-    if (!request.contains("workerId") || !request["workerId"].is_number_unsigned() ||
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
+    if (!request.contains("workerId") || !request["workerId"].is_uint64() ||
         !request.contains("workerKind") || !request["workerKind"].is_string())
-        return {{"ok", false}, {"error", "simulated worker exit requires workerId and workerKind"}};
-    const auto kind = request["workerKind"].get_ref<const std::string&>();
+        return Json::object(
+            {{"ok", false}, {"error", "simulated worker exit requires workerId and workerKind"}});
+    const auto kind = request["workerKind"].as_string_view();
     if (kind != "owner" && kind != "disposable")
-        return {{"ok", false}, {"error", "simulated worker kind is invalid"}};
+        return Json::object({{"ok", false}, {"error", "simulated worker kind is invalid"}});
     return server->simulate_worker_exit_for_tests(kind == "disposable",
-                                                  request["workerId"].get<std::uint64_t>());
+                                                  request["workerId"].as<std::uint64_t>());
 }
 
 Json start_local_extra_disposable_for_tests()
@@ -5282,7 +5367,8 @@ Json start_local_extra_disposable_for_tests()
         server = local_server;
     }
     return server ? server->start_extra_disposable_for_tests()
-                  : Json{{"ok", false}, {"error", "daemon broker is not running in this process"}};
+                  : Json(Json::object({{"ok", false},
+                                       {"error", "daemon broker is not running in this process"}}));
 }
 
 Json cancel_local_active_disposable_for_tests(const Json& request)
@@ -5293,20 +5379,22 @@ Json cancel_local_active_disposable_for_tests(const Json& request)
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
-    if (!request.contains("workerId") || !request["workerId"].is_number_unsigned() ||
-        !request.contains("token") || !request["token"].is_number_unsigned())
-        return {{"ok", false},
-                {"error", "simulated disposable cancellation requires workerId and token"}};
-    return server->cancel_active_disposable_for_tests(request["workerId"].get<std::uint64_t>(),
-                                                      request["token"].get<std::uint64_t>());
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
+    if (!request.contains("workerId") || !request["workerId"].is_uint64() ||
+        !request.contains("token") || !request["token"].is_uint64())
+        return Json::object(
+            {{"ok", false},
+             {"error", "simulated disposable cancellation requires workerId and token"}});
+    return server->cancel_active_disposable_for_tests(request["workerId"].as<std::uint64_t>(),
+                                                      request["token"].as<std::uint64_t>());
 }
 
 bool parse_string_array(const Json& object, std::string_view field,
                         std::vector<std::string>& output, std::string& error, bool required = true)
 {
-    const auto found = object.find(std::string(field));
-    if (found == object.end()) {
+    const auto found = json_access::member(object, field);
+    if (!found) {
         if (!required)
             return true;
         error = std::string(field) + " is required";
@@ -5318,12 +5406,12 @@ bool parse_string_array(const Json& object, std::string_view field,
     }
     output.clear();
     output.reserve(found->size());
-    for (const auto& value : *found) {
+    for (const auto& value : found->array_range()) {
         if (!value.is_string()) {
             error = std::string(field) + " must contain only strings";
             return false;
         }
-        output.push_back(value.get<std::string>());
+        output.push_back(value.as<std::string>());
     }
     return true;
 }
@@ -5332,16 +5420,16 @@ std::optional<ProjectAuthorityRequest> parse_project_authority_request(const Jso
                                                                        std::string& error)
 {
     if (!request.contains("projectRoot") || !request["projectRoot"].is_string() ||
-        request["projectRoot"].get_ref<const std::string&>().empty()) {
+        request["projectRoot"].as_string_view().empty()) {
         error = "Project authority observation requires projectRoot";
         return std::nullopt;
     }
 
     ProjectAuthorityRequest result;
 #if defined(_WIN32)
-    result.project_root = utf8_to_wide(request["projectRoot"].get_ref<const std::string&>());
+    result.project_root = utf8_to_wide(request["projectRoot"].as_string_view());
 #else
-    result.project_root = request["projectRoot"].get<std::string>();
+    result.project_root = request["projectRoot"].as<std::string>();
 #endif
     if (!parse_string_array(request, "authoritativePaths", result.authoritative_paths, error))
         return std::nullopt;
@@ -5351,15 +5439,15 @@ std::optional<ProjectAuthorityRequest> parse_project_authority_request(const Jso
             error = "discoveryScopes must be an array";
             return std::nullopt;
         }
-        for (const auto& encoded_scope : request["discoveryScopes"]) {
+        for (const auto& encoded_scope : request["discoveryScopes"].array_range()) {
             if (!encoded_scope.is_object() || !encoded_scope.contains("root") ||
                 !encoded_scope["root"].is_string() ||
-                encoded_scope["root"].get_ref<const std::string&>().empty()) {
+                encoded_scope["root"].as_string_view().empty()) {
                 error = "Each Project discovery scope requires a non-empty root";
                 return std::nullopt;
             }
             ProjectSourceDiscoveryScope scope;
-            scope.root = encoded_scope["root"].get<std::string>();
+            scope.root = encoded_scope["root"].as<std::string>();
             if (!parse_string_array(encoded_scope, "extensions", scope.extensions, error))
                 return std::nullopt;
             if (!parse_string_array(encoded_scope, "excludedPrefixes", scope.excluded_prefixes,
@@ -5375,9 +5463,9 @@ Json project_manifest_json(const ProjectSourceManifest& manifest)
 {
     Json entries = Json::array();
     for (const auto& entry : manifest.entries) {
-        Json encoded = {{"path", entry.path},
-                        {"sourceIdentity", entry.source_identity},
-                        {"byteSize", entry.byte_size}};
+        Json encoded = Json::object({{"path", entry.path},
+                                     {"sourceIdentity", entry.source_identity},
+                                     {"byteSize", entry.byte_size}});
         if (entry.mtime_nanoseconds)
             encoded["mtimeNanoseconds"] = std::to_string(*entry.mtime_nanoseconds);
         else
@@ -5386,7 +5474,8 @@ Json project_manifest_json(const ProjectSourceManifest& manifest)
             encoded["contentHash"] = *entry.content_hash;
         entries.push_back(std::move(encoded));
     }
-    return {{"canonicalRoot", manifest.canonical_root}, {"entries", std::move(entries)}};
+    return Json::object(
+        {{"canonicalRoot", manifest.canonical_root}, {"entries", std::move(entries)}});
 }
 
 std::string project_manifest_identity(const ProjectSourceManifest& manifest)
@@ -5419,19 +5508,19 @@ std::string project_manifest_identity(const ProjectSourceManifest& manifest)
 
 Json project_observation_json(const ProjectObservation& observation, bool compact_manifest)
 {
-    return {{"ok", true},
-            {"authority", "proven"},
-            {"previousAuthority", project_authority_state_name(observation.previous_state)},
-            {"unchanged", observation.unchanged},
-            {"fullRescan", observation.full_rescan},
-            {"watcherEpoch", observation.watcher_epoch},
-            {"watcherPaths", observation.watcher_paths},
-            {"delta",
-             {{"added", observation.delta.added},
-              {"changed", observation.delta.changed},
-              {"removed", observation.delta.removed}}},
-            {"manifest", compact_manifest ? Json(project_manifest_identity(observation.manifest))
-                                          : project_manifest_json(observation.manifest)}};
+    return Json::object(
+        {{"ok", true},
+         {"authority", "proven"},
+         {"previousAuthority", project_authority_state_name(observation.previous_state)},
+         {"unchanged", observation.unchanged},
+         {"fullRescan", observation.full_rescan},
+         {"watcherEpoch", observation.watcher_epoch},
+         {"watcherPaths", observation.watcher_paths},
+         {"delta", Json::object({{"added", observation.delta.added},
+                                 {"changed", observation.delta.changed},
+                                 {"removed", observation.delta.removed}})},
+         {"manifest", compact_manifest ? Json(project_manifest_identity(observation.manifest))
+                                       : project_manifest_json(observation.manifest)}});
 }
 
 Json observe_local_project(const Json& request)
@@ -5442,15 +5531,16 @@ Json observe_local_project(const Json& request)
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
     std::string error;
     const auto authority_request = parse_project_authority_request(request, error);
     if (!authority_request)
-        return {{"ok", false}, {"error", std::move(error)}};
+        return Json::object({{"ok", false}, {"error", std::move(error)}});
     try {
         return project_observation_json(server->observe_project(*authority_request));
     } catch (const std::exception& exception) {
-        return {{"ok", false}, {"error", exception.what()}};
+        return Json::object({{"ok", false}, {"error", exception.what()}});
     }
 }
 
@@ -5462,17 +5552,18 @@ Json release_local_project(const Json& request)
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
     if (!request.contains("projectRoot") || !request["projectRoot"].is_string() ||
-        request["projectRoot"].get_ref<const std::string&>().empty())
-        return {{"ok", false}, {"error", "Project authority release requires projectRoot"}};
+        request["projectRoot"].as_string_view().empty())
+        return Json::object(
+            {{"ok", false}, {"error", "Project authority release requires projectRoot"}});
 #if defined(_WIN32)
-    const std::filesystem::path root =
-        utf8_to_wide(request["projectRoot"].get_ref<const std::string&>());
+    const std::filesystem::path root = utf8_to_wide(request["projectRoot"].as_string_view());
 #else
-    const std::filesystem::path root = request["projectRoot"].get<std::string>();
+    const std::filesystem::path root = request["projectRoot"].as<std::string>();
 #endif
-    return {{"ok", true}, {"released", server->release_project(root)}};
+    return Json::object({{"ok", true}, {"released", server->release_project(root)}});
 }
 
 Json start_local_interrupt_scope()
@@ -5482,15 +5573,16 @@ Json start_local_interrupt_scope()
         acquire_client_interrupt_handler();
         local_interrupt_scope_active = true;
     }
-    return {{"ok", true}, {"cancelled", client_interrupt_signal != 0}};
+    return Json::object({{"ok", true}, {"cancelled", client_interrupt_signal != 0}});
 }
 
 Json local_interrupt_status()
 {
     std::scoped_lock lock(local_interrupt_scope_mutex);
-    return {{"ok", true},
-            {"active", local_interrupt_scope_active},
-            {"cancelled", local_interrupt_scope_active && client_interrupt_signal != 0}};
+    return Json::object(
+        {{"ok", true},
+         {"active", local_interrupt_scope_active},
+         {"cancelled", local_interrupt_scope_active && client_interrupt_signal != 0}});
 }
 
 Json stop_local_interrupt_scope()
@@ -5501,7 +5593,7 @@ Json stop_local_interrupt_scope()
         release_client_interrupt_handler();
         local_interrupt_scope_active = false;
     }
-    return {{"ok", true}, {"cancelled", cancelled}};
+    return Json::object({{"ok", true}, {"cancelled", cancelled}});
 }
 
 Json wait_local_server()
@@ -5512,7 +5604,8 @@ Json wait_local_server()
         server = local_server;
     }
     if (!server)
-        return {{"ok", false}, {"error", "daemon broker is not running in this process"}};
+        return Json::object(
+            {{"ok", false}, {"error", "daemon broker is not running in this process"}});
     auto result = server->wait();
     {
         std::scoped_lock lock(server_mutex);
@@ -5530,14 +5623,14 @@ Json abort_local_server()
         server = local_server;
     }
     if (!server)
-        return {{"ok", true}, {"state", "stopped"}};
+        return Json::object({{"ok", true}, {"state", "stopped"}});
     server->force_stop();
     {
         std::scoped_lock lock(server_mutex);
         if (local_server == server)
             local_server.reset();
     }
-    return {{"ok", true}, {"state", "stopped"}};
+    return Json::object({{"ok", true}, {"state", "stopped"}});
 }
 
 #if !defined(_WIN32)
@@ -6072,22 +6165,25 @@ Json ensure_daemon(const Json& request, const BrokerContext& context)
     std::optional<std::string> executable_path;
     if (request.contains("executablePath")) {
         if (!request["executablePath"].is_string() ||
-            request["executablePath"].get_ref<const std::string&>().empty())
-            return {{"ok", false}, {"error", "daemon executablePath must be a non-empty path"}};
-        executable_path = request["executablePath"].get<std::string>();
+            request["executablePath"].as_string_view().empty())
+            return Json::object(
+                {{"ok", false}, {"error", "daemon executablePath must be a non-empty path"}});
+        executable_path = request["executablePath"].as<std::string>();
     } else {
         executable_path = current_executable_path();
         if (!executable_path)
-            return {{"ok", false}, {"error", "failed to resolve current daemon executable path"}};
+            return Json::object(
+                {{"ok", false}, {"error", "failed to resolve current daemon executable path"}});
     }
-    const auto timeout_ms = request.value("startupTimeoutMs", static_cast<std::uint64_t>(2000));
+    const auto timeout_ms =
+        json_access::value_or(request, "startupTimeoutMs", static_cast<std::uint64_t>(2000));
     if (timeout_ms == 0 || timeout_ms > 30000)
-        return {{"ok", false}, {"error", "daemon startupTimeoutMs is out of range"}};
+        return Json::object({{"ok", false}, {"error", "daemon startupTimeoutMs is out of range"}});
 
     const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
     auto current =
         client_request(context, "status", "ensure-status", Json::object(), std::nullopt, deadline);
-    if (current.value("running", false)) {
+    if (json_access::value_or(current, "running", false)) {
         current["started"] = false;
         return current;
     }
@@ -6096,7 +6192,7 @@ Json ensure_daemon(const Json& request, const BrokerContext& context)
     try {
         endpoint = make_endpoint(context);
     } catch (const std::exception& error) {
-        return {{"ok", false}, {"error", error.what()}};
+        return Json::object({{"ok", false}, {"error", error.what()}});
     }
 
     std::unique_ptr<StartupLock> startup_lock;
@@ -6107,7 +6203,7 @@ Json ensure_daemon(const Json& request, const BrokerContext& context)
         startup_lock = std::make_unique<StartupLock>(endpoint.startup_lock_path);
 #endif
     } catch (const std::exception& error) {
-        return {{"ok", false}, {"error", error.what()}};
+        return Json::object({{"ok", false}, {"error", error.what()}});
     }
 
     const bool owner = startup_lock->try_acquire();
@@ -6115,13 +6211,14 @@ Json ensure_daemon(const Json& request, const BrokerContext& context)
     if (owner) {
         current = client_request(context, "status", "ensure-status-owner", Json::object(),
                                  std::nullopt, deadline);
-        if (!current.value("running", false)) {
+        if (!json_access::value_or(current, "running", false)) {
 #if !defined(_WIN32)
             if (!safe_remove_stale_socket(endpoint))
-                return {{"ok", false}, {"error", "refusing unsafe daemon endpoint takeover"}};
+                return Json::object(
+                    {{"ok", false}, {"error", "refusing unsafe daemon endpoint takeover"}});
 #endif
             if (!spawn_daemon_process(*executable_path, context))
-                return {{"ok", false}, {"error", "failed to spawn daemon process"}};
+                return Json::object({{"ok", false}, {"error", "failed to spawn daemon process"}});
             spawned = true;
         }
     }
@@ -6129,14 +6226,15 @@ Json ensure_daemon(const Json& request, const BrokerContext& context)
     while (Clock::now() < deadline) {
         auto status = client_request(context, "status", "ensure-status-wait", Json::object(),
                                      std::nullopt, deadline);
-        if (status.value("running", false)) {
+        if (json_access::value_or(status, "running", false)) {
             status["started"] = spawned;
             return status;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    return {{"ok", false},
-            {"error", "daemon broker did not become reachable before startup timeout"}};
+    return Json::object(
+        {{"ok", false},
+         {"error", "daemon broker did not become reachable before startup timeout"}});
 }
 
 class OwnerControlChannel {
@@ -6151,44 +6249,47 @@ public:
         try {
             endpoint = make_endpoint(context);
         } catch (const std::exception& error) {
-            return {{"ok", false}, {"error", error.what()}};
+            return Json::object({{"ok", false}, {"error", error.what()}});
         }
         const auto endpoint_key = key(endpoint);
         if (connection_ == invalid_connection || endpoint_key_ != endpoint_key) {
             reset_locked();
             connection_ = connect_endpoint(endpoint);
             if (connection_ == invalid_connection)
-                return {{"ok", false}, {"error", "daemon broker is not reachable"}};
+                return Json::object({{"ok", false}, {"error", "daemon broker is not reachable"}});
             endpoint_key_ = endpoint_key;
         }
 
-        Json request = {{"type", "request"},
-                        {"requestId", request_id},
-                        {"method", std::string(method)},
-                        {"payload", payload}};
-        auto request_text = request.dump();
+        Json request = Json::object({{"type", "request"},
+                                     {"requestId", request_id},
+                                     {"method", std::string(method)},
+                                     {"payload", payload}});
+        auto request_text = json_access::dump(request);
         if (request_text.size() > max_frame_bytes &&
             (method == "owner-complete" || method == "disposable-complete")) {
             // Complete the active request with a small failure instead of losing worker completion.
             request["payload"]["requestOk"] = false;
             request["payload"]["result"] = nullptr;
             request["payload"]["error"] = completion_frame_limit_error;
-            request_text = request.dump();
+            request_text = json_access::dump(request);
         }
         if (!send_payload(connection_, request_text)) {
             reset_locked();
-            return {{"ok", false}, {"error", "failed to send daemon owner request"}};
+            return Json::object({{"ok", false}, {"error", "failed to send daemon owner request"}});
         }
         const auto response = receive_payload(connection_);
         if (!response) {
             reset_locked();
-            return {{"ok", false}, {"error", "daemon broker closed owner control channel"}};
+            return Json::object(
+                {{"ok", false}, {"error", "daemon broker closed owner control channel"}});
         }
-        auto event = Json::parse(*response, nullptr, false);
-        if (event.is_discarded() || event.value("requestId", std::string{}) != request_id ||
-            event.value("type", std::string{}) != "result") {
+        auto event = json_access::parse(*response).value_or(Json::null());
+        if (event.is_null() ||
+            json_access::value_or(event, "requestId", std::string{}) != request_id ||
+            json_access::value_or(event, "type", std::string{}) != "result") {
             reset_locked();
-            return {{"ok", false}, {"error", "daemon broker returned an invalid owner result"}};
+            return Json::object(
+                {{"ok", false}, {"error", "daemon broker returned an invalid owner result"}});
         }
         return event;
     }
@@ -6229,20 +6330,22 @@ Json owner_client_request(const BrokerContext& context, std::string_view method,
     const auto request_id =
         "owner-control-" + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
     auto response = channel.request(context, method, request_id, payload);
-    if (response.value("type", std::string{}) != "result")
+    if (json_access::value_or(response, "type", std::string{}) != "result")
         return response;
-    if (!response.value("ok", false))
-        return {{"ok", false},
-                {"error", response.value("error", std::string("daemon owner request failed"))}};
+    if (!json_access::value_or(response, "ok", false))
+        return Json::object(
+            {{"ok", false},
+             {"error", json_access::value_or(response, "error",
+                                             std::string("daemon owner request failed"))}});
     if (response.contains("result") && response["result"].is_object())
         return response["result"];
-    return {{"ok", false}, {"error", "daemon owner request returned no result"}};
+    return Json::object({{"ok", false}, {"error", "daemon owner request returned no result"}});
 }
 
 std::uint64_t write_response(const Json& result, std::uint8_t* response,
                              std::uint64_t response_capacity)
 {
-    const auto text = result.dump();
+    const auto text = json_access::dump(result);
     const auto required = static_cast<std::uint64_t>(text.size());
     if (response != nullptr && response_capacity >= required && required != 0)
         std::memcpy(response, text.data(), text.size());
@@ -7029,7 +7132,7 @@ std::optional<std::string> bundled_validation_inputs_revision()
             revisions.emplace(std::string(relative.begin(), relative.end()),
                               noveltea::core::xxh3_128_revision(bytes));
         }
-        return noveltea::core::xxh3_128_revision(Json(revisions).dump());
+        return noveltea::core::xxh3_128_revision(json_access::dump(Json(revisions)));
     } catch (...) {
         return std::nullopt;
     }
@@ -7053,32 +7156,16 @@ std::string result_event_json(std::string_view request_id, bool ok, std::string_
     // The completion can also originate from a worker. Validate its syntax
     // without materializing a second JSON tree, preserving the old malformed
     // response -> null behavior and never emitting a broken protocol frame.
-    // MSVC's nlohmann parser/acceptor has crashed with heap corruption when
-    // JSON_NOEXCEPTION is enabled and a worker returns malformed JSON. Use
-    // the independently pinned jsoncons parser for this untrusted Windows
-    // boundary, catching syntax errors before assembling the event. Normal
-    // hosts keep the allocation-free nlohmann acceptor.
-#if defined(_WIN32)
-    if (result_json.empty()) {
+    // The same checked streaming acceptor is used on every host.
+    if (result_json.empty() || !json_access::accept(result_json))
         result_json = "null";
-    } else {
-        try {
-            (void)jsoncons::json::parse(result_json.data(), result_json.size());
-        } catch (const jsoncons::json_exception&) {
-            result_json = "null";
-        }
-    }
-#else
-    if (result_json.empty() || !Json::accept(result_json))
-        result_json = "null";
-#endif
-    const auto id = Json(std::string(request_id)).dump();
+    const auto id = json_access::dump(Json(std::string(request_id)));
     std::string event;
     event.reserve(result_json.size() + id.size() + error.size() + 85);
     event.push_back('{');
     if (!error.empty()) {
         event.append("\"error\":");
-        event.append(Json(std::string(error)).dump());
+        event.append(json_access::dump(Json(std::string(error))));
         event.push_back(',');
     }
     event.append("\"final\":true,\"ok\":");
@@ -7097,38 +7184,38 @@ std::string text_event_json(std::string_view type, std::string_view request_id,
 {
     if (type != "stdout" && type != "stderr")
         throw std::invalid_argument("daemon text event type must be stdout or stderr");
-    return Json{{"type", type}, {"requestId", request_id}, {"text", text}}.dump();
+    return json_access::dump(
+        Json::object({{"type", type}, {"requestId", request_id}, {"text", text}}));
 }
 
 std::string progress_event_json(std::string_view request_id, std::string_view message,
                                 std::uint64_t completed, std::uint64_t total)
 {
-    return Json{{"type", "progress"},
-                {"requestId", request_id},
-                {"message", message},
-                {"completed", completed},
-                {"total", total}}
-        .dump();
+    return json_access::dump(Json::object({{"type", "progress"},
+                                           {"requestId", request_id},
+                                           {"message", message},
+                                           {"completed", completed},
+                                           {"total", total}}));
 }
 
 std::string cancellation_event_json(std::string_view request_id)
 {
-    return Json{{"type", "cancel"}, {"requestId", request_id}}.dump();
+    return json_access::dump(Json::object({{"type", "cancel"}, {"requestId", request_id}}));
 }
 
 } // namespace noveltea::tooling::daemon
 
 namespace noveltea::tooling::daemon {
-nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
+jsoncons::json execute_daemon_request(const jsoncons::json& parsed)
 {
     if (!parsed.is_object())
-        return {{"ok", false}, {"error", "malformed daemon request JSON"}};
+        return Json::object({{"ok", false}, {"error", "malformed daemon request JSON"}});
     std::string context_error;
     const auto context = parse_context(parsed, context_error);
     if (!context)
-        return {{"ok", false}, {"error", std::move(context_error)}};
+        return Json::object({{"ok", false}, {"error", std::move(context_error)}});
 
-    const auto action = parsed.value("action", std::string{});
+    const auto action = json_access::value_or(parsed, "action", std::string{});
     Json result;
     if (action == "serve-start")
         result = start_local_server(*context);
@@ -7230,18 +7317,18 @@ nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
         result = client_request(*context, "status", "status");
     else if (action == "stop") {
         const auto before_stop = client_request(*context, "status", "stop-status-before");
-        const bool was_running = before_stop.value("running", false);
+        const bool was_running = json_access::value_or(before_stop, "running", false);
 #if defined(_WIN32)
         HANDLE daemon_handle = nullptr;
         DWORD daemon_process_id = 0;
         if (was_running) {
-            if (!before_stop.contains("pid") || !before_stop["pid"].is_number_unsigned() ||
-                before_stop["pid"].get<std::uint64_t>() == 0 ||
-                before_stop["pid"].get<std::uint64_t>() > MAXDWORD)
-                return {{"ok", false}, {"error", "daemon status has no valid PID"}};
+            if (!before_stop.contains("pid") || !before_stop["pid"].is_uint64() ||
+                before_stop["pid"].as<std::uint64_t>() == 0 ||
+                before_stop["pid"].as<std::uint64_t>() > MAXDWORD)
+                return Json::object({{"ok", false}, {"error", "daemon status has no valid PID"}});
             // Acquire the process handle before requesting stop: a named pipe can disappear
             // before the broker exits, and a later PID lookup could refer to another process.
-            const auto daemon_pid = static_cast<DWORD>(before_stop["pid"].get<std::uint64_t>());
+            const auto daemon_pid = static_cast<DWORD>(before_stop["pid"].as<std::uint64_t>());
             daemon_process_id = daemon_pid;
             // Native broker tests run the server inside this process. Waiting for
             // our own process to exit would deadlock every in-process stop.
@@ -7249,8 +7336,8 @@ nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
                 daemon_handle = OpenProcess(SYNCHRONIZE, FALSE, daemon_pid);
             if (daemon_pid != GetCurrentProcessId() && !daemon_handle &&
                 GetLastError() != ERROR_INVALID_PARAMETER)
-                return {{"ok", false},
-                        {"error", "failed to open daemon process for shutdown wait"}};
+                return Json::object(
+                    {{"ok", false}, {"error", "failed to open daemon process for shutdown wait"}});
         }
 #endif
         result = client_request(*context, "stop", "stop");
@@ -7264,21 +7351,24 @@ nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
             const auto wait_error = terminated == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
             CloseHandle(daemon_handle);
             if (terminated != WAIT_OBJECT_0)
-                result = {{"ok", false},
-                          {"error", "daemon process did not exit after stop (pid=" +
-                                        std::to_string(daemon_process_id) +
-                                        ", wait=" + std::to_string(terminated) +
-                                        ", win32=" + std::to_string(wait_error) + ")"}};
+                result =
+                    Json::object({{"ok", false},
+                                  {"error", "daemon process did not exit after stop (pid=" +
+                                                std::to_string(daemon_process_id) +
+                                                ", wait=" + std::to_string(terminated) +
+                                                ", win32=" + std::to_string(wait_error) + ")"}});
             else {
                 const auto status = client_request(*context, "status", "stop-status");
-                if (status.value("ok", false) && !status.value("running", false))
+                if (json_access::value_or(status, "ok", false) &&
+                    !json_access::value_or(status, "running", false))
                     result = status;
             }
-        } else if (was_running || !result.value("ok", false)) {
+        } else if (was_running || !json_access::value_or(result, "ok", false)) {
             const auto deadline = Clock::now() + std::chrono::seconds(2);
             while (Clock::now() < deadline) {
                 const auto status = client_request(*context, "status", "stop-status");
-                if (status.value("ok", false) && !status.value("running", false)) {
+                if (json_access::value_or(status, "ok", false) &&
+                    !json_access::value_or(status, "running", false)) {
                     result = status;
                     break;
                 }
@@ -7289,9 +7379,9 @@ nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
         // The native broker test harness can serve in this very process.
         // Waiting for our own lifetime lock would deadlock that harness.
         const bool external_broker =
-            !before_stop.contains("pid") || !before_stop["pid"].is_number_integer() ||
-            before_stop["pid"].get<std::uint64_t>() != static_cast<std::uint64_t>(::getpid());
-        if (was_running && external_broker && result.value("ok", false)) {
+            !before_stop.contains("pid") || !before_stop["pid"].is_int64() ||
+            before_stop["pid"].as<std::uint64_t>() != static_cast<std::uint64_t>(::getpid());
+        if (was_running && external_broker && json_access::value_or(result, "ok", false)) {
             // The broker closes its socket before the resident writer/owner
             // releases the process lifetime lock. Waiting only for a failed
             // status connection lets the next command race the departing
@@ -7316,44 +7406,48 @@ nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
                 ::close(descriptor);
             }
             if (!released)
-                result = {{"ok", false},
-                          {"error", "daemon broker did not release its lifetime lock after stop"}};
+                result = Json::object(
+                    {{"ok", false},
+                     {"error", "daemon broker did not release its lifetime lock after stop"}});
         }
-        if (was_running || !result.value("ok", false)) {
+        if (was_running || !json_access::value_or(result, "ok", false)) {
             const auto status = client_request(*context, "status", "stop-status");
-            if (status.value("ok", false) && !status.value("running", false) &&
-                result.value("ok", false))
+            if (json_access::value_or(status, "ok", false) &&
+                !json_access::value_or(status, "running", false) &&
+                json_access::value_or(result, "ok", false))
                 result = status;
         }
 #endif
-        result["stopped"] = was_running && result.value("ok", false);
+        result["stopped"] = was_running && json_access::value_or(result, "ok", false);
     } else if (action == "request") {
-        const auto request_id = parsed.value("requestId", std::string{});
-        const auto method = parsed.value("method", std::string{});
+        const auto request_id = json_access::value_or(parsed, "requestId", std::string{});
+        const auto method = json_access::value_or(parsed, "method", std::string{});
         if (request_id.empty() || method.empty())
-            result = {{"ok", false}, {"error", "daemon request requires requestId and method"}};
+            result = Json::object(
+                {{"ok", false}, {"error", "daemon request requires requestId and method"}});
         else {
             std::optional<std::uint64_t> cancel_after;
-            if (parsed.contains("cancelAfterMs") && parsed["cancelAfterMs"].is_number_unsigned())
-                cancel_after = parsed["cancelAfterMs"].get<std::uint64_t>();
+            if (parsed.contains("cancelAfterMs") && parsed["cancelAfterMs"].is_uint64())
+                cancel_after = parsed["cancelAfterMs"].as<std::uint64_t>();
             result = client_request(*context, method, request_id,
-                                    parsed.value("payload", Json::object()), cancel_after,
-                                    std::nullopt, parsed.value("fastConnect", false));
-            if (method == "invoke" && result.value("ok", false) && result.contains("result") &&
-                result["result"].is_object() &&
-                result["result"].value("kind", std::string{}) ==
+                                    json_access::value_or(parsed, "payload", Json(Json::object())),
+                                    cancel_after, std::nullopt,
+                                    json_access::value_or(parsed, "fastConnect", false));
+            if (method == "invoke" && json_access::value_or(result, "ok", false) &&
+                result.contains("result") && result["result"].is_object() &&
+                json_access::value_or(result["result"], "kind", std::string{}) ==
                     "authoring-validation-exact-result" &&
                 result["result"].contains("result") && result["result"]["result"].is_object()) {
                 auto& exact = result["result"]["result"];
-                if (exact.contains("success") && exact["success"].is_boolean() &&
-                    exact.contains("exitCode") && exact["exitCode"].is_number_integer() &&
+                if (exact.contains("success") && exact["success"].is_bool() &&
+                    exact.contains("exitCode") && exact["exitCode"].is_int64() &&
                     exact.contains("diagnostics") && exact["diagnostics"].is_array()) {
                     // The public CLI needs just three fields. Move the
                     // diagnostic tree, potentially hundreds of entries,
                     // instead of copying the entire retained result again.
-                    Json compact{{"success", std::move(exact["success"])},
-                                 {"exitCode", std::move(exact["exitCode"])},
-                                 {"diagnostics", std::move(exact["diagnostics"])}};
+                    Json compact = Json::object({{"success", std::move(exact["success"])},
+                                                 {"exitCode", std::move(exact["exitCode"])},
+                                                 {"diagnostics", std::move(exact["diagnostics"])}});
                     if (exact.contains("humanMessage") && exact["humanMessage"].is_string())
                         result["retainedValidationHumanMessage"] = std::move(exact["humanMessage"]);
                     result["retainedValidationResult"] = std::move(compact);
@@ -7364,7 +7458,7 @@ nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
     } else if (action == "ensure")
         result = ensure_daemon(parsed, *context);
     else
-        result = {{"ok", false}, {"error", "unknown daemon broker action"}};
+        result = Json::object({{"ok", false}, {"error", "unknown daemon broker action"}});
     return result;
 }
 
@@ -7376,15 +7470,17 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
                                                       std::uint64_t response_capacity)
 {
     using namespace noveltea::tooling::daemon;
-    using Json = nlohmann::json;
+    using Json = jsoncons::json;
+    namespace json_access = noveltea::core::json_access;
     if (request == nullptr)
-        return write_response({{"ok", false}, {"error", "daemon request is missing"}}, response,
-                              response_capacity);
-    const auto parsed = Json::parse(std::string_view(reinterpret_cast<const char*>(request),
-                                                     static_cast<std::size_t>(request_size)),
-                                    nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_object())
-        return write_response({{"ok", false}, {"error", "malformed daemon request JSON"}}, response,
-                              response_capacity);
+        return write_response(Json::object({{"ok", false}, {"error", "daemon request is missing"}}),
+                              response, response_capacity);
+    const auto parsed = json_access::parse(std::string_view(reinterpret_cast<const char*>(request),
+                                                            static_cast<std::size_t>(request_size)))
+                            .value_or(Json::null());
+    if (parsed.is_null() || !parsed.is_object())
+        return write_response(
+            Json::object({{"ok", false}, {"error", "malformed daemon request JSON"}}), response,
+            response_capacity);
     return write_response(execute_daemon_request(parsed), response, response_capacity);
 }

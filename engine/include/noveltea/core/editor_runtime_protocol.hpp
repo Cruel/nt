@@ -13,7 +13,7 @@
 #include <variant>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 namespace noveltea::core::editor {
 
@@ -53,7 +53,7 @@ struct TypedPlaybackExpectation {
     std::string id;
     TypedPlaybackExpectationKind kind = TypedPlaybackExpectationKind::CurrentRoom;
     TypedPlaybackExpectationOperator op = TypedPlaybackExpectationOperator::Equal;
-    nlohmann::json fields = nlohmann::json::object();
+    jsoncons::json fields = jsoncons::json::object();
     std::optional<SeenContentId> seen_target = std::nullopt;
 };
 
@@ -96,7 +96,7 @@ struct TypedPlaybackExpectationReport {
     bool passed = false;
     std::string message;
     std::optional<SpatialClickability> spatial = std::nullopt;
-    std::optional<nlohmann::json> details = std::nullopt;
+    std::optional<jsoncons::json> details = std::nullopt;
 };
 
 struct TypedPlaybackStepReport {
@@ -129,7 +129,7 @@ decode_preview_player_request_text(std::string_view text,
                                    const EditorRuntimeProtocolLimits& limits = {});
 
 [[nodiscard]] Result<RuntimeInputMessage, Diagnostics>
-decode_editor_runtime_input(const nlohmann::json& document,
+decode_editor_runtime_input(const jsoncons::json& document,
                             const EditorRuntimeProtocolLimits& limits = {});
 [[nodiscard]] Result<RuntimeInputMessage, Diagnostics>
 decode_editor_runtime_input_text(std::string_view text,
@@ -195,12 +195,12 @@ decode_focused_resource_catalog_text(std::string_view data_text,
                                      const FocusedEditorDocumentLimits& limits = {});
 
 [[nodiscard]] Result<TypedPlaybackSpec, Diagnostics>
-decode_editor_playback(const nlohmann::json& document,
+decode_editor_playback(const jsoncons::json& document,
                        const EditorRuntimeProtocolLimits& limits = {});
 [[nodiscard]] Result<TypedPlaybackSpec, Diagnostics>
 decode_editor_playback_text(std::string_view text, const EditorRuntimeProtocolLimits& limits = {});
 
-[[nodiscard]] nlohmann::json
+[[nodiscard]] jsoncons::json
 encode_editor_playback_report(std::string_view id,
                               const std::vector<TypedPlaybackStepReport>& steps,
                               const std::vector<TypedPlaybackExpectationReport>& final_expectations,
@@ -210,7 +210,7 @@ encode_editor_playback_report(std::string_view id,
     const std::vector<TypedPlaybackExpectationReport>& final_expectations,
     const runtime::RuntimePublication& final_publication, bool passed);
 
-[[nodiscard]] nlohmann::json
+[[nodiscard]] jsoncons::json
 encode_editor_debug_snapshot(const runtime::RuntimePublication& publication,
                              const std::vector<runtime::RuntimeEvent>& events,
                              const Diagnostics& diagnostics, bool preview_running);

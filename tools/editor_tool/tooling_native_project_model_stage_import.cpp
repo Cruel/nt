@@ -1,4 +1,5 @@
 #include "tooling_native_project_model.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include "../project_authoring/model_stage_import.hpp"
 #include "../project_authoring/contracts.hpp"
@@ -15,7 +16,8 @@
 #include <set>
 
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 using namespace noveltea::authoring;
 using namespace noveltea::core;
 using Index = std::uint32_t;
@@ -24,18 +26,18 @@ namespace fs = std::filesystem;
 Json finding(std::string code, std::string message, std::string path,
              std::string severity = "error")
 {
-    return {{"code", std::move(code)},
-            {"message", std::move(message)},
-            {"path", std::move(path)},
-            {"severity", std::move(severity)}};
+    return Json::object({{"code", std::move(code)},
+                         {"message", std::move(message)},
+                         {"path", std::move(path)},
+                         {"severity", std::move(severity)}});
 }
 
 Json failure(std::string code, std::string message, std::string path = "/")
 {
-    return {{"ok", false},
-            {"error", message},
-            {"diagnostics",
-             Json::array({finding(std::move(code), std::move(message), std::move(path))})}};
+    return Json::object({{"ok", false},
+                         {"error", message},
+                         {"diagnostics", Json::array({finding(std::move(code), std::move(message),
+                                                              std::move(path))})}});
 }
 
 bool canonical_id(const std::string& id)
@@ -43,7 +45,7 @@ bool canonical_id(const std::string& id)
     return std::regex_match(id, std::regex("[a-z][a-z0-9]*(-[a-z0-9]+)*"));
 }
 
-Json vec(const noveltea::Vec3& value) { return {value.x, value.y, value.z}; }
+Json vec(const noveltea::Vec3& value) { return Json::array({value.x, value.y, value.z}); }
 
 // The authored Stage contract uses Y-X-Z Euler angles, not quaternions.
 // Resolve the gimbal singularity with Z=0 and an equivalent Y rotation.
@@ -57,9 +59,9 @@ Json transform_json(const Transform& value)
     const auto y = cx > 1e-6f ? std::atan2(m[8], m[10]) : std::atan2(-m[2], m[0]);
     const auto z = cx > 1e-6f ? std::atan2(m[1], m[5]) : 0.0f;
     constexpr float degrees = 180.0f / std::numbers::pi_v<float>;
-    return {{"position", vec(value.position)},
-            {"rotationDeg", {x * degrees, y * degrees, z * degrees}},
-            {"scale", vec(value.scale)}};
+    return Json::object({{"position", vec(value.position)},
+                         {"rotationDeg", Json::array({x * degrees, y * degrees, z * degrees})},
+                         {"scale", vec(value.scale)}});
 }
 
 template<class Name> Json selector(Index index, const std::vector<Index>& siblings, Name name)
@@ -73,7 +75,7 @@ template<class Name> Json selector(Index index, const std::vector<Index>& siblin
             occurrence = count;
         ++count;
     }
-    Json result{{"name", chosen}};
+    Json result = Json::object({{"name", chosen}});
     if (count != 1 || chosen.empty())
         result["occurrence"] = occurrence;
     return result;
@@ -88,10 +90,10 @@ std::vector<Index> indices(std::size_t count)
 
 bool valid_index(const Json& value)
 {
-    if (value.is_number_unsigned())
-        return value.get<std::uint64_t>() <= UINT32_MAX;
-    return value.is_number_integer() && value.get<std::int64_t>() >= 0 &&
-           value.get<std::int64_t>() <= UINT32_MAX;
+    if (value.is_uint64())
+        return value.as<std::uint64_t>() <= UINT32_MAX;
+    return value.is_int64() && value.as<std::int64_t>() >= 0 &&
+           value.as<std::int64_t>() <= UINT32_MAX;
 }
 
 bool valid_request(const Json& request)
@@ -108,12 +110,13 @@ bool valid_request(const Json& request)
          !request.contains("sourceRevision")))
         return false;
     for (const auto* key : {"dryRun", "importCameras", "seedDefaultLights"})
-        if (request.contains(key) && !request.at(key).is_boolean())
+        if (request.contains(key) && !request.at(key).is_bool())
             return false;
     for (const auto* key : {"selectedNodes", "excludedClips"})
         if (request.contains(key)) {
             const auto& values = request.at(key);
-            if (!values.is_array() || !std::all_of(values.begin(), values.end(), valid_index))
+            if (!values.is_array() ||
+                !std::all_of(values.array_range().begin(), values.array_range().end(), valid_index))
                 return false;
         }
     return !request.contains("primaryCameraNode") || valid_index(request.at("primaryCameraNode"));
@@ -126,7 +129,7 @@ public:
     ImportSelectors(const ModelBindingSource& source, Index scene, Json existing)
         : source_(source), scene_(scene), authored_(std::move(existing))
     {
-        for (const auto& item : authored_) {
+        for (const auto& item : authored_.array_range()) {
             auto binding = noveltea::cli::decode_authoring_model_binding(item);
             keys_.insert(binding.key);
             bindings_.push_back(std::move(binding));
@@ -144,11 +147,12 @@ public:
         Json path = Json::array();
         if (!node_path(index, source_.scenes[scene_].roots, path))
             throw std::runtime_error("Model Node is not in the imported scene.");
-        const bool ordinal = scene_selector.contains("occurrence") ||
-                             std::any_of(path.begin(), path.end(), [](const auto& part) {
-                                 return part.contains("occurrence");
-                             });
-        return append("import-node", {{"kind", "node"}, {"scene", scene_selector}, {"path", path}},
+        const bool ordinal =
+            scene_selector.contains("occurrence") ||
+            std::any_of(path.array_range().begin(), path.array_range().end(),
+                        [](const auto& part) { return part.contains("occurrence"); });
+        return append("import-node",
+                      Json::object({{"kind", "node"}, {"scene", scene_selector}, {"path", path}}),
                       ordinal);
     }
 
@@ -158,7 +162,7 @@ public:
             return *reused;
         auto selected = selector(index, indices(source_.clips.size()),
                                  [&](Index i) -> const auto& { return source_.clips[i]; });
-        return append("import-clip", {{"kind", "clip"}, {"clip", selected}},
+        return append("import-clip", Json::object({{"kind", "clip"}, {"clip", selected}}),
                       selected.contains("occurrence"));
     }
 
@@ -188,7 +192,7 @@ private:
                                     [&](Index i) -> const auto& { return source_.nodes[i].name; }));
             if (sibling == index || node_path(index, source_.nodes[sibling].children, path))
                 return true;
-            path.erase(path.size() - 1);
+            path.erase(path.array_range().end() - 1);
         }
         return false;
     }
@@ -226,15 +230,15 @@ private:
 Json camera_json(const CameraProjection& projection)
 {
     if (const auto* camera = std::get_if<Perspective3D>(&projection))
-        return {{"projection", "perspective-3d"},
-                {"fovDeg", camera->vertical_fov_degrees},
-                {"near", camera->near_clip},
-                {"far", camera->far_clip}};
+        return Json::object({{"projection", "perspective-3d"},
+                             {"fovDeg", camera->vertical_fov_degrees},
+                             {"near", camera->near_clip},
+                             {"far", camera->far_clip}});
     const auto& camera = std::get<Orthographic3D>(projection);
-    return {{"projection", "orthographic-3d"},
-            {"verticalSize", camera.vertical_size},
-            {"near", camera.near_clip},
-            {"far", camera.far_clip}};
+    return Json::object({{"projection", "orthographic-3d"},
+                         {"verticalSize", camera.vertical_size},
+                         {"near", camera.near_clip},
+                         {"far", camera.far_clip}});
 }
 
 Json validation_failure(const ValidationResult& validation, const std::string& owner)
@@ -242,9 +246,9 @@ Json validation_failure(const ValidationResult& validation, const std::string& o
     Json diagnostics = Json::array();
     for (const auto& item : validation.diagnostics)
         diagnostics.push_back(finding(item.code, item.message, owner + item.path, item.severity));
-    return {{"ok", false},
-            {"error", "Generated Model Stage import record is invalid."},
-            {"diagnostics", std::move(diagnostics)}};
+    return Json::object({{"ok", false},
+                         {"error", "Generated Model Stage import record is invalid."},
+                         {"diagnostics", std::move(diagnostics)}});
 }
 
 // Ordinary sparse YAML, with each node independently editable and no generated
@@ -252,18 +256,18 @@ Json validation_failure(const ValidationResult& validation, const std::string& o
 std::string stage_yaml(const Json& stage)
 {
     const auto& data = stage.at("data");
-    std::string text = "id: " + stage.at("id").get<std::string>() +
-                       "\nlabel: " + stage.at("label").dump() +
+    std::string text = "id: " + stage.at("id").as<std::string>() +
+                       "\nlabel: " + json_access::dump(stage.at("label")) +
                        "\ndata:\n  space: world-3d\n  nodes:\n";
-    for (const auto& node : data.at("nodes")) {
-        text += "    - id: " + node.at("id").get<std::string>() + "\n";
-        for (const auto& [field, value] : node.items())
+    for (const auto& node : data.at("nodes").array_range()) {
+        text += "    - id: " + node.at("id").as<std::string>() + "\n";
+        for (const auto& [field, value] : node.object_range())
             if (field != "id")
-                text += "      " + field + ": " + value.dump() + "\n";
+                text += "      " + field + ": " + json_access::dump(value) + "\n";
     }
     text += "  outputs:\n";
-    for (const auto& output : data.at("outputs"))
-        text += "    - " + output.dump() + "\n";
+    for (const auto& output : data.at("outputs").array_range())
+        text += "    - " + json_access::dump(output) + "\n";
     return text;
 }
 
@@ -274,19 +278,19 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
 {
     if (!valid_request(request))
         return failure("model.import_request", "Malformed Model Stage import request.");
-    const auto id = request.at("stageId").get<std::string>();
-    const auto asset_id = request.at("assetId").get<std::string>();
+    const auto id = request.at("stageId").as<std::string>();
+    const auto asset_id = request.at("assetId").as<std::string>();
     const auto asset_path = "/assets/" + asset_id;
     const auto stage_path = "/stages/" + id;
     if (!canonical_id(id) || !canonical_id(asset_id))
         return failure("model.import_id", "Asset and Stage IDs must be lowercase kebab-case.");
-    const bool dry = request.value("dryRun", true);
-    if (record.value("id", "") != asset_id)
+    const bool dry = json_access::value_or(request, "dryRun", true);
+    if (json_access::value_or(record, "id", std::string("")) != asset_id)
         return failure("model.import_asset", "Model Asset does not exist.", asset_path);
     const auto& data = record.at("data");
-    if (data.value("kind", "") != "model")
+    if (json_access::value_or(data, "kind", std::string("")) != "model")
         return failure("model.import_asset", "Stage import requires a Model Asset.", asset_path);
-    const auto relative = data.at("source").at("path").get<std::string>();
+    const auto relative = data.at("source").at("path").as<std::string>();
     const auto model_path = root / fs::path(std::u8string(relative.begin(), relative.end()));
     const auto prepared_model = prepare_model_source(model_path, root);
     if (!prepared_model)
@@ -301,7 +305,8 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
                 .generic_u8string();
         dependencies.emplace(path.begin(), path.end());
     }
-    const auto declared = data.value("modelDependencies", std::vector<std::string>{});
+    const auto declared = data.get_value_or<std::vector<std::string>>("modelDependencies",
+                                                                      std::vector<std::string>{});
     if (dependencies != std::set<std::string>(declared.begin(), declared.end()))
         return failure("model.dependencies_changed", "Model dependency topology changed.",
                        asset_path);
@@ -310,7 +315,7 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
         return failure("model.source_revision", "Inspected Model source changed; inspect again.",
                        asset_path);
     ModelStageImportRequest selection;
-    const auto mode = request.value("mode", "top-level");
+    const auto mode = json_access::value_or(request, "mode", std::string("top-level"));
     if (mode == "whole-scene")
         selection.mode = ModelStageImportMode::WholeScene;
     else if (mode == "selected")
@@ -318,15 +323,17 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
     else if (mode != "top-level")
         return failure("model.import_mode", "Unknown Model Stage import mode.", stage_path);
     if (request.contains("scene"))
-        selection.scene = request.at("scene").get<std::string>();
+        selection.scene = request.at("scene").as<std::string>();
     if (request.contains("sceneIndex"))
-        selection.scene_ordinal = ModelSceneOrdinal{request.at("sceneIndex").get<Index>(), revision};
-    selection.selected_nodes = request.value("selectedNodes", std::vector<Index>{});
-    selection.excluded_clips = request.value("excludedClips", std::vector<Index>{});
-    selection.import_cameras = request.value("importCameras", true);
-    selection.seed_default_lights = request.value("seedDefaultLights", true);
+        selection.scene_ordinal = ModelSceneOrdinal{request.at("sceneIndex").as<Index>(), revision};
+    selection.selected_nodes =
+        request.get_value_or<std::vector<Index>>("selectedNodes", std::vector<Index>{});
+    selection.excluded_clips =
+        request.get_value_or<std::vector<Index>>("excludedClips", std::vector<Index>{});
+    selection.import_cameras = json_access::value_or(request, "importCameras", true);
+    selection.seed_default_lights = json_access::value_or(request, "seedDefaultLights", true);
     if (request.contains("primaryCameraNode"))
-        selection.primary_camera_node = request.at("primaryCameraNode").get<Index>();
+        selection.primary_camera_node = request.at("primaryCameraNode").as<Index>();
     if (!dry &&
         (!selection.selected_nodes.empty() || !selection.excluded_clips.empty() ||
          selection.primary_camera_node) &&
@@ -336,12 +343,13 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
     if (selection.mode != ModelStageImportMode::Selected && !selection.selected_nodes.empty())
         return failure("model.import_mode", "Node selection requires selected import mode.",
                        stage_path);
-    selection.aspect = resolution.at("width").get<float>() / resolution.at("height").get<float>();
+    selection.aspect = resolution.at("width").as<float>() / resolution.at("height").as<float>();
     const auto plan = plan_model_stage_import(model, selection);
     if (!plan)
         return failure(plan.error().code, plan.error().message, asset_path);
     const auto& value = plan.value();
-    const auto original_bindings = data.value("modelBindings", Json::array());
+    const auto original_bindings =
+        (data.contains("modelBindings") ? data.at("modelBindings") : Json(Json::array()));
     ImportSelectors selectors(model.binding_source, value.scene, original_bindings);
     const auto valid_bindings = validate_model_bindings(model.binding_source, selectors.bindings());
     if (!valid_bindings) {
@@ -350,10 +358,10 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
     }
     Json nodes = Json::array();
     for (const auto& object : value.objects) {
-        Json attachment{{"asset", asset_id},
-                        {"rootTransformMode", object.mode == ModelRootTransformMode::StageOwned
-                                                  ? "stage-owned"
-                                                  : "model-owned"}};
+        Json attachment = Json::object(
+            {{"asset", asset_id},
+             {"rootTransformMode",
+              object.mode == ModelRootTransformMode::StageOwned ? "stage-owned" : "model-owned"}});
         ModelOccurrenceSelectors admitted;
         // Keep explicit scene selection when representable; otherwise the already
         // resolved default (or only scene) is the canonical selection.
@@ -364,7 +372,8 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
             admitted.scene = name;
         } else if (selection.scene_ordinal ||
                    (model.model.default_scene != value.scene && model.model.scenes.size() != 1)) {
-            attachment["sceneOrdinal"] = {{"index", value.scene}, {"sourceRevision", revision}};
+            attachment["sceneOrdinal"] =
+                Json::object({{"index", value.scene}, {"sourceRevision", revision}});
             admitted.scene_ordinal = ModelSceneOrdinal{value.scene, revision};
         }
         if (selection.mode != ModelStageImportMode::WholeScene) {
@@ -387,27 +396,27 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
             resolved.value().excluded_clips != object.excluded_clips)
             return failure("model.import_selector", "Generated Model selectors changed identity.",
                            asset_path);
-        nodes.push_back({{"id", "model-" + std::to_string(nodes.size() + 1)},
-                         {"transform", transform_json(object.transform)},
-                         {"model", attachment}});
+        nodes.push_back(Json::object({{"id", "model-" + std::to_string(nodes.size() + 1)},
+                                      {"transform", transform_json(object.transform)},
+                                      {"model", attachment}}));
     }
     std::vector<std::string> camera_ids;
     for (const auto& camera : value.cameras) {
         auto camera_id = "camera-" + std::to_string(camera_ids.size() + 1);
-        nodes.push_back({{"id", camera_id},
-                         {"transform", transform_json(camera.transform)},
-                         {"camera", camera_json(camera.projection)}});
+        nodes.push_back(Json::object({{"id", camera_id},
+                                      {"transform", transform_json(camera.transform)},
+                                      {"camera", camera_json(camera.projection)}}));
         camera_ids.push_back(std::move(camera_id));
     }
     std::set<std::string> node_ids;
-    for (const auto& node : nodes)
-        node_ids.insert(node.at("id").get<std::string>());
+    for (const auto& node : nodes.array_range())
+        node_ids.insert(node.at("id").as<std::string>());
     for (const auto& light : value.lights) {
         auto light_id = light.id;
         for (unsigned suffix = 2; !node_ids.insert(light_id).second; ++suffix)
             light_id = light.id + "-" + std::to_string(suffix);
-        Json attachment{{"intensity", light.intensity}};
-        Json node{{"id", light_id}};
+        Json attachment = Json::object({{"intensity", light.intensity}});
+        Json node = Json::object({{"id", light_id}});
         if (light.ground_color) {
             attachment["kind"] = "hemisphere";
             attachment["skyColor"] = light.color;
@@ -416,22 +425,23 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
             attachment["kind"] = "directional";
             attachment["color"] = light.color;
             attachment["castShadows"] = false;
-            node["transform"] = {{"rotationDeg", light.rotation_deg}};
+            node["transform"] = Json::object({{"rotationDeg", light.rotation_deg}});
         }
         node["light"] = std::move(attachment);
         nodes.push_back(std::move(node));
     }
-    Json stage{
-        {"id", id},
-        {"label", request.value("label", id)},
-        {"data",
-         {{"space", "world-3d"},
-          {"nodes", nodes},
-          {"outputs",
-           Json::array({{{"camera",
-                          {{"compositionInstances", Json::array()},
-                           {"terminal", Json::array({camera_ids.at(value.primary_camera)})}}},
-                         {"target", {{"kind", "viewport"}}}}})}}}};
+    Json stage = Json::object(
+        {{"id", id},
+         {"label", json_access::value_or(request, "label", id)},
+         {"data",
+          Json::object({{"space", "world-3d"},
+                        {"nodes", nodes},
+                        {"outputs",
+                         Json::array({Json::object(
+                             {{"camera", Json::object({{"compositionInstances", Json::array()},
+                                                       {"terminal", Json::array({camera_ids.at(
+                                                                        value.primary_camera)})}})},
+                              {"target", Json::object({{"kind", "viewport"}})}})})}})}});
     const auto source = format_yaml_source(stage_yaml(stage));
     if (!source.accepted)
         return failure("model.import_yaml", source.error, stage_path);
@@ -443,13 +453,14 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
         diagnostics.push_back(finding(warning.code, warning.message, asset_path, "warning"));
     for (const auto& warning : value.warnings)
         diagnostics.push_back(finding(warning.code, warning.message, stage_path, "warning"));
-    return {{"ok", true},
-            {"fields",
-             {{"stage", stage},
-              {"normalizedStage", Json::parse(stage_validation.effective_json)},
-              {"sourceRevision", revision},
-              {"modelBindings", selectors.authored()}}},
-            {"cliDiagnostics", diagnostics}};
+    return Json::object(
+        {{"ok", true},
+         {"fields", Json::object({{"stage", stage},
+                                  {"normalizedStage",
+                                   json_access::parse(stage_validation.effective_json).value()},
+                                  {"sourceRevision", revision},
+                                  {"modelBindings", selectors.authored()}})},
+         {"cliDiagnostics", diagnostics}});
 }
 
 Json native_project_gltf_stage_import(const Json& request, ProjectSession& session,
@@ -457,13 +468,13 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
 {
     if (!valid_request(request))
         return failure("model.import_request", "Malformed Model Stage import request.");
-    const auto id = request.at("stageId").get<std::string>();
-    const auto asset_id = request.at("assetId").get<std::string>();
+    const auto id = request.at("stageId").as<std::string>();
+    const auto asset_id = request.at("assetId").as<std::string>();
     const auto asset_path = "/assets/" + asset_id;
     const auto stage_path = "/stages/" + id;
     if (!canonical_id(id) || !canonical_id(asset_id))
         return failure("model.import_id", "Asset and Stage IDs must be lowercase kebab-case.");
-    const bool dry = request.value("dryRun", true);
+    const bool dry = json_access::value_or(request, "dryRun", true);
     const auto stage_file = "records/stages/" + id + ".yaml";
     const auto asset_file = "records/assets/" + asset_id + ".yaml";
     if (fs::exists(root / stage_file) || fs::is_symlink(root / stage_file))
@@ -475,24 +486,25 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
     const auto found = records.find("assets/" + asset_id);
     if (found == records.end())
         return failure("model.import_asset", "Model Asset does not exist.", asset_path);
-    const auto record = Json::parse(found->second.normalized_json);
+    const auto record = json_access::parse(found->second.normalized_json).value();
     const auto revisions = session.verified_source_revisions();
     if (!revisions)
         return failure("model.source_revision", "Could not pin Project sources.", asset_path);
-    const auto manifest = Json::parse(session.snapshot().normalized_json);
+    const auto manifest = json_access::parse(session.snapshot().normalized_json).value();
     const auto& resolution = manifest.at("settings").at("display").at("referenceResolution");
     const auto planned = native_project_plan_gltf_stage_import(request, record, resolution, root);
-    if (!planned.value("ok", false))
+    if (!json_access::value_or(planned, "ok", false))
         return planned;
     auto fields = planned.at("fields");
     fields.erase("normalizedStage");
     const auto& stage = fields.at("stage");
     const auto& bindings = fields.at("modelBindings");
-    const auto revision = fields.at("sourceRevision").get<std::string>();
+    const auto revision = fields.at("sourceRevision").as<std::string>();
     const auto& data = record.at("data");
-    const auto relative = data.at("source").at("path").get<std::string>();
+    const auto relative = data.at("source").at("path").as<std::string>();
     const auto model_path = root / fs::path(std::u8string(relative.begin(), relative.end()));
-    const auto original_bindings = data.value("modelBindings", Json::array());
+    const auto original_bindings =
+        (data.contains("modelBindings") ? data.at("modelBindings") : Json(Json::array()));
     const auto source = format_yaml_source(stage_yaml(stage));
     if (!source.accepted)
         return failure("model.import_yaml", source.error, stage_path);
@@ -504,17 +516,17 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
             return failure("model.source_revision", "Could not pin Model Asset record.",
                            asset_path);
         asset_baseline = observed->bytes;
-        const auto explicit_source = Json::parse(found->second.source_json);
+        const auto explicit_source = json_access::parse(found->second.source_json).value();
         if (!explicit_source.at("data").contains("modelBindings")) {
-            binding_edits.push_back({"/data/modelBindings", bindings.dump(),
+            binding_edits.push_back({"/data/modelBindings", json_access::dump(bindings),
                                      YamlCommentDisposition::Keep, std::nullopt,
                                      YamlEditOperation::Add});
         } else {
             // Append only: preserve prior authored binding identity and YAML comments.
             for (std::size_t i = original_bindings.size(); i < bindings.size(); ++i)
-                binding_edits.push_back({"/data/modelBindings/" + std::to_string(i),
-                                         bindings.at(i).dump(), YamlCommentDisposition::Keep,
-                                         std::nullopt, YamlEditOperation::Add});
+                binding_edits.push_back(
+                    {"/data/modelBindings/" + std::to_string(i), json_access::dump(bindings.at(i)),
+                     YamlCommentDisposition::Keep, std::nullopt, YamlEditOperation::Add});
         }
         const auto edited = edit_yaml_source(asset_baseline, binding_edits);
         if (!edited.accepted)
@@ -528,7 +540,7 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
     fields["dryRun"] = dry;
     fields["writes"] = Json::array();
     if (dry)
-        return {{"ok", true}, {"fields", fields}, {"cliDiagnostics", diagnostics}};
+        return Json::object({{"ok", true}, {"fields", fields}, {"cliDiagnostics", diagnostics}});
 
     std::vector<YamlTransactionTarget> targets;
     targets.push_back({.path = stage_file,
@@ -563,5 +575,5 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
     if (!committed.accepted)
         return failure("model.import_transaction", committed.error, stage_path);
     fields["writes"] = committed.changed_paths;
-    return {{"ok", true}, {"fields", fields}, {"cliDiagnostics", diagnostics}};
+    return Json::object({{"ok", true}, {"fields", fields}, {"cliDiagnostics", diagnostics}});
 }

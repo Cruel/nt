@@ -3,7 +3,7 @@
 #include <noveltea/core/player_bootstrap.hpp>
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <chrono>
 #include <cctype>
@@ -24,7 +24,7 @@
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 struct TempRoot {
     explicit TempRoot(std::filesystem::path root_path) : path(std::move(root_path)) {}
@@ -78,19 +78,21 @@ std::string sha256_prefixed(std::string_view text)
 
 Json invoke(const auto& function, const Json& request)
 {
-    const auto text = request.dump();
+    const auto text = noveltea::core::json_access::dump(request);
     std::vector<std::uint8_t> response(64 * 1024);
     const auto required = function(reinterpret_cast<const std::uint8_t*>(text.data()), text.size(),
                                    response.data(), response.size());
     REQUIRE(required <= response.size());
-    return Json::parse(std::string(reinterpret_cast<const char*>(response.data()),
-                                   static_cast<std::size_t>(required)));
+    return noveltea::core::json_access::parse(
+               std::string(reinterpret_cast<const char*>(response.data()),
+                           static_cast<std::size_t>(required)))
+        .value();
 }
 
 Json metadata(const std::filesystem::path& path)
 {
-    auto result =
-        invoke(noveltea_tooling_path_metadata_json, Json{{"path", path.generic_string()}});
+    auto result = invoke(noveltea_tooling_path_metadata_json,
+                         Json(Json::object({{"path", path.generic_string()}})));
     REQUIRE(result["ok"] == true);
     REQUIRE(result["kind"] == "file");
     return result;
@@ -99,22 +101,24 @@ Json metadata(const std::filesystem::path& path)
 Json input_entry(const std::filesystem::path& root, std::string_view relative)
 {
     const auto info = metadata(root / std::filesystem::path(relative));
-    return {{"path", relative},
-            {"byteSize", info["byteSize"]},
-            {"mtimeNanoseconds", info["mtimeNanoseconds"]}};
+    return jsoncons::json::object({{"path", relative},
+                                   {"byteSize", info["byteSize"]},
+                                   {"mtimeNanoseconds", info["mtimeNanoseconds"]}});
 }
 
 Json canonical_scopes()
 {
-    return Json::array({{{"root", "records"},
-                         {"extensions", Json::array({".yaml", ".json", ".lua", ".rcss", ".rml"})},
-                         {"excludedPrefixes", Json::array({"records/tests/"})}},
-                        {{"root", "scripts"},
-                         {"extensions", Json::array({".lua"})},
-                         {"excludedPrefixes", Json::array()}},
-                        {{"root", "i18n"},
-                         {"extensions", Json::array({".yaml", ".json"})},
-                         {"excludedPrefixes", Json::array()}}});
+    return Json::array(
+        {jsoncons::json::object(
+             {{"root", "records"},
+              {"extensions", Json::array({".yaml", ".json", ".lua", ".rcss", ".rml"})},
+              {"excludedPrefixes", Json::array({"records/tests/"})}}),
+         jsoncons::json::object({{"root", "scripts"},
+                                 {"extensions", Json::array({".lua"})},
+                                 {"excludedPrefixes", Json::array()}}),
+         jsoncons::json::object({{"root", "i18n"},
+                                 {"extensions", Json::array({".yaml", ".json"})},
+                                 {"excludedPrefixes", Json::array()}})});
 }
 
 void create_cache(const std::filesystem::path& root)
@@ -130,15 +134,15 @@ void create_cache(const std::filesystem::path& root)
         read_text(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                   "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(compiled_text.has_value());
-    const auto compiled = Json::parse(*compiled_text);
-    const std::string artifact =
-        Json{{"schema", "noveltea.prepared-runtime-artifact"},
-             {"compiledProject", compiled},
-             {"gameplayJson", compiled.dump()},
-             {"fileEntries", Json::array()},
-             {"packageOptions",
-              {{"fileEntries", Json::array()}, {"requiredShaderBinaryPaths", Json::array()}}}}
-            .dump();
+    const auto compiled = noveltea::core::json_access::parse(*compiled_text).value();
+    const std::string artifact = noveltea::core::json_access::dump(Json(
+        Json::object({{"schema", "noveltea.prepared-runtime-artifact"},
+                      {"compiledProject", compiled},
+                      {"gameplayJson", noveltea::core::json_access::dump(compiled)},
+                      {"fileEntries", Json::array()},
+                      {"packageOptions",
+                       jsoncons::json::object({{"fileEntries", Json::array()},
+                                               {"requiredShaderBinaryPaths", Json::array()}})}})));
     const std::string catalog =
         R"({"schema":"noveltea.runtime-test-catalog","entries":[{"id":"smoke","status":"runnable","runner":"runtime","spec":{}}]})";
     const std::string generation = "11111111-1111-4111-8111-111111111111";
@@ -146,12 +150,14 @@ void create_cache(const std::filesystem::path& root)
     write_text(directory / "artifact.json", artifact);
     write_text(directory / "tests.json", catalog);
 
-    const Json manifest = {
+    const Json manifest = jsoncons::json::object({
         {"schema", "noveltea.runtime-build-cache"},
         {"variant", "canonical-runtime"},
         {"compilerIdentity", "test-compiler"},
-        {"projectWorkspace", {{"schema", "noveltea.project.workspace"}, {"formatVersion", 1}}},
-        {"compiledProject", {{"schema", "noveltea.compiled.project"}, {"formatVersion", 1}}},
+        {"projectWorkspace",
+         jsoncons::json::object({{"schema", "noveltea.project.workspace"}, {"formatVersion", 1}})},
+        {"compiledProject",
+         jsoncons::json::object({{"schema", "noveltea.compiled.project"}, {"formatVersion", 1}})},
         {"preparedArtifactSchema", "noveltea.prepared-runtime-artifact"},
         {"discoveryScopes", canonical_scopes()},
         {"authoringDiagnostics", Json::array()},
@@ -159,11 +165,12 @@ void create_cache(const std::filesystem::path& root)
         {"artifactFile", "artifact.json"},
         {"artifactSha256", sha256_prefixed(artifact)},
         {"testCatalog",
-         {{"inputs", Json::array({input_entry(root, "records/tests/smoke.yaml")})},
-          {"catalogFile", "tests.json"},
-          {"catalogSha256", sha256_prefixed(catalog)}}},
-    };
-    write_text(directory / "manifest.json", manifest.dump());
+         jsoncons::json::object(
+             {{"inputs", Json::array({input_entry(root, "records/tests/smoke.yaml")})},
+              {"catalogFile", "tests.json"},
+              {"catalogSha256", sha256_prefixed(catalog)}})},
+    });
+    write_text(directory / "manifest.json", noveltea::core::json_access::dump(manifest));
     write_text(root / ".noveltea/cache/runtime/current", generation + "\n");
 }
 
@@ -173,9 +180,9 @@ TEST_CASE("native runtime cache probe admits a fresh canonical generation")
 {
     auto root = temp_root();
     create_cache(root.path);
-    const auto result = invoke(
-        noveltea_tooling_probe_runtime_cache_json,
-        {{"projectRoot", root.path.generic_string()}, {"compilerIdentity", "test-compiler"}});
+    const auto result = invoke(noveltea_tooling_probe_runtime_cache_json,
+                               jsoncons::json::object({{"projectRoot", root.path.generic_string()},
+                                                       {"compilerIdentity", "test-compiler"}}));
     REQUIRE(result["ok"] == true);
     CHECK(result["status"] == "hit");
     CHECK(result["reason"] == "current-generation-valid");
@@ -191,9 +198,9 @@ TEST_CASE("native runtime cache probe does not admit the retired JSON Project ow
     create_cache(root.path);
     std::filesystem::rename(root.path / "project.yaml", root.path / "project.json");
 
-    const auto result = invoke(
-        noveltea_tooling_probe_runtime_cache_json,
-        {{"projectRoot", root.path.generic_string()}, {"compilerIdentity", "test-compiler"}});
+    const auto result = invoke(noveltea_tooling_probe_runtime_cache_json,
+                               jsoncons::json::object({{"projectRoot", root.path.generic_string()},
+                                                       {"compilerIdentity", "test-compiler"}}));
     REQUIRE(result["ok"] == true);
     CHECK(result["status"] == "unusable");
     CHECK(result["reason"] == "project-manifest-unavailable");
@@ -209,9 +216,9 @@ TEST_CASE(
     write_text(project_path, "schema: noveltea.project.workspace\nschemaVersion: 2\n");
     std::filesystem::last_write_time(project_path, timestamp);
 
-    const auto result = invoke(
-        noveltea_tooling_probe_runtime_cache_json,
-        {{"projectRoot", root.path.generic_string()}, {"compilerIdentity", "test-compiler"}});
+    const auto result = invoke(noveltea_tooling_probe_runtime_cache_json,
+                               jsoncons::json::object({{"projectRoot", root.path.generic_string()},
+                                                       {"compilerIdentity", "test-compiler"}}));
     REQUIRE(result["ok"] == true);
     CHECK(result["status"] == "hit");
 }
@@ -221,9 +228,9 @@ TEST_CASE("native runtime cache probe preserves a runtime hit when authored Test
     auto root = temp_root();
     create_cache(root.path);
     write_text(root.path / "records/tests/smoke.yaml", "id: smoke\nchanged: true\n");
-    const auto result = invoke(
-        noveltea_tooling_probe_runtime_cache_json,
-        {{"projectRoot", root.path.generic_string()}, {"compilerIdentity", "test-compiler"}});
+    const auto result = invoke(noveltea_tooling_probe_runtime_cache_json,
+                               jsoncons::json::object({{"projectRoot", root.path.generic_string()},
+                                                       {"compilerIdentity", "test-compiler"}}));
     REQUIRE(result["ok"] == true);
     CHECK(result["status"] == "hit");
     CHECK(result["reason"] == "current-runtime-generation-valid");
@@ -245,9 +252,9 @@ TEST_CASE("native runtime cache probe preserves a runtime hit when the test cata
     write_text(root.path / ".noveltea/cache/runtime/generations" / trimmed / "tests.json",
                "{broken");
 
-    const auto result = invoke(
-        noveltea_tooling_probe_runtime_cache_json,
-        {{"projectRoot", root.path.generic_string()}, {"compilerIdentity", "test-compiler"}});
+    const auto result = invoke(noveltea_tooling_probe_runtime_cache_json,
+                               jsoncons::json::object({{"projectRoot", root.path.generic_string()},
+                                                       {"compilerIdentity", "test-compiler"}}));
     REQUIRE(result["ok"] == true);
     CHECK(result["status"] == "hit");
     CHECK(result["reason"] == "current-runtime-generation-valid");
@@ -268,13 +275,14 @@ TEST_CASE("native runtime cache probe treats malformed typed manifest fields as 
         trimmed.pop_back();
     const auto manifest_path =
         root.path / ".noveltea/cache/runtime/generations" / trimmed / "manifest.json";
-    auto manifest = Json::parse(read_text(manifest_path).value_or("{}"));
+    auto manifest =
+        noveltea::core::json_access::parse(read_text(manifest_path).value_or("{}")).value();
     manifest["schema"] = 17;
-    write_text(manifest_path, manifest.dump());
+    write_text(manifest_path, noveltea::core::json_access::dump(manifest));
 
-    const auto result = invoke(
-        noveltea_tooling_probe_runtime_cache_json,
-        {{"projectRoot", root.path.generic_string()}, {"compilerIdentity", "test-compiler"}});
+    const auto result = invoke(noveltea_tooling_probe_runtime_cache_json,
+                               jsoncons::json::object({{"projectRoot", root.path.generic_string()},
+                                                       {"compilerIdentity", "test-compiler"}}));
     REQUIRE(result["ok"] == true);
     CHECK(result["status"] == "unusable");
     CHECK(result["reason"] == "manifest-invalid");
@@ -289,9 +297,9 @@ TEST_CASE("native runtime cache probe rejects a non-regular plausible source can
     std::filesystem::create_directories(fifo.parent_path());
     REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
 
-    const auto result = invoke(
-        noveltea_tooling_probe_runtime_cache_json,
-        {{"projectRoot", root.path.generic_string()}, {"compilerIdentity", "test-compiler"}});
+    const auto result = invoke(noveltea_tooling_probe_runtime_cache_json,
+                               jsoncons::json::object({{"projectRoot", root.path.generic_string()},
+                                                       {"compilerIdentity", "test-compiler"}}));
     REQUIRE(result["ok"] == true);
     CHECK(result["status"] == "stale");
     CHECK(result["reason"] == "discovery-inputs-changed");

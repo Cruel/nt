@@ -1,8 +1,7 @@
 #include "benchmark_capacity.hpp"
 #include "benchmark_report.hpp"
+#include "noveltea/core/json_access.hpp"
 #include "reference_workloads.hpp"
-
-#include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <cstdio>
@@ -177,19 +176,34 @@ int main()
                      encode_configuration(decoded) == config,
                  "strict capacity configuration roundtrip"))
         return 1;
-    auto invalid = nlohmann::json::parse(config);
-    invalid["settings"].erase("native_resolution");
-    if (!require(!decode_configuration(invalid.dump(), decoded, reason),
-                 "reject missing native-resolution field rather than supporting old schema"))
+    auto invalid = noveltea::core::json_access::parse(config);
+    if (!require(invalid.has_value(), "encode_configuration yields valid JSON"))
+        return 1;
+    if (auto* settings = noveltea::core::json_access::member(*invalid, "settings"))
+        settings->erase("native_resolution");
+    if (!require(
+            !decode_configuration(noveltea::core::json_access::dump(*invalid), decoded, reason),
+            "reject missing native-resolution field rather than supporting old schema"))
         return 1;
     SuiteResult report_result = sample(1.0);
     report_result.capacity = pixel_search.result();
-    const auto report = nlohmann::json::parse(encode_result(pixels, {}, report_result));
-    if (!require(report["capacity_search"]["status"] == "bounded-maximum" &&
-                     report["capacity_search"]["probes"].size() == 4 &&
-                     report["capacity_search"]["maximum_passing_workload"] == 100 &&
-                     report["capacity_search"]["mode"] == "presented",
-                 "search provenance survives JSON result encoding"))
+    const auto report =
+        noveltea::core::json_access::parse(encode_result(pixels, {}, report_result));
+    const auto* search_report =
+        report ? noveltea::core::json_access::member(*report, "capacity_search") : nullptr;
+    const auto* probes =
+        search_report ? noveltea::core::json_access::member(*search_report, "probes") : nullptr;
+    if (!require(
+            search_report && probes &&
+                noveltea::core::json_access::member_as<std::string>(*search_report, "status") ==
+                    std::optional<std::string>{"bounded-maximum"} &&
+                probes->is_array() && probes->size() == 4 &&
+                noveltea::core::json_access::member_as<std::uint64_t>(*search_report,
+                                                                      "maximum_passing_workload") ==
+                    std::optional<std::uint64_t>{100} &&
+                noveltea::core::json_access::member_as<std::string>(*search_report, "mode") ==
+                    std::optional<std::string>{"presented"},
+            "search provenance survives JSON result encoding"))
         return 1;
     return 0;
 }

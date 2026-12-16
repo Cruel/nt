@@ -1,4 +1,5 @@
 #include "tooling_native_project_asset.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include "../project_authoring/contracts.hpp"
 #include "../project_authoring/model_preparation.hpp"
@@ -34,7 +35,7 @@
 #include <vector>
 
 namespace noveltea::tooling {
-nlohmann::json inspect_model_image(std::string_view source, std::string_view bytes);
+jsoncons::json inspect_model_image(std::string_view source, std::string_view bytes);
 }
 
 #if defined(_WIN32)
@@ -48,7 +49,8 @@ nlohmann::json inspect_model_image(std::string_view source, std::string_view byt
 
 namespace {
 namespace fs = std::filesystem;
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 using namespace noveltea::authoring;
 
 std::string asset_content_hash(std::string_view bytes)
@@ -59,11 +61,11 @@ std::string asset_content_hash(std::string_view bytes)
 
 Json failure(std::string code, std::string path, std::string reason)
 {
-    return {{"ok", false},
-            {"diagnostics", Json::array({{{"code", std::move(code)},
-                                          {"path", std::move(path)},
-                                          {"message", std::move(reason)},
-                                          {"severity", "error"}}})}};
+    return Json::object({{"ok", false},
+                         {"diagnostics", Json::array({Json::object({{"code", std::move(code)},
+                                                                    {"path", std::move(path)},
+                                                                    {"message", std::move(reason)},
+                                                                    {"severity", "error"}})})}});
 }
 
 std::string bytes_at(const fs::path& path)
@@ -180,21 +182,22 @@ std::string mime(const fs::path& path)
 
 std::optional<Json> native_image_metadata(const fs::path& source)
 {
-    const auto request = Json{{"sourcePath", utf8(source)}}.dump();
+    const auto request = json_access::dump(Json::object({{"sourcePath", utf8(source)}}));
     std::vector<std::uint8_t> buffer(8192);
     const auto size =
         noveltea_tooling_image_inspect_json(reinterpret_cast<const std::uint8_t*>(request.data()),
                                             request.size(), buffer.data(), buffer.size());
     if (size == 0 || size > buffer.size())
         return std::nullopt;
-    auto result = Json::parse(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size),
-                              nullptr, false);
-    if (!result.is_object() || !result.value("ok", false))
+    auto result = json_access::parse(std::string_view(reinterpret_cast<const char*>(buffer.data()),
+                                                      static_cast<std::size_t>(size)))
+                      .value_or(Json::null());
+    if (!result.is_object() || !json_access::value_or(result, "ok", false))
         return std::nullopt;
-    return Json{{"width", result.at("width")},
-                {"height", result.at("height")},
-                {"hasAlpha", result.at("hasAlpha")},
-                {"orientation", result.at("orientation")}};
+    return Json(Json::object({{"width", result.at("width")},
+                              {"height", result.at("height")},
+                              {"hasAlpha", result.at("hasAlpha")},
+                              {"orientation", result.at("orientation")}}));
 }
 
 std::optional<std::string> read_reliable(const fs::path& path)
@@ -215,30 +218,30 @@ std::string import_yaml(const std::string& id, const std::string& label,
                         const std::optional<Json>& image)
 {
     std::ostringstream out;
-    out << "id: " << Json(id).dump() << "\nlabel: " << Json(label).dump()
-        << "\ndata:\n  kind: " << Json(classification).dump()
-        << "\n  source:\n    type: project-file\n    path: " << Json(relative).dump()
+    out << "id: " << json_access::dump(Json(id)) << "\nlabel: " << json_access::dump(Json(label))
+        << "\ndata:\n  kind: " << json_access::dump(Json(classification))
+        << "\n  source:\n    type: project-file\n    path: " << json_access::dump(Json(relative))
         << "\n  attachments: []\n  aliases: []\n";
     if (classification == "image")
         out << "  sampling: linear\n";
     const auto mime_type = mime(from_utf8(name));
     if (!mime_type.empty())
-        out << "  mimeType: " << Json(mime_type).dump() << '\n';
+        out << "  mimeType: " << json_access::dump(Json(mime_type)) << '\n';
     auto extension = from_utf8(name).extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    out << "  extension: " << Json(extension).dump() << "\n  byteSize: " << size
-        << "\n  contentHash: " << Json(data_revision).dump()
-        << "\n  importedAt: " << Json(timestamp()).dump()
-        << "\n  originalName: " << Json(name).dump()
-        << "\n  originalPath: " << Json(original).dump() << '\n';
+    out << "  extension: " << json_access::dump(Json(extension)) << "\n  byteSize: " << size
+        << "\n  contentHash: " << json_access::dump(Json(data_revision))
+        << "\n  importedAt: " << json_access::dump(Json(timestamp()))
+        << "\n  originalName: " << json_access::dump(Json(name))
+        << "\n  originalPath: " << json_access::dump(Json(original)) << '\n';
     if (image) {
         out << "  imageMetadata:\n";
         for (const auto* key : {"width", "height", "hasAlpha", "orientation"})
-            out << "    " << key << ": " << image->at(key).dump() << '\n';
+            out << "    " << key << ": " << json_access::dump(image->at(key)) << '\n';
     } else
         out << "  imageMetadata: null\n";
-    out << "  preview:\n    thumbnailRevision: " << Json(data_revision).dump() << '\n';
+    out << "  preview:\n    thumbnailRevision: " << json_access::dump(Json(data_revision)) << '\n';
     return out.str();
 }
 
@@ -268,10 +271,10 @@ Json material_binding(const noveltea::authoring::ModelPreparation& model, std::s
 {
     const auto& names = model.binding_source.materials;
     const auto& name = names[material];
-    Json selector{{"name", name}};
-    Json binding{{"bindingKey", "material-" + std::to_string(material + 1)},
-                 {"kind", "material"},
-                 {"textureOverrides", textures}};
+    Json selector = Json::object({{"name", name}});
+    Json binding = Json::object({{"bindingKey", "material-" + std::to_string(material + 1)},
+                                 {"kind", "material"},
+                                 {"textureOverrides", textures}});
     if (name.empty() || std::count(names.begin(), names.end(), name) > 1) {
         selector["occurrence"] = std::count(names.begin(), names.begin() + material, name);
         binding["sourceRevision"] = model.binding_source.source_revision;
@@ -369,10 +372,10 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
     const auto owner_path = mutex / "owner.json";
     if (!fs::is_regular_file(owner_path) || fs::is_symlink(fs::symlink_status(owner_path)))
         throw std::runtime_error("Asset import lock has no verifiable process owner.");
-    const auto owner = Json::parse(bytes_at(owner_path));
-    if (!owner.is_object() || !owner.contains("pid") || !owner.at("pid").is_number_integer())
+    const auto owner = json_access::parse(bytes_at(owner_path)).value();
+    if (!owner.is_object() || !owner.contains("pid") || !owner.at("pid").is_int64())
         throw std::runtime_error("Asset import owner metadata is invalid.");
-    const auto owner_pid = owner.at("pid").get<int>();
+    const auto owner_pid = owner.at("pid").as<int>();
     if (process_alive(owner_pid) && !(reclaim_current_owner && owner_pid == current_process_id()))
         throw std::runtime_error("Another native Asset importer still owns this Project.");
     YamlTransactionService writer(root);
@@ -390,24 +393,26 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
             if (fs::exists(manifest)) {
                 if (fs::is_symlink(fs::symlink_status(manifest)))
                     throw std::runtime_error("Asset import recovery intent cannot be a symlink.");
-                const auto journal = Json::parse(bytes_at(manifest));
+                const auto journal = json_access::parse(bytes_at(manifest)).value();
                 if (!journal.is_object() ||
-                    journal.value("schema", std::string{}) != "noveltea.native-asset-import" ||
+                    json_access::value_or(journal, "schema", std::string{}) !=
+                        "noveltea.native-asset-import" ||
                     !journal.contains("items") || !journal.at("items").is_array())
                     throw std::runtime_error("Unknown Asset-import recovery journal.");
                 bool committed = true;
                 bool absent = true;
-                for (const auto& item : journal.at("items")) {
-                    const auto record = item.at("recordPath").get<std::string>();
+                for (const auto& item : journal.at("items").array_range()) {
+                    const auto record = item.at("recordPath").as<std::string>();
                     if (!record.starts_with("records/assets/") || !safe_import_relative(record))
                         throw std::runtime_error("Unsafe Asset record in recovery journal.");
                     const auto record_path = root / from_utf8(record);
                     const auto current = fs::is_regular_file(record_path)
                                              ? exact_source_revision(bytes_at(record_path))
                                              : "absent";
-                    if (current != item.at("recordRevision").get<std::string>())
+                    if (current != item.at("recordRevision").as<std::string>())
                         committed = false;
-                    if (current != item.value("previousRecordRevision", std::string("absent")))
+                    if (current != json_access::value_or(item, "previousRecordRevision",
+                                                         std::string("absent")))
                         absent = false;
                 }
                 if (!committed && !absent)
@@ -422,7 +427,7 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
                 if (journal.contains("filesystemOutputs")) {
                     if (!journal["filesystemOutputs"].is_array())
                         throw std::runtime_error("Invalid mixed publication recovery journal.");
-                    for (const auto& item : journal["filesystemOutputs"]) {
+                    for (const auto& item : journal["filesystemOutputs"].array_range()) {
                         if (!item.is_object() || !item.contains("finalPath") ||
                             !item["finalPath"].is_string() || !item.contains("backupPath") ||
                             !item["backupPath"].is_string() || !item.contains("stagedPath") ||
@@ -430,9 +435,9 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
                             !item["revision"].is_string() || !item.contains("previousRevision") ||
                             !item["previousRevision"].is_string())
                             throw std::runtime_error("Malformed mixed output recovery entry.");
-                        const auto target = from_utf8(item["finalPath"].get<std::string>());
-                        const auto backup = from_utf8(item["backupPath"].get<std::string>());
-                        const auto staged = from_utf8(item["stagedPath"].get<std::string>());
+                        const auto target = from_utf8(item["finalPath"].as<std::string>());
+                        const auto backup = from_utf8(item["backupPath"].as<std::string>());
+                        const auto staged = from_utf8(item["stagedPath"].as<std::string>());
                         if (!target.is_absolute() || !backup.is_absolute() ||
                             !staged.is_absolute() || backup.parent_path() != target.parent_path() ||
                             staged.parent_path() != target.parent_path() || backup == target ||
@@ -442,8 +447,8 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
                             !fs::is_directory(target.parent_path()) ||
                             fs::is_symlink(fs::symlink_status(target.parent_path())))
                             throw std::runtime_error("Unsafe mixed output recovery path.");
-                        const auto revision = item["revision"].get<std::string>();
-                        const auto previous = item["previousRevision"].get<std::string>();
+                        const auto revision = item["revision"].as<std::string>();
+                        const auto previous = item["previousRevision"].as<std::string>();
                         const auto witness = [](const fs::path& path) -> std::string {
                             const auto status = fs::symlink_status(path);
                             if (status.type() == fs::file_type::not_found)
@@ -492,8 +497,8 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
                     // A completed YAML journal is not enough to declare the
                     // multi-file import recovered: its referenced Asset bytes
                     // must also still match the exact publication manifest.
-                    for (const auto& item : journal.at("items")) {
-                        const auto path = item.at("assetPath").get<std::string>();
+                    for (const auto& item : journal.at("items").array_range()) {
+                        const auto path = item.at("assetPath").as<std::string>();
                         if (!path.starts_with("assets/") || !safe_import_relative(path))
                             throw std::runtime_error("Unsafe committed Asset recovery path.");
                         const auto absolute = root / from_utf8(path);
@@ -501,7 +506,7 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
                             fs::is_symlink(fs::symlink_status(absolute)) ||
                             !contained(root, absolute) ||
                             exact_source_revision(bytes_at(absolute)) !=
-                                item.at("assetRevision").get<std::string>())
+                                item.at("assetRevision").as<std::string>())
                             throw std::runtime_error(
                                 "Committed Asset bytes are missing or changed.");
                     }
@@ -512,12 +517,12 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
                     // cause earlier exact Asset files to disappear.
                     std::size_t index = 0;
                     std::vector<fs::path> safe_removals;
-                    for (const auto& item : journal.at("items")) {
-                        if (!item.at("external").get<bool>()) {
+                    for (const auto& item : journal.at("items").array_range()) {
+                        if (!item.at("external").as<bool>()) {
                             ++index;
                             continue;
                         }
-                        const auto path = item.at("assetPath").get<std::string>();
+                        const auto path = item.at("assetPath").as<std::string>();
                         if (!path.starts_with("assets/") || !safe_import_relative(path))
                             throw std::runtime_error("Unsafe Asset path in recovery journal.");
                         const auto absolute = root / from_utf8(path);
@@ -530,7 +535,7 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
                             !contained(root, absolute) ||
                             !fs::equivalent(entry.path() / std::to_string(index), absolute) ||
                             exact_source_revision(bytes_at(absolute)) !=
-                                item.at("assetRevision").get<std::string>())
+                                item.at("assetRevision").as<std::string>())
                             throw std::runtime_error("Asset output changed; recovery is unsafe.");
                         safe_removals.push_back(absolute);
                         ++index;
@@ -567,11 +572,11 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
     // black, which is a valid uniform minimum scale.
     std::map<std::string, bool> masks;
     const auto add = [&](const Json& reference, bool coverage) {
-        const auto id = reference.at("$ref").at("id").get<std::string>();
+        const auto id = reference.at("$ref").at("id").as<std::string>();
         masks[id] = masks[id] || coverage;
     };
     const auto visit = [&](const auto& self, const Json& nodes) -> void {
-        for (const auto& node : nodes) {
+        for (const auto& node : nodes.array_range()) {
             if (node.contains("dropSurface")) {
                 const auto& surface = node.at("dropSurface");
                 if (surface.contains("mask"))
@@ -584,24 +589,27 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
         }
     };
     for (const auto* collection : {"stages", "compositions"})
-        for (const auto& record : project.value(collection, Json::object()))
-            visit(visit, record.at("data").at("nodes"));
+        if (const auto* records = json_access::member(project, collection))
+            for (const auto& entry : records->object_range())
+                visit(visit, entry.value().at("data").at("nodes"));
     if (masks.empty()) {
         if (cache)
             cache->clear();
         return Json::array();
     }
-    const auto localizations =
-        project.value("localization", Json::object()).value("assets", Json::object());
+    const Json localization =
+        project.contains("localization") ? project.at("localization") : Json(Json::object());
+    const Json localizations =
+        localization.contains("assets") ? localization.at("assets") : Json(Json::object());
     // Close localized variants, including transitive references and shared
     // source/depth roles. Iterate until no role changes.
     auto previous = masks;
     do {
         previous = masks;
         for (const auto& [id, coverage] : previous)
-            for (const auto& locale : localizations)
-                if (locale.contains(id) && locale.at(id).contains("asset"))
-                    add(locale.at(id).at("asset"), coverage);
+            for (const auto& entry : localizations.object_range())
+                if (entry.value().contains(id) && entry.value().at(id).contains("asset"))
+                    add(entry.value().at(id).at("asset"), coverage);
     } while (masks != previous);
 
     Json diagnostics = Json::array();
@@ -609,11 +617,12 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
     std::set<std::string> used_paths;
     for (const auto& [id, coverage] : masks) {
         std::string message;
-        if (!assets.contains(id) || assets.at(id).at("data").value("kind", "") != "image") {
+        if (!assets.contains(id) ||
+            json_access::value_or(assets.at(id).at("data"), "kind", std::string{}) != "image") {
             message = "Drop Surface mask must reference an Image Asset.";
         } else {
             const auto relative =
-                assets.at(id).at("data").at("source").at("path").get<std::string>();
+                assets.at(id).at("data").at("source").at("path").as<std::string>();
             used_paths.insert(relative);
             const auto revision = revisions.find(relative);
             const bool overlaid = overlays && overlays->contains(relative);
@@ -623,7 +632,7 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
                 !safe_import_relative(relative)) {
                 message = "Drop Surface mask has no safe pinned source revision.";
             } else {
-                Json inspected;
+                Json inspected = Json::null();
                 const auto cached =
                     cache ? cache->find(relative) : DropMaskInspectionCache::iterator{};
                 if (cache && cached != cache->end() && cached->second.first == revision->second)
@@ -646,44 +655,47 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
                         }
                         if (!safe || !fs::is_regular_file(path) ||
                             fs::file_size(path) > 256ull * 1024 * 1024) {
-                            inspected = {{"ok", false},
-                                         {"error", "Mask source is not a safe bounded file."}};
+                            inspected = Json::object(
+                                {{"ok", false},
+                                 {"error", "Mask source is not a safe bounded file."}});
                         } else {
                             if (inspections)
                                 ++*inspections;
-                            const auto request = Json{
-                                {"sourcePath", utf8(path)},
-                                {"inspectDropMask", true},
-                                {"expectedSourceRevision",
-                                 revision->second}}.dump();
+                            const auto request = json_access::dump(
+                                Json::object({{"sourcePath", utf8(path)},
+                                              {"inspectDropMask", true},
+                                              {"expectedSourceRevision", revision->second}}));
                             std::vector<std::uint8_t> buffer(8192);
                             const auto size = noveltea_tooling_image_inspect_json(
                                 reinterpret_cast<const std::uint8_t*>(request.data()),
                                 request.size(), buffer.data(), buffer.size());
                             if (size && size <= buffer.size())
-                                inspected =
-                                    Json::parse(buffer.begin(),
-                                                buffer.begin() + static_cast<std::ptrdiff_t>(size),
-                                                nullptr, false);
+                                inspected = json_access::parse(
+                                                std::string_view(
+                                                    reinterpret_cast<const char*>(buffer.data()),
+                                                    static_cast<std::size_t>(size)))
+                                                .value_or(Json::null());
                             if (!inspected.is_object())
-                                inspected = {{"ok", false}, {"error", "Image inspection failed."}};
+                                inspected = Json::object(
+                                    {{"ok", false}, {"error", "Image inspection failed."}});
                         }
                     }
-                    if (cache && (inspected.value("ok", false) ||
-                                  inspected.value("deterministicFailure", false)))
+                    if (cache && (json_access::value_or(inspected, "ok", false) ||
+                                  json_access::value_or(inspected, "deterministicFailure", false)))
                         (*cache)[relative] = {revision->second, inspected};
                 }
-                if (!inspected.value("ok", false))
-                    message = inspected.value("error", "Invalid Drop Surface mask image.");
-                else if (coverage && !inspected.value("hasRegionCoverage", false))
+                if (!json_access::value_or(inspected, "ok", false))
+                    message = json_access::value_or(
+                        inspected, "error", std::string("Invalid Drop Surface mask image."));
+                else if (coverage && !json_access::value_or(inspected, "hasRegionCoverage", false))
                     message = "Drop Surface region mask has zero valid coverage.";
             }
         }
         if (!message.empty())
-            diagnostics.push_back({{"code", "spatial.drop_mask_invalid"},
-                                   {"severity", "error"},
-                                   {"path", "/assets/" + id + "/data/source/path"},
-                                   {"message", std::move(message)}});
+            diagnostics.push_back(Json::object({{"code", "spatial.drop_mask_invalid"},
+                                                {"severity", "error"},
+                                                {"path", "/assets/" + id + "/data/source/path"},
+                                                {"message", std::move(message)}}));
     }
     if (cache)
         std::erase_if(*cache, [&](const auto& entry) { return !used_paths.contains(entry.first); });
@@ -727,7 +739,7 @@ Json native_project_disk_safety(const fs::path& root, bool agent_sync)
             result["exitCode"] = 5;
             return result;
         }
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     } catch (const std::exception& error) {
         return failure("WORKSPACE_PATH_INVALID", "/.noveltea", error.what());
     }
@@ -736,7 +748,7 @@ Json native_project_disk_safety(const fs::path& root, bool agent_sync)
 Json native_project_workspace_preflight(const fs::path& root, bool agent_sync, bool include_export)
 {
     const auto safety = native_project_disk_safety(root, agent_sync);
-    if (!safety.value("ok", false))
+    if (!json_access::value_or(safety, "ok", false))
         return safety;
     try {
         if (!contained(root, root / "project.yaml"))
@@ -746,17 +758,19 @@ Json native_project_workspace_preflight(const fs::path& root, bool agent_sync, b
             noveltea::authoring::open_yaml_source(bytes_at(root / "project.yaml"));
         if (!manifest_source.accepted)
             return failure("WORKSPACE_SOURCE_READ", "/project.yaml", manifest_source.error);
-        const auto manifest = Json::parse(manifest_source.source_json);
+        const auto manifest = json_access::parse(manifest_source.source_json).value();
         if (!manifest.is_object())
             return failure("WORKSPACE_MANIFEST_INVALID", "/project.yaml",
                            "project.yaml must be an object.");
         // The schema discriminator and version are enforced before the scoped
         // shape or Asset domain, as in prepareCliProject(). Do not validate
         // unrelated gameplay record families here.
-        if (manifest.value("schema", Json()) != "noveltea.project.workspace")
+        if ((manifest.contains("schema") ? manifest.at("schema") : Json::null()) !=
+            "noveltea.project.workspace")
             return failure("WORKSPACE_MANIFEST_INVALID", "/schema",
                            "project.yaml must use schema 'noveltea.project.workspace'.");
-        if (manifest.value("schemaVersion", Json()) != 1) {
+        if ((manifest.contains("schemaVersion") ? manifest.at("schemaVersion") : Json::null()) !=
+            1) {
             auto result = failure("WORKSPACE_VERSION_UNSUPPORTED", "/schemaVersion",
                                   "Workspace version is unsupported; expected 1.");
             result["exitCode"] = 3;
@@ -777,7 +791,7 @@ Json native_project_workspace_preflight(const fs::path& root, bool agent_sync, b
                                                          "entrypoint",
                                                          "inventories",
                                                          "interactableInstances"};
-        for (const auto& [key, value] : manifest.items())
+        for (const auto& [key, value] : manifest.object_range())
             if (!manifest_keys.contains(key))
                 return failure("WORKSPACE_MANIFEST_INVALID", "/project.yaml",
                                "project.yaml has an unsupported workspace-v1 shape.");
@@ -786,33 +800,37 @@ Json native_project_workspace_preflight(const fs::path& root, bool agent_sync, b
             if (!manifest.contains(key))
                 return failure("WORKSPACE_MANIFEST_INVALID", "/project.yaml",
                                "project.yaml has an unsupported workspace-v1 shape.");
-        const auto admitted = validate_workspace_project_identity(manifest.at("project").dump());
+        const auto admitted =
+            validate_workspace_project_identity(json_access::dump(manifest.at("project")));
         if (!admitted.accepted) {
             Json diagnostics = Json::array();
             for (const auto& diagnostic : admitted.diagnostics)
-                diagnostics.push_back({{"code", "WORKSPACE_SOURCE_READ"},
-                                       {"path", diagnostic.path},
-                                       {"message", diagnostic.message},
-                                       {"severity", "error"}});
-            return {{"ok", false}, {"exitCode", 3}, {"diagnostics", std::move(diagnostics)}};
+                diagnostics.push_back(Json::object({{"code", "WORKSPACE_SOURCE_READ"},
+                                                    {"path", diagnostic.path},
+                                                    {"message", diagnostic.message},
+                                                    {"severity", "error"}}));
+            return Json::object(
+                {{"ok", false}, {"exitCode", 3}, {"diagnostics", std::move(diagnostics)}});
         }
-        Json result{{"ok", true},
-                    {"projectIdentity", Json::parse(admitted.effective_json)},
-                    {"diagnostics", Json::array()}};
+        Json result =
+            Json::object({{"ok", true},
+                          {"projectIdentity", json_access::parse(admitted.effective_json).value()},
+                          {"diagnostics", Json::array()}});
         if (include_export) {
-            const auto settings = validate_workspace_export_settings(manifest.at("export").dump());
+            const auto settings =
+                validate_workspace_export_settings(json_access::dump(manifest.at("export")));
             if (!settings.accepted) {
                 result["ok"] = false;
                 result["exitCode"] = 3;
             } else {
-                result["exportSettings"] = Json::parse(settings.effective_json);
+                result["exportSettings"] = json_access::parse(settings.effective_json).value();
             }
             for (const auto& diagnostic : settings.diagnostics)
-                result["diagnostics"].push_back(
+                result["diagnostics"].push_back(Json::object(
                     {{"code", settings.accepted ? diagnostic.code : "WORKSPACE_SOURCE_READ"},
                      {"path", diagnostic.path},
                      {"message", diagnostic.message},
-                     {"severity", diagnostic.severity}});
+                     {"severity", diagnostic.severity}}));
         }
         return result;
     } catch (const std::exception& error) {
@@ -824,7 +842,7 @@ Json native_project_asset_audit(const fs::path& root)
 {
     try {
         const auto preflight = native_project_workspace_preflight(root);
-        if (!preflight.value("ok", false))
+        if (!json_access::value_or(preflight, "ok", false))
             return preflight;
         const auto records = root / "records/assets";
         std::set<std::string> tracked;
@@ -845,16 +863,17 @@ Json native_project_asset_audit(const fs::path& root)
                 if (!decoded.accepted)
                     return failure("WORKSPACE_SOURCE_READ", "/records/assets/" + name,
                                    decoded.error);
-                const auto record = Json::parse(decoded.source_json);
+                const auto record = json_access::parse(decoded.source_json).value();
                 if (!record.is_object() || !record.contains("id") ||
                     record.at("id") != file.stem().string() ||
                     !noveltea::authoring::validate_asset_source(decoded.source_json).accepted)
                     return failure("WORKSPACE_SCHEMA_INVALID", "/assets/" + file.stem().string(),
                                    "Invalid Asset record source.");
                 const auto& source = record.at("data").at("source");
-                if (source.is_object() && source.value("type", std::string{}) == "project-file" &&
+                if (source.is_object() &&
+                    json_access::value_or(source, "type", std::string{}) == "project-file" &&
                     source.contains("path") && source.at("path").is_string()) {
-                    const auto relative = source.at("path").get<std::string>();
+                    const auto relative = source.at("path").as<std::string>();
                     const auto utf8_relative = std::u8string(relative.begin(), relative.end());
                     const auto resolved = fs::weakly_canonical(root / fs::path(utf8_relative));
                     const auto within = resolved.lexically_relative(fs::canonical(root));
@@ -865,8 +884,9 @@ Json native_project_asset_audit(const fs::path& root)
                     tracked.insert(relative);
                 }
                 if (record.at("data").contains("modelDependencies"))
-                    for (const auto& dependency : record.at("data").at("modelDependencies"))
-                        tracked.insert(dependency.get<std::string>());
+                    for (const auto& dependency :
+                         record.at("data").at("modelDependencies").array_range())
+                        tracked.insert(dependency.as<std::string>());
             }
         }
         const auto assets = root / "assets";
@@ -906,19 +926,22 @@ Json native_project_asset_audit(const fs::path& root)
                     continue;
                 const auto relative = file.lexically_relative(root).generic_string();
                 if (!tracked.contains(relative))
-                    untracked.push_back({{"projectRelativePath", relative}, {"kind", kind(file)}});
+                    untracked.push_back(
+                        Json::object({{"projectRelativePath", relative}, {"kind", kind(file)}}));
             }
         }
-        std::sort(untracked.begin(), untracked.end(), [](const auto& a, const auto& b) {
-            return a.at("projectRelativePath") < b.at("projectRelativePath");
-        });
+        std::sort(untracked.array_range().begin(), untracked.array_range().end(),
+                  [](const auto& a, const auto& b) {
+                      return a.at("projectRelativePath") < b.at("projectRelativePath");
+                  });
         const auto count = untracked.size();
-        return {{"ok", true},
-                {"diagnostics", Json::array()},
-                {"fields", {{"untrackedFiles", std::move(untracked)}}},
-                {"humanSuccess", count ? "Found " + std::to_string(count) +
-                                             " untracked Asset file" + (count == 1 ? "." : "s.")
-                                       : "No untracked Asset files."}};
+        return Json::object(
+            {{"ok", true},
+             {"diagnostics", Json::array()},
+             {"fields", Json::object({{"untrackedFiles", std::move(untracked)}})},
+             {"humanSuccess", count ? "Found " + std::to_string(count) + " untracked Asset file" +
+                                          (count == 1 ? "." : "s.")
+                                    : "No untracked Asset files."}});
     } catch (const std::exception& error) {
         return failure("WORKSPACE_SOURCE_READ", "/assets", error.what());
     }
@@ -939,11 +962,13 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
     const auto fail = [](std::string message) {
         return failure("asset.import.failed", "/assets", std::move(message));
     };
-    const bool generated = request.value("action", std::string{}) == "comfyui-assets";
+    const bool generated =
+        json_access::value_or(request, "action", std::string{}) == "comfyui-assets";
     const auto& sources =
-        generated ? request.value("generated", Json()) : request.value("paths", Json());
+        generated ? (request.contains("generated") ? request.at("generated") : Json::null())
+                  : (request.contains("paths") ? request.at("paths") : Json::null());
     if (!sources.is_array() || sources.empty() || sources.size() > 128 ||
-        (request.contains("dryRun") && !request.at("dryRun").is_boolean()))
+        (request.contains("dryRun") && !request.at("dryRun").is_bool()))
         return fail("Native Asset import requires 1-128 physical source paths and a dryRun flag.");
     if (generated &&
         (!request.contains("workflow") || !request["workflow"].is_object() ||
@@ -951,8 +976,8 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
          !request["workflow"].contains("label") || !request["workflow"]["label"].is_string() ||
          !request.contains("promptId") || !request["promptId"].is_string()))
         return fail("Generated Asset publication requires a workflow identity and prompt ID.");
-    const bool dry_run = request.value("dryRun", true);
-    const bool extract_textures = request.value("extractTextures", false);
+    const bool dry_run = json_access::value_or(request, "dryRun", true);
+    const bool extract_textures = json_access::value_or(request, "extractTextures", false);
     try {
         if (!dry_run)
             recover_abandoned_import(root);
@@ -966,7 +991,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
     if (generated && request.contains("expectedSourceGeneration") &&
         (!request["expectedSourceGeneration"].is_string() ||
          native_project_source_generation(session, root) !=
-             request["expectedSourceGeneration"].get<std::string>()))
+             request["expectedSourceGeneration"].as<std::string>()))
         return fail("Project source generation changed before ComfyUI Asset publication.");
 
     try {
@@ -981,14 +1006,14 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             const auto source = open_yaml_source(bytes_at(root / file.path));
             if (!source.accepted)
                 return fail("Invalid existing Asset record: " + file.path);
-            const auto record = Json::parse(source.source_json);
+            const auto record = json_access::parse(source.source_json).value();
             if (record.contains("data") && record.at("data").is_object() &&
                 record.at("data").contains("source") &&
                 record.at("data").at("source").is_object() &&
                 record.at("data").at("source").contains("path") &&
                 record.at("data").at("source").at("path").is_string())
                 existing_by_path.emplace(
-                    record.at("data").at("source").at("path").get<std::string>(), record);
+                    record.at("data").at("source").at("path").as<std::string>(), record);
         }
         std::vector<PlannedImport> planned;
         Json outputs = Json::array();
@@ -999,25 +1024,25 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         const auto real_root = fs::canonical(root);
         const auto assets_root = real_root / "assets";
         const bool has_assets = fs::is_directory(assets_root) && contained(real_root, assets_root);
-        for (const auto& item : sources) {
+        for (const auto& item : sources.array_range()) {
             if ((generated && (!item.is_object() || !item.contains("stagedPath") ||
                                !item["stagedPath"].is_string() || !item.contains("outputId") ||
                                !item["outputId"].is_string() || !item.contains("output") ||
                                !item["output"].is_object())) ||
                 (!generated && !item.is_string()))
                 return fail("Asset import source paths must be UTF-8 strings.");
-            const auto& metadata = generated ? item["output"] : Json::object();
+            const auto& metadata = generated ? item["output"] : Json(Json::object());
             if (generated &&
                 (!metadata.contains("format") || !metadata["format"].is_string() ||
-                 !metadata.contains("byteSize") || !metadata["byteSize"].is_number_unsigned() ||
+                 !metadata.contains("byteSize") || !metadata["byteSize"].is_uint64() ||
                  !metadata.contains("contentHash") || !metadata["contentHash"].is_string() ||
                  !metadata.contains("mimeType") || !metadata["mimeType"].is_string() ||
                  !metadata.contains("width") || metadata["width"].is_number() == false ||
                  !metadata.contains("height") || metadata["height"].is_number() == false ||
-                 !metadata.contains("hasAlpha") || !metadata["hasAlpha"].is_boolean()))
+                 !metadata.contains("hasAlpha") || !metadata["hasAlpha"].is_bool()))
                 return fail("Generated Asset metadata is malformed.");
-            auto source = from_utf8(generated ? item["stagedPath"].get<std::string>()
-                                              : item.get<std::string>());
+            auto source = from_utf8(generated ? item["stagedPath"].as<std::string>()
+                                              : item.as<std::string>());
             if (!source.is_absolute())
                 return fail("Native Asset import requires absolute source paths.");
             if (!fs::is_regular_file(source))
@@ -1025,13 +1050,14 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             source = fs::canonical(source);
             if (!seen_sources.insert(source).second)
                 continue;
-            const auto generated_format = generated ? metadata.value("format", std::string{}) : "";
+            const auto generated_format =
+                generated ? json_access::value_or(metadata, "format", std::string{}) : "";
             const std::map<std::string, std::string> generated_extensions{
                 {"png", ".png"}, {"jpeg", ".jpg"}, {"webp", ".webp"}, {"gif", ".gif"}};
             if (generated && !generated_extensions.contains(generated_format))
                 return fail("Unsupported generated image format.");
             const auto filename =
-                generated ? slug(request["workflow"]["id"].get<std::string>() + "-" + timestamp()) +
+                generated ? slug(request["workflow"]["id"].as<std::string>() + "-" + timestamp()) +
                                 generated_extensions.at(generated_format)
                           : utf8(source.filename());
             const auto classification = generated ? "image" : kind(source);
@@ -1051,10 +1077,10 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 if (extract_textures && data.at("kind") == "model") {
                     existing_model = &record;
                 } else {
-                    Json entry{{"assetId", record.at("id")},
-                               {"projectRelativePath", asset_path},
-                               {"kind", data.at("kind")},
-                               {"alreadyImported", true}};
+                    Json entry = Json::object({{"assetId", record.at("id")},
+                                               {"projectRelativePath", asset_path},
+                                               {"kind", data.at("kind")},
+                                               {"alreadyImported", true}});
                     if (data.contains("contentHash"))
                         entry["contentHash"] = data.at("contentHash");
                     if (data.at("kind") == "image" && data.contains("imageMetadata") &&
@@ -1084,7 +1110,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     return fail("Native image decoding failed: " + filename);
             }
             if (classification == "font") {
-                const auto font_request = Json{{"path", utf8(source)}}.dump();
+                const auto font_request = json_access::dump(Json::object({{"path", utf8(source)}}));
                 std::vector<std::uint8_t> buffer(8192);
                 const auto size = noveltea_tooling_inspect_font_json(
                     reinterpret_cast<const std::uint8_t*>(font_request.data()), font_request.size(),
@@ -1092,9 +1118,11 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 if (!size || size > buffer.size())
                     return fail("Native font inspection failed: " + filename);
                 const auto inspected =
-                    Json::parse(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size),
-                                nullptr, false);
-                if (!inspected.is_object() || !inspected.value("ok", false))
+                    json_access::parse(
+                        std::string_view(reinterpret_cast<const char*>(buffer.data()),
+                                         static_cast<std::size_t>(size)))
+                        .value_or(Json::null());
+                if (!inspected.is_object() || !json_access::value_or(inspected, "ok", false))
                     return fail("Font is not a usable Unicode face: " + filename);
             }
             const auto bytes = read_reliable(source);
@@ -1105,12 +1133,11 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             const auto revision = asset_content_hash(*bytes);
             if (model && model->source_hash != revision)
                 return fail("Model source changed after preparation: " + filename);
-            if (generated &&
-                (metadata["byteSize"].get<std::size_t>() != bytes->size() ||
-                 metadata["contentHash"].get<std::string>() != revision ||
-                 metadata["mimeType"].get<std::string>() != mime(from_utf8(filename)) || !image ||
-                 metadata["width"] != (*image)["width"] ||
-                 metadata["height"] != (*image)["height"]))
+            if (generated && (metadata["byteSize"].as<std::size_t>() != bytes->size() ||
+                              metadata["contentHash"].as<std::string>() != revision ||
+                              metadata["mimeType"].as<std::string>() != mime(from_utf8(filename)) ||
+                              !image || metadata["width"] != (*image)["width"] ||
+                              metadata["height"] != (*image)["height"]))
                 return fail("Generated Asset bytes or image metadata changed before publication.");
             // ComfyUI's image contract reports the presence of an alpha channel,
             // including fully opaque RGBA PNGs. Native image inspection instead
@@ -1119,7 +1146,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             // native decoding still proves the image and its dimensions.
             if (generated)
                 (*image)["hasAlpha"] = metadata["hasAlpha"];
-            auto id = existing_model ? existing_model->at("id").get<std::string>() : slug(filename);
+            auto id = existing_model ? existing_model->at("id").as<std::string>() : slug(filename);
             const auto base = id;
             if (!existing_model)
                 for (unsigned suffix = 2; occupied_ids.contains(id); ++suffix)
@@ -1157,12 +1184,12 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             }
             const auto record_path = "records/assets/" + id + ".yaml";
             const auto stem = filename.substr(0, filename.find_last_of('.'));
-            const auto label = generated ? request["workflow"]["label"].get<std::string>() + " " +
-                                               item["outputId"].get<std::string>()
+            const auto label = generated ? request["workflow"]["label"].as<std::string>() + " " +
+                                               item["outputId"].as<std::string>()
                                          : stem;
             const auto original = generated
-                                      ? "comfyui:" + request["workflow"]["id"].get<std::string>() +
-                                            ":" + request["promptId"].get<std::string>()
+                                      ? "comfyui:" + request["workflow"]["id"].as<std::string>() +
+                                            ":" + request["promptId"].as<std::string>()
                                       : utf8(source);
             auto yaml = import_yaml(id, label, classification, asset_path, filename, original,
                                     revision, bytes->size(), image);
@@ -1182,29 +1209,34 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                                     "self-contained GLB or glTF.");
                     baseline_source = bytes_at(real_root / record_path);
                     const auto baseline = open_yaml_source(baseline_source);
-                    if (!baseline.accepted || Json::parse(baseline.source_json) != *existing_model)
+                    if (!baseline.accepted ||
+                        json_access::parse(baseline.source_json).value() != *existing_model)
                         return fail("Model Asset record changed during texture extraction.");
                     const auto normalized = validate_asset_source(baseline.source_json);
                     if (!normalized.accepted)
                         return fail("Invalid existing Model Asset record.");
                     const auto inspection = native_project_model_inspection(
-                        real_root, Json::parse(normalized.effective_json));
-                    if (!inspection.value("ok", false))
-                        return {{"ok", false}, {"diagnostics", inspection.at("diagnostics")}};
-                    bindings = existing_model->at("data").value("modelBindings", Json::array());
+                        real_root, json_access::parse(normalized.effective_json).value());
+                    if (!json_access::value_or(inspection, "ok", false))
+                        return Json::object(
+                            {{"ok", false}, {"diagnostics", inspection.at("diagnostics")}});
+                    bindings = (existing_model->at("data").contains("modelBindings")
+                                    ? existing_model->at("data").at("modelBindings")
+                                    : Json(Json::array()));
                     const auto& resolved = inspection.at("model").at("bindings");
                     if (inspection.at("model").at("sourceRevision") !=
                         model->binding_source.source_revision)
                         return fail("Model source changed during texture extraction.");
                     for (std::size_t index = 0; index < bindings.size(); ++index) {
-                        binding_keys.insert(bindings[index].at("bindingKey").get<std::string>());
+                        binding_keys.insert(bindings[index].at("bindingKey").as<std::string>());
                         if (bindings[index].at("kind") == "material") {
                             const auto material =
-                                resolved[index].at("resolvedIndex").get<std::uint32_t>();
+                                resolved[index].at("resolvedIndex").as<std::uint32_t>();
                             existing_material_bindings.emplace(material, index);
-                            const auto channels =
-                                bindings[index].value("textureOverrides", Json::object());
-                            for (const auto& [name, image] : channels.items()) {
+                            const auto channels = (bindings[index].contains("textureOverrides")
+                                                       ? bindings[index].at("textureOverrides")
+                                                       : Json(Json::object()));
+                            for (const auto& [name, image] : channels.object_range()) {
                                 (void)image;
                                 if (const auto channel =
                                         noveltea::core::parse_model_texture_channel(name))
@@ -1229,25 +1261,18 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                         return;
                     }
                     const auto metadata = noveltea::tooling::inspect_model_image(path, data);
-                    if (!metadata.value("ok", false))
+                    if (!json_access::value_or(metadata, "ok", false))
                         throw std::runtime_error("Model image decoding failed: " + path);
                     if (const auto found = existing_by_path.find(path);
                         found != existing_by_path.end()) {
                         if (found->second.at("data").at("kind") != "image" || external)
                             throw std::runtime_error(
                                 "Model dependency conflicts with existing Asset: " + path);
-                        const auto image_id = found->second.at("id").get<std::string>();
+                        const auto image_id = found->second.at("id").as<std::string>();
                         for (auto index : indices)
                             image_ids[index] = image_id;
-                        dependencies.push_back({input,
-                                                std::move(data),
-                                                id,
-                                                path,
-                                                record_path,
-                                                {},
-                                                "image",
-                                                {},
-                                                false,
+                        dependencies.push_back({input, std::move(data), id, path, record_path,
+                                                std::string{}, "image", std::nullopt, false,
                                                 false});
                         return;
                     }
@@ -1257,10 +1282,10 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     for (unsigned suffix = 2; occupied_ids.contains(image_id); ++suffix)
                         image_id = base_id + "-" + std::to_string(suffix);
                     occupied_ids.insert(image_id);
-                    Json info{{"width", metadata.at("width")},
-                              {"height", metadata.at("height")},
-                              {"hasAlpha", metadata.at("hasAlpha")},
-                              {"orientation", metadata.at("orientation")}};
+                    Json info = Json::object({{"width", metadata.at("width")},
+                                              {"height", metadata.at("height")},
+                                              {"hasAlpha", metadata.at("hasAlpha")},
+                                              {"orientation", metadata.at("orientation")}});
                     const auto hash = asset_content_hash(data);
                     auto image_yaml = import_yaml(image_id, image_name, "image", path, image_name,
                                                   input.empty() ? original : utf8(input), hash,
@@ -1270,12 +1295,12 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                         throw std::runtime_error("Model image record schema rejected metadata.");
                     for (auto index : indices)
                         image_ids[index] = image_id;
-                    Json entry{{"assetId", image_id},
-                               {"projectRelativePath", path},
-                               {"kind", "image"},
-                               {"contentHash", hash},
-                               {"alreadyImported", false}};
-                    entry.update(info);
+                    Json entry = Json::object({{"assetId", image_id},
+                                               {"projectRelativePath", path},
+                                               {"kind", "image"},
+                                               {"contentHash", hash},
+                                               {"alreadyImported", false}});
+                    entry.merge_or_update(info);
                     outputs.push_back(std::move(entry));
                     dependencies.push_back({input, std::move(data), image_id, path,
                                             "records/assets/" + image_id + ".yaml",
@@ -1293,15 +1318,8 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     if (!dependency.images.empty()) {
                         add_image(path, input, std::move(data), !internal, dependency.images);
                     } else {
-                        dependencies.push_back({input,
-                                                std::move(data),
-                                                id,
-                                                path,
-                                                record_path,
-                                                {},
-                                                "binary",
-                                                {},
-                                                !internal,
+                        dependencies.push_back({input, std::move(data), id, path, record_path,
+                                                std::string{}, "binary", std::nullopt, !internal,
                                                 false});
                     }
                 }
@@ -1355,10 +1373,11 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     auto next = material_binding(*model, index, textures);
                     if (const auto existing = existing_material_bindings.find(index);
                         existing != existing_material_bindings.end()) {
-                        auto merged =
-                            bindings[existing->second].value("textureOverrides", Json::object());
+                        auto merged = (bindings[existing->second].contains("textureOverrides")
+                                           ? bindings[existing->second].at("textureOverrides")
+                                           : Json(Json::object()));
                         const auto previous = merged;
-                        for (const auto& [channel, image] : textures.items())
+                        for (const auto& [channel, image] : textures.object_range())
                             if (!merged.contains(channel))
                                 merged[channel] = image;
                         if (merged != previous) {
@@ -1366,13 +1385,13 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                             binding_edits.push_back({"/data/modelBindings/" +
                                                          std::to_string(existing->second) +
                                                          "/textureOverrides",
-                                                     merged.dump(),
+                                                     json_access::dump(merged),
                                                      YamlCommentDisposition::Keep,
                                                      {}});
                         }
                         continue;
                     }
-                    const auto key = next.at("bindingKey").get<std::string>();
+                    const auto key = next.at("bindingKey").as<std::string>();
                     auto unique_key = key;
                     for (unsigned suffix = 2; binding_keys.contains(unique_key); ++suffix)
                         unique_key = key + "-" + std::to_string(suffix);
@@ -1380,7 +1399,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     binding_keys.insert(unique_key);
                     binding_edits.push_back(
                         {"/data/modelBindings/" + std::to_string(bindings.size()),
-                         next.dump(),
+                         json_access::dump(next),
                          YamlCommentDisposition::Keep,
                          {},
                          YamlEditOperation::Add});
@@ -1388,16 +1407,16 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 }
                 if (existing_model) {
                     if (binding_edits.empty()) {
-                        outputs.push_back({{"assetId", id},
-                                           {"projectRelativePath", asset_path},
-                                           {"kind", "model"},
-                                           {"contentHash", revision},
-                                           {"alreadyImported", true}});
+                        outputs.push_back(Json::object({{"assetId", id},
+                                                        {"projectRelativePath", asset_path},
+                                                        {"kind", "model"},
+                                                        {"contentHash", revision},
+                                                        {"alreadyImported", true}}));
                         continue;
                     }
                     if (!existing_model->at("data").contains("modelBindings"))
                         binding_edits = {{"/data/modelBindings",
-                                          bindings.dump(),
+                                          json_access::dump(bindings),
                                           YamlCommentDisposition::Keep,
                                           {}}};
                     const auto edited = edit_yaml_source(baseline_source, binding_edits);
@@ -1405,11 +1424,11 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                         return fail("Cannot update Model Binding source: " + edited.error);
                     yaml = edited.source;
                 } else if (!bindings.empty())
-                    yaml += "  modelBindings: " + bindings.dump() + "\n";
+                    yaml += "  modelBindings: " + json_access::dump(bindings) + "\n";
                 if (!existing_model)
                     binding_edits.clear();
                 if (!dependency_paths.empty())
-                    yaml += "  modelDependencies: " + dependency_paths.dump() + "\n";
+                    yaml += "  modelDependencies: " + json_access::dump(dependency_paths) + "\n";
                 for (auto& dependency : dependencies)
                     if (!dependency.create_record)
                         dependency.source_yaml = yaml;
@@ -1417,18 +1436,19 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             const auto opened = open_yaml_source(yaml);
             if (!opened.accepted || !validate_asset_source(opened.source_json).accepted)
                 return fail("Native Asset source schema rejected generated metadata: " + filename);
-            Json entry{{"assetId", id},
-                       {"projectRelativePath", asset_path},
-                       {"kind", classification},
-                       {"contentHash", revision},
-                       {"alreadyImported", existing_model != nullptr}};
+            Json entry = Json::object({{"assetId", id},
+                                       {"projectRelativePath", asset_path},
+                                       {"kind", classification},
+                                       {"contentHash", revision},
+                                       {"alreadyImported", existing_model != nullptr}});
             if (model) {
                 entry["sourceRevision"] = model->binding_source.source_revision;
                 for (const auto& warning : model->diagnostics)
-                    import_diagnostics.push_back({{"code", warning.code},
-                                                  {"severity", "warning"},
-                                                  {"path", "/assets/" + id + "/data/source/path"},
-                                                  {"message", warning.message}});
+                    import_diagnostics.push_back(
+                        Json::object({{"code", warning.code},
+                                      {"severity", "warning"},
+                                      {"path", "/assets/" + id + "/data/source/path"},
+                                      {"message", warning.message}}));
             }
             if (generated)
                 entry["outputId"] = item["outputId"];
@@ -1447,9 +1467,10 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 planned.push_back(std::move(dependency));
             }
         }
-        Json success{{"ok", true},
-                     {"diagnostics", std::move(import_diagnostics)},
-                     {"fields", {{"dryRun", dry_run}, {"assets", outputs}}}};
+        Json success =
+            Json::object({{"ok", true},
+                          {"diagnostics", std::move(import_diagnostics)},
+                          {"fields", Json::object({{"dryRun", dry_run}, {"assets", outputs}})}});
         if (dry_run || planned.empty())
             return success;
 
@@ -1462,7 +1483,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         lock.path = mutex;
         {
             std::ofstream owner(mutex / "owner.json", std::ios::binary | std::ios::trunc);
-            owner << Json{{"pid", current_process_id()}}.dump() << '\n';
+            owner << json_access::dump(Json::object({{"pid", current_process_id()}})) << '\n';
             if (!owner)
                 return fail("Cannot persist Asset import process ownership.");
         }
@@ -1470,7 +1491,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             return fail("Project changed before native Asset import publication.");
         if (generated && request.contains("expectedSourceGeneration") &&
             native_project_source_generation(session, root) !=
-                request["expectedSourceGeneration"].get<std::string>())
+                request["expectedSourceGeneration"].as<std::string>())
             return fail("Project source generation changed before native Asset publication.");
         ScopedDirectory staging;
         // Native Asset binary staging is *not* a YAML transaction journal.
@@ -1500,15 +1521,15 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             if (!files.is_array() || files.size() > 128)
                 return fail("Mixed ComfyUI filesystem output list is malformed.");
             std::set<fs::path> destinations;
-            for (const auto& item : files) {
+            for (const auto& item : files.array_range()) {
                 if (!item.is_object() || !item.contains("stagedPath") ||
                     !item["stagedPath"].is_string() || !item.contains("finalPath") ||
                     !item["finalPath"].is_string() || !item.contains("contentHash") ||
                     !item["contentHash"].is_string() || !item.contains("force") ||
-                    !item["force"].is_boolean())
+                    !item["force"].is_bool())
                     return fail("Mixed ComfyUI filesystem output is malformed.");
-                const auto source = from_utf8(item["stagedPath"].get<std::string>());
-                const auto destination = from_utf8(item["finalPath"].get<std::string>());
+                const auto source = from_utf8(item["stagedPath"].as<std::string>());
+                const auto destination = from_utf8(item["finalPath"].as<std::string>());
                 if (!source.is_absolute() || !destination.is_absolute() ||
                     source.parent_path() != destination.parent_path() || source == destination ||
                     !source.filename().string().ends_with(".noveltea-stage") ||
@@ -1518,12 +1539,12 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     !fs::is_regular_file(source) || fs::is_symlink(fs::symlink_status(source)))
                     return fail("Mixed ComfyUI filesystem staging is unsafe.");
                 const auto bytes = read_reliable(source);
-                if (!bytes || asset_content_hash(*bytes) != item["contentHash"].get<std::string>())
+                if (!bytes || asset_content_hash(*bytes) != item["contentHash"].as<std::string>())
                     return fail("Mixed ComfyUI staged bytes changed before publication.");
                 const auto state = fs::symlink_status(destination);
                 if (state.type() != fs::file_type::not_found &&
                     (!fs::is_regular_file(state) || fs::is_symlink(state) ||
-                     !item["force"].get<bool>()))
+                     !item["force"].as<bool>()))
                     return fail("Mixed ComfyUI destination already exists or is unsafe.");
                 const bool exists = state.type() != fs::file_type::not_found;
                 const auto prior =
@@ -1575,29 +1596,30 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         std::map<std::string, const PreparedYamlTarget*> record_witnesses;
         for (const auto& target : prepared.targets)
             record_witnesses.emplace(target.path, &target);
-        Json journal{{"schema", "noveltea.native-asset-import"}, {"items", Json::array()}};
+        Json journal =
+            Json::object({{"schema", "noveltea.native-asset-import"}, {"items", Json::array()}});
         for (const auto& item : planned)
-            journal["items"].push_back(
+            journal["items"].push_back(Json::object(
                 {{"recordPath", item.record_path},
                  {"recordRevision", record_witnesses.at(item.record_path)->after_revision},
                  {"previousRecordRevision", record_witnesses.at(item.record_path)->before_revision},
                  {"assetPath", item.asset_path},
                  {"assetRevision", exact_source_revision(item.original_bytes)},
-                 {"external", item.external}});
+                 {"external", item.external}}));
         if (!filesystem_outputs.empty()) {
             journal["filesystemOutputs"] = Json::array();
             for (const auto& item : filesystem_outputs)
                 journal["filesystemOutputs"].push_back(
-                    {{"stagedPath", utf8(item.staged)},
-                     {"finalPath", utf8(item.target)},
-                     {"backupPath", utf8(item.backup)},
-                     {"revision", item.revision},
-                     {"previousRevision", item.previous_revision}});
+                    Json::object({{"stagedPath", utf8(item.staged)},
+                                  {"finalPath", utf8(item.target)},
+                                  {"backupPath", utf8(item.backup)},
+                                  {"revision", item.revision},
+                                  {"previousRevision", item.previous_revision}}));
         }
         {
             std::ofstream output(staging.path / "manifest.json",
                                  std::ios::binary | std::ios::trunc);
-            output << journal.dump() << '\n';
+            output << json_access::dump(journal) << '\n';
             if (!output)
                 return fail("Cannot persist Asset import recovery intent.");
         }
@@ -1661,7 +1683,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             // to an obsolete pinned Project generation.
             if (generated && request.contains("expectedSourceGeneration") &&
                 native_project_source_generation(session, root) !=
-                    request["expectedSourceGeneration"].get<std::string>())
+                    request["expectedSourceGeneration"].as<std::string>())
                 throw std::runtime_error(
                     "Project source generation changed during native Asset publication.");
             const auto committed = writer.commit(prepared, TransactionDecision::KeepComments);

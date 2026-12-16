@@ -4,12 +4,11 @@
     "bx": "bx",
     "bimg": "bimg",
     "fast-float": "fast_float",
-    "nlohmann-json": "nlohmann/json",
     "Liberation Sans": "Liberation Sans (bundled system font)"
   },
   "vcpkgRuntimeRoots": [
     "fast-float", "freetype", "harfbuzz", "libpng", "libunibreak",
-    "lua", "miniaudio", "miniz", "nlohmann-json", "sdl3",
+    "lua", "miniaudio", "miniz", "sdl3",
     "sheenbidi", "sol2"
   ],
   "vcpkgLinuxRoots": ["dbus"],
@@ -43,9 +42,8 @@
     },
     "miniaudio": { "version": "0.11.25" },
     "miniz": { "version": "3.1.1" },
-    "nlohmann_json": { "name": "nlohmann-json", "version": "3.12.0" },
     "noveltea_cgltf": { "player": false },
-    "noveltea_jsoncons": { "player": false },
+    "noveltea_jsoncons": { "name": "jsoncons", "version": "1.10.0", "paths": ["LICENSE"] },
     "noveltea_libfyaml": { "player": false },
     "noveltea_lief": { "player": false },
     "noveltea_xxhash_source": {

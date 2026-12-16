@@ -8,7 +8,7 @@
 #include "noveltea/runtime_preview_controller.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_timer.h>
 
@@ -316,7 +316,8 @@ TEST_CASE("Devtools Console sanitizes arbitrary bytes before JSON transport")
     CHECK(console.records().front().message == "lua byte: \\xFF");
     REQUIRE(console.records().front().source);
     CHECK(console.records().front().source->chunk == "chunk\\x80");
-    const auto encoded = nlohmann::json(console.records().front().message).dump();
+    const auto encoded =
+        noveltea::core::json_access::dump(jsoncons::json(console.records().front().message));
     CHECK(encoded.find("\\\\xFF") != std::string::npos);
 }
 
@@ -543,11 +544,11 @@ TEST_CASE("Engine settles a stationary LayoutSurface pointer after raster resize
     const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
     std::ifstream minimal(source /
                           "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
-    auto project = nlohmann::json::parse(minimal, nullptr, false);
+    auto project = noveltea::core::json_access::parse(minimal).value();
     REQUIRE(project.is_object());
-    project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
-                                                    {"source", "return {}"}};
-    project["resources"]["layouts"] = nlohmann::json::parse(R"JSON([
+    project["resources"]["scripts"][0]["source"] =
+        jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}});
+    project["resources"]["layouts"] = noveltea::core::json_access::parse(R"JSON([
       {"id":"panel","kind":"fragment","target":"room-overlay",
        "scalePolicy":{"ui":"inherit","text":"inherit"},
        "mount":{"defaultParent":"panel-root","scopedStyles":true},
@@ -555,8 +556,9 @@ TEST_CASE("Engine settles a stationary LayoutSurface pointer after raster resize
        "rcss":{"kind":"inline","text":"#panel-hit { position:absolute; left:0; top:0; width:1920px; height:1080px; background-color:#ff0000; }"},
        "lua":{"kind":"inline","text":""},"script":{"enabled":false,"namespace":"panel"},
        "dependencies":{"images":[],"fonts":[],"stylesheets":[],"scripts":[],"materials":[],"data":[]}}
-    ])JSON");
-    project["stages"] = nlohmann::json::parse(R"JSON([
+    ])JSON")
+                                          .value();
+    project["stages"] = noveltea::core::json_access::parse(R"JSON([
       {"id":"world","space":"world-3d","nodes":[
         {"id":"camera","camera":{"projection":"orthographic-3d","verticalSize":4,"near":1,"far":20}},
         {"id":"monitor","transform":{"position":[0,0,-4]},
@@ -564,9 +566,12 @@ TEST_CASE("Engine settles a stationary LayoutSurface pointer after raster resize
          "inputRegion":{"shape":"bounds"},
          "layoutSurface":{"layout":{"kind":"layout","id":"panel"},"surface":"panel-color"}}
       ]}
-    ])JSON");
-    project["roomStageMounts"] = nlohmann::json::parse(
-        R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    ])JSON")
+                            .value();
+    project["roomStageMounts"] =
+        noveltea::core::json_access::parse(
+            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})")
+            .value();
     struct TempProject {
         std::filesystem::path root;
         ~TempProject()
@@ -579,7 +584,7 @@ TEST_CASE("Engine settles a stationary LayoutSurface pointer after raster resize
     std::filesystem::create_directories(fixture.root);
     {
         std::ofstream output(fixture.root / "game.json");
-        output << project.dump();
+        output << noveltea::core::json_access::dump(project);
         REQUIRE(output.good());
     }
     Engine engine;
@@ -673,14 +678,16 @@ TEST_CASE("Devtools Snapshot tracks the populated canonical Runtime Debug Snapsh
     CHECK(devtools_before.value_if()->host.video_hardware.status != "confirmed");
 
     const auto rejected_mutation =
-        nlohmann::json::parse(EngineTooling::preview(engine).set_variable("not a valid variable id",
-                                                                          core::RuntimeValue{true}),
-                              nullptr, false);
+        noveltea::core::json_access::parse(EngineTooling::preview(engine).set_variable(
+                                               "not a valid variable id", core::RuntimeValue{true}))
+            .value();
     REQUIRE(rejected_mutation.is_object());
-    CHECK(rejected_mutation.value("kind", std::string{}) == "variable-set");
-    CHECK(rejected_mutation.value("debugOnly", false));
-    CHECK(rejected_mutation.value("rejected", false));
-    CHECK(rejected_mutation.value("message", std::string{}) == "invalid variable id");
+    CHECK(noveltea::core::json_access::value_or(rejected_mutation, "kind", std::string{}) ==
+          "variable-set");
+    CHECK(noveltea::core::json_access::value_or(rejected_mutation, "debugOnly", false));
+    CHECK(noveltea::core::json_access::value_or(rejected_mutation, "rejected", false));
+    CHECK(noveltea::core::json_access::value_or(rejected_mutation, "message", std::string{}) ==
+          "invalid variable id");
     REQUIRE(rejected_mutation.contains("newValue"));
     CHECK(rejected_mutation["newValue"] == true);
 

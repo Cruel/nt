@@ -2,7 +2,7 @@
 #include <noveltea/core/rich_text_codec.hpp>
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <string_view>
@@ -328,7 +328,7 @@ TEST_CASE("Rich text codec keeps its named wire shape and rejects malformed coll
     REQUIRE(encoded.at("page_breaks").is_array());
     CHECK_FALSE(encoded.at("runs")[0].contains("animation"));
     auto legacy = encoded;
-    legacy["runs"][0]["animation"] = nlohmann::json::object();
+    legacy["runs"][0]["animation"] = jsoncons::json::object();
 
     RichTextDocument output;
     for (const auto* field : {"style_id", "font_alias", "material_id", "object_id", "font_size",
@@ -340,11 +340,15 @@ TEST_CASE("Rich text codec keeps its named wire shape and rejects malformed coll
         CHECK_FALSE(decode_rich_text_document(malformed, output));
     }
     CHECK_FALSE(decode_rich_text_document(legacy, output));
-    CHECK_FALSE(decode_rich_text_document(nlohmann::json::array(), output));
-    CHECK_FALSE(decode_rich_text_document(nlohmann::json{{"runs", "not-an-array"}}, output));
+    CHECK_FALSE(decode_rich_text_document(jsoncons::json::array(), output));
     CHECK_FALSE(decode_rich_text_document(
-        nlohmann::json{{"runs", nlohmann::json::array({"not-an-object"})}}, output));
-    CHECK_FALSE(decode_rich_text_document(nlohmann::json{{"page_breaks", "not-an-array"}}, output));
+        jsoncons::json(jsoncons::json::object({{"runs", "not-an-array"}})), output));
+    CHECK_FALSE(
+        decode_rich_text_document(jsoncons::json(jsoncons::json::object(
+                                      {{"runs", jsoncons::json::array({"not-an-object"})}})),
+                                  output));
+    CHECK_FALSE(decode_rich_text_document(
+        jsoncons::json(jsoncons::json::object({{"page_breaks", "not-an-array"}})), output));
 }
 
 TEST_CASE("Rich text codec rejects malformed document, run and page cursor fields atomically")

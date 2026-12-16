@@ -5,7 +5,7 @@
 #include <noveltea/core/editor_preview_contracts.hpp>
 #include <noveltea/core/diagnostic.hpp>
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 #include <filesystem>
 #include <functional>
 
@@ -34,20 +34,20 @@ struct FocusedStageOptions {
     std::string subject = "stage";
     std::optional<std::string> motion;
     std::string space = "canvas-2d";
-    nlohmann::json inputs = nlohmann::json::object();
+    jsoncons::json inputs = jsoncons::json::object();
     FocusedPreparationContext context = FocusedPreparationContext::StaticRender;
     std::optional<std::uint64_t> editor_sample_time_ms;
     std::optional<FocusedEditorDisplayPreference> editor_display;
     std::optional<std::string> sample_text = std::nullopt;
     std::string material_shape = "cube";
     bool text_playback = false;
-    nlohmann::json hotspot_focus = nullptr;
+    jsoncons::json hotspot_focus = nullptr;
     std::optional<std::uint32_t> model_scene;
     std::optional<std::string> model_source_revision;
     std::optional<std::uint32_t> model_clip;
     // Private authoring-shaped overrides for the synthetic Model occurrence.
-    nlohmann::json model_preview_inputs = nullptr;
-    nlohmann::json model_audition = nullptr;
+    jsoncons::json model_preview_inputs = nullptr;
+    jsoncons::json model_audition = nullptr;
     std::optional<std::string> character_profile;
     std::optional<std::string> character_pose;
     std::optional<std::string> character_expression;
@@ -58,14 +58,14 @@ struct FocusedStageOptions {
     std::optional<std::string> gaze_target;
     std::optional<std::string> vrma;
     std::optional<std::string> spring_bone_preview;
-    nlohmann::json expression_weights = nullptr;
+    jsoncons::json expression_weights = nullptr;
     std::optional<std::string> target_node;
     bool explicit_time_ms = false;
 };
 
 struct PreparedFocusedStage {
     core::editor::FocusedEditorDocumentRequest request;
-    nlohmann::json request_wire;
+    jsoncons::json request_wire;
     std::filesystem::path resource_root;
     std::string source_revision;
     std::string locale;
@@ -104,6 +104,6 @@ read_pinned_source_revision_if_present(const std::filesystem::path& canonical_ro
 
 // Private main-to-host operation. The caller owns the empty staging directory,
 // authenticates the working-session identity, and rechecks it before publication.
-[[nodiscard]] nlohmann::json prepare_editor_focused_working(std::string_view request_text);
+[[nodiscard]] jsoncons::json prepare_editor_focused_working(std::string_view request_text);
 
 } // namespace noveltea::cli

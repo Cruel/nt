@@ -1,4 +1,6 @@
 #include "tooling_native_project_entity.hpp"
+#include <noveltea/core/json_access.hpp>
+#include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
 
 #include "../project_authoring/contracts.hpp"
 #include "../project_authoring/inline_icon_source.hpp"
@@ -23,10 +25,15 @@
 #include <vector>
 
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
+namespace jp = jsoncons::jsonpointer;
 using namespace noveltea::authoring;
 
-Json failure(std::string error) { return {{"ok", false}, {"error", std::move(error)}}; }
+Json failure(std::string error)
+{
+    return Json::object({{"ok", false}, {"error", std::move(error)}});
+}
 
 struct ScopedValidationStage {
     std::filesystem::path root;
@@ -227,19 +234,20 @@ void rewrite_inline_lua(const Json& value, const std::string& path, const std::s
     }
     if (!value.is_object())
         return;
-    const auto kind = value.value("kind", Json{});
+    const auto kind = (value.contains("kind") ? value.at("kind") : Json::null());
     if ((kind == "lua" || kind == "lua-predicate" || kind == "lua-expression" ||
          kind == "run-lua" || kind == "run-lua-effect" ||
-         value.value("type", Json{}) == "run-lua") &&
+         (value.contains("type") ? value.at("type") : Json::null()) == "run-lua") &&
         value.contains("source") && value.at("source").is_string()) {
-        const auto text = value.at("source").get<std::string>();
+        const auto text = value.at("source").as<std::string>();
         const auto rewritten =
             rewrite_lua_references(text, owner, family, id, to_id, force, possible, blockers);
         if (text != rewritten)
-            edits.push_back({path + "/source", Json(rewritten).dump(), YamlCommentDisposition::Keep,
-                             std::nullopt, YamlEditOperation::Replace});
+            edits.push_back({path + "/source", json_access::dump(Json(rewritten)),
+                             YamlCommentDisposition::Keep, std::nullopt,
+                             YamlEditOperation::Replace});
     }
-    for (const auto& [key, child] : value.items())
+    for (const auto& [key, child] : value.object_range())
         rewrite_inline_lua(child, path + "/" + pointer_segment(key), owner, family, id, to_id,
                            force, possible, blockers, edits);
 }
@@ -293,8 +301,8 @@ std::optional<std::string_view> icon_text_field(const Json& value)
 {
     if (!value.is_object())
         return std::nullopt;
-    if (value.value("markup", Json{}) == "active-text" && value.contains("text") &&
-        value.at("text").is_string())
+    if ((value.contains("markup") ? value.at("markup") : Json::null()) == "active-text" &&
+        value.contains("text") && value.at("text").is_string())
         return "text";
     return std::nullopt;
 }
@@ -318,8 +326,8 @@ void rewrite_icon_text(const std::string& original, const std::string& pointer,
     auto rewritten = original;
     for (auto it = offsets.rbegin(); it != offsets.rend(); ++it)
         rewritten.replace(*it, from_id.size(), to_id);
-    edits.push_back({pointer, Json(rewritten).dump(), YamlCommentDisposition::Keep, std::nullopt,
-                     YamlEditOperation::Replace});
+    edits.push_back({pointer, json_access::dump(Json(rewritten)), YamlCommentDisposition::Keep,
+                     std::nullopt, YamlEditOperation::Replace});
 }
 
 void reference_rewrites(const Json& value, std::string pointer, const std::string& family,
@@ -330,15 +338,16 @@ void reference_rewrites(const Json& value, std::string pointer, const std::strin
     if (value.is_object()) {
         if (family == "assets")
             if (const auto field = icon_text_field(value))
-                rewrite_icon_text(value.at(std::string(*field)).get<std::string>(),
+                rewrite_icon_text(value.at(std::string(*field)).as<std::string>(),
                                   pointer + "/" + std::string(*field), from_id, to_id, edits,
                                   blockers);
         if (value.contains("$ref")) {
             const auto& ref = value.at("$ref");
-            if (ref.is_object() && ref.value("collection", std::string{}) == family &&
-                ref.value("id", std::string{}) == from_id) {
+            if (ref.is_object() &&
+                json_access::value_or(ref, "collection", std::string{}) == family &&
+                json_access::value_or(ref, "id", std::string{}) == from_id) {
                 if (!to_id.empty())
-                    edits.push_back({pointer + "/$ref/id", Json(to_id).dump(),
+                    edits.push_back({pointer + "/$ref/id", json_access::dump(Json(to_id)),
                                      YamlCommentDisposition::Keep, std::nullopt,
                                      YamlEditOperation::Replace});
                 else if (!deletion_repair(pointer, owner_family, edits))
@@ -348,27 +357,30 @@ void reference_rewrites(const Json& value, std::string pointer, const std::strin
         }
         if (value.contains("$var") && family == "variables" && value.at("$var") == from_id) {
             if (!to_id.empty())
-                edits.push_back({pointer + "/$var", Json(to_id).dump(),
+                edits.push_back({pointer + "/$var", json_access::dump(Json(to_id)),
                                  YamlCommentDisposition::Keep, std::nullopt,
                                  YamlEditOperation::Replace});
             else if (!deletion_repair(pointer, owner_family, edits))
                 blockers.push_back(pointer + "/$var");
             return;
         }
-        const auto kind = value.value("kind", Json{});
+        const auto kind = (value.contains("kind") ? value.at("kind") : Json::null());
         const bool flow = (pointer == "/entrypoint" || pointer.ends_with("/completion") ||
                            pointer.ends_with("/continuation")) &&
-                          kind.is_string() && kind.get<std::string>() + "s" == family;
+                          kind.is_string() && kind.as<std::string>() + "s" == family;
         const bool explicit_dependency =
-            kind == "record" && value.value("collection", Json{}) == family;
-        if ((flow || explicit_dependency) && value.value("id", Json{}) == from_id) {
+            kind == "record" &&
+            (value.contains("collection") ? value.at("collection") : Json::null()) == family;
+        if ((flow || explicit_dependency) &&
+            (value.contains("id") ? value.at("id") : Json::null()) == from_id) {
             if (!to_id.empty())
-                edits.push_back({pointer + "/id", Json(to_id).dump(), YamlCommentDisposition::Keep,
-                                 std::nullopt, YamlEditOperation::Replace});
+                edits.push_back({pointer + "/id", json_access::dump(Json(to_id)),
+                                 YamlCommentDisposition::Keep, std::nullopt,
+                                 YamlEditOperation::Replace});
             else if (!deletion_repair(pointer, owner_family, edits))
                 blockers.push_back(pointer + "/$ref");
         }
-        for (const auto& [key, child] : value.items())
+        for (const auto& [key, child] : value.object_range())
             reference_rewrites(child, pointer + "/" + pointer_segment(key), family, owner_family,
                                from_id, to_id, edits, blockers, normalized);
     } else if (value.is_array()) {
@@ -377,7 +389,7 @@ void reference_rewrites(const Json& value, std::string pointer, const std::strin
             reference_rewrites(value.at(index), pointer + "/" + std::to_string(index), family,
                                owner_family, from_id, to_id, edits, blockers, normalized);
         }
-    } else if (value.is_string() && value.get<std::string>().find(from_id) != std::string::npos) {
+    } else if (value.is_string() && value.as<std::string>().find(from_id) != std::string::npos) {
         // Sparse source references are scalar IDs rather than `$ref` mappings.
         // These declared structural paths are exact references, never lexical
         // uncertainty that --allow-possible-source-references may override.
@@ -411,13 +423,15 @@ void reference_rewrites(const Json& value, std::string pointer, const std::strin
         };
         bool normalized_reference = false;
         if (normalized) {
-            const auto path = Json::json_pointer(pointer);
-            if (normalized->contains(path)) {
-                const auto& node = normalized->at(path);
-                normalized_reference = node.is_object() && node.contains("$ref") &&
-                                       node.at("$ref").is_object() &&
-                                       node.at("$ref").value("collection", Json{}) == family &&
-                                       node.at("$ref").value("id", Json{}) == from_id;
+            const auto path = jp::json_pointer(pointer);
+            if (jp::contains(*normalized, path)) {
+                const auto& node = jp::get(*normalized, path);
+                normalized_reference =
+                    node.is_object() && node.contains("$ref") && node.at("$ref").is_object() &&
+                    (node.at("$ref").contains("collection") ? node.at("$ref").at("collection")
+                                                            : Json::null()) == family &&
+                    (node.at("$ref").contains("id") ? node.at("$ref").at("id") : Json::null()) ==
+                        from_id;
             }
         }
         const bool exact =
@@ -428,8 +442,9 @@ void reference_rewrites(const Json& value, std::string pointer, const std::strin
             });
         if (exact && value == from_id) {
             if (!to_id.empty())
-                edits.push_back({pointer, Json(to_id).dump(), YamlCommentDisposition::Keep,
-                                 std::nullopt, YamlEditOperation::Replace});
+                edits.push_back({pointer, json_access::dump(Json(to_id)),
+                                 YamlCommentDisposition::Keep, std::nullopt,
+                                 YamlEditOperation::Replace});
             else if (!deletion_repair(pointer, owner_family, edits))
                 blockers.push_back(pointer + "/$ref");
         }
@@ -447,19 +462,20 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
                         const std::string& family, const std::string& id)
 {
     if ((request.contains("sourceRevision") && !request.at("sourceRevision").is_string()) ||
-        (request.contains("force") && !request.at("force").is_boolean()) ||
+        (request.contains("force") && !request.at("force").is_bool()) ||
         (request.contains("allowPossibleSourceReferences") &&
-         !request.at("allowPossibleSourceReferences").is_boolean()))
+         !request.at("allowPossibleSourceReferences").is_bool()))
         return failure("Malformed native entity mutation options.");
     const bool rename = action == "entity-rename";
-    const bool dry_run = request.value("dryRun", true);
-    const bool force = !rename && request.value("force", false);
-    const bool allow_possible = request.value("allowPossibleSourceReferences", false);
+    const bool dry_run = json_access::value_or(request, "dryRun", true);
+    const bool force = !rename && json_access::value_or(request, "force", false);
+    const bool allow_possible =
+        json_access::value_or(request, "allowPossibleSourceReferences", false);
     std::string to_id;
     if (rename) {
         if (!request.contains("toId") || !request.at("toId").is_string())
             return failure("Native rename requires the destination ID.");
-        to_id = request.at("toId").get<std::string>();
+        to_id = request.at("toId").as<std::string>();
         if (!canonical_id(to_id) || to_id == id)
             return failure("Native rename destination must be distinct canonical kebab-case.");
     }
@@ -475,7 +491,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
         return failure("Structural native entity operation requires a valid disk Project.");
 
     const auto usage_result = native_project_entity_usages(request, session, root, true);
-    if (!usage_result.value("ok", false))
+    if (!json_access::value_or(usage_result, "ok", false))
         return usage_result;
     const auto normalized_records = session.validated_disk_record_snapshots();
     std::vector<YamlTransactionTarget> reference_targets;
@@ -526,9 +542,9 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
             for (const auto& [owner, snapshot] : normalized_records) {
                 if (!owner.starts_with("scripts/"))
                     continue;
-                const auto record = Json::parse(snapshot.normalized_json);
+                const auto record = json_access::parse(snapshot.normalized_json).value();
                 const auto& selector = record.at("data").at("source");
-                if (selector.value("path", Json{}) == file.path) {
+                if ((selector.contains("path") ? selector.at("path") : Json::null()) == file.path) {
                     physical_owner = owner;
                     break;
                 }
@@ -560,7 +576,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
         const auto opened = open_yaml_source(text);
         if (!opened.accepted)
             return failure("Native entity reference source is invalid: " + file.path);
-        auto value = Json::parse(opened.source_json);
+        auto value = json_access::parse(opened.source_json).value();
         std::vector<YamlValueEdit> edits;
         if (file.path == "i18n/messages.yaml")
             // Dedicated structured-Message remapping below owns these
@@ -576,7 +592,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
                     return failure("Editor metadata already uses the destination entity ID.");
                 edits.push_back(
                     {"/recordMetadata/" + pointer_segment(family) + "/" + pointer_segment(to_id),
-                     meta.dump(), YamlCommentDisposition::Keep, std::nullopt,
+                     json_access::dump(meta), YamlCommentDisposition::Keep, std::nullopt,
                      YamlEditOperation::Add});
             }
             edits.push_back(
@@ -594,22 +610,26 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
             const auto owner_id = owner_family == "layouts" ? rest.substr(0, rest.find('/'))
                                                             : rest.substr(0, rest.size() - 5);
             const auto found = normalized_records.find(owner_family + "/" + owner_id);
-            if (found != normalized_records.end())
-                normalized = Json::parse(found->second.normalized_json);
+            if (found != normalized_records.end()) {
+                auto parsed = json_access::parse(found->second.normalized_json);
+                if (!parsed)
+                    return failure("Native entity reference source is invalid: " + file.path);
+                normalized = std::move(*parsed);
+            }
         } else if (file.path == "project.yaml") {
-            normalized = Json::parse(session.snapshot().normalized_json);
+            normalized = json_access::parse(session.snapshot().normalized_json).value();
         } else if (file.path == "i18n/project.yaml") {
             const auto admitted = validate_yaml_source("WorkspaceLocalizationPolicy",
                                                        opened.source_json, "i18n/project.yaml");
             if (admitted.accepted)
-                normalized = Json::parse(admitted.effective_json);
+                normalized = json_access::parse(admitted.effective_json).value();
         } else if (file.path == "typography.yaml" || file.path.starts_with("i18n/assets/")) {
             const auto contract = file.path == "typography.yaml" ? "WorkspaceTypography"
                                                                  : "WorkspaceLocalizationAssets";
             const auto admitted = validate_yaml_source(contract, opened.source_json);
             if (!admitted.accepted)
                 return failure("Native entity reference source is invalid: " + file.path);
-            normalized = Json::parse(admitted.effective_json);
+            normalized = json_access::parse(admitted.effective_json).value();
         }
         if (!force)
             reference_rewrites(value, "", family, owner_family, id, rename ? to_id : std::string{},
@@ -622,18 +642,18 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
                 prefix = "/localization/translations/" +
                          pointer_segment(std::filesystem::path(file.path).stem().string());
             if (!prefix.empty())
-                for (const auto& usage : usage_result.at("usages")) {
-                    const auto path = usage.value("sourcePath", std::string{});
-                    if (usage.value("role", std::string{}) != "active-text-icon" ||
+                for (const auto& usage : usage_result.at("usages").array_range()) {
+                    const auto path = json_access::value_or(usage, "sourcePath", std::string{});
+                    if (json_access::value_or(usage, "role", std::string{}) != "active-text-icon" ||
                         !path.starts_with(prefix + "/") ||
                         (file.path == "i18n/messages.yaml" &&
                          !path.starts_with("/localization/messages/")))
                         continue;
                     const auto physical = path.substr(prefix.size());
-                    const auto pointer = Json::json_pointer(physical);
-                    if (!value.contains(pointer) || !value.at(pointer).is_string())
+                    const auto pointer = jp::json_pointer(physical);
+                    if (!jp::contains(value, pointer) || !jp::get(value, pointer).is_string())
                         return failure("Native icon usage no longer matches its source: " + path);
-                    rewrite_icon_text(value.at(pointer).get<std::string>(), physical, id,
+                    rewrite_icon_text(jp::get(value, pointer).as<std::string>(), physical, id,
                                       rename ? to_id : std::string{}, edits, uncertain);
                 }
         }
@@ -674,21 +694,23 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
         (!request.contains("sourceRevision") || request.at("sourceRevision") != revision))
         return failure("Structural mutation requires an exact source revision.");
     auto opened = open_yaml_source(source);
-    if (!opened.accepted || !Json::parse(opened.source_json).is_object() ||
-        Json::parse(opened.source_json).value("id", std::string{}) != id)
+    if (!opened.accepted || !json_access::parse(opened.source_json).value().is_object() ||
+        json_access::value_or(json_access::parse(opened.source_json).value(), "id",
+                              std::string{}) != id)
         return failure("Native entity physical owner identity does not match.");
     std::string target_source;
     if (rename) {
-        std::vector<YamlValueEdit> edits{{"/id", Json(to_id).dump(), YamlCommentDisposition::Keep,
-                                          std::nullopt, YamlEditOperation::Replace}};
-        auto own_record = Json::parse(opened.source_json);
+        std::vector<YamlValueEdit> edits{{"/id", json_access::dump(Json(to_id)),
+                                          YamlCommentDisposition::Keep, std::nullopt,
+                                          YamlEditOperation::Replace}};
+        auto own_record = json_access::parse(opened.source_json).value();
         own_record.erase("id");
         own_record.erase("label");
         if (own_record.contains("data") && own_record.at("data").is_object())
             own_record["data"].erase("displayName");
         std::vector<std::string> own_uncertain;
         const auto own_normalized =
-            Json::parse(normalized_records.at(family + "/" + id).normalized_json);
+            json_access::parse(normalized_records.at(family + "/" + id).normalized_json).value();
         reference_rewrites(own_record, "", family, family, id, to_id, edits, own_uncertain,
                            &own_normalized);
         classify_uncertain(from_path, own_uncertain);
@@ -713,8 +735,12 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
         return failure("Possible source reference requires "
                        "--allow-possible-source-references: " +
                        *possible_sources.begin());
-    Json result{{"ok", true},        {"collection", family},       {"id", id},
-                {"dryRun", dry_run}, {"sourceRevision", revision}, {"writes", Json::array()}};
+    Json result = Json::object({{"ok", true},
+                                {"collection", family},
+                                {"id", id},
+                                {"dryRun", dry_run},
+                                {"sourceRevision", revision},
+                                {"writes", Json::array()}});
     result["usages"] = usage_result.at("usages");
     if (rename)
         result["toId"] = to_id;
@@ -756,7 +782,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
     const auto opened_messages = open_yaml_source(messages_source);
     if (!opened_messages.accepted)
         return failure("Cannot inspect structured Message identities before entity mutation.");
-    const auto document = Json::parse(opened_messages.source_json);
+    const auto document = json_access::parse(opened_messages.source_json).value();
     if (!document.contains("structuredMessageIds") ||
         !document.at("structuredMessageIds").is_object())
         return failure("Localization Message identity map is not a canonical mapping.");
@@ -768,7 +794,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
             continue;
         const auto new_path = rename ? new_prefix + path.substr(original_prefix.size()) : "";
         const auto id_value = identities.contains(path)
-                                  ? identities.at(path).get<std::string>()
+                                  ? identities.at(path).as<std::string>()
                                   : native_localization_structured_message_id(path);
         if (!rename) {
             // Unlike a rename, deletion has no surviving semantic path to
@@ -787,7 +813,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
                     if (!locale.accepted)
                         return failure(
                             "Cannot verify dependent translation before record deletion.");
-                    if (Json::parse(locale.source_json).contains(id_value))
+                    if (json_access::parse(locale.source_json).value().contains(id_value))
                         return failure("Deletion would orphan translated structured Message " +
                                        id_value + " without a native repair plan.");
                 }
@@ -803,8 +829,9 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
                                      pointer_segment(new_path));
             next_identities[new_path] = id_value;
             identity_edits.push_back({"/structuredMessageIds/" + pointer_segment(new_path),
-                                      Json(id_value).dump(), YamlCommentDisposition::Keep,
-                                      std::nullopt, YamlEditOperation::Add});
+                                      json_access::dump(Json(id_value)),
+                                      YamlCommentDisposition::Keep, std::nullopt,
+                                      YamlEditOperation::Add});
         }
         if (identities.contains(path)) {
             next_identities.erase(path);
@@ -822,7 +849,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
     if (flow_identities) {
         identity_edits.clear();
         if (next_identities != identities)
-            identity_edits.push_back({"/structuredMessageIds", next_identities.dump(),
+            identity_edits.push_back({"/structuredMessageIds", json_access::dump(next_identities),
                                       YamlCommentDisposition::Keep, std::nullopt,
                                       YamlEditOperation::Replace, true});
     }
@@ -847,10 +874,10 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
                            .create_source = target_source,
                            .erase = false});
     if (family == "layouts") {
-        const auto source_record = Json::parse(opened.source_json);
+        const auto source_record = json_access::parse(opened.source_json).value();
         const auto& data = source_record.at("data");
         for (const char* channel : {"rml", "rcss", "lua"}) {
-            const auto mode = data.at(channel).at("sourceMode").get<std::string>();
+            const auto mode = data.at(channel).at("sourceMode").as<std::string>();
             if (mode != "file")
                 continue;
             const auto current_path = "records/layouts/" + id + "/layout." + channel;
@@ -885,15 +912,15 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
         else
             plan_writes.push_back(target.path);
     }
-    std::sort(plan_writes.begin(), plan_writes.end());
-    std::sort(plan_deletes.begin(), plan_deletes.end());
+    std::sort(plan_writes.array_range().begin(), plan_writes.array_range().end());
+    std::sort(plan_deletes.array_range().begin(), plan_deletes.array_range().end());
     Json repairs = Json::array();
     for (const auto& repair : reference_repairs)
         repairs.push_back(repair);
-    result["plan"] = {{"writes", plan_writes},
-                      {"deletes", plan_deletes},
-                      {"moves", Json::array()},
-                      {"referenceRepairs", std::move(repairs)}};
+    result["plan"] = Json::object({{"writes", plan_writes},
+                                   {"deletes", plan_deletes},
+                                   {"moves", Json::array()},
+                                   {"referenceRepairs", std::move(repairs)}});
     if (dry_run)
         return result;
     YamlTransactionService transaction(root);
@@ -923,9 +950,10 @@ std::string reference_role(std::string_view path)
 {
     static const auto roles = [] {
         std::vector<std::pair<std::regex, std::string>> result;
-        for (const auto& rule : Json::parse(structural_reference_rules_json()))
-            result.emplace_back(std::regex(rule.at("pattern").get<std::string>()),
-                                rule.at("role").get<std::string>());
+        const auto rules = json_access::parse(structural_reference_rules_json()).value();
+        for (const auto& rule : rules.array_range())
+            result.emplace_back(std::regex(rule.at("pattern").as<std::string>()),
+                                rule.at("role").as<std::string>());
         result.emplace_back(std::regex(R"(/materials/[^/]+/data/base/material/\$ref$)"),
                             "material-base");
         result.emplace_back(
@@ -965,23 +993,23 @@ void collect_lua_literal_usage(std::string_view source, const std::string& path,
     const auto separator = owner.find('/');
     const auto source_key =
         owner.starts_with("@project:")
-            ? Json::array({"project-field", owner.substr(9)}).dump()
-            : Json::array({"record", owner.substr(0, separator), owner.substr(separator + 1)})
-                  .dump();
-    const auto target_key = Json::array({"record", collection, id}).dump();
+            ? json_access::dump(Json::array({"project-field", owner.substr(9)}))
+            : json_access::dump(
+                  Json::array({"record", owner.substr(0, separator), owner.substr(separator + 1)}));
+    const auto target_key = json_access::dump(Json::array({"record", collection, id}));
     for (const auto& [classification, occurrence] : selected) {
         const auto role = classification == "possible-lexical" ? "lua-possible-reference"
                                                                : "lua-recognized-reference";
-        usages.push_back({{"edgeId", Json::array({source_key, path, target_key, role}).dump()},
-                          {"role", role},
-                          {"sourcePath", std::string(source_url)},
-                          {"sourceUrl", std::string(source_url)},
-                          {"classification", classification},
-                          {"location",
-                           {{"line", occurrence->line},
-                            {"column", occurrence->column},
-                            {"endLine", occurrence->end_line},
-                            {"endColumn", occurrence->end_column}}}});
+        usages.push_back(Json::object(
+            {{"edgeId", json_access::dump(Json::array({source_key, path, target_key, role}))},
+             {"role", role},
+             {"sourcePath", std::string(source_url)},
+             {"sourceUrl", std::string(source_url)},
+             {"classification", classification},
+             {"location", Json::object({{"line", occurrence->line},
+                                        {"column", occurrence->column},
+                                        {"endLine", occurrence->end_line},
+                                        {"endColumn", occurrence->end_column}})}}));
     }
 }
 
@@ -998,21 +1026,21 @@ void collect_native_usages(const Json& record, const std::string& path, const st
         return;
     if (!record.is_object())
         return;
-    const auto kind = record.value("kind", Json{});
+    const auto kind = (record.contains("kind") ? record.at("kind") : Json::null());
     if ((kind == "lua" || kind == "lua-predicate" || kind == "lua-expression" ||
          kind == "run-lua" || kind == "run-lua-effect" ||
-         record.value("type", Json{}) == "run-lua") &&
+         (record.contains("type") ? record.at("type") : Json::null()) == "run-lua") &&
         record.contains("source") && record.at("source").is_string())
-        collect_lua_literal_usage(record.at("source").get<std::string>(), path + "/source", owner,
+        collect_lua_literal_usage(record.at("source").as<std::string>(), path + "/source", owner,
                                   id, collection, usages);
     if (path.ends_with("/data/lua") && record.contains("sourceText") &&
         record.at("sourceText").is_string())
-        collect_lua_literal_usage(record.at("sourceText").get<std::string>(), path + "/sourceText",
+        collect_lua_literal_usage(record.at("sourceText").as<std::string>(), path + "/sourceText",
                                   owner, id, collection, usages);
     if (owner.starts_with("layouts/") && path.ends_with("/data/rml") &&
-        record.value("sourceMode", std::string{}) == "inline" && record.contains("sourceText") &&
-        record.at("sourceText").is_string())
-        collect_lua_literal_usage(record.at("sourceText").get<std::string>(), path + "/sourceText",
+        json_access::value_or(record, "sourceMode", std::string{}) == "inline" &&
+        record.contains("sourceText") && record.at("sourceText").is_string())
+        collect_lua_literal_usage(record.at("sourceText").as<std::string>(), path + "/sourceText",
                                   owner, id, collection, usages,
                                   "project:/records/layouts/" +
                                       owner.substr(sizeof("layouts/") - 1) + "/layout.rml",
@@ -1020,16 +1048,17 @@ void collect_native_usages(const Json& record, const std::string& path, const st
     const auto source_key_for = [&] {
         const auto split = owner.find('/');
         return owner.starts_with("@project:")
-                   ? Json::array({"project-field", owner.substr(9)}).dump()
-                   : Json::array({"record", owner.substr(0, split), owner.substr(split + 1)})
-                         .dump();
+                   ? json_access::dump(Json::array({"project-field", owner.substr(9)}))
+                   : json_access::dump(
+                         Json::array({"record", owner.substr(0, split), owner.substr(split + 1)}));
     };
-    if (collection == "assets" && record.value("markup", Json{}) == "active-text" &&
+    if (collection == "assets" &&
+        (record.contains("markup") ? record.at("markup") : Json::null()) == "active-text" &&
         record.contains("source") && record.at("source").is_object()) {
         const auto& source = record.at("source");
-        if (source.value("kind", Json{}) == "inline" && source.contains("text") &&
-            source.at("text").is_string()) {
-            const auto text = source.at("text").get<std::string>();
+        if ((source.contains("kind") ? source.at("kind") : Json::null()) == "inline" &&
+            source.contains("text") && source.at("text").is_string()) {
+            const auto text = source.at("text").as<std::string>();
             bool used = false;
             visit_inline_icon_ids(
                 text, [&](std::string_view operand, std::size_t) { used |= operand == id; });
@@ -1040,57 +1069,62 @@ void collect_native_usages(const Json& record, const std::string& path, const st
                             path.ends_with("/text/content")
                         ? "stage-text-icon"
                         : "active-text-icon";
-                usages.push_back(
-                    {{"edgeId", Json::array({source_key_for(), pointer,
-                                             Json::array({"record", collection, id}).dump(), role})
-                                    .dump()},
+                usages.push_back(Json::object(
+                    {{"edgeId",
+                      json_access::dump(Json::array(
+                          {source_key_for(), pointer,
+                           json_access::dump(Json::array({"record", collection, id})), role}))},
                      {"role", role},
-                     {"sourcePath", pointer}});
+                     {"sourcePath", pointer}}));
             }
         }
     }
     const bool flow = (path.ends_with("/completion") || path.ends_with("/continuation") ||
                        path == "/entrypoint") &&
-                      kind.is_string() && kind.get<std::string>() + "s" == collection;
+                      kind.is_string() && kind.as<std::string>() + "s" == collection;
     const bool explicit_dependency =
-        kind == "record" && record.value("collection", Json{}) == collection;
-    if ((flow || explicit_dependency) && record.value("id", Json{}) == id) {
+        kind == "record" &&
+        (record.contains("collection") ? record.at("collection") : Json::null()) == collection;
+    if ((flow || explicit_dependency) &&
+        (record.contains("id") ? record.at("id") : Json::null()) == id) {
         const auto role = path == "/entrypoint" ? "entrypoint"
                           : flow                ? "flow-target"
                                                 : "lua-explicit-reference";
-        usages.push_back(
-            {{"edgeId", Json::array({source_key_for(), path,
-                                     Json::array({"record", collection, id}).dump(), role})
-                            .dump()},
+        usages.push_back(Json::object(
+            {{"edgeId", json_access::dump(Json::array(
+                            {source_key_for(), path,
+                             json_access::dump(Json::array({"record", collection, id})), role}))},
              {"role", role},
-             {"sourcePath", path}});
+             {"sourcePath", path}}));
     }
     if (record.contains("$ref") && record.at("$ref").is_object()) {
         const auto& reference = record.at("$ref");
-        if (reference.value("collection", std::string{}) == collection &&
-            reference.value("id", std::string{}) == id) {
+        if (json_access::value_or(reference, "collection", std::string{}) == collection &&
+            json_access::value_or(reference, "id", std::string{}) == id) {
             const auto pointer = path + "/$ref";
             const auto role = reference_role(pointer);
             const auto source_key = source_key_for();
-            const auto target_key = Json::array({"record", collection, id}).dump();
-            usages.push_back(
-                {{"edgeId", Json::array({source_key, pointer, target_key, role}).dump()},
+            const auto target_key = json_access::dump(Json::array({"record", collection, id}));
+            usages.push_back(Json::object(
+                {{"edgeId",
+                  json_access::dump(Json::array({source_key, pointer, target_key, role}))},
                  {"role", role},
-                 {"sourcePath", pointer}});
+                 {"sourcePath", pointer}}));
         }
         return;
     }
     if (record.contains("$var") && collection == "variables" && record.at("$var") == id) {
         const auto pointer = path + "/$var";
         const auto source_key = source_key_for();
-        const auto target_key = Json::array({"record", collection, id}).dump();
-        usages.push_back(
-            {{"edgeId", Json::array({source_key, pointer, target_key, "variable-ref"}).dump()},
+        const auto target_key = json_access::dump(Json::array({"record", collection, id}));
+        usages.push_back(Json::object(
+            {{"edgeId",
+              json_access::dump(Json::array({source_key, pointer, target_key, "variable-ref"}))},
              {"role", "variable-ref"},
-             {"sourcePath", pointer}});
+             {"sourcePath", pointer}}));
         return;
     }
-    for (const auto& [key, child] : record.items())
+    for (const auto& [key, child] : record.object_range())
         collect_native_usages(child, path + "/" + pointer_segment(key), owner, id, collection,
                               usages);
 }
@@ -1099,30 +1133,31 @@ void collect_message_icon_usages(const Json& entry, const std::string& base,
                                  const std::string& locale, const std::string& message,
                                  const std::string& id, bool catalog, Json& usages)
 {
-    const auto source = Json::array({"localization-message", locale, message}).dump();
-    const auto target = Json::array({"record", "assets", id}).dump();
+    const auto source = json_access::dump(Json::array({"localization-message", locale, message}));
+    const auto target = json_access::dump(Json::array({"record", "assets", id}));
     const auto append = [&](const Json& value, const std::string& field, const std::string& path) {
         if (!value.is_object() || !value.contains(field) || !value.at(field).is_string())
             return;
         bool used = false;
         visit_inline_icon_ids(
-            value.at(field).get_ref<const std::string&>(),
+            value.at(field).as_string_view(),
             [&](std::string_view operand, std::size_t) { used |= operand == id; });
         if (used)
-            usages.push_back(
-                {{"edgeId", Json::array({source, path, target, "active-text-icon"}).dump()},
+            usages.push_back(Json::object(
+                {{"edgeId",
+                  json_access::dump(Json::array({source, path, target, "active-text-icon"}))},
                  {"role", "active-text-icon"},
-                 {"sourcePath", path}});
+                 {"sourcePath", path}}));
     };
     const std::string field = catalog ? "source" : "text";
     append(entry, field, base + "/" + field);
     const auto pattern = [&](const auto& self, const Json& value, const std::string& path) -> void {
         if (!value.is_object())
             return;
-        if (value.value("kind", Json{}) == "text")
+        if ((value.contains("kind") ? value.at("kind") : Json::null()) == "text")
             append(value, "text", path + "/text");
         if (value.contains("cases") && value.at("cases").is_object())
-            for (const auto& [key, child] : value.at("cases").items())
+            for (const auto& [key, child] : value.at("cases").object_range())
                 self(self, child, path + "/cases/" + pointer_segment(key));
     };
     if (entry.is_object() && entry.contains("pattern"))
@@ -1136,8 +1171,8 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
     if (!request.contains("collection") || !request.at("collection").is_string() ||
         !request.contains("id") || !request.at("id").is_string())
         return failure("Native usages requires a collection and ID.");
-    const auto collection = request.at("collection").get<std::string>();
-    const auto id = request.at("id").get<std::string>();
+    const auto collection = request.at("collection").as<std::string>();
+    const auto id = request.at("id").as<std::string>();
     if (collection != "assets" && !default_entity_source_json(collection))
         return failure("Native usages collection is not registered.");
     if (!already_validated)
@@ -1170,7 +1205,7 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
     for (const auto& [owner, snapshot] : records) {
         if (snapshot.normalized_json.empty())
             return failure("Native usages cannot inspect an invalid record dependency.");
-        const auto record = Json::parse(snapshot.normalized_json);
+        const auto record = json_access::parse(snapshot.normalized_json).value();
         if (record.contains("data"))
             collect_native_usages(record.at("data"), "/" + owner + "/data", owner, id, collection,
                                   usages);
@@ -1187,29 +1222,31 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
                 presentation.at("inputRegions").is_array()) {
                 const auto& visual = presentation.at("visual");
                 const auto field =
-                    visual.value("kind", std::string{}) == "animation" ? "animation" : "image";
+                    json_access::value_or(visual, "kind", std::string{}) == "animation"
+                        ? "animation"
+                        : "image";
                 if ((std::string_view(field) == "animation" ? "animations" : "assets") ==
                         collection &&
                     visual.contains(field) && visual.at(field).is_object() &&
                     visual.at(field).contains("$ref") && visual.at(field).at("$ref").is_object() &&
-                    visual.at(field).at("$ref").value("id", std::string{}) == id) {
-                    const auto target_key = Json::array({"record", collection, id}).dump();
+                    json_access::value_or(visual.at(field).at("$ref"), "id", std::string{}) == id) {
+                    const auto target_key =
+                        json_access::dump(Json::array({"record", collection, id}));
                     const auto pointer =
                         "/" + owner + "/data/presentation/visual/" + field + "/$ref";
-                    for (const auto& hotspot : presentation.at("inputRegions")) {
+                    for (const auto& hotspot : presentation.at("inputRegions").array_range()) {
                         if (!hotspot.is_object() || !hotspot.contains("id") ||
                             !hotspot.at("id").is_string())
                             continue;
-                        const auto source_key =
-                            Json::array({"nested", "interactables",
-                                         owner.substr(sizeof("interactables/") - 1),
-                                         "interactable-hotspot", hotspot.at("id")})
-                                .dump();
-                        usages.push_back({{"edgeId", Json::array({source_key, pointer, target_key,
-                                                                  "hotspot-source-image"})
-                                                         .dump()},
-                                          {"role", "hotspot-source-image"},
-                                          {"sourcePath", pointer}});
+                        const auto source_key = json_access::dump(Json::array(
+                            {"nested", "interactables", owner.substr(sizeof("interactables/") - 1),
+                             "interactable-hotspot", hotspot.at("id")}));
+                        usages.push_back(Json::object(
+                            {{"edgeId",
+                              json_access::dump(Json::array(
+                                  {source_key, pointer, target_key, "hotspot-source-image"}))},
+                             {"role", "hotspot-source-image"},
+                             {"sourcePath", pointer}}));
                     }
                 }
             }
@@ -1217,9 +1254,10 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
         if (owner.starts_with("scripts/") && record.contains("data") &&
             record.at("data").is_object() && record.at("data").contains("source")) {
             const auto& source = record.at("data").at("source");
-            if (!source.is_object() || source.value("kind", std::string{}) != "project-file")
+            if (!source.is_object() ||
+                json_access::value_or(source, "kind", std::string{}) != "project-file")
                 continue;
-            const auto physical = source.value("path", std::string{});
+            const auto physical = json_access::value_or(source, "path", std::string{});
             const auto candidate = std::filesystem::path(physical);
             if (!physical.starts_with("scripts/") || candidate.is_absolute() ||
                 candidate != candidate.lexically_normal() ||
@@ -1235,12 +1273,12 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
                                       usages, "project:/" + physical);
         }
     }
-    const auto manifest = Json::parse(session.snapshot().normalized_json);
+    const auto manifest = json_access::parse(session.snapshot().normalized_json).value();
     const auto project_field = [&](const std::string& path) {
-        const auto pointer = Json::json_pointer(path);
-        if (manifest.contains(pointer))
-            collect_native_usages(manifest.at(pointer), path, "@project:" + path, id, collection,
-                                  usages);
+        const auto pointer = jp::json_pointer(path);
+        if (jp::contains(manifest, pointer))
+            collect_native_usages(jp::get(manifest, pointer), path, "@project:" + path, id,
+                                  collection, usages);
     };
     for (const auto* path : {"/bootstrapModule", "/entrypoint", "/undefinedInteractionProgram",
                              "/prefetchHints", "/settings/display", "/settings/accessibility",
@@ -1251,19 +1289,20 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
         if (auto typography = RoomSession::open_typography_source(root, error)) {
             const auto state = typography->snapshot();
             if (state.valid)
-                collect_native_usages(Json::parse(state.normalized_json), "/typography",
-                                      "@project:/typography", id, collection, usages);
+                collect_native_usages(json_access::parse(state.normalized_json).value(),
+                                      "/typography", "@project:/typography", id, collection,
+                                      usages);
             else
                 return failure("Native usages cannot certify Typography references.");
         } else
             return failure("Native usages cannot open Typography: " + error);
     }
-    const auto systems = Json::json_pointer("/settings/ui/systemLayouts");
-    if (manifest.contains(systems))
-        for (const auto& [role, _] : manifest.at(systems).items())
+    const auto systems = jp::json_pointer("/settings/ui/systemLayouts");
+    if (jp::contains(manifest, systems))
+        for (const auto& [role, _] : jp::get(manifest, systems).object_range())
             project_field("/settings/ui/systemLayouts/" + pointer_segment(role));
     if (manifest.contains("interactableInstances"))
-        for (const auto& [instance, _] : manifest.at("interactableInstances").items())
+        for (const auto& [instance, _] : manifest.at("interactableInstances").object_range())
             project_field("/interactableInstances/" + pointer_segment(instance));
     // The validated disk session already computed the effective model.
     // Preserve the conservative standalone fallback for unadmitted evidence.
@@ -1275,24 +1314,25 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
     if (!localization.accepted && collection == "assets")
         return failure("Native usages cannot certify localization references.");
     if (localization.accepted) {
-        const auto model = Json::parse(localization.effective_json);
+        const auto model = json_access::parse(localization.effective_json).value();
         if (collection == "assets") {
             NativeActiveTextBindings bindings;
             for (const auto& [owner, snapshot] : records)
                 bindings.merge(native_active_text_bindings(snapshot.normalized_json, "/" + owner));
-            bindings.merge(native_active_text_bindings(manifest.dump(), ""));
+            bindings.merge(native_active_text_bindings(json_access::dump(manifest), ""));
             const auto active_ids =
                 native_active_text_message_ids(bindings, localization.effective_json);
             if (model.contains("messages") && model.at("messages").is_object())
-                for (const auto& [message, entry] : model.at("messages").items())
+                for (const auto& [message, entry] : model.at("messages").object_range())
                     if (active_ids.contains(message))
                         collect_message_icon_usages(
                             entry, "/localization/messages/" + pointer_segment(message),
-                            model.value("sourceLocale", std::string{}), message, id, true, usages);
+                            json_access::value_or(model, "sourceLocale", std::string{}), message,
+                            id, true, usages);
             if (model.contains("translations") && model.at("translations").is_object())
-                for (const auto& [locale, entries] : model.at("translations").items())
+                for (const auto& [locale, entries] : model.at("translations").object_range())
                     if (entries.is_object())
-                        for (const auto& [message, entry] : entries.items())
+                        for (const auto& [message, entry] : entries.object_range())
                             if (active_ids.contains(message))
                                 collect_message_icon_usages(entry,
                                                             "/localization/translations/" +
@@ -1301,7 +1341,7 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
                                                             locale, message, id, false, usages);
         }
         if (model.contains("locales"))
-            for (const auto& [locale, definition] : model.at("locales").items())
+            for (const auto& [locale, definition] : model.at("locales").object_range())
                 if (definition.contains("fontStack")) {
                     const auto path =
                         "/localization/locales/" + pointer_segment(locale) + "/fontStack";
@@ -1309,11 +1349,12 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
                                           collection, usages);
                 }
     }
-    std::sort(usages.begin(), usages.end(), [](const Json& left, const Json& right) {
-        return std::tie(left.at("sourcePath"), left.at("edgeId")) <
-               std::tie(right.at("sourcePath"), right.at("edgeId"));
-    });
-    return {{"ok", true}, {"collection", collection}, {"id", id}, {"usages", usages}};
+    std::sort(usages.array_range().begin(), usages.array_range().end(),
+              [](const Json& left, const Json& right) {
+                  return std::tie(left.at("sourcePath"), left.at("edgeId")) <
+                         std::tie(right.at("sourcePath"), right.at("edgeId"));
+              });
+    return Json::object({{"ok", true}, {"collection", collection}, {"id", id}, {"usages", usages}});
 }
 
 Json native_project_entity(const Json& request, ProjectSession& session,
@@ -1321,11 +1362,11 @@ Json native_project_entity(const Json& request, ProjectSession& session,
 {
     if (!request.contains("collection") || !request.at("collection").is_string() ||
         !request.contains("id") || !request.at("id").is_string() ||
-        (request.contains("dryRun") && !request.at("dryRun").is_boolean()))
+        (request.contains("dryRun") && !request.at("dryRun").is_bool()))
         return failure("Native entity operation requires a valid collection and record ID.");
-    const auto action = request.at("action").get<std::string>();
-    const auto family = request.at("collection").get<std::string>();
-    const auto id = request.at("id").get<std::string>();
+    const auto action = request.at("action").as<std::string>();
+    const auto family = request.at("collection").as<std::string>();
+    const auto id = request.at("id").as<std::string>();
     if (!canonical_id(id))
         return failure("Entity ID must be canonical lowercase kebab-case.");
     // Check the collection before it is ever used as a physical path segment.
@@ -1341,29 +1382,34 @@ Json native_project_entity(const Json& request, ProjectSession& session,
     if (action != "entity-create")
         return failure("Unsupported native structural entity operation.");
 
-    const bool dry_run = request.value("dryRun", true);
+    const bool dry_run = json_access::value_or(request, "dryRun", true);
     const auto validated = session.validate_project();
     if (!validated.valid)
         return failure("Native entity create requires a valid disk Project.");
     const auto path = source_path(family, id);
     if (std::filesystem::exists(root / path) || std::filesystem::is_symlink(root / path))
         return failure("An entity source already exists at the target path.");
-    const auto source = Json::parse(*template_json);
+    const auto source = json_access::parse(*template_json).value();
     if (!source.contains("source") || !source.at("source").is_string() ||
         !source.contains("labelPrefix") || !source.at("labelPrefix").is_string())
         return failure("Generated native entity source template is malformed.");
-    const auto label = source.at("labelPrefix").get<std::string>() + " " + id;
-    auto new_source = source.at("source").get<std::string>();
+    const auto label = source.at("labelPrefix").as<std::string>() + " " + id;
+    auto new_source = source.at("source").as<std::string>();
     replace_all(new_source, "nt-template-id", id);
     replace_all(new_source, "NovelTeaTemplateLabel", label);
     const auto opened = open_yaml_source(new_source);
     if (!opened.accepted)
         return failure("Generated source is not valid YAML: " + opened.error);
-    const auto record = Json::parse(opened.source_json);
-    if (record.value("id", std::string{}) != id || record.value("label", std::string{}) != label)
+    const auto record = json_access::parse(opened.source_json).value();
+    if (json_access::value_or(record, "id", std::string{}) != id ||
+        json_access::value_or(record, "label", std::string{}) != label)
         return failure("Native entity source identity changed during creation.");
-    Json result{{"ok", true},        {"collection", family}, {"id", id},
-                {"dryRun", dry_run}, {"sourcePath", path},   {"writes", Json::array()}};
+    Json result = Json::object({{"ok", true},
+                                {"collection", family},
+                                {"id", id},
+                                {"dryRun", dry_run},
+                                {"sourcePath", path},
+                                {"writes", Json::array()}});
 
     std::vector<YamlTransactionTarget> targets;
     targets.push_back({.path = path,
@@ -1375,7 +1421,7 @@ Json native_project_entity(const Json& request, ProjectSession& session,
     if (family == "layouts") {
         if (!source.contains("companions") || !source.at("companions").is_object())
             return failure("Missing generated Layout companion source metadata.");
-        for (const auto& [leaf, content] : source.at("companions").items()) {
+        for (const auto& [leaf, content] : source.at("companions").object_range()) {
             if ((leaf != "layout.rml" && leaf != "layout.rcss" && leaf != "layout.lua") ||
                 !content.is_string())
                 return failure("Malformed generated Layout companion source.");
@@ -1383,7 +1429,7 @@ Json native_project_entity(const Json& request, ProjectSession& session,
                                .expected_revision = "absent",
                                .baseline_source = "",
                                .edits = {},
-                               .create_source = content.get<std::string>(),
+                               .create_source = content.as<std::string>(),
                                .erase = false});
         }
         if (source.at("companions").size() != 3)
@@ -1392,11 +1438,11 @@ Json native_project_entity(const Json& request, ProjectSession& session,
     Json planned = Json::array();
     for (const auto& target : targets)
         planned.push_back(target.path);
-    std::sort(planned.begin(), planned.end());
-    result["plan"] = {{"writes", std::move(planned)},
-                      {"deletes", Json::array()},
-                      {"moves", Json::array()},
-                      {"referenceRepairs", Json::array({"/" + family + "/" + id})}};
+    std::sort(planned.array_range().begin(), planned.array_range().end());
+    result["plan"] = Json::object({{"writes", std::move(planned)},
+                                   {"deletes", Json::array()},
+                                   {"moves", Json::array()},
+                                   {"referenceRepairs", Json::array({"/" + family + "/" + id})}});
     if (dry_run)
         return result;
     YamlTransactionService transaction(root);

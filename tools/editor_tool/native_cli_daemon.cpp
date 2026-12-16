@@ -9,7 +9,7 @@
 #include "tooling_native_project_asset.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -43,8 +43,9 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
-using ProjectRequest = std::function<nlohmann::ordered_json(const nlohmann::ordered_json&)>;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
+using ProjectRequest = std::function<jsoncons::ojson(const jsoncons::ojson&)>;
 std::optional<Json> pinned_project;
 std::optional<Json>* active_validation_capture = nullptr;
 std::function<bool()> disposable_cancelled;
@@ -59,7 +60,7 @@ using NativeOperation = std::uint64_t (*)(const std::uint8_t*, std::uint64_t, st
 
 Json native_call(NativeOperation operation, const Json& request)
 {
-    const auto serialized = request.dump();
+    const auto serialized = json_access::dump(request);
     // The broker has stateful operations: a size probe would dispatch twice.
     // Reuse the response capacity across calls, but do not zero-initialize
     // 16 MiB on every fresh CLI process. The native operation writes exactly
@@ -72,13 +73,16 @@ Json native_call(NativeOperation operation, const Json& request)
                   response.get(), tooling::daemon::max_frame_bytes);
     if (length == 0 || length > tooling::daemon::max_frame_bytes)
         throw std::runtime_error("Native daemon reply exceeds the protocol frame limit.");
-    return Json::parse(response.get(), response.get() + static_cast<std::ptrdiff_t>(length));
+    return json_access::parse(
+               std::string_view(reinterpret_cast<const char*>(response.get()), length))
+        .value();
 }
 
 Json broker_context()
 {
-    Json result{{"build", build_identity.empty() ? "native-cli-dev" : std::string(build_identity)},
-                {"protocol", tooling::daemon::protocol_version}};
+    Json result = Json::object(
+        {{"build", build_identity.empty() ? "native-cli-dev" : std::string(build_identity)},
+         {"protocol", tooling::daemon::protocol_version}});
     // Only the explicit certification environment can isolate a test broker.
     if (const auto root = native_daemon_certification_runtime_root())
         result["runtimeRoot"] = *root;
@@ -89,7 +93,7 @@ Json broker_call(const Json& context, std::string_view action, const Json& field
 {
     Json request = context;
     request["action"] = action;
-    request.update(fields);
+    request.merge_or_update(fields);
     return tooling::daemon::execute_daemon_request(request);
 }
 
@@ -196,10 +200,10 @@ struct ScopedEnvironment {
         if (!supplied.is_object())
             throw std::invalid_argument("Native Project environment must be an object.");
         Environment next;
-        for (const auto& [key, value] : supplied.items()) {
+        for (const auto& [key, value] : supplied.object_range()) {
             if (key.empty() || key.find('=') != std::string::npos || !value.is_string())
                 throw std::invalid_argument("Malformed native Project environment entry.");
-            next.emplace(key, value.get<std::string>());
+            next.emplace(key, value.as<std::string>());
         }
         try {
             apply(next);
@@ -244,14 +248,14 @@ int report_failure(std::string_view message, bool json)
     if (!json) {
         std::cerr << "[error] DAEMON_BROKER /: " << message << '\n';
     } else {
-        std::cout << Json{{"success", false},
+        std::cout << json_access::dump(Json::object(
+                         {{"success", false},
                           {"exitCode", 70},
                           {"protocolVersion", 1},
-                          {"diagnostics", Json::array({{{"code", "DAEMON_BROKER"},
-                                                        {"severity", "error"},
-                                                        {"path", "/"},
-                                                        {"message", message}}})}}
-                         .dump()
+                          {"diagnostics", Json::array({Json::object({{"code", "DAEMON_BROKER"},
+                                                                     {"severity", "error"},
+                                                                     {"path", "/"},
+                                                                     {"message", message}})})}}))
                   << '\n';
     }
     return 70;
@@ -329,35 +333,38 @@ Json owner_authority_configuration(const std::filesystem::path& root)
         if (error)
             throw std::runtime_error("Cannot finish Project authority discovery.");
     }
-    return {{"authoritativePaths", std::move(authoritative)},
-            {"discoveryScopes",
-             Json::array({{{"root", "i18n"},
-                           {"extensions", Json::array({".yaml", ".json"})},
-                           {"excludedPrefixes", Json::array()}},
-                          {{"root", "records"},
-                           {"extensions", Json::array({".yaml", ".json", ".lua", ".rcss", ".rml"})},
-                           {"excludedPrefixes", Json::array()}},
-                          {{"root", "scripts"},
-                           {"extensions", Json::array({".lua"})},
-                           {"excludedPrefixes", Json::array()}},
-                          {{"root", "shaders"},
-                           {"extensions", Json::array({".sc", ".sh", ".inc", ".glsl", ".h"})},
-                           {"excludedPrefixes", Json::array()}},
-                          {{"root", "assets"},
-                           {"extensions", Json::array({"*"})},
-                           {"excludedPrefixes", Json::array()}}})}};
+    return Json::object(
+        {{"authoritativePaths", std::move(authoritative)},
+         {"discoveryScopes",
+          Json::array(
+              {Json::object({{"root", "i18n"},
+                             {"extensions", Json::array({".yaml", ".json"})},
+                             {"excludedPrefixes", Json::array()}}),
+               Json::object(
+                   {{"root", "records"},
+                    {"extensions", Json::array({".yaml", ".json", ".lua", ".rcss", ".rml"})},
+                    {"excludedPrefixes", Json::array()}}),
+               Json::object({{"root", "scripts"},
+                             {"extensions", Json::array({".lua"})},
+                             {"excludedPrefixes", Json::array()}}),
+               Json::object({{"root", "shaders"},
+                             {"extensions", Json::array({".sc", ".sh", ".inc", ".glsl", ".h"})},
+                             {"excludedPrefixes", Json::array()}}),
+               Json::object({{"root", "assets"},
+                             {"extensions", Json::array({"*"})},
+                             {"excludedPrefixes", Json::array()}})})}});
 }
 
 std::string native_validation_semantic_key()
 {
-    return Json{{"contract", "noveltea.authoring-validation.exact.native"},
-                {"cliVersion", version},
-                {"buildIdentity", build_identity},
-                {"compilerIdentity", compiler_identity},
-                {"validationProfile", "authoring"},
-                {"validationOptions", "default"},
-                {"validationConfiguration", "project-settings+native-font-coverage"}}
-        .dump();
+    return json_access::dump(
+        Json::object({{"contract", "noveltea.authoring-validation.exact.native"},
+                      {"cliVersion", version},
+                      {"buildIdentity", build_identity},
+                      {"compilerIdentity", compiler_identity},
+                      {"validationProfile", "authoring"},
+                      {"validationOptions", "default"},
+                      {"validationConfiguration", "project-settings+native-font-coverage"}}));
 }
 
 std::optional<Json> exact_public_validation_result(const Json& result,
@@ -367,35 +374,33 @@ std::optional<Json> exact_public_validation_result(const Json& result,
         if (!result.is_array() || result.size() != 3 || result[0] != captured->at("exitCode") ||
             !noveltea::tooling::exact_validation_result_reusable(*captured))
             return std::nullopt;
-        if (!result[2].get_ref<const std::string&>().empty() ||
-            !result[1].get_ref<const std::string&>().starts_with("{")) {
-            const auto [out, err] = human_diagnostic_output(
-                *captured, captured->at("humanMessage").get_ref<const std::string&>());
+        if (!result[2].as_string_view().empty() || !result[1].as_string_view().starts_with("{")) {
+            const auto [out, err] =
+                human_diagnostic_output(*captured, captured->at("humanMessage").as_string_view());
             if (result[1] != out || result[2] != err)
                 return std::nullopt;
         }
         return captured;
     }
-    if (!result.is_array() || result.size() != 3 || !result[0].is_number_integer() ||
-        !result[1].is_string() || !result[2].is_string() ||
-        !result[2].get_ref<const std::string&>().empty())
+    if (!result.is_array() || result.size() != 3 || !result[0].is_int64() ||
+        !result[1].is_string() || !result[2].is_string() || !result[2].as_string_view().empty())
         return std::nullopt;
-    auto structured = Json::parse(result[1].get_ref<const std::string&>(), nullptr, false);
+    auto structured = json_access::parse(result[1].as_string_view()).value_or(Json::null());
     if (!structured.is_object() || !structured.contains("success") ||
-        !structured["success"].is_boolean() || !structured.contains("diagnostics") ||
+        !structured["success"].is_bool() || !structured.contains("diagnostics") ||
         !structured["diagnostics"].is_array() ||
-        result[0].get<int>() != structured.value("exitCode", -1) ||
+        result[0].as<int>() != json_access::value_or(structured, "exitCode", -1) ||
         !noveltea::tooling::exact_validation_result_reusable(structured))
         return std::nullopt;
-    return Json{{"success", structured.at("success")},
-                {"exitCode", structured.at("exitCode")},
-                {"diagnostics", std::move(structured.at("diagnostics"))},
-                {"editorDiagnostics", Json::array()}};
+    return Json(Json::object({{"success", structured.at("success")},
+                              {"exitCode", structured.at("exitCode")},
+                              {"diagnostics", std::move(structured.at("diagnostics"))},
+                              {"editorDiagnostics", Json::array()}}));
 }
 
 bool native_validation_argv(const Json& payload)
 {
-    return payload.value("nativeValidationRequest", false);
+    return json_access::value_or(payload, "nativeValidationRequest", false);
 }
 
 Json run_owner_command(const Json& payload,
@@ -413,13 +418,13 @@ Json run_owner_command(const Json& payload,
         (!payload["ownerProjectRoot"].is_string() && !payload["ownerProjectRoot"].is_null()))
         throw std::runtime_error("Malformed native Project-owner invocation.");
     std::vector<std::string> argv{"--no-daemon"};
-    for (const auto& part : payload["argv"]) {
+    for (const auto& part : payload["argv"].array_range()) {
         if (!part.is_string())
             throw std::runtime_error("Malformed Project-owner argument.");
-        argv.push_back(part.get<std::string>());
+        argv.push_back(part.as<std::string>());
     }
     ScopedEnvironment environment(payload.at("environment"));
-    ScopedDirectory cwd(payload["cwd"].get_ref<const std::string&>());
+    ScopedDirectory cwd(payload["cwd"].as_string_view());
     if (pinned_project && native_daemon_certification_runtime_root()) {
         if (const char* barrier = std::getenv("NOVELTEA_CLI_CERTIFICATION_PINNED_BARRIER");
             barrier && *barrier) {
@@ -452,7 +457,7 @@ Json run_owner_command(const Json& payload,
         }
     }
     CapturedOutput capture;
-    std::istringstream input(payload.value("stdin", std::string{}));
+    std::istringstream input(json_access::value_or(payload, "stdin", std::string{}));
     struct RestoreInput {
         std::streambuf* previous = std::cin.rdbuf();
         ~RestoreInput()
@@ -496,8 +501,9 @@ std::optional<Json> parse_hidden_context(const std::vector<std::string>& argv, s
             throw std::invalid_argument("Unknown private daemon option.");
         }
     }
-    if (supplied.value("--daemon-build", std::string{}) != context["build"].get<std::string>() ||
-        supplied.value("--daemon-protocol", std::uint64_t{0}) !=
+    if (json_access::value_or(supplied, "--daemon-build", std::string{}) !=
+            context["build"].as<std::string>() ||
+        json_access::value_or(supplied, "--daemon-protocol", std::uint64_t{0}) !=
             tooling::daemon::protocol_version ||
         !supplied.contains("--daemon-idle-ms") || !supplied.contains("--project-session-idle-ms"))
         throw std::invalid_argument("Private daemon executable identity mismatch.");
@@ -520,15 +526,16 @@ std::optional<Json> parse_hidden_context(const std::vector<std::string>& argv, s
             (action == "__daemon-owner" && supplied.contains("--disposable-worker-id")) ||
             (action == "__daemon-disposable" && supplied.contains("--owner-worker-id")))
             throw std::invalid_argument("Malformed private worker invocation.");
-        worker_id = supplied[id_key].get<std::uint64_t>();
+        worker_id = supplied[id_key].as<std::uint64_t>();
     }
     return context;
 }
 
 void require_ok(const Json& response)
 {
-    if (!response.value("ok", false))
-        throw std::runtime_error(response.value("error", "Native daemon request failed."));
+    if (!json_access::value_or(response, "ok", false))
+        throw std::runtime_error(
+            json_access::value_or(response, "error", std::string("Native daemon request failed.")));
 }
 
 int broker_process(const Json& context)
@@ -562,36 +569,39 @@ void publish_project_snapshot(const Json& context, std::uint64_t worker_id,
         throw std::runtime_error("Unsupported native disposable preparation kind.");
     Json requests = Json::array();
     for (const auto& action : actions) {
-        nlohmann::ordered_json request{{"action", action}, {"projectRoot", request_root}};
+        jsoncons::ojson request =
+            jsoncons::ojson::object({{"action", action}, {"projectRoot", request_root}});
         if (kind == "shader" && std::string_view(action) == "project-validate")
             request["includeFontCoverageInputs"] = true;
-        requests.push_back({{"request", request}, {"response", project_request(request)}});
+        requests.push_back(
+            Json::object({{"request", json_access::to_sorted(request)},
+                          {"response", json_access::to_sorted(project_request(request))}}));
     }
-    const auto bytes =
-        Json{{"projectRoot", root}, {"requestRoot", request_root}, {"requests", requests}}.dump(
-            -1, ' ', true);
+    const auto bytes = json_access::dump_ascii(Json(Json::object(
+        {{"projectRoot", root}, {"requestRoot", request_root}, {"requests", requests}})));
     require_ok(broker_call(context, "owner-snapshot-begin",
-                           {{"ownerWorkerId", worker_id},
-                            {"sessionEpoch", session_epoch},
-                            {"generation", generation},
-                            {"ownerMetadata", "{}"}}));
+                           Json::object({{"ownerWorkerId", worker_id},
+                                         {"sessionEpoch", session_epoch},
+                                         {"generation", generation},
+                                         {"ownerMetadata", "{}"}})));
     constexpr std::size_t chunk_size = 192 * 1024;
     for (std::size_t offset = 0; offset < bytes.size(); offset += chunk_size)
-        require_ok(broker_call(
-            context, "owner-snapshot-chunk",
-            {{"ownerWorkerId", worker_id}, {"chunk", bytes.substr(offset, chunk_size)}}));
-    require_ok(broker_call(context, "owner-snapshot-commit", {{"ownerWorkerId", worker_id}}));
+        require_ok(broker_call(context, "owner-snapshot-chunk",
+                               Json::object({{"ownerWorkerId", worker_id},
+                                             {"chunk", bytes.substr(offset, chunk_size)}})));
+    require_ok(broker_call(context, "owner-snapshot-commit",
+                           Json::object({{"ownerWorkerId", worker_id}})));
 }
 
 int owner_process(const Json& context, std::uint64_t worker_id,
                   const std::function<int(const std::vector<std::string>&)>& run_local,
                   const ProjectRequest& project_request)
 {
-    const auto descriptor =
-        broker_call(context, "owner-snapshot-describe", {{"ownerWorkerId", worker_id}});
+    const auto descriptor = broker_call(context, "owner-snapshot-describe",
+                                        Json::object({{"ownerWorkerId", worker_id}}));
     require_ok(descriptor);
-    const std::string canonical_root = descriptor.at("canonicalRoot").get<std::string>();
-    const auto session_epoch = descriptor.at("coldSessionEpoch").get<std::uint64_t>();
+    const std::string canonical_root = descriptor.at("canonicalRoot").as<std::string>();
+    const auto session_epoch = descriptor.at("coldSessionEpoch").as<std::uint64_t>();
     std::optional<Json> last_manifest;
     std::optional<std::uint64_t> last_watcher_epoch;
     std::optional<std::uint64_t> last_idle_publication_generation;
@@ -610,41 +620,45 @@ int owner_process(const Json& context, std::uint64_t worker_id,
         if (profile_work)
             request["profileWork"] = true;
         const auto observed = broker_call(context, "owner-project-observe", request);
-        if (!observed.value("ok", false))
+        if (!json_access::value_or(observed, "ok", false))
             return std::nullopt; // The native command still diagnoses source errors.
         const auto& manifest = observed.at("manifest");
-        const auto watcher_epoch = observed.at("watcherEpoch").get<std::uint64_t>();
+        const auto watcher_epoch = observed.at("watcherEpoch").as<std::uint64_t>();
         if (!last_manifest || *last_manifest != manifest ||
             (last_watcher_epoch && *last_watcher_epoch != watcher_epoch)) {
             ++generation;
             require_ok(broker_call(context, "owner-project-generation",
-                                   {{"ownerWorkerId", worker_id},
-                                    {"sessionEpoch", session_epoch},
-                                    {"generation", generation}}));
+                                   Json::object({{"ownerWorkerId", worker_id},
+                                                 {"sessionEpoch", session_epoch},
+                                                 {"generation", generation}})));
             last_manifest = manifest;
         }
         last_watcher_epoch = watcher_epoch;
         return std::optional<Json>(std::in_place, observed);
     };
     for (;;) {
-        const auto next = broker_call(context, "owner-next", {{"ownerWorkerId", worker_id}});
+        const auto next =
+            broker_call(context, "owner-next", Json::object({{"ownerWorkerId", worker_id}}));
         require_ok(next);
-        if (next.value("stopped", false)) {
-            (void)native_call(noveltea_tooling_native_disk_project_validation_json,
-                              {{"projectRoot", canonical_root}, {"action", "release"}});
+        if (json_access::value_or(next, "stopped", false)) {
+            (void)native_call(
+                noveltea_tooling_native_disk_project_validation_json,
+                Json::object({{"projectRoot", canonical_root}, {"action", "release"}}));
             return 0;
         }
-        if (next.value("idle", false)) {
-            const auto permit =
-                broker_call(context, "owner-maintenance-permit", {{"ownerWorkerId", worker_id}});
-            if (permit.value("ok", false) && permit.value("allowed", false)) {
+        if (json_access::value_or(next, "idle", false)) {
+            const auto permit = broker_call(context, "owner-maintenance-permit",
+                                            Json::object({{"ownerWorkerId", worker_id}}));
+            if (json_access::value_or(permit, "ok", false) &&
+                json_access::value_or(permit, "allowed", false)) {
                 // Native disk validation owns the only persistent Project
                 // semantic session. Its maintenance action is a no-op for
                 // nonowners until the next nonblocking OS lease attempt.
-                const auto maintenance =
-                    native_call(noveltea_tooling_native_disk_project_validation_json,
-                                {{"projectRoot", canonical_root}, {"action", "maintenance"}});
-                if (maintenance.value("ok", false) && maintenance.value("ready", false) &&
+                const auto maintenance = native_call(
+                    noveltea_tooling_native_disk_project_validation_json,
+                    Json::object({{"projectRoot", canonical_root}, {"action", "maintenance"}}));
+                if (json_access::value_or(maintenance, "ok", false) &&
+                    json_access::value_or(maintenance, "ready", false) &&
                     (!last_idle_publication_generation ||
                      *last_idle_publication_generation != generation ||
                      last_idle_publication_watcher_epoch != last_watcher_epoch)) {
@@ -659,11 +673,11 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                             tooling::daemon::bundled_validation_inputs_revision();
                         std::optional<Json> captured;
                         const auto result = run_owner_command(
-                            {{"argv",
-                              Json::array({"--json", "--project", canonical_root, "validate"})},
-                             {"cwd", canonical_root},
-                             {"ownerProjectRoot", canonical_root},
-                             {"environment", Json::object()}},
+                            Json::object({{"argv", Json::array({"--json", "--project",
+                                                                canonical_root, "validate"})},
+                                          {"cwd", canonical_root},
+                                          {"ownerProjectRoot", canonical_root},
+                                          {"environment", Json::object()}}),
                             run_local, &captured);
                         const auto after = observe();
                         if (external_before &&
@@ -674,14 +688,14 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                             if (auto public_result =
                                     exact_public_validation_result(result, std::move(captured))) {
                                 (*public_result)["externalInputsRevision"] = *external_before;
-                                const auto published =
-                                    broker_call(context, "owner-idle-validation-result",
-                                                {{"ownerWorkerId", worker_id},
-                                                 {"sessionEpoch", session_epoch},
-                                                 {"generation", generation},
-                                                 {"semanticKey", native_validation_semantic_key()},
-                                                 {"validationResult", *public_result}});
-                                if (published.value("ok", false)) {
+                                const auto published = broker_call(
+                                    context, "owner-idle-validation-result",
+                                    Json::object({{"ownerWorkerId", worker_id},
+                                                  {"sessionEpoch", session_epoch},
+                                                  {"generation", generation},
+                                                  {"semanticKey", native_validation_semantic_key()},
+                                                  {"validationResult", *public_result}}));
+                                if (json_access::value_or(published, "ok", false)) {
                                     last_idle_publication_generation = generation;
                                     last_idle_publication_watcher_epoch = last_watcher_epoch;
                                 }
@@ -690,23 +704,25 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                     }
                 }
             }
-            const auto pending =
-                broker_call(context, "owner-needs-reconcile", {{"ownerWorkerId", worker_id}});
-            if (pending.value("ok", false) && pending.value("needsReconcile", false)) {
+            const auto pending = broker_call(context, "owner-needs-reconcile",
+                                             Json::object({{"ownerWorkerId", worker_id}}));
+            if (json_access::value_or(pending, "ok", false) &&
+                json_access::value_or(pending, "needsReconcile", false)) {
                 const auto before = generation;
                 (void)observe();
-                require_ok(broker_call(
-                    context, "owner-reconcile-complete",
-                    {{"ownerWorkerId", worker_id}, {"advanced", generation != before}}));
+                require_ok(broker_call(context, "owner-reconcile-complete",
+                                       Json::object({{"ownerWorkerId", worker_id},
+                                                     {"advanced", generation != before}})));
             }
             continue;
         }
-        const auto token = next.at("token").get<std::uint64_t>();
-        Json completion{{"ownerWorkerId", worker_id}, {"token", token}};
+        const auto token = next.at("token").as<std::uint64_t>();
+        Json completion = Json::object({{"ownerWorkerId", worker_id}, {"token", token}});
         try {
-            if (next.value("prepareDisposable", false)) {
+            if (json_access::value_or(next, "prepareDisposable", false)) {
                 const auto& payload = next.at("payload");
-                if (payload.value("nativeDisposableKind", std::string{}) == "comfyui") {
+                if (json_access::value_or(payload, "nativeDisposableKind", std::string{}) ==
+                    "comfyui") {
                     if (const auto recovery =
                             native_project_asset_recover(native_path_from_utf8(canonical_root)))
                         throw std::runtime_error(*recovery);
@@ -715,18 +731,18 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                 if (!before)
                     throw std::runtime_error("Cannot capture native Project authority.");
                 ScopedEnvironment environment(payload.at("environment"));
-                ScopedDirectory cwd(payload.at("cwd").get<std::string>());
+                ScopedDirectory cwd(payload.at("cwd").as<std::string>());
                 // Different workloads carry different projections of the same
                 // sources. Never replace bytes belonging to an already pinned identity.
                 ++generation;
                 require_ok(broker_call(context, "owner-project-generation",
-                                       {{"ownerWorkerId", worker_id},
-                                        {"sessionEpoch", session_epoch},
-                                        {"generation", generation}}));
+                                       Json::object({{"ownerWorkerId", worker_id},
+                                                     {"sessionEpoch", session_epoch},
+                                                     {"generation", generation}})));
                 publish_project_snapshot(
                     context, worker_id, session_epoch, generation, canonical_root,
-                    payload.at("ownerProjectRoot").get<std::string>(),
-                    payload.at("nativeDisposableKind").get<std::string>(), project_request);
+                    payload.at("ownerProjectRoot").as<std::string>(),
+                    payload.at("nativeDisposableKind").as<std::string>(), project_request);
                 const auto after = observe();
                 if (!after || before->at("manifest") != after->at("manifest"))
                     throw std::runtime_error("Project sources changed during snapshot capture.");
@@ -735,43 +751,55 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                 require_ok(broker_call(context, "owner-complete", completion));
                 continue;
             }
-            if (next.value("method", "") != "invoke")
+            if (json_access::value_or(next, "method", std::string("")) != "invoke")
                 throw std::runtime_error("Native owner received an unsupported method.");
             const auto& payload = next.at("payload");
             const bool validation = native_validation_argv(payload);
             const bool profile_work =
                 validation && payload.at("environment").is_object() &&
-                payload.at("environment")
-                        .value("NOVELTEA_VALIDATION_WORK_PROFILE", std::string{}) != "" &&
+                json_access::value_or(payload.at("environment"), "NOVELTEA_VALIDATION_WORK_PROFILE",
+                                      std::string{}) != "" &&
                 noveltea::authoring::validation_counters_enabled;
             const auto before = observe(profile_work);
             const auto cancelled = [&] {
-                const auto status = broker_call(context, "owner-cancelled",
-                                                {{"ownerWorkerId", worker_id}, {"token", token}});
-                return !status.value("ok", false) || status.value("cancelled", true);
+                const auto status =
+                    broker_call(context, "owner-cancelled",
+                                Json::object({{"ownerWorkerId", worker_id}, {"token", token}}));
+                return !json_access::value_or(status, "ok", false) ||
+                       json_access::value_or(status, "cancelled", true);
             };
             if (cancelled())
                 throw std::runtime_error("Native Project request cancelled before execution.");
-            if (payload.value("internalOperation", std::string{}) == "comfyui-asset-publication") {
-                const auto request =
-                    Json::parse(payload.at("internalRequestText").get<std::string>());
+            if (json_access::value_or(payload, "internalOperation", std::string{}) ==
+                "comfyui-asset-publication") {
+                const auto text =
+                    json_access::member_as<std::string>(payload, "internalRequestText");
+                const auto parsed = text ? json_access::parse(*text) : std::nullopt;
+                if (!parsed)
+                    throw std::runtime_error("Malformed native ComfyUI owner mutation.");
+                const auto& request = *parsed;
                 if (!request.is_object() ||
-                    (request.value("action", std::string{}) != "comfyui-assets" &&
+                    (json_access::value_or(request, "action", std::string{}) != "comfyui-assets" &&
                      !request.contains("publicationTransactionPath")))
                     throw std::runtime_error("Malformed native ComfyUI owner mutation.");
-                Json published{{"ok", true}, {"fields", {{"assets", Json::array()}}}};
-                if (request.value("action", std::string{}) == "comfyui-assets") {
+                Json published = Json::object(
+                    {{"ok", true}, {"fields", Json::object({{"assets", Json::array()}})}});
+                if (json_access::value_or(request, "action", std::string{}) == "comfyui-assets") {
                     std::error_code error;
-                    const auto submitted_root = std::filesystem::canonical(
-                        native_path_from_utf8(request.value("projectRoot", std::string{})), error);
+                    const auto submitted_root =
+                        std::filesystem::canonical(native_path_from_utf8(json_access::value_or(
+                                                       request, "projectRoot", std::string{})),
+                                                   error);
                     if (error || submitted_root != native_path_from_utf8(canonical_root))
                         throw std::runtime_error("ComfyUI mutation changed Project identity.");
-                    published = project_request(request);
+                    published =
+                        json_access::to_sorted(project_request(json_access::to_ordered(request)));
                 }
-                require_ok(broker_call(context, "owner-internal-complete",
-                                       {{"ownerWorkerId", worker_id},
-                                        {"token", token},
-                                        {"resultText", published.dump()}}));
+                require_ok(
+                    broker_call(context, "owner-internal-complete",
+                                Json::object({{"ownerWorkerId", worker_id},
+                                              {"token", token},
+                                              {"resultText", json_access::dump(published)}})));
                 continue;
             }
             const auto external_before = validation && !profile_work
@@ -790,8 +818,8 @@ int owner_process(const Json& context, std::uint64_t worker_id,
             // profiled CLI result, never into shared process-global counters.
             if (profile_work && completion.contains("result") && completion["result"].is_array() &&
                 completion["result"].size() == 3) {
-                auto output =
-                    Json::parse(completion["result"][1].get<std::string>(), nullptr, false);
+                auto output = json_access::parse(completion["result"][1].as<std::string>())
+                                  .value_or(Json::null());
                 if (output.is_object() && output.contains("validationWork") &&
                     output["validationWork"].is_object()) {
                     Json broker = Json::object();
@@ -799,13 +827,14 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                          {before ? &*before : nullptr, after ? &*after : nullptr}) {
                         if (!observation || !observation->contains("work"))
                             continue;
-                        for (const auto& [field, value] : observation->at("work").items())
-                            if (value.is_number_integer())
-                                broker[field] = broker.value(field, std::uint64_t{0}) +
-                                                value.get<std::uint64_t>();
+                        for (const auto& [field, value] : observation->at("work").object_range())
+                            if (value.is_int64())
+                                broker[field] =
+                                    json_access::value_or(broker, field, std::uint64_t{0}) +
+                                    value.as<std::uint64_t>();
                     }
                     output["validationWork"]["brokerAuthority"] = std::move(broker);
-                    completion["result"][1] = output.dump();
+                    completion["result"][1] = json_access::dump(output);
                 }
             }
             // The broker only retains a result when two authoritative observations
@@ -817,11 +846,12 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                 if (auto public_result = exact_public_validation_result(
                         completion.at("result"), std::move(captured_validation))) {
                     (*public_result)["externalInputsRevision"] = *external_before;
-                    (void)broker_call(context, "owner-validation-result",
-                                      {{"ownerWorkerId", worker_id},
-                                       {"token", token},
-                                       {"semanticKey", native_validation_semantic_key()},
-                                       {"validationResult", *public_result}});
+                    (void)broker_call(
+                        context, "owner-validation-result",
+                        Json::object({{"ownerWorkerId", worker_id},
+                                      {"token", token},
+                                      {"semanticKey", native_validation_semantic_key()},
+                                      {"validationResult", *public_result}}));
                 }
             }
             completion["requestOk"] = true;
@@ -836,35 +866,45 @@ int owner_process(const Json& context, std::uint64_t worker_id,
 int disposable_process(const Json& context, std::uint64_t worker_id,
                        const std::function<int(const std::vector<std::string>&)>& run_local)
 {
-    require_ok(broker_call(context, "disposable-ready", {{"disposableWorkerId", worker_id}}));
-    const auto next = broker_call(context, "disposable-next", {{"disposableWorkerId", worker_id}});
+    require_ok(broker_call(context, "disposable-ready",
+                           Json::object({{"disposableWorkerId", worker_id}})));
+    const auto next =
+        broker_call(context, "disposable-next", Json::object({{"disposableWorkerId", worker_id}}));
     require_ok(next);
-    if (next.value("stopped", false))
+    if (json_access::value_or(next, "stopped", false))
         return 0;
-    const auto token = next.at("token").get<std::uint64_t>();
-    Json completion{{"disposableWorkerId", worker_id}, {"token", token}};
+    const auto token = next.at("token").as<std::uint64_t>();
+    Json completion = Json::object({{"disposableWorkerId", worker_id}, {"token", token}});
     try {
-        if (next.value("hasProjectSnapshot", false)) {
+        if (json_access::value_or(next, "hasProjectSnapshot", false)) {
             std::string bytes;
-            const auto count = next.at("chunkCount").get<std::size_t>();
+            const auto count = next.at("chunkCount").as<std::size_t>();
             for (std::size_t index = 0; index < count; ++index) {
                 const auto chunk = broker_call(
                     context, "disposable-snapshot-read",
-                    {{"disposableWorkerId", worker_id}, {"token", token}, {"index", index}});
+                    Json::object(
+                        {{"disposableWorkerId", worker_id}, {"token", token}, {"index", index}}));
                 require_ok(chunk);
-                bytes += chunk.at("chunk").get<std::string>();
+                bytes += chunk.at("chunk").as<std::string>();
             }
-            pinned_project = Json::parse(bytes);
-            if (pinned_project->at("projectRoot") != next.at("canonicalRoot"))
+            auto parsed = json_access::parse(bytes);
+            const auto root =
+                parsed ? json_access::member_as<std::string>(*parsed, "projectRoot") : std::nullopt;
+            if (!root || *root != next.at("canonicalRoot"))
                 throw std::runtime_error("Native snapshot Project identity mismatch.");
-        } else if (next.at("payload").value("nativeDisposableKind", std::string{}) != "comfyui" ||
-                   !next.at("payload").value("ownerProjectRoot", Json(nullptr)).is_null()) {
+            pinned_project = std::move(parsed);
+        } else if (json_access::value_or(next.at("payload"), "nativeDisposableKind",
+                                         std::string{}) != "comfyui" ||
+                   !json_access::value_or(next.at("payload"), "ownerProjectRoot", Json::null())
+                        .is_null()) {
             throw std::runtime_error("Native worker requires a pinned Project snapshot.");
         }
         disposable_cancelled = [&] {
-            const auto status = broker_call(context, "disposable-cancelled",
-                                            {{"disposableWorkerId", worker_id}, {"token", token}});
-            return !status.value("ok", false) || status.value("cancelled", true);
+            const auto status =
+                broker_call(context, "disposable-cancelled",
+                            Json::object({{"disposableWorkerId", worker_id}, {"token", token}}));
+            return !json_access::value_or(status, "ok", false) ||
+                   json_access::value_or(status, "cancelled", true);
         };
         if (disposable_cancelled())
             throw std::runtime_error("Native disposable request cancelled before execution.");
@@ -892,8 +932,9 @@ bool native_disposable_has_source_generation(std::string_view generation)
 {
     if (!pinned_project || generation.empty())
         return false;
-    for (const auto& entry : pinned_project->at("requests"))
-        if (entry.at("response").value("sourceGeneration", std::string{}) == generation)
+    for (const auto& entry : pinned_project->at("requests").array_range())
+        if (json_access::value_or(entry.at("response"), "sourceGeneration", std::string{}) ==
+            generation)
             return true;
     return false;
 }
@@ -916,20 +957,20 @@ ComfyUiExecutionHooks native_disposable_comfyui_hooks(bool json_mode)
     ComfyUiExecutionHooks hooks;
     hooks.cancelled = [] { return native_disposable_cancellation_requested(); };
     hooks.register_staged_output = [call](const std::filesystem::path& path) {
-        require_ok(
-            call("disposable-register-staged-output", {{"stagedOutputPath", utf8_path(path)}}));
+        require_ok(call("disposable-register-staged-output",
+                        Json::object({{"stagedOutputPath", utf8_path(path)}})));
     };
     const auto mutate = [call](const Json& request) {
-        const auto response =
-            call("disposable-owner-mutation",
-                 {{"operation", "comfyui-asset-publication"}, {"requestText", request.dump()}});
+        const auto response = call("disposable-owner-mutation",
+                                   Json::object({{"operation", "comfyui-asset-publication"},
+                                                 {"requestText", json_access::dump(request)}}));
         require_ok(response);
         if (!response.contains("result") || !response.at("result").is_object())
             throw std::runtime_error("Native ComfyUI owner returned no publication result.");
         return response.at("result");
     };
-    hooks.commit_staged_project_assets = [mutate](const nlohmann::ordered_json& request) {
-        return nlohmann::ordered_json(mutate(request));
+    hooks.commit_staged_project_assets = [mutate](const jsoncons::ojson& request) {
+        return json_access::to_ordered(mutate(json_access::to_sorted(request)));
     };
     hooks.publish_staged_files = [mutate, register_output = hooks.register_staged_output](
                                      const std::vector<ComfyUiStagedFilesystemOutput>& outputs) {
@@ -954,71 +995,74 @@ ComfyUiExecutionHooks native_disposable_comfyui_hooks(bool json_mode)
             if (!std::filesystem::is_regular_file(output.staged_path) ||
                 std::filesystem::exists(output.backup_path))
                 throw std::runtime_error("ComfyUI staged publication is not safe.");
-            entries.push_back({{"stagedPath", utf8_path(output.staged_path)},
-                               {"finalPath", utf8_path(output.final_path)},
-                               {"backupPath", utf8_path(output.backup_path)},
-                               {"hadPrevious", existed}});
+            entries.push_back(Json::object({{"stagedPath", utf8_path(output.staged_path)},
+                                            {"finalPath", utf8_path(output.final_path)},
+                                            {"backupPath", utf8_path(output.backup_path)},
+                                            {"hadPrevious", existed}}));
         }
         register_output(transaction_path);
         {
             std::ofstream out(transaction_path, std::ios::binary | std::ios::trunc);
             if (!out ||
-                !(out << Json{{"format", "noveltea.output-publication-transaction"},
-                              {"version", 1},
-                              {"state", "prepared"},
-                              {"entries", entries}}
-                             .dump()
+                !(out << json_access::dump(
+                             Json::object({{"format", "noveltea.output-publication-transaction"},
+                                           {"version", 1},
+                                           {"state", "prepared"},
+                                           {"entries", entries}}))
                       << '\n') ||
                 !(out.flush()))
                 throw std::runtime_error("Cannot write ComfyUI publication journal.");
         }
-        const auto response = mutate({{"publicationTransactionPath", utf8_path(transaction_path)}});
-        if (!response.value("ok", false))
-            throw std::runtime_error(response.value("error", "ComfyUI publication failed."));
+        const auto response =
+            mutate(Json::object({{"publicationTransactionPath", utf8_path(transaction_path)}}));
+        if (!json_access::value_or(response, "ok", false))
+            throw std::runtime_error(json_access::value_or(
+                response, "error", std::string("ComfyUI publication failed.")));
     };
     if (!json_mode)
         hooks.progress = [call](std::string_view stage, std::string_view message) {
-            (void)call("disposable-event",
-                       {{"event",
-                         {{"type", "progress"},
-                          {"message", "[" + std::string(stage) + "] " + std::string(message)}}}});
+            (void)call(
+                "disposable-event",
+                Json::object({{"event", Json::object({{"type", "progress"},
+                                                      {"message", "[" + std::string(stage) + "] " +
+                                                                      std::string(message)}})}}));
         };
     return hooks;
 }
 
-std::optional<nlohmann::ordered_json>
-pinned_native_project_request(const nlohmann::ordered_json& request)
+std::optional<jsoncons::ojson> pinned_native_project_request(const jsoncons::ojson& request)
 {
     if (!pinned_project)
         return std::nullopt;
     if (disposable_cancelled && disposable_cancelled())
         throw std::runtime_error("Native disposable request cancelled.");
-    if (request.value("projectRoot", std::string{}) !=
-        pinned_project->at("requestRoot").get<std::string>())
+    if (json_access::value_or(request, "projectRoot", std::string{}) !=
+        pinned_project->at("requestRoot").as<std::string>())
         throw std::runtime_error("Immutable worker cannot change Project identity.");
-    if (request.value("action", std::string{}) == "source-generation-proof") {
-        const auto generation = request.value("expectedSourceGeneration", std::string{});
+    if (json_access::value_or(request, "action", std::string{}) == "source-generation-proof") {
+        const auto generation =
+            json_access::value_or(request, "expectedSourceGeneration", std::string{});
         if (native_disposable_has_source_generation(generation))
             return std::nullopt;
         throw std::runtime_error("Immutable worker cannot prove an uncaptured source generation.");
     }
-    for (const auto& entry : pinned_project->at("requests"))
-        if (entry.at("request") == Json(request))
-            return nlohmann::ordered_json(entry.at("response"));
+    for (const auto& entry : pinned_project->at("requests").array_range())
+        if (entry.at("request") == json_access::to_sorted(request))
+            return json_access::to_ordered(entry.at("response"));
     throw std::runtime_error("Immutable worker cannot reopen live Project authority for action '" +
-                             request.value("action", std::string{}) + "'.");
+                             json_access::value_or(request, "action", std::string{}) + "'.");
 }
 
-void capture_completed_validation(const nlohmann::ordered_json& envelope,
-                                  std::string_view human_message)
+void capture_completed_validation(const jsoncons::ojson& envelope, std::string_view human_message)
 {
     if (!active_validation_capture)
         return;
-    *active_validation_capture = Json{{"success", envelope.at("success")},
-                                      {"exitCode", envelope.at("exitCode")},
-                                      {"diagnostics", envelope.at("diagnostics")},
-                                      {"editorDiagnostics", Json::array()},
-                                      {"humanMessage", human_message}};
+    *active_validation_capture =
+        Json(Json::object({{"success", json_access::to_sorted(envelope.at("success"))},
+                           {"exitCode", json_access::to_sorted(envelope.at("exitCode"))},
+                           {"diagnostics", json_access::to_sorted(envelope.at("diagnostics"))},
+                           {"editorDiagnostics", Json::array()},
+                           {"humanMessage", human_message}}));
 }
 
 std::optional<std::string> native_daemon_certification_runtime_root()
@@ -1042,37 +1086,40 @@ std::optional<int> route_native_project_owner(const std::vector<std::string>& ar
     static std::atomic<std::uint64_t> sequence{1};
     const auto request_id =
         "native-owner-" + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
-    Json payload{{"argv", argv},
-                 {"cwd", utf8_path(std::filesystem::current_path())},
-                 {"environment", current_environment()},
-                 {"executionClass", !disposable_kind.empty() ? "disposable-heavy"
-                                    : mutation               ? "owner-mutation"
-                                                             : "owner-short"},
-                 {"nativeDisposableKind", disposable_kind},
-                 {"ownerProjectRoot", project_root.empty() ? Json(nullptr) : Json(project_root)},
-                 {"ownerProjectRootExplicit", explicit_project},
-                 {"replaySafe", !mutation},
-                 {"streamedEvents", false},
-                 {"outputMode", json ? "json" : "human"},
-                 {"nativeValidationRequest", validation},
-                 {"authoringValidationSemanticKey",
-                  validation && std::getenv("NOVELTEA_VALIDATION_WORK_PROFILE") == nullptr
-                      ? native_validation_semantic_key()
-                      : std::string{}}};
+    Json payload = Json::object(
+        {{"argv", argv},
+         {"cwd", utf8_path(std::filesystem::current_path())},
+         {"environment", current_environment()},
+         {"executionClass", !disposable_kind.empty() ? "disposable-heavy"
+                            : mutation               ? "owner-mutation"
+                                                     : "owner-short"},
+         {"nativeDisposableKind", disposable_kind},
+         {"ownerProjectRoot", project_root.empty() ? Json(nullptr) : Json(project_root)},
+         {"ownerProjectRootExplicit", explicit_project},
+         {"replaySafe", !mutation},
+         {"streamedEvents", false},
+         {"outputMode", json ? "json" : "human"},
+         {"nativeValidationRequest", validation},
+         {"authoringValidationSemanticKey",
+          validation && std::getenv("NOVELTEA_VALIDATION_WORK_PROFILE") == nullptr
+              ? native_validation_semantic_key()
+              : std::string{}}});
     if (stdin_text)
         payload["stdin"] = *stdin_text;
-    Json invocation{{"requestId", request_id},
-                    {"method", "invoke"},
-                    {"payload", std::move(payload)},
-                    {"fastConnect", true}};
+    Json invocation = Json::object({{"requestId", request_id},
+                                    {"method", "invoke"},
+                                    {"payload", std::move(payload)},
+                                    {"fastConnect", true}});
     // A healthy daemon does not need a separate status request before each
     // command. Probe directly; only a failed *connection* permits bootstrap
     // and re-dispatch. A failed send, closed connection or ambiguous reply may
     // mean a mutation was committed and must never be replayed.
     auto reply = broker_call(context, "request", invocation);
-    if (!reply.value("ok", false) && reply.value("connectionFailed", false)) {
+    if (!json_access::value_or(reply, "ok", false) &&
+        json_access::value_or(reply, "connectionFailed", false)) {
         const auto ready = broker_call(context, "ensure");
-        if (!ready.value("ok", false) || !ready.value("running", false))
+        if (!json_access::value_or(ready, "ok", false) ||
+            !json_access::value_or(ready, "running", false))
             return std::nullopt; // Not dispatched: safe local fallback.
         invocation.erase("fastConnect");
         reply = broker_call(context, "request", invocation);
@@ -1080,40 +1127,44 @@ std::optional<int> route_native_project_owner(const std::vector<std::string>& ar
     // A failed in-flight read is safe to re-execute locally. A mutation may
     // already have committed, so it must never be replayed after dispatch.
     // Cancellation is the caller's decision, not an acceleration failure.
-    if (!reply.value("ok", false) && !mutation && !reply.value("cancelled", false) &&
-        reply.value("error", std::string{}).find("cancel") == std::string::npos)
+    if (!json_access::value_or(reply, "ok", false) && !mutation &&
+        !json_access::value_or(reply, "cancelled", false) &&
+        json_access::value_or(reply, "error", std::string{}).find("cancel") == std::string::npos)
         return std::nullopt;
-    if (reply.value("ok", false) && reply.contains("retainedValidationResult") &&
+    if (json_access::value_or(reply, "ok", false) && reply.contains("retainedValidationResult") &&
         reply["retainedValidationResult"].is_object()) {
         Json cached = std::move(reply["retainedValidationResult"]);
         cached["projectRoot"] = project_root;
         cached["protocolVersion"] = 1;
         if (json)
-            std::cout << cached.dump() << '\n';
+            std::cout << json_access::dump(cached) << '\n';
         else {
             if (!reply.contains("retainedValidationHumanMessage") ||
                 !reply.at("retainedValidationHumanMessage").is_string())
                 return std::nullopt;
             const auto [output, errors] = human_diagnostic_output(
-                cached, reply.at("retainedValidationHumanMessage").get_ref<const std::string&>());
+                cached, reply.at("retainedValidationHumanMessage").as_string_view());
             if (!errors.empty())
                 std::cerr << errors;
             if (!output.empty())
                 std::cout << output;
         }
-        return cached.at("exitCode").get<int>();
+        return cached.at("exitCode").as<int>();
     }
-    if (!reply.value("ok", false) || !reply.contains("result") || !reply["result"].is_array() ||
-        reply["result"].size() != 3 || !reply["result"][0].is_number_integer() ||
-        !reply["result"][1].is_string() || !reply["result"][2].is_string()) {
-        return report_failure(reply.value("error", "Invalid Project-owner completion."), json);
+    if (!json_access::value_or(reply, "ok", false) || !reply.contains("result") ||
+        !reply["result"].is_array() || reply["result"].size() != 3 ||
+        !reply["result"][0].is_int64() || !reply["result"][1].is_string() ||
+        !reply["result"][2].is_string()) {
+        return report_failure(
+            json_access::value_or(reply, "error", std::string("Invalid Project-owner completion.")),
+            json);
     }
     const auto& result = reply["result"];
-    const auto& output = result[1].get_ref<const std::string&>();
-    const auto& diagnostics = result[2].get_ref<const std::string&>();
+    const auto& output = result[1].as_string_view();
+    const auto& diagnostics = result[2].as_string_view();
     std::fwrite(output.data(), 1, output.size(), stdout);
     std::fwrite(diagnostics.data(), 1, diagnostics.size(), stderr);
-    return result[0].get<int>();
+    return result[0].as<int>();
 }
 
 std::optional<int>

@@ -62,24 +62,24 @@ public:
 };
 
 std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
-                                                                     const nlohmann::json&);
-std::optional<StageMountDeclaration> decode_stage_mount_declaration(Decoder&, const nlohmann::json&,
+                                                                     const jsoncons::json&);
+std::optional<StageMountDeclaration> decode_stage_mount_declaration(Decoder&, const jsoncons::json&,
                                                                     const std::string&);
-Typography decode_typography(Decoder&, const nlohmann::json&);
-ProjectInputActions decode_input_actions(Decoder&, const nlohmann::json&,
+Typography decode_typography(Decoder&, const jsoncons::json&);
+ProjectInputActions decode_input_actions(Decoder&, const jsoncons::json&,
                                          const std::string& path = "");
-std::optional<LayoutStateShape> decode_layout_state_shape(Decoder&, const nlohmann::json&,
+std::optional<LayoutStateShape> decode_layout_state_shape(Decoder&, const jsoncons::json&,
                                                           std::string_view);
-Transform decode_spatial_transform(Decoder&, const nlohmann::json&, const std::string&);
-std::optional<CompositionValue> decode_composition_value(Decoder&, const nlohmann::json&,
+Transform decode_spatial_transform(Decoder&, const jsoncons::json&, const std::string&);
+std::optional<CompositionValue> decode_composition_value(Decoder&, const jsoncons::json&,
                                                          const std::string&);
-std::optional<AudioFilterMutation> decode_audio_filter_mutation(Decoder&, const nlohmann::json&,
+std::optional<AudioFilterMutation> decode_audio_filter_mutation(Decoder&, const jsoncons::json&,
                                                                 std::string_view);
-std::optional<ModelGazeIntent> decode_model_gaze_intent(Decoder&, const nlohmann::json&,
+std::optional<ModelGazeIntent> decode_model_gaze_intent(Decoder&, const jsoncons::json&,
                                                         std::string_view);
-std::optional<ModelIkIntent> decode_model_ik_intent(Decoder&, const nlohmann::json&,
+std::optional<ModelIkIntent> decode_model_ik_intent(Decoder&, const jsoncons::json&,
                                                     std::string_view);
-std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder&, const nlohmann::json&,
+std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder&, const jsoncons::json&,
                                                                   std::string_view);
 
 template<class T> bool assign(std::optional<T>& source, T& destination)
@@ -90,57 +90,57 @@ template<class T> bool assign(std::optional<T>& source, T& destination)
     return true;
 }
 
-std::optional<RuntimeValue> decode_runtime_value(Decoder&, const nlohmann::json&, std::string_view,
+std::optional<RuntimeValue> decode_runtime_value(Decoder&, const jsoncons::json&, std::string_view,
                                                  bool allow_null = true);
-std::optional<PersistableValue> decode_persistable_value(Decoder&, const nlohmann::json&,
+std::optional<PersistableValue> decode_persistable_value(Decoder&, const jsoncons::json&,
                                                          std::string_view);
-std::optional<TextContent> decode_text(Decoder&, const nlohmann::json&, std::string_view);
+std::optional<TextContent> decode_text(Decoder&, const jsoncons::json&, std::string_view);
 
 template<class T>
-bool decode_seen_fields(Decoder& decoder, const nlohmann::json& value, std::string_view pointer,
+bool decode_seen_fields(Decoder& decoder, const jsoncons::json& value, std::string_view pointer,
                         T& result)
 {
-    if (const auto it = value.find("seenTracking"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "seenTracking")) {
         auto tracking = decoder.enumeration<bool>(*it, pointer_child(pointer, "seenTracking"),
                                                   {{"normal", true}, {"never", false}});
         if (!tracking)
             return false;
         result.seen_tracking = *tracking;
     }
-    if (const auto it = value.find("seenKey"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "seenKey")) {
         result.seen_key = decoder.string(*it, pointer_child(pointer, "seenKey"), true);
         if (!result.seen_key)
             return false;
     }
     return true;
 }
-std::optional<Condition> decode_condition_impl(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<Effect> decode_effect_impl(Decoder&, const nlohmann::json&, std::string_view);
+std::optional<Condition> decode_condition_impl(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<Effect> decode_effect_impl(Decoder&, const jsoncons::json&, std::string_view);
 std::optional<GameplayIdentityOperand>
-decode_prediction_identity_operand(Decoder&, const nlohmann::json&, std::string_view);
+decode_prediction_identity_operand(Decoder&, const jsoncons::json&, std::string_view);
 std::optional<LocationSubjectOperand>
-decode_prediction_location_subject_operand(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<LocationOperand> decode_prediction_location_operand(Decoder&, const nlohmann::json&,
+decode_prediction_location_subject_operand(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<LocationOperand> decode_prediction_location_operand(Decoder&, const jsoncons::json&,
                                                                   std::string_view);
-std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder&, const nlohmann::json&,
+std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder&, const jsoncons::json&,
                                                             std::string_view);
-std::optional<FlowTarget> decode_flow_target_impl(Decoder&, const nlohmann::json&,
+std::optional<FlowTarget> decode_flow_target_impl(Decoder&, const jsoncons::json&,
                                                   std::string_view);
-std::optional<Vector2> decode_vector2(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<NormalizedRect> decode_rect(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<RectHotspotShape> decode_region_envelope(Decoder&, const nlohmann::json&,
+std::optional<Vector2> decode_vector2(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<NormalizedRect> decode_rect(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<RectHotspotShape> decode_region_envelope(Decoder&, const jsoncons::json&,
                                                        std::string_view);
-std::optional<BackgroundPresentation> decode_background(Decoder&, const nlohmann::json&,
+std::optional<BackgroundPresentation> decode_background(Decoder&, const jsoncons::json&,
                                                         std::string_view);
-std::optional<RoomPlacementRef> decode_placement_ref(Decoder&, const nlohmann::json&,
+std::optional<RoomPlacementRef> decode_placement_ref(Decoder&, const jsoncons::json&,
                                                      std::string_view);
-std::optional<InteractableLocation> decode_location(Decoder&, const nlohmann::json&,
+std::optional<InteractableLocation> decode_location(Decoder&, const jsoncons::json&,
                                                     std::string_view);
-std::optional<LayoutSource> decode_layout_source(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<ScriptSource> decode_script_source(Decoder&, const nlohmann::json&, std::string_view);
+std::optional<LayoutSource> decode_layout_source(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<ScriptSource> decode_script_source(Decoder&, const jsoncons::json&, std::string_view);
 
 template<class Id>
-std::optional<Id> decode_reference(Decoder& decoder, const nlohmann::json& value,
+std::optional<Id> decode_reference(Decoder& decoder, const jsoncons::json& value,
                                    std::string_view pointer, std::string_view expected_kind)
 {
     if (!decoder.object(value, pointer, {"id", "kind"}))
@@ -160,7 +160,7 @@ std::optional<Id> decode_reference(Decoder& decoder, const nlohmann::json& value
     return decoded_id && kind ? std::move(decoded_id) : std::nullopt;
 }
 
-inline std::optional<FeatureRef> decode_feature_ref(Decoder& decoder, const nlohmann::json& value,
+inline std::optional<FeatureRef> decode_feature_ref(Decoder& decoder, const jsoncons::json& value,
                                                     std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -203,7 +203,7 @@ inline std::optional<FeatureRef> decode_feature_ref(Decoder& decoder, const nloh
 }
 
 inline std::optional<InteractionSubject>
-decode_interaction_subject(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_interaction_subject(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected interaction subject object.", std::string(pointer));
@@ -249,7 +249,7 @@ decode_interaction_subject(Decoder& decoder, const nlohmann::json& value, std::s
 
 template<class Id>
 std::optional<DefinitionIdentity<Id>>
-decode_definition_identity(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_definition_identity(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     const auto* id_value = decoder.member(value, "id", pointer);
     auto decoded_id =
@@ -261,7 +261,7 @@ decode_definition_identity(Decoder& decoder, const nlohmann::json& value, std::s
 
 template<class Id>
 std::optional<PropertyBearingDefinition<Id>>
-decode_identity(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_identity(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     const auto* id_value = decoder.member(value, "id", pointer);
     const auto* traits_value = decoder.member(value, "traits", pointer);
@@ -271,7 +271,7 @@ decode_identity(Decoder& decoder, const nlohmann::json& value, std::string_view 
     auto traits = traits_value
                       ? decoder.array<TraitId>(
                             *traits_value, pointer_child(pointer, "traits"),
-                            [&](const nlohmann::json& trait,
+                            [&](const jsoncons::json& trait,
                                 const std::string& item_pointer) -> std::optional<TraitId> {
                                 return decoder.id<TraitId>(trait, item_pointer);
                             })
@@ -280,7 +280,7 @@ decode_identity(Decoder& decoder, const nlohmann::json& value, std::string_view 
         assignments_value
             ? decoder.array<PropertyAssignment>(
                   *assignments_value, pointer_child(pointer, "propertyAssignments"),
-                  [&](const nlohmann::json& assignment,
+                  [&](const jsoncons::json& assignment,
                       const std::string& item_pointer) -> std::optional<PropertyAssignment> {
                       if (!decoder.object(assignment, item_pointer, {"propertyId", "value"}))
                           return std::nullopt;
@@ -329,58 +329,58 @@ decode_identity(Decoder& decoder, const nlohmann::json& value, std::string_view 
                                          std::move(*assignments)};
 }
 
-std::optional<ProjectIdentity> decode_project_identity(Decoder&, const nlohmann::json&,
+std::optional<ProjectIdentity> decode_project_identity(Decoder&, const jsoncons::json&,
                                                        std::string_view);
-std::optional<Entrypoint> decode_entrypoint(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<Localization> decode_localization(Decoder&, const nlohmann::json&, std::string_view);
+std::optional<Entrypoint> decode_entrypoint(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<Localization> decode_localization(Decoder&, const jsoncons::json&, std::string_view);
 std::optional<RoomNavigationTransition>
-decode_navigation_transition(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<RuntimeSettings> decode_settings(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<PropertyDeclaration> decode_property(Decoder&, const nlohmann::json&,
+decode_navigation_transition(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<RuntimeSettings> decode_settings(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<PropertyDeclaration> decode_property(Decoder&, const jsoncons::json&,
                                                    std::string_view);
-std::optional<TraitProperty> decode_owner_property_contract(Decoder&, const nlohmann::json&,
+std::optional<TraitProperty> decode_owner_property_contract(Decoder&, const jsoncons::json&,
                                                             std::string_view);
-std::optional<TraitDeclaration> decode_trait(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<AssetResource> decode_asset(Decoder&, const nlohmann::json&, std::string_view);
+std::optional<TraitDeclaration> decode_trait(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<AssetResource> decode_asset(Decoder&, const jsoncons::json&, std::string_view);
 std::shared_ptr<const ModelSpawnCatalog>
-decode_model_spawn_catalog(Decoder&, const nlohmann::json&, std::string_view, const AssetId&);
-std::optional<AnimationResource> decode_animation(Decoder&, const nlohmann::json&,
+decode_model_spawn_catalog(Decoder&, const jsoncons::json&, std::string_view, const AssetId&);
+std::optional<AnimationResource> decode_animation(Decoder&, const jsoncons::json&,
                                                   std::string_view);
-std::optional<Visual> decode_visual(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<LayoutResource> decode_layout(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<MaterialInterfaceResource> decode_material_interface(Decoder&, const nlohmann::json&,
+std::optional<Visual> decode_visual(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<LayoutResource> decode_layout(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<MaterialInterfaceResource> decode_material_interface(Decoder&, const jsoncons::json&,
                                                                    const std::string&);
-std::optional<ScriptResource> decode_script(Decoder&, const nlohmann::json&, std::string_view);
+std::optional<ScriptResource> decode_script(Decoder&, const jsoncons::json&, std::string_view);
 
-std::optional<Condition> decode_optional_condition(Decoder&, const nlohmann::json&,
+std::optional<Condition> decode_optional_condition(Decoder&, const jsoncons::json&,
                                                    std::string_view, bool& valid);
-std::optional<std::vector<Effect>> decode_effects(Decoder&, const nlohmann::json&,
+std::optional<std::vector<Effect>> decode_effects(Decoder&, const jsoncons::json&,
                                                   std::string_view);
 std::optional<std::vector<GameplayCommand>>
-decode_gameplay_commands(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<InteractionProgram> decode_interaction_program(Decoder&, const nlohmann::json&,
+decode_gameplay_commands(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<InteractionProgram> decode_interaction_program(Decoder&, const jsoncons::json&,
                                                              std::string_view);
-std::optional<VerbDefinition> decode_verb(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<InteractionDefinition> decode_interaction(Decoder&, const nlohmann::json&,
+std::optional<VerbDefinition> decode_verb(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<InteractionDefinition> decode_interaction(Decoder&, const jsoncons::json&,
                                                         std::string_view);
 
-std::optional<CharacterDefinition> decode_character(Decoder&, const nlohmann::json&,
+std::optional<CharacterDefinition> decode_character(Decoder&, const jsoncons::json&,
                                                     std::string_view);
-std::optional<RoomDefinition> decode_room(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<RoomHotspotTarget> decode_room_region_target(Decoder&, const nlohmann::json&,
+std::optional<RoomDefinition> decode_room(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<RoomHotspotTarget> decode_room_region_target(Decoder&, const jsoncons::json&,
                                                            std::string_view);
-std::optional<HotspotHighlight> decode_region_highlight(Decoder&, const nlohmann::json&,
+std::optional<HotspotHighlight> decode_region_highlight(Decoder&, const jsoncons::json&,
                                                         std::string_view);
-std::optional<CursorTarget> decode_region_cursor(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<MaterialApplication> decode_material_application(Decoder&, const nlohmann::json&,
+std::optional<CursorTarget> decode_region_cursor(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<MaterialApplication> decode_material_application(Decoder&, const jsoncons::json&,
                                                                std::string_view);
-std::optional<InteractableDefinition> decode_interactable(Decoder&, const nlohmann::json&,
+std::optional<InteractableDefinition> decode_interactable(Decoder&, const jsoncons::json&,
                                                           std::string_view);
-std::optional<ArchetypeDefinition> decode_archetype(Decoder&, const nlohmann::json&,
+std::optional<ArchetypeDefinition> decode_archetype(Decoder&, const jsoncons::json&,
                                                     std::string_view);
-std::optional<MapDefinition> decode_map(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<SceneDefinition> decode_scene(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<DialogueDefinition> decode_dialogue(Decoder&, const nlohmann::json&,
+std::optional<MapDefinition> decode_map(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<SceneDefinition> decode_scene(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<DialogueDefinition> decode_dialogue(Decoder&, const jsoncons::json&,
                                                   std::string_view);
 
 } // namespace noveltea::core::compiled::wire::detail

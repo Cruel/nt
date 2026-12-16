@@ -1,5 +1,11 @@
 # Native CLI validation performance investigation
 
+## #837: native JSON consolidation (in progress)
+
+See [JSONCONS_CONSOLIDATION_837.md](performance/JSONCONS_CONSOLIDATION_837.md)
+for the migration's interim verification, compatibility notes, and preserved
+baseline. Matched post-migration release measurements are still outstanding.
+
 ## #835: focused CLI render admission, contracts, and source reproof (December 15, 2026)
 
 Issue #835 established matched Debug and Release focused-render baselines on

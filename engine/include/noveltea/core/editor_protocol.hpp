@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 namespace noveltea::core::editor {
 
@@ -28,7 +28,7 @@ struct EditorRuntimeProtocolLimits {
     std::size_t max_string_bytes = 16 * 1024;
 };
 
-[[nodiscard]] Result<nlohmann::json, Diagnostics>
+[[nodiscard]] Result<jsoncons::json, Diagnostics>
 parse_editor_protocol_document(std::string_view text,
                                const EditorRuntimeProtocolLimits& limits = {});
 

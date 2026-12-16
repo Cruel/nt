@@ -10,7 +10,7 @@
 #include <noveltea/boundary/running_game_loader.hpp>
 #include <noveltea/script/script_runtime.hpp>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <chrono>
 #include <fstream>
@@ -24,7 +24,7 @@ using namespace noveltea;
 
 namespace {
 
-nlohmann::json fixture(std::string_view name)
+jsoncons::json fixture(std::string_view name)
 {
     const std::string path = std::string(NOVELTEA_SOURCE_DIR) +
                              "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -33,12 +33,12 @@ nlohmann::json fixture(std::string_view name)
     REQUIRE(file.good());
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
-    auto value = nlohmann::json::parse(text, nullptr, false);
-    REQUIRE_FALSE(value.is_discarded());
+    auto value = noveltea::core::json_access::parse(text).value();
+
     return value;
 }
 
-runtime::RunningGameLoadInput load_input(nlohmann::json gameplay)
+runtime::RunningGameLoadInput load_input(jsoncons::json gameplay)
 {
     auto decoded = core::decode_compiled_project(gameplay, "gameplay.json");
     if (!decoded)
@@ -46,49 +46,55 @@ runtime::RunningGameLoadInput load_input(nlohmann::json gameplay)
             UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " @ "
                                           << diagnostic.json_pointer);
     REQUIRE(decoded.has_value());
-    nlohmann::json entries = nlohmann::json::array({{{"path", "game"}, {"size", 10}}});
+    jsoncons::json entries =
+        jsoncons::json::array({jsoncons::json::object({{"path", "game"}, {"size", 10}})});
     std::vector<core::RuntimePackageFile> files{{"game", 10, std::nullopt}};
     for (const auto& asset : decoded.value().assets()) {
-        entries.push_back({{"path", asset.path}, {"size", 10}});
+        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 10}}));
         files.push_back({asset.path, 10, std::nullopt});
     }
-    entries.push_back({{"path", "shader-materials.json"}, {"size", 10}});
-    entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}});
-    entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.fs.bin"}, {"size", 10}});
+    entries.push_back(jsoncons::json::object({{"path", "shader-materials.json"}, {"size", 10}}));
+    entries.push_back(
+        jsoncons::json::object({{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}}));
+    entries.push_back(
+        jsoncons::json::object({{"path", "shaders/bgfx/glsl-330/sprite.fs.bin"}, {"size", 10}}));
     files.push_back({"shader-materials.json", 10, std::nullopt});
     files.push_back({"shaders/bgfx/glsl-330/sprite.vs.bin", 10, std::nullopt});
     files.push_back({"shaders/bgfx/glsl-330/sprite.fs.bin", 10, std::nullopt});
-    nlohmann::json manifest = {
+    jsoncons::json manifest = jsoncons::json::object({
         {"format", "noveltea.runtime-package"},
         {"runtime_api_version", noveltea::core::player_runtime_api_version},
         {"kind", "runtime"},
         {"created_by", "compiled-runtime-test"},
-        {"project",
-         {{"name", decoded.value().identity().name},
-          {"version", decoded.value().identity().version}}},
+        {"project", jsoncons::json::object({{"name", decoded.value().identity().name},
+                                            {"version", decoded.value().identity().version}})},
         {"display",
-         {{"reference_resolution",
-           {{"width", decoded.value().settings().display.reference_resolution.width},
-            {"height", decoded.value().settings().display.reference_resolution.height}}},
-          {"world_raster_policy", "capped"},
-          {"bar_color", decoded.value().settings().display.bar_color}}},
+         jsoncons::json::object(
+             {{"reference_resolution",
+               jsoncons::json::object(
+                   {{"width", decoded.value().settings().display.reference_resolution.width},
+                    {"height", decoded.value().settings().display.reference_resolution.height}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", decoded.value().settings().display.bar_color}})},
         {"accessibility",
-         {{"ui_scale",
-           {{"enabled", decoded.value().settings().accessibility.ui_scale.enabled},
-            {"minimum", decoded.value().settings().accessibility.ui_scale.minimum},
-            {"maximum", decoded.value().settings().accessibility.ui_scale.maximum}}},
-          {"text_scale",
-           {{"enabled", decoded.value().settings().accessibility.text_scale.enabled},
-            {"minimum", decoded.value().settings().accessibility.text_scale.minimum},
-            {"maximum", decoded.value().settings().accessibility.text_scale.maximum}}}}},
-        {"shader_variants", nlohmann::json::array({"glsl-330"})},
-        {"shader_materials",
-         {{"entry", "shader-materials.json"},
-          {"schema", "noveltea.shader-materials"},
-          {"sources_stripped", true}}},
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object(
+                   {{"enabled", decoded.value().settings().accessibility.ui_scale.enabled},
+                    {"minimum", decoded.value().settings().accessibility.ui_scale.minimum},
+                    {"maximum", decoded.value().settings().accessibility.ui_scale.maximum}})},
+              {"text_scale",
+               jsoncons::json::object(
+                   {{"enabled", decoded.value().settings().accessibility.text_scale.enabled},
+                    {"minimum", decoded.value().settings().accessibility.text_scale.minimum},
+                    {"maximum", decoded.value().settings().accessibility.text_scale.maximum}})}})},
+        {"shader_variants", jsoncons::json::array({"glsl-330"})},
+        {"shader_materials", jsoncons::json::object({{"entry", "shader-materials.json"},
+                                                     {"schema", "noveltea.shader-materials"},
+                                                     {"sources_stripped", true}})},
         {"entries", std::move(entries)},
-    };
-    auto shader_materials = nlohmann::json::parse(R"json({
+    });
+    auto shader_materials = noveltea::core::json_access::parse(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
         "sprite-shader":{"display_name":"Sprite",
@@ -122,7 +128,8 @@ runtime::RunningGameLoadInput load_input(nlohmann::json gameplay)
         "scene-postprocess-material":{"display_name":"Postprocess","role":"postprocess",
           "shader":"postprocess-shader","uniforms":{},"textures":{}}
       }
-    })json");
+    })json")
+                                .value();
     auto decoded_manifest = core::decode_runtime_package_manifest(manifest, "manifest.json");
     REQUIRE(decoded_manifest.has_value());
     auto decoded_shader_materials =
@@ -587,11 +594,12 @@ TEST_CASE("direct Dialogue Handoff warnings preserve handled input and ordinary 
 {
     RuntimeFixture runtime;
     auto gameplay = fixture("canonical-flow");
-    for (auto& dialogue : gameplay["definitions"]["dialogues"])
+    for (auto& dialogue : (gameplay["definitions"]["dialogues"]).array_range())
         if (dialogue["id"] == "handoff")
-            dialogue["completion"] = {{"kind", "end"}};
-    gameplay["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "handoff"}}}};
+            dialogue["completion"] = jsoncons::json::object({{"kind", "end"}});
+    gameplay["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "handoff"}})}});
     auto loaded = runtime::load_running_game(load_input(std::move(gameplay)), runtime.scripts,
                                              runtime.presentation, runtime.saves);
     REQUIRE(loaded.has_value());
@@ -886,7 +894,8 @@ TEST_CASE("running-game creation failure leaves presentation integration untouch
 {
     RuntimeFixture runtime;
     auto invalid = fixture("minimal");
-    invalid["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"}, {"source", "local ="}};
+    invalid["resources"]["scripts"][0]["source"] =
+        jsoncons::json::object({{"kind", "inline-lua"}, {"source", "local ="}});
 
     auto rejected = runtime::load_running_game(load_input(std::move(invalid)), runtime.scripts,
                                                runtime.presentation, runtime.saves);
@@ -905,30 +914,30 @@ TEST_CASE("compiled runtime certifies unused modules before executing Bootstrap"
     RuntimeFixture runtime;
 
     auto invalid = fixture("minimal");
-    auto unused = invalid["resources"]["scripts"][0];
+    auto unused = jsoncons::json(invalid["resources"]["scripts"][0]);
     unused["id"] = "unused-module";
-    unused["source"] = {{"kind", "inline-lua"}, {"source", "local ="}};
+    unused["source"] = jsoncons::json::object({{"kind", "inline-lua"}, {"source", "local ="}});
     invalid["resources"]["scripts"].push_back(std::move(unused));
-    invalid["resources"]["scripts"][0]["source"] = {
-        {"kind", "inline-lua"},
-        {"source", "error('Bootstrap must not run before certification')\nreturn {}"}};
+    invalid["resources"]["scripts"][0]["source"] = jsoncons::json::object(
+        {{"kind", "inline-lua"},
+         {"source", "error('Bootstrap must not run before certification')\nreturn {}"}});
     auto rejected = runtime::load_running_game(load_input(std::move(invalid)), runtime.scripts,
                                                runtime.presentation, runtime.saves);
     REQUIRE_FALSE(rejected.has_value());
     CHECK(has_code(rejected.error(), "runtime.lua_certification_failed"));
 
     auto failed = fixture("minimal");
-    failed["resources"]["scripts"][0]["source"] = {
-        {"kind", "inline-lua"}, {"source", "error('bootstrap executed')\nreturn {}"}};
+    failed["resources"]["scripts"][0]["source"] = jsoncons::json::object(
+        {{"kind", "inline-lua"}, {"source", "error('bootstrap executed')\nreturn {}"}});
     auto execution_rejected = runtime::load_running_game(
         load_input(std::move(failed)), runtime.scripts, runtime.presentation, runtime.saves);
     REQUIRE_FALSE(execution_rejected.has_value());
     CHECK(has_code(execution_rejected.error(), "runtime.project_bootstrap_failed"));
 
     auto valid = fixture("minimal");
-    valid["resources"]["scripts"][0]["source"] = {
-        {"kind", "inline-lua"},
-        {"source", "local certification_only = true\nreturn { ready = certification_only }"}};
+    valid["resources"]["scripts"][0]["source"] = jsoncons::json::object(
+        {{"kind", "inline-lua"},
+         {"source", "local certification_only = true\nreturn { ready = certification_only }"}});
     auto loaded = runtime::load_running_game(load_input(std::move(valid)), runtime.scripts,
                                              runtime.presentation, runtime.saves);
     REQUIRE(loaded.has_value());
@@ -955,10 +964,11 @@ TEST_CASE("compiled runtime certifies room placement and map text Lua")
     RuntimeFixture runtime;
 
     auto invalid_placement = fixture("scene-program");
-    invalid_placement["roomStageMounts"]["hall"][0]["slotClaims"][0]["label"] = {
-        {"markup", "plain"},
-        {"source", {{"kind", "lua-expression"}, {"source", "local ="}}},
-    };
+    invalid_placement["roomStageMounts"]["hall"][0]["slotClaims"][0]["label"] =
+        jsoncons::json::object({
+            {"markup", "plain"},
+            {"source", jsoncons::json::object({{"kind", "lua-expression"}, {"source", "local ="}})},
+        });
     auto rejected_placement =
         runtime::load_running_game(load_input(std::move(invalid_placement)), runtime.scripts,
                                    runtime.presentation, runtime.saves);
@@ -966,10 +976,10 @@ TEST_CASE("compiled runtime certifies room placement and map text Lua")
     CHECK(has_code(rejected_placement.error(), "runtime.lua_certification_failed"));
 
     auto invalid_map_title = fixture("scene-program");
-    invalid_map_title["definitions"]["maps"][0]["presentation"]["title"] = {
+    invalid_map_title["definitions"]["maps"][0]["presentation"]["title"] = jsoncons::json::object({
         {"markup", "plain"},
-        {"source", {{"kind", "lua-expression"}, {"source", "local ="}}},
-    };
+        {"source", jsoncons::json::object({{"kind", "lua-expression"}, {"source", "local ="}})},
+    });
     auto rejected_map_title =
         runtime::load_running_game(load_input(std::move(invalid_map_title)), runtime.scripts,
                                    runtime.presentation, runtime.saves);

@@ -7,7 +7,7 @@
 #include <bx/allocator.h>
 #include <bx/readerwriter.h>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +30,8 @@
 #endif
 
 namespace {
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 std::string filesystem_path_to_utf8(const std::filesystem::path& path)
 {
@@ -169,16 +171,16 @@ std::uint8_t exif_orientation(bimg::Orientation::Enum orientation)
     return 1;
 }
 
-nlohmann::json inspect_image(const nlohmann::json& request,
-                             const std::string_view* overlay = nullptr)
+Json inspect_image(const Json& request, const std::string_view* overlay = nullptr)
 {
-    const auto source = request.value("sourcePath", std::string{});
+    const auto source = json_access::value_or(request, "sourcePath", std::string{});
     if (source.empty())
-        return {{"ok", false}, {"error", "Image inspection requires sourcePath."}};
+        return Json::object({{"ok", false}, {"error", "Image inspection requires sourcePath."}});
     DecodedImage decoded;
     std::string error;
-    const auto expected_revision = request.value("expectedSourceRevision", std::string{});
-    const bool inspect_mask = request.value("inspectDropMask", false);
+    const auto expected_revision =
+        json_access::value_or(request, "expectedSourceRevision", std::string{});
+    const bool inspect_mask = json_access::value_or(request, "inspectDropMask", false);
     bool revision_verified = false;
     const bool decoded_ok =
         overlay
@@ -188,7 +190,7 @@ nlohmann::json inspect_image(const nlohmann::json& request,
             : decode_image(filesystem_path_from_utf8(source), decoded, error, expected_revision,
                            &revision_verified);
     if (!decoded_ok) {
-        nlohmann::json failure = {{"ok", false}, {"error", std::move(error)}};
+        Json failure = Json::object({{"ok", false}, {"error", std::move(error)}});
         if (inspect_mask && revision_verified)
             failure["deterministicFailure"] = true;
         return failure;
@@ -205,9 +207,9 @@ nlohmann::json inspect_image(const nlohmann::json& request,
     bool opaque = true, positive_alpha = false, positive_luminance = false;
     if (inspect_mask && (width > UINT16_MAX || height > UINT16_MAX ||
                          std::uint64_t{width} * height * 4 != decoded.mip.m_size))
-        return {{"ok", false},
-                {"error", "Drop mask has unsupported dimensions or raster data."},
-                {"deterministicFailure", revision_verified}};
+        return Json::object({{"ok", false},
+                             {"error", "Drop mask has unsupported dimensions or raster data."},
+                             {"deterministicFailure", revision_verified}});
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
             const auto* rgba = pixels + (static_cast<std::size_t>(y) * width + x) * 4u;
@@ -226,15 +228,16 @@ nlohmann::json inspect_image(const nlohmann::json& request,
             bottom = std::max(bottom, y);
         }
     }
-    nlohmann::json response = {{"ok", true},
-                               {"width", width},
-                               {"height", height},
-                               {"hasAlpha", decoded.container->m_hasAlpha},
-                               {"orientation", exif_orientation(decoded.container->m_orientation)},
-                               {"space", "srgb"}};
+    Json response =
+        Json::object({{"ok", true},
+                      {"width", width},
+                      {"height", height},
+                      {"hasAlpha", decoded.container->m_hasAlpha},
+                      {"orientation", exif_orientation(decoded.container->m_orientation)},
+                      {"space", "srgb"}});
     if (visible)
-        response["alphaBounds"] = {
-            {"left", left}, {"top", top}, {"right", right}, {"bottom", bottom}};
+        response["alphaBounds"] =
+            Json::object({{"left", left}, {"top", top}, {"right", right}, {"bottom", bottom}});
     if (inspect_mask)
         response["hasRegionCoverage"] = opaque ? positive_luminance : positive_alpha;
     return response;
@@ -261,18 +264,19 @@ std::uint8_t sample(const std::uint8_t* pixels, std::uint32_t width, std::uint32
         std::clamp(std::lround(top_value + (bottom_value - top_value) * ty), 0l, 255l));
 }
 
-nlohmann::json resize_image(const nlohmann::json& request)
+Json resize_image(const Json& request)
 {
-    const auto source = request.value("sourcePath", std::string{});
-    const auto output = request.value("outputPath", std::string{});
-    const auto size = request.value("size", 0u);
+    const auto source = json_access::value_or(request, "sourcePath", std::string{});
+    const auto output = json_access::value_or(request, "outputPath", std::string{});
+    const auto size = json_access::value_or(request, "size", 0u);
     if (source.empty() || output.empty() || size == 0 || size > 4096)
-        return {{"ok", false},
-                {"error", "Image resize requires sourcePath, outputPath, and a size up to 4096."}};
+        return Json::object(
+            {{"ok", false},
+             {"error", "Image resize requires sourcePath, outputPath, and a size up to 4096."}});
     DecodedImage decoded;
     std::string error;
     if (!decode_image(filesystem_path_from_utf8(source), decoded, error))
-        return {{"ok", false}, {"error", std::move(error)}};
+        return Json::object({{"ok", false}, {"error", std::move(error)}});
 
     const auto source_width = static_cast<std::uint32_t>(decoded.mip.m_width);
     const auto source_height = static_cast<std::uint32_t>(decoded.mip.m_height);
@@ -302,22 +306,25 @@ nlohmann::json resize_image(const nlohmann::json& request)
     if (output_path.has_parent_path())
         std::filesystem::create_directories(output_path.parent_path(), filesystem_error);
     if (filesystem_error)
-        return {{"ok", false},
-                {"error", "Cannot create image output directory: " + filesystem_error.message()}};
+        return Json::object(
+            {{"ok", false},
+             {"error", "Cannot create image output directory: " + filesystem_error.message()}});
     VectorWriter writer;
     bx::Error write_error;
     const auto written = bimg::imageWritePng(&writer, size, size, size * 4u, pixels.data(),
                                              bimg::TextureFormat::RGBA8, false, &write_error);
     if (!write_error.isOk() || written <= 0)
-        return {{"ok", false}, {"error", "bimg failed to encode PNG output '" + output + "'."}};
+        return Json::object(
+            {{"ok", false}, {"error", "bimg failed to encode PNG output '" + output + "'."}});
     std::ofstream output_file(output_path, std::ios::binary | std::ios::trunc);
     if (!output_file)
-        return {{"ok", false}, {"error", "Cannot open PNG output '" + output + "'."}};
+        return Json::object({{"ok", false}, {"error", "Cannot open PNG output '" + output + "'."}});
     output_file.write(reinterpret_cast<const char*>(writer.value.data()),
                       static_cast<std::streamsize>(writer.value.size()));
     if (!output_file)
-        return {{"ok", false}, {"error", "Cannot write PNG output '" + output + "'."}};
-    return {{"ok", true}};
+        return Json::object(
+            {{"ok", false}, {"error", "Cannot write PNG output '" + output + "'."}});
+    return Json::object({{"ok", true}});
 }
 
 std::uint64_t invoke_image(std::string_view command, const std::uint8_t* request,
@@ -328,15 +335,15 @@ std::uint64_t invoke_image(std::string_view command, const std::uint8_t* request
                            ? std::string_view{}
                            : std::string_view(reinterpret_cast<const char*>(request),
                                               static_cast<std::size_t>(request_size));
-    const auto parsed = nlohmann::json::parse(input, nullptr, false);
-    nlohmann::json result;
-    if (parsed.is_discarded() || !parsed.is_object())
-        result = {{"ok", false}, {"error", "Malformed image request JSON."}};
+    const auto parsed = json_access::parse(input);
+    Json result;
+    if (!parsed || !parsed->is_object())
+        result = Json::object({{"ok", false}, {"error", "Malformed image request JSON."}});
     else if (command == "inspect")
-        result = inspect_image(parsed);
+        result = inspect_image(*parsed);
     else
-        result = resize_image(parsed);
-    const auto text = result.dump();
+        result = resize_image(*parsed);
+    const auto text = json_access::dump(result);
     const auto required = static_cast<std::uint64_t>(text.size());
     if (response != nullptr && response_capacity >= required)
         std::memcpy(response, text.data(), static_cast<std::size_t>(required));
@@ -346,17 +353,18 @@ std::uint64_t invoke_image(std::string_view command, const std::uint8_t* request
 } // namespace
 
 namespace noveltea::tooling {
-nlohmann::json inspect_model_image(std::string_view source, std::string_view bytes)
+Json inspect_model_image(std::string_view source, std::string_view bytes)
 {
-    return inspect_image({{"sourcePath", source}}, &bytes);
+    return inspect_image(Json::object({{"sourcePath", source}}), &bytes);
 }
 
-nlohmann::json inspect_working_drop_mask(std::string_view source, std::string_view bytes,
-                                         std::string_view revision)
+Json inspect_working_drop_mask(std::string_view source, std::string_view bytes,
+                               std::string_view revision)
 {
-    return inspect_image(
-        {{"sourcePath", source}, {"inspectDropMask", true}, {"expectedSourceRevision", revision}},
-        &bytes);
+    return inspect_image(Json::object({{"sourcePath", source},
+                                       {"inspectDropMask", true},
+                                       {"expectedSourceRevision", revision}}),
+                         &bytes);
 }
 } // namespace noveltea::tooling
 
@@ -385,32 +393,34 @@ extern "C" std::uint64_t noveltea_tooling_file_mode_json(const std::uint8_t* req
                            ? std::string_view{}
                            : std::string_view(reinterpret_cast<const char*>(request),
                                               static_cast<std::size_t>(request_size));
-    const auto parsed = nlohmann::json::parse(input, nullptr, false);
-    nlohmann::json result;
-    if (parsed.is_discarded() || !parsed.is_object() || !parsed.contains("path") ||
-        !parsed["path"].is_string()) {
-        result = {{"ok", false}, {"error", "File mode request requires path."}};
+    const auto parsed = json_access::parse(input);
+    Json result;
+    if (!parsed || !parsed->is_object() || !parsed->contains("path") ||
+        !parsed->at("path").is_string()) {
+        result = Json::object({{"ok", false}, {"error", "File mode request requires path."}});
     } else {
 #if defined(_WIN32)
-        if (!parsed.contains("fallback") || !parsed["fallback"].is_number_unsigned() ||
-            parsed["fallback"].get<unsigned>() > 0777u)
-            result = {{"ok", false}, {"error", "Windows file mode request requires fallback."}};
+        if (!json_access::member_as<unsigned>(*parsed, "fallback") ||
+            parsed->at("fallback").as<unsigned>() > 0777u)
+            result = Json::object(
+                {{"ok", false}, {"error", "Windows file mode request requires fallback."}});
         else
             // Windows filesystems do not preserve the POSIX mode declared by player templates.
-            result = parsed["fallback"].get<unsigned>();
+            result = parsed->at("fallback").as<unsigned>();
 #else
         std::error_code error;
         const auto permissions =
-            std::filesystem::status(filesystem_path_from_utf8(parsed["path"].get<std::string>()),
+            std::filesystem::status(filesystem_path_from_utf8(parsed->at("path").as<std::string>()),
                                     error)
                 .permissions();
         if (error)
-            result = {{"ok", false}, {"error", "Cannot inspect file mode: " + error.message()}};
+            result = Json::object(
+                {{"ok", false}, {"error", "Cannot inspect file mode: " + error.message()}});
         else
             result = static_cast<unsigned>(permissions) & 0777u;
 #endif
     }
-    const auto text = result.dump();
+    const auto text = json_access::dump(result);
     const auto required = static_cast<std::uint64_t>(text.size());
     if (response != nullptr && response_capacity >= required)
         std::memcpy(response, text.data(), static_cast<std::size_t>(required));
@@ -426,22 +436,23 @@ extern "C" std::uint64_t noveltea_tooling_disk_space_json(const std::uint8_t* re
                            ? std::string_view{}
                            : std::string_view(reinterpret_cast<const char*>(request),
                                               static_cast<std::size_t>(request_size));
-    const auto parsed = nlohmann::json::parse(input, nullptr, false);
-    nlohmann::json result;
-    if (parsed.is_discarded() || !parsed.is_object() || !parsed.contains("path") ||
-        !parsed["path"].is_string()) {
-        result = {{"ok", false}, {"error", "Disk-space request requires path."}};
+    const auto parsed = json_access::parse(input);
+    Json result;
+    if (!parsed || !parsed->is_object() || !parsed->contains("path") ||
+        !parsed->at("path").is_string()) {
+        result = Json::object({{"ok", false}, {"error", "Disk-space request requires path."}});
     } else {
         std::error_code error;
         const auto info = std::filesystem::space(
-            filesystem_path_from_utf8(parsed["path"].get<std::string>()), error);
+            filesystem_path_from_utf8(parsed->at("path").as<std::string>()), error);
         if (error)
-            result = {{"ok", false},
-                      {"error", "Cannot inspect available disk space: " + error.message()}};
+            result = Json::object(
+                {{"ok", false},
+                 {"error", "Cannot inspect available disk space: " + error.message()}});
         else
             result = info.available;
     }
-    const auto text = result.dump();
+    const auto text = json_access::dump(result);
     const auto required = static_cast<std::uint64_t>(text.size());
     if (response != nullptr && response_capacity >= required)
         std::memcpy(response, text.data(), static_cast<std::size_t>(required));

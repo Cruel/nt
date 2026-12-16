@@ -1,4 +1,5 @@
 #include "tooling_native_c.h"
+#include <noveltea/core/json_access.hpp>
 #include "tooling_native.hpp"
 #include "tooling_native_project_asset.hpp"
 #include "tooling_native_project_bundle.hpp"
@@ -10,7 +11,7 @@
 #include "../project_authoring/diagnostic_location_index.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -32,7 +33,8 @@
 #include <vector>
 
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 using noveltea::authoring::DiagnosticLocationIndex;
 using noveltea::authoring::DiagnosticLocationPolicy;
 using noveltea::authoring::ProjectSession;
@@ -191,11 +193,11 @@ Json response_for(const noveltea::authoring::RoomSessionSnapshot& snapshot, bool
     Json cli_diagnostics = Json::array();
     for (const auto& diagnostic : snapshot.diagnostics) {
         if (!cli_only) {
-            Json value{{"code", diagnostic.code},
-                       {"path", diagnostic.path},
-                       {"severity", diagnostic.severity},
-                       {"message", diagnostic.message},
-                       {"sourcePath", diagnostic.source_path}};
+            Json value = Json::object({{"code", diagnostic.code},
+                                       {"path", diagnostic.path},
+                                       {"severity", diagnostic.severity},
+                                       {"message", diagnostic.message},
+                                       {"sourcePath", diagnostic.source_path}});
             if (diagnostic.line)
                 value["line"] = *diagnostic.line;
             if (diagnostic.column)
@@ -218,14 +220,14 @@ Json response_for(const noveltea::authoring::RoomSessionSnapshot& snapshot, bool
         // read failure at its actual tracked YAML path.
         const bool invalid_record_yaml =
             diagnostic.code == "source.yaml" && diagnostic.source_path.starts_with("records/");
-        Json projected{{"code", invalid_manifest_yaml ? "WORKSPACE_MANIFEST_INVALID"
-                                : invalid_record_yaml ? "WORKSPACE_SOURCE_READ"
-                                                      : diagnostic.code},
-                       {"severity", diagnostic.severity},
-                       {"path", invalid_manifest_yaml ? "/project.yaml"
-                                : invalid_record_yaml ? "/" + diagnostic.source_path
-                                                      : diagnostic.path},
-                       {"message", diagnostic.message}};
+        Json projected = Json::object({{"code", invalid_manifest_yaml ? "WORKSPACE_MANIFEST_INVALID"
+                                                : invalid_record_yaml ? "WORKSPACE_SOURCE_READ"
+                                                                      : diagnostic.code},
+                                       {"severity", diagnostic.severity},
+                                       {"path", invalid_manifest_yaml ? "/project.yaml"
+                                                : invalid_record_yaml ? "/" + diagnostic.source_path
+                                                                      : diagnostic.path},
+                                       {"message", diagnostic.message}});
         if (!diagnostic.source_path.empty())
             projected["sourceUrl"] = "project:/" + diagnostic.source_path;
         if (diagnostic.line)
@@ -241,31 +243,31 @@ Json response_for(const noveltea::authoring::RoomSessionSnapshot& snapshot, bool
         }
         cli_diagnostics.push_back(std::move(projected));
     }
-    Json result{{"ok", true},
-                {"valid", snapshot.valid},
-                {"semanticValid", snapshot.valid},
-                {"compiledEligible", false},
-                {"exitCode", snapshot.valid ? 0 : 1},
-                {"warm", warm},
-                {"cliDiagnostics", std::move(cli_diagnostics)},
-                {"work",
-                 {{"recheckedRecords", work.rechecked_records},
-                  {"retainedRecords", work.retained_records},
-                  {"recheckedContributions", work.rechecked_contributions},
-                  {"retainedContributions", work.retained_contributions},
-                  {"referenceIndexedRecords", work.reference_indexed_records},
-                  {"localizationRebuilds", work.localization_rebuilds},
-                  {"globalStageExecutions", work.global_stage_executions},
-                  {"globalStageReuses", work.global_stage_reuses},
-                  {"spatialOwnerEvaluations", work.spatial_owner_evaluations},
-                  {"spatialOwnerReuses", work.spatial_owner_reuses},
-                  {"diagnosticAssemblies", work.diagnostic_assemblies},
-                  {"sourceLocationRebuilds", work.source_location_rebuilds},
-                  {"semanticFallbackReasons", work.semantic_fallback_reasons},
-                  {"coldValidationFallback", false},
-                  {"recheckedRecordOwners", work.rechecked_record_owners},
-                  {"recheckedContributionOwners", work.rechecked_contribution_owners},
-                  {"invalidatedOwners", work.invalidated_owners}}}};
+    Json result = Json::object(
+        {{"ok", true},
+         {"valid", snapshot.valid},
+         {"semanticValid", snapshot.valid},
+         {"compiledEligible", false},
+         {"exitCode", snapshot.valid ? 0 : 1},
+         {"warm", warm},
+         {"cliDiagnostics", std::move(cli_diagnostics)},
+         {"work", Json::object({{"recheckedRecords", work.rechecked_records},
+                                {"retainedRecords", work.retained_records},
+                                {"recheckedContributions", work.rechecked_contributions},
+                                {"retainedContributions", work.retained_contributions},
+                                {"referenceIndexedRecords", work.reference_indexed_records},
+                                {"localizationRebuilds", work.localization_rebuilds},
+                                {"globalStageExecutions", work.global_stage_executions},
+                                {"globalStageReuses", work.global_stage_reuses},
+                                {"spatialOwnerEvaluations", work.spatial_owner_evaluations},
+                                {"spatialOwnerReuses", work.spatial_owner_reuses},
+                                {"diagnosticAssemblies", work.diagnostic_assemblies},
+                                {"sourceLocationRebuilds", work.source_location_rebuilds},
+                                {"semanticFallbackReasons", work.semantic_fallback_reasons},
+                                {"coldValidationFallback", false},
+                                {"recheckedRecordOwners", work.rechecked_record_owners},
+                                {"recheckedContributionOwners", work.rechecked_contribution_owners},
+                                {"invalidatedOwners", work.invalidated_owners}})}});
     if (!cli_only)
         result["diagnostics"] = std::move(diagnostics);
     return result;
@@ -282,7 +284,7 @@ bool final_source_generation_matches(OwnerValidation& state, const std::filesyst
         noveltea::authoring::ScopedValidationStageTime<
             noveltea::authoring::WorkCounter::DiskSafetyMicros>
             timed;
-        return native_project_disk_safety(root).value("ok", false) &&
+        return json_access::value_or(native_project_disk_safety(root), "ok", false) &&
                fence_resident_sources(*state.session);
     };
     try {
@@ -308,21 +310,23 @@ bool final_source_generation_matches(OwnerValidation& state, const std::filesyst
 
 Json validate(std::string_view request_text)
 {
-    const auto request = Json::parse(request_text);
+    const auto request = json_access::parse(request_text).value();
     if (!request.is_object() || !request.contains("projectRoot") ||
-        !request["projectRoot"].is_string() || request["projectRoot"].get<std::string>().empty())
-        return {{"ok", false}, {"error", "Native disk validation requires projectRoot."}};
-    const auto root_utf8 = request["projectRoot"].get<std::string>();
+        !request["projectRoot"].is_string() || request["projectRoot"].as<std::string>().empty())
+        return Json::object(
+            {{"ok", false}, {"error", "Native disk validation requires projectRoot."}});
+    const auto root_utf8 = request["projectRoot"].as<std::string>();
     const auto requested = std::filesystem::path(std::u8string(root_utf8.begin(), root_utf8.end()));
     if (!requested.is_absolute())
-        return {{"ok", false}, {"error", "Native disk validation requires an absolute root."}};
+        return Json::object(
+            {{"ok", false}, {"error", "Native disk validation requires an absolute root."}});
     const auto root = std::filesystem::canonical(requested);
     noveltea::authoring::ValidationWorkCounters work_counts;
     noveltea::authoring::ScopedValidationWork work_scope(work_counts);
     Json physical_stages = Json::object();
     auto& state = resident();
     std::scoped_lock lock(state.mutex);
-    if (request.value("action", std::string("validate")) == "release") {
+    if (json_access::value_or(request, "action", std::string("validate")) == "release") {
         if (state.root == root) {
             state.session.reset();
             state.stages.clear_preparations();
@@ -331,9 +335,9 @@ Json validate(std::string_view request_text)
             state.location_generation.clear();
             state.diagnostic_locations.clear();
         }
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
-    if (request.value("action", std::string("validate")) == "maintenance") {
+    if (json_access::value_or(request, "action", std::string("validate")) == "maintenance") {
         // The daemon owner calls this only while idle. The elected cache
         // writer uses its own resident SourceAuthority; a nonowner performs
         // only the five-second nonblocking OS lock retry.
@@ -348,22 +352,23 @@ Json validate(std::string_view request_text)
             std::string error;
             state.session = ProjectSession::open(root, error);
             if (!state.session)
-                return {{"ok", false}, {"error", error}};
+                return Json::object({{"ok", false}, {"error", error}});
             ++state.session_admissions;
             state.session->enable_resident_cache_maintenance();
         }
         const bool ready = state.session->maintain_clean_cache();
-        return {
-            {"ok", true}, {"writer", state.session->owns_clean_cache_lease()}, {"ready", ready}};
+        return Json::object(
+            {{"ok", true}, {"writer", state.session->owns_clean_cache_lease()}, {"ready", ready}});
     }
-    if (request.value("action", std::string("validate")) == "diagnostic-locations") {
+    if (json_access::value_or(request, "action", std::string("validate")) ==
+        "diagnostic-locations") {
         if (!request.contains("expectedSourceGeneration") ||
             !request.at("expectedSourceGeneration").is_string() || !request.contains("paths") ||
             !request.at("paths").is_array())
-            return {
-                {"ok", false},
-                {"error", "Native diagnostic locations require a source generation and paths."}};
-        const auto expected = request.at("expectedSourceGeneration").get<std::string>();
+            return Json::object(
+                {{"ok", false},
+                 {"error", "Native diagnostic locations require a source generation and paths."}});
+        const auto expected = request.at("expectedSourceGeneration").as<std::string>();
         const auto conflict = [&]() -> Json {
             state.session.reset();
             state.stages.clear_preparations(false, false);
@@ -371,9 +376,10 @@ Json validate(std::string_view request_text)
             state.pending_exact_revisions.clear();
             state.location_generation.clear();
             state.diagnostic_locations.clear();
-            return {{"ok", false},
-                    {"kind", "conflict"},
-                    {"error", "Project sources changed during diagnostic source lookup."}};
+            return Json::object(
+                {{"ok", false},
+                 {"kind", "conflict"},
+                 {"error", "Project sources changed during diagnostic source lookup."}});
         };
         if (state.root != root || !final_source_generation_matches(state, root, expected))
             return conflict();
@@ -389,11 +395,12 @@ Json validate(std::string_view request_text)
             return revision != state.pending_exact_revisions.end() && revision->second != "absent";
         };
         Json located = Json::array();
-        for (const auto& item : request.at("paths")) {
+        for (const auto& item : request.at("paths").array_range()) {
             if (!item.is_string())
-                return {{"ok", false},
-                        {"error", "Native diagnostic location path must be a string."}};
-            const auto& pointer = item.get_ref<const std::string&>();
+                return Json::object(
+                    {{"ok", false},
+                     {"error", "Native diagnostic location path must be a string."}});
+            const auto pointer = item.as<std::string>();
             if (const auto cached = resolved.find(pointer); cached != resolved.end()) {
                 ++reused;
                 located.push_back(cached->second);
@@ -448,7 +455,7 @@ Json validate(std::string_view request_text)
                     }
                 }
             }
-            Json position{{"sourceUrl", "project:/" + relative}};
+            Json position = Json::object({{"sourceUrl", "project:/" + relative}});
             auto indexed = sources.find(relative);
             if (indexed == sources.end()) {
                 // SourceAuthority decoded these bytes during the exact source
@@ -478,15 +485,16 @@ Json validate(std::string_view request_text)
         }
         if (!final_source_generation_matches(state, root, expected))
             return conflict();
-        Json result{{"ok", true}, {"locations", std::move(located)}};
-        if (request.value("profileWork", false))
-            result["work"] = {{"sources", sources.size()},
-                              {"sourceReads", 0},
-                              {"yamlDecodes", 0},
-                              {"reusedPaths", reused}};
+        Json result = Json::object({{"ok", true}, {"locations", std::move(located)}});
+        if (json_access::value_or(request, "profileWork", false))
+            result["work"] = Json::object({{"sources", sources.size()},
+                                           {"sourceReads", 0},
+                                           {"yamlDecodes", 0},
+                                           {"reusedPaths", reused}});
         return result;
     }
-    if (request.value("action", std::string("validate")) == "source-generation-proof") {
+    if (json_access::value_or(request, "action", std::string("validate")) ==
+        "source-generation-proof") {
         const auto conflict = [&]() -> Json {
             // Observation must not consume inventory changes that the next validation
             // would otherwise use to revoke its admitted Project.
@@ -496,24 +504,25 @@ Json validate(std::string_view request_text)
             // The next proven inventory revokes affected compiler entries.
             state.stages.clear_preparations(false, false);
             state.pending_generation.clear();
-            return {{"ok", false}, {"kind", "conflict"}, {"error", "Project sources changed."}};
+            return Json::object(
+                {{"ok", false}, {"kind", "conflict"}, {"error", "Project sources changed."}});
         };
         if (state.root != root || !state.session || !request.contains("expectedSourceGeneration") ||
             !request.at("expectedSourceGeneration").is_string() ||
             state.pending_generation.empty() ||
-            request.at("expectedSourceGeneration").get<std::string>() != state.pending_generation)
+            request.at("expectedSourceGeneration").as<std::string>() != state.pending_generation)
             return conflict();
         if (!final_source_generation_matches(
-                state, root, request.at("expectedSourceGeneration").get<std::string>())) {
+                state, root, request.at("expectedSourceGeneration").as<std::string>())) {
             noveltea::authoring::trace_source_proof_event("validation-final", "conflict");
             return conflict();
         }
-        return {{"ok", true},
-                {"sessionAdmissions", state.session_admissions},
-                {"work", work_counts_json(work_counts)}};
+        return Json::object({{"ok", true},
+                             {"sessionAdmissions", state.session_admissions},
+                             {"work", work_counts_json(work_counts)}});
     }
-    if (request.value("action", std::string("validate")) != "validate")
-        return {{"ok", false}, {"error", "Unknown disk-validation action."}};
+    if (json_access::value_or(request, "action", std::string("validate")) != "validate")
+        return Json::object({{"ok", false}, {"error", "Unknown disk-validation action."}});
     state.pending_generation.clear();
     state.pending_exact_revisions.clear();
     if (state.root != root) {
@@ -692,9 +701,9 @@ Json validate(std::string_view request_text)
         const auto cold = ProjectSession::validate_cold_project(root, error);
         trace_native_validation("cold invalid-Project validation returned");
         if (!cold)
-            return {{"ok", false}, {"error", error}};
-        auto result =
-            response_for(*cold, false, {}, request.value("compactValidationResponse", false));
+            return Json::object({{"ok", false}, {"error", error}});
+        auto result = response_for(
+            *cold, false, {}, json_access::value_or(request, "compactValidationResponse", false));
         result["work"]["coldValidationFallback"] = true;
         result["work"]["semanticFallbackReasons"] = Json::array({"cold-invalid-project-admission"});
         if (!readmission_reason.empty())
@@ -772,7 +781,7 @@ Json validate(std::string_view request_text)
             semantic_work.reference_indexed_records != 0)))))
         state.stages.font_inputs.reset();
     auto result = response_for(validated.snapshot, warm, state.session->validation_work(),
-                               request.value("compactValidationResponse", false));
+                               json_access::value_or(request, "compactValidationResponse", false));
     result["cacheHit"] = validated.cache_hit;
     result["work"]["sessionAdmissions"] = state.session_admissions;
     if (!readmission_reason.empty())
@@ -787,15 +796,16 @@ Json validate(std::string_view request_text)
             noveltea::tooling::restore_independent_stage_evidence(state.stages, root,
                                                                   validated.stages_json);
         if (!validated.deferred_exact_revisions)
-            return {{"ok", false},
-                    {"kind", "conflict"},
-                    {"error", "Project source generation cannot be pinned."}};
-        const auto effective = Json::parse(validated.snapshot.normalized_json, nullptr, false);
+            return Json::object({{"ok", false},
+                                 {"kind", "conflict"},
+                                 {"error", "Project source generation cannot be pinned."}});
+        const auto effective =
+            json_access::parse(validated.snapshot.normalized_json).value_or(Json::null());
         if (!effective.is_object())
             throw std::runtime_error("Native validation returned no normalized Project.");
         result["entrypointConfigured"] =
             effective.contains("entrypoint") && !effective.at("entrypoint").is_null();
-        result["compiledEligible"] = result.at("entrypointConfigured");
+        result["compiledEligible"] = Json(result.at("entrypointConfigured"));
         const noveltea::tooling::NativeDownstreamValidationSource source{
             root,
             *validated.deferred_exact_revisions,
@@ -818,24 +828,24 @@ Json validate(std::string_view request_text)
                 response["work"]["completeProjectProjected"] = projected;
                 response["work"]["completeProjectSnapshotReads"] =
                     state.session->complete_project_snapshot_reads();
-                return Json::parse(prepared.complete_project_json);
+                return json_access::parse(prepared.complete_project_json).value();
             },
             [&](const Json& project) {
                 return native_project_localization_view(
-                    {{"locale", project.at("localization").at("sourceLocale")},
-                     {"allowSourceLocale", true},
-                     {"forFontCoverage", true}},
+                    Json::object({{"locale", project.at("localization").at("sourceLocale")},
+                                  {"allowSourceLocale", true},
+                                  {"forFontCoverage", true}}),
                     *state.session, true);
             },
             [&](const Json& admitted) {
-                return native_project_bundle(
-                    {{"action", "validation-source-check"}, {"admittedProject", admitted}},
-                    state.session.get(), root);
+                return native_project_bundle(Json::object({{"action", "validation-source-check"},
+                                                           {"admittedProject", admitted}}),
+                                             state.session.get(), root);
             },
             [&](const std::vector<std::string>& changes) {
-                return native_project_bundle(
-                    {{"action", "validation-source-recheck"}, {"sourcePaths", changes}},
-                    state.session.get(), root);
+                return native_project_bundle(Json::object({{"action", "validation-source-recheck"},
+                                                           {"sourcePaths", changes}}),
+                                             state.session.get(), root);
             },
             [&](const std::string& id) {
                 return state.session->validated_material_compiler_effective(id);
@@ -847,7 +857,7 @@ Json validate(std::string_view request_text)
                 if (!observed || observed->revision != revision || !observed->yaml ||
                     !observed->yaml->accepted)
                     return std::nullopt;
-                auto record = Json::parse(observed->yaml->source_json);
+                auto record = json_access::parse(observed->yaml->source_json).value();
                 if (!record.is_object())
                     return std::nullopt;
                 // Only the top-level Explorer label is runtime-independent.
@@ -858,9 +868,9 @@ Json validate(std::string_view request_text)
                 return layout_comment_independent_revision(*state.session, path, revision);
             }};
         noveltea::tooling::NativeDownstreamValidationOptions options{
-            request.value("includeFontCoverageInputs", false),
-            request.value("compactValidationResponse", false),
-            result.at("compiledEligible").get<bool>(),
+            json_access::value_or(request, "includeFontCoverageInputs", false),
+            json_access::value_or(request, "compactValidationResponse", false),
+            result.at("compiledEligible").as<bool>(),
             font_independent_source_change,
             !readmission_reason.empty(),
             validated.stages_json,
@@ -868,16 +878,18 @@ Json validate(std::string_view request_text)
              semantic_work.reference_indexed_records, semantic_work.localization_rebuilds,
              semantic_work.global_stage_executions, semantic_work.global_stage_reuses}};
         options.emit_font_coverage_inputs =
-            options.include_external_stages && !request.value("compactValidationResponse", false);
+            options.include_external_stages &&
+            !json_access::value_or(request, "compactValidationResponse", false);
         if (!noveltea::tooling::validate_native_downstream(state.stages, source, options, result,
                                                            work_counts, physical_stages)) {
             state.session.reset();
             state.stages.clear_preparations();
             state.pending_generation.clear();
             state.pending_exact_revisions.clear();
-            return {{"ok", false},
-                    {"kind", "conflict"},
-                    {"error", "Project sources changed during validation preparation."}};
+            return Json::object(
+                {{"ok", false},
+                 {"kind", "conflict"},
+                 {"error", "Project sources changed during validation preparation."}});
         }
         // Bind a successful diagnostic graph to the exact physical generation
         // consumed by downstream preparation; never mix separate admissions.
@@ -891,9 +903,10 @@ Json validate(std::string_view request_text)
             state.stages.clear_preparations();
             state.pending_generation.clear();
             state.pending_exact_revisions.clear();
-            return {{"ok", false},
-                    {"kind", "conflict"},
-                    {"error", "Project sources changed during validation preparation."}};
+            return Json::object(
+                {{"ok", false},
+                 {"kind", "conflict"},
+                 {"error", "Project sources changed during validation preparation."}});
         };
         if (std::getenv("NOVELTEA_CLI_CERTIFICATION") &&
             std::getenv("NOVELTEA_CLI_CERTIFICATION_LOSE_WATCHER_ONCE")) {
@@ -927,8 +940,8 @@ Json validate(std::string_view request_text)
         // publication. Its callback references resident, already-certified stage
         // inputs rather than building and serializing the ledger on every edit.
         const bool stage_inputs_ready =
-            request.value("includeFontCoverageInputs", false) && state.stages.portable_check &&
-            state.stages.notice_check && state.stages.font_inputs &&
+            json_access::value_or(request, "includeFontCoverageInputs", false) &&
+            state.stages.portable_check && state.stages.notice_check && state.stages.font_inputs &&
             state.stages.material_records && state.stages.material_assets &&
             !result.contains("portableFailure") && !result.contains("noticeValidationFailure");
         const bool published = [&] {
@@ -948,12 +961,12 @@ Json validate(std::string_view request_text)
         }();
         if (!published)
             return preparation_conflict();
-        state.pending_generation = result.at("sourceGeneration").get<std::string>();
+        state.pending_generation = result.at("sourceGeneration").as<std::string>();
         state.pending_exact_revisions = std::move(post_revisions);
     } else if (!fence_resident_sources(*state.session, true)) {
-        return {{"ok", false},
-                {"kind", "conflict"},
-                {"error", "Project sources changed during validation."}};
+        return Json::object({{"ok", false},
+                             {"kind", "conflict"},
+                             {"error", "Project sources changed during validation."}});
     }
     work_counts.setSemanticWork(state.session->validation_work().rechecked_contributions,
                                 state.session->validation_work().reference_indexed_records,
@@ -968,7 +981,8 @@ Json validate(std::string_view request_text)
         state.session->localization_record_cache_hits() - record_hits_before;
     result["work"]["localizationSourcePathsReused"] =
         state.session->localization_source_path_cache_hits() - source_hits_before;
-    if (request.value("finalizeSourceGenerationProof", false) && validated.snapshot.valid) {
+    if (json_access::value_or(request, "finalizeSourceGenerationProof", false) &&
+        validated.snapshot.valid) {
         const auto started = std::chrono::steady_clock::now();
         const bool proven = [&] {
             ScopedPhysicalValidationStage physical(work_counts, physical_stages,
@@ -981,9 +995,9 @@ Json validate(std::string_view request_text)
             state.stages.clear_preparations(false, false);
             state.pending_generation.clear();
             state.pending_exact_revisions.clear();
-            return {{"ok", false},
-                    {"kind", "conflict"},
-                    {"error", "Project sources changed during validation."}};
+            return Json::object({{"ok", false},
+                                 {"kind", "conflict"},
+                                 {"error", "Project sources changed during validation."}});
         }
         result["finalSourceGenerationProven"] = true;
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
@@ -995,7 +1009,7 @@ Json validate(std::string_view request_text)
 #endif
     }
     result["work"]["physicalStages"] = std::move(physical_stages);
-    if (request.value("compactValidationResponse", false)) {
+    if (json_access::value_or(request, "compactValidationResponse", false)) {
         // The public CLI consumes final diagnostics/coverage/compiler evidence,
         // not the large intermediate Message and Material input projections.
         // The elected writer retains these independently in the owner state.
@@ -1052,7 +1066,7 @@ extern "C" std::uint64_t noveltea_tooling_native_disk_project_validation_json(
         // numeric value into the serialized bytes afterward instead of
         // traversing the entire diagnostic JSON a second time.
         const auto started = std::chrono::steady_clock::now();
-        serialized = result.dump();
+        serialized = json_access::dump(result);
         if (result.contains("work") && result["work"].contains("endToEnd")) {
             constexpr std::string_view marker = "\"validationResponseSerializationMicros\":0";
             const auto position = serialized.find(marker);
@@ -1064,10 +1078,10 @@ extern "C" std::uint64_t noveltea_tooling_native_disk_project_validation_json(
             }
         }
 #else
-        serialized = result.dump();
+        serialized = json_access::dump(result);
 #endif
     } catch (const std::exception& error) {
-        serialized = Json{{"ok", false}, {"error", error.what()}}.dump();
+        serialized = json_access::dump(Json::object({{"ok", false}, {"error", error.what()}}));
     }
     const auto required = static_cast<std::uint64_t>(serialized.size());
     if (response && response_capacity >= required)

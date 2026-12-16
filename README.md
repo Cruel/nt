@@ -19,7 +19,7 @@ NovelTea is a C++20 runtime/framework for migrating and modernizing the old Nove
 ## Backend-Neutral Core
 
 `noveltea_core` stays free of SDL3, bgfx, RmlUi, ImGui, Lua, Electron, Android, Emscripten, SFML, and Qt types.
-It depends only on `nlohmann_json` and `miniz`.
+It depends only on the pinned `noveltea_jsoncons` headers and `miniz`.
 
 ## Supported Targets
 

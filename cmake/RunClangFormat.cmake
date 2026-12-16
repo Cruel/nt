@@ -33,6 +33,8 @@ file(GLOB_RECURSE NOVELTEA_FORMAT_SOURCES
     "${SOURCE_ROOT}/tests/*.h"
     "${SOURCE_ROOT}/tests/*.hpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli.cpp"
+    "${SOURCE_ROOT}/tools/editor_tool/native_cli_render_json.hpp"
+    "${SOURCE_ROOT}/tools/editor_tool/font_inspection_tool.hpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_gcov_isolation.hpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_narrative_report.cpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_narrative_report.hpp"

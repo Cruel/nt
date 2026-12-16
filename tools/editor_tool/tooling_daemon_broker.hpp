@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json_fwd.hpp>
+#include <jsoncons/json.hpp>
 
 #include "tooling_project_authority.hpp"
 
@@ -17,7 +17,7 @@ namespace noveltea::tooling::daemon {
 
 // The native CLI links the broker directly. Preserve the C adapter for
 // external consumers without serializing an already parsed local reply.
-[[nodiscard]] nlohmann::json execute_daemon_request(const nlohmann::json& request);
+[[nodiscard]] jsoncons::json execute_daemon_request(const jsoncons::json& request);
 
 inline constexpr std::uint32_t protocol_version = 1;
 inline constexpr std::size_t max_frame_bytes = 16 * 1024 * 1024;
@@ -27,8 +27,8 @@ inline constexpr std::size_t default_project_snapshot_budget_bytes = 64 * 1024 *
 inline constexpr std::size_t default_exact_validation_budget_bytes = 16 * 1024 * 1024;
 
 // Guard unsigned elapsed-time checks against concurrent activity updates.
-[[nodiscard]] constexpr std::uint64_t
-saturating_elapsed_millis(std::uint64_t now_millis, std::uint64_t since_millis) noexcept
+[[nodiscard]] constexpr std::uint64_t saturating_elapsed_millis(std::uint64_t now_millis,
+                                                                std::uint64_t since_millis) noexcept
 {
     return now_millis >= since_millis ? now_millis - since_millis : 0;
 }

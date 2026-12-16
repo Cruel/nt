@@ -5,7 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <memory>
 #include <span>
@@ -151,18 +151,19 @@ TEST_CASE("extensionless Project notice paths are rejected without throwing")
 TEST_CASE("duplicate Project notice labels are disambiguated by their source paths")
 {
     auto project = std::make_shared<assets::MemoryAssetSource>();
-    const auto entries = nlohmann::json::array({
-        {{"path", "licenses/art/LICENSE.txt"},
-         {"source", "art/LICENSE.txt"},
-         {"displayName", "LICENSE.txt"},
-         {"contentHash", "sha256:" + digest("Art\n")}},
-        {{"path", "licenses/fonts/LICENSE.txt"},
-         {"source", "fonts/LICENSE.txt"},
-         {"displayName", "LICENSE.txt"},
-         {"contentHash", "sha256:" + digest("Fonts\n")}},
+    const jsoncons::json entries = jsoncons::json::array({
+        jsoncons::json::object({{"path", "licenses/art/LICENSE.txt"},
+                                {"source", "art/LICENSE.txt"},
+                                {"displayName", "LICENSE.txt"},
+                                {"contentHash", "sha256:" + digest("Art\n")}}),
+        jsoncons::json::object({{"path", "licenses/fonts/LICENSE.txt"},
+                                {"source", "fonts/LICENSE.txt"},
+                                {"displayName", "LICENSE.txt"},
+                                {"contentHash", "sha256:" + digest("Fonts\n")}}),
     });
-    const nlohmann::json index = {{"schema", "noveltea.project-notices"}, {"notices", entries}};
-    add(*project, "project:/licenses/index.json", index.dump());
+    const jsoncons::json index =
+        jsoncons::json::object({{"schema", "noveltea.project-notices"}, {"notices", entries}});
+    add(*project, "project:/licenses/index.json", noveltea::core::json_access::dump(index));
     add(*project, "project:/licenses/art/LICENSE.txt", "Art\n");
     add(*project, "project:/licenses/fonts/LICENSE.txt", "Fonts\n");
     assets::AssetManager manager;
@@ -178,19 +179,20 @@ TEST_CASE("engine and Project notice inventories have independent entry limits")
 {
     auto system = std::make_shared<assets::MemoryAssetSource>();
     auto project = std::make_shared<assets::MemoryAssetSource>();
-    auto files = nlohmann::json::array();
+    jsoncons::json files = jsoncons::json::array();
     for (int i = 0; i < 512; ++i) {
         const auto path = "licenses/library--notice-" + std::to_string(i) + ".txt";
-        files.push_back({{"path", path}, {"size", 1}, {"sha256", digest("x")}});
+        files.push_back(
+            jsoncons::json::object({{"path", path}, {"size", 1}, {"sha256", digest("x")}}));
     }
-    const nlohmann::json engine_index = {
+    const jsoncons::json engine_index = jsoncons::json::object({
         {"format", "noveltea.engine-licenses"},
-        {"components", nlohmann::json::array({{{"component", "library"},
-                                               {"displayName", "Library"},
-                                               {"version", "1.0"},
-                                               {"files", files}}})},
-    };
-    add(*system, "system:/licenses/index.json", engine_index.dump());
+        {"components", jsoncons::json::array({jsoncons::json::object({{"component", "library"},
+                                                                      {"displayName", "Library"},
+                                                                      {"version", "1.0"},
+                                                                      {"files", files}})})},
+    });
+    add(*system, "system:/licenses/index.json", noveltea::core::json_access::dump(engine_index));
     constexpr std::string_view project_text = "Game art notice\n";
     add(*project, "project:/licenses/art.txt", project_text);
     add(*project, "project:/licenses/index.json",

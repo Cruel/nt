@@ -8,7 +8,7 @@ JSON DOM; this also leaves those artifact interfaces free to gain non-JSON wire-
 
 ## Approved boundaries
 
-The only shipped headers that may name `nlohmann::json` are explicit codec or adapter declarations:
+The only shipped headers that may name `jsoncons::json` or `jsoncons::ojson` are explicit codec or adapter declarations:
 
 - `core/*_codec.hpp` and the internal compiled-project/save codec declarations;
 - `core/json_access.hpp`, the audited non-throwing low-level adapter used by JSON implementations;
@@ -17,8 +17,8 @@ The only shipped headers that may name `nlohmann::json` are explicit codec or ad
   boundaries.
 
 Their implementation files may use JSON locally. Ordinary headers and model/runtime APIs may not
-include a nlohmann header, name a JSON type, define ADL `to_json`/`from_json`, or use a nlohmann
-serialization macro. `JsonValue`, `JsonObject`, `SerializedPayload`, `JsonPayload`, and `JsonWrapper`
+include a JSON library header, name a JSON type, define ADL `to_json`/`from_json`, or use a JSON
+serialization macro. The retired nlohmann library is forbidden. `JsonValue`, `JsonObject`, `SerializedPayload`, `JsonPayload`, and `JsonWrapper`
 are prohibited wrapper names in shipped headers.
 
 The exact `engine/src/core/editor_playback_expectations.cpp` implementation is also an editor
@@ -27,7 +27,7 @@ protocol adapter: it reads admitted playback expectation fields and emits mismat
 adding JSON to domain or runtime state. No additional JSON-visible header is authorized.
 
 The policy checker also maintains the exact shipped `.cpp` paths that are allowed to mention
-nlohmann. Host-only protocol tools such as `tools/editor_tool/font_coverage_tool.cpp`,
+jsoncons. Host-only protocol tools such as `tools/editor_tool/font_coverage_tool.cpp`,
 `tools/editor_tool/tooling_native_scriptc.cpp`, `tools/editor_tool/tooling_bridge.cpp`, and
 `tools/editor_tool/tooling_daemon_broker.cpp`, and the unshipped direct CLI
 `tools/editor_tool/native_cli.cpp` are
@@ -57,10 +57,10 @@ that boundary to direct `.cpp`/`.hpp` files in `tools/project_authoring/`, and t
 `tools/editor_tool/tooling_native_project_*.cpp`/`.hpp` CLI Project adapters. These types must not
 escape those host-only implementations into engine/runtime/player code, general editor tooling, or
 generated structural types. The policy continues to reject JSON markers elsewhere, forbids opaque
-JSON wrappers and ADL codecs within these native paths, and forbids PUBLIC/INTERFACE nlohmann
+JSON wrappers and ADL codecs within these native paths, and forbids PUBLIC/INTERFACE jsoncons
 linkage. Its positive/negative tests cover the native roots, unrelated tools, nested paths, and
 forbidden declarations. The checker covers jsoncons and jsoncons_ext includes (quoted or bracketed)
-and type names in addition to nlohmann. See [Native Project schema contracts](NATIVE_AUTHORING_CONTRACTS.md)
+and type names, and rejects retired nlohmann constructs. See [Native Project schema contracts](NATIVE_AUTHORING_CONTRACTS.md)
 for the native schema adapter and its failure policy.
 
 Native **Project compilation and runtime-artifact construction** also belong to this host-only
@@ -98,8 +98,14 @@ Runtime-wide textual bans on common method names are not JSON safety mechanisms.
 ordinary `value()` methods are permitted. JSON safety is enforced by keeping raw library types inside
 approved codec/adapter paths and by using the audited checked-access module there.
 
-`nlohmann_json::nlohmann_json` must be a private dependency of the target that compiles the boundary;
-it must not be linked with `PUBLIC` or `INTERFACE` visibility.
+`noveltea_jsoncons` must be a private dependency of the target that compiles the boundary;
+it must not be linked with `PUBLIC` or `INTERFACE` visibility. This target fixes the shared
+nonthrowing configuration for both runtime and host codecs. The existing schema/YAML/session
+implementation and its private certifications alone may link `noveltea_authoring_jsoncons`
+privately. It uses the same pinned headers in a separate C++ namespace to preserve exception-based
+authoring recovery without conflicting inline definitions in the native CLI. Only strings and
+typed results cross that authoring API; the private namespace must not reach runtime or shared
+codec consumers.
 
 ## Verification and exceptions
 

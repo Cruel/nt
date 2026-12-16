@@ -1,7 +1,8 @@
+#include "../support/json_catch_string_makers.hpp"
 #include "tooling_native.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/editor_runtime_protocol.hpp>
 
@@ -16,13 +17,13 @@
 
 namespace {
 
-nlohmann::json load_minimal_compiled_project()
+jsoncons::json load_minimal_compiled_project()
 {
     const auto path = std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                       "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
     std::ifstream stream(path);
     REQUIRE(stream.good());
-    return nlohmann::json::parse(stream);
+    return noveltea::core::json_access::parse(stream).value();
 }
 
 class ScopedEnvironmentVariable final {
@@ -114,40 +115,41 @@ void write_test_audio(const std::filesystem::path& path, std::uint32_t frame_cou
     REQUIRE(out.good());
 }
 
-nlohmann::json run_playback_steps(nlohmann::json project, nlohmann::json steps,
-                                  nlohmann::json final_expectations = nlohmann::json::array(),
+jsoncons::json run_playback_steps(jsoncons::json project, jsoncons::json steps,
+                                  jsoncons::json final_expectations = jsoncons::json::array(),
                                   const std::filesystem::path& fixture_root = {})
 {
     ProjectRootFixture project_root;
-    const nlohmann::json request = {
+    const jsoncons::json request = jsoncons::json::object({
         {"project", std::move(project)},
         {"projectRoot", (fixture_root.empty() ? project_root.root() : fixture_root).string()},
-        {"spec",
-         {{"schema", "noveltea.editor.playback"},
-          {"version", 1},
-          {"id", "expectations"},
-          {"steps", std::move(steps)},
-          {"finalExpectations", std::move(final_expectations)}}},
-    };
-    const auto result = noveltea::tooling::run_headless_test(request.dump());
+        {"spec", jsoncons::json::object({{"schema", "noveltea.editor.playback"},
+                                         {"version", 1},
+                                         {"id", "expectations"},
+                                         {"steps", std::move(steps)},
+                                         {"finalExpectations", std::move(final_expectations)}})},
+    });
+    const auto result =
+        noveltea::tooling::run_headless_test(noveltea::core::json_access::dump(request));
     INFO(result.response_json);
     REQUIRE(result.exit_code == 0);
-    const auto response = nlohmann::json::parse(result.response_json, nullptr, false);
-    REQUIRE_FALSE(response.is_discarded());
-    INFO(response.dump());
-    REQUIRE(response.value("ok", false));
+    const auto response = noveltea::core::json_access::parse(result.response_json).value();
+
+    INFO(noveltea::core::json_access::dump(response));
+    REQUIRE(noveltea::core::json_access::value_or(response, "ok", false));
     REQUIRE(response.contains("report"));
     return response["report"];
 }
 
-nlohmann::json run_playback(nlohmann::json step_expectations,
-                            nlohmann::json final_expectations = nlohmann::json::array())
+jsoncons::json run_playback(jsoncons::json step_expectations,
+                            jsoncons::json final_expectations = jsoncons::json::array())
 {
     return run_playback_steps(
         load_minimal_compiled_project(),
-        nlohmann::json::array({{{"index", 0},
-                                {"input", {{"type", "advance-time"}, {"microseconds", 0}}},
-                                {"expectations", std::move(step_expectations)}}}),
+        jsoncons::json::array({jsoncons::json::object(
+            {{"index", 0},
+             {"input", jsoncons::json::object({{"type", "advance-time"}, {"microseconds", 0}})},
+             {"expectations", std::move(step_expectations)}})}),
         std::move(final_expectations));
 }
 
@@ -156,7 +158,7 @@ nlohmann::json run_playback(nlohmann::json step_expectations,
 TEST_CASE("audio playback protocol rejects malformed assertion operands", "[audio-expectations]")
 {
     using noveltea::core::editor::decode_editor_playback;
-    const auto invalid = nlohmann::json::parse(R"json([
+    const auto invalid = noveltea::core::json_access::parse(R"json([
       {"id":"bad","type":"expect-audio-filter","operator":"eq",
        "target":{"kind":"bus","purpose":"ui-sound"},"filterKind":"any","absent":true},
       {"id":"bad","type":"expect-audio-filter","operator":"eq",
@@ -172,14 +174,16 @@ TEST_CASE("audio playback protocol rejects malformed assertion operands", "[audi
        "loopRange":{"startMs":100,"endMs":100}},
       {"id":"bad","type":"expect-desired-audio","operator":"eq",
        "instanceId":"background-music","absent":true,"asset":"track"}
-    ])json");
-    for (const auto& expectation : invalid) {
-        INFO(expectation.dump());
-        const nlohmann::json spec{{"schema", "noveltea.editor.playback"},
-                                  {"version", 1},
-                                  {"id", "invalid"},
-                                  {"steps", nlohmann::json::array()},
-                                  {"finalExpectations", nlohmann::json::array({expectation})}};
+    ])json")
+                             .value();
+    for (const auto& expectation : (invalid).array_range()) {
+        INFO(noveltea::core::json_access::dump(expectation));
+        const jsoncons::json spec =
+            jsoncons::json::object({{"schema", "noveltea.editor.playback"},
+                                    {"version", 1},
+                                    {"id", "invalid"},
+                                    {"steps", jsoncons::json::array()},
+                                    {"finalExpectations", jsoncons::json::array({expectation})}});
         CHECK_FALSE(decode_editor_playback(spec));
     }
 }
@@ -187,7 +191,7 @@ TEST_CASE("audio playback protocol rejects malformed assertion operands", "[audi
 TEST_CASE("headless audio expectations observe absent filters and desired loops",
           "[audio-expectations]")
 {
-    const auto expectations = nlohmann::json::parse(R"json([
+    const auto expectations = noveltea::core::json_access::parse(R"json([
         {"id":"no-filter","type":"expect-audio-filter","operator":"eq",
          "target":{"kind":"bus","purpose":"music"},"filterKind":"any","absent":true},
         {"id":"no-loop","type":"expect-desired-audio","operator":"eq",
@@ -197,7 +201,8 @@ TEST_CASE("headless audio expectations observe absent filters and desired loops"
          "absent":false,"cutoffHz":500,"order":2,"wet":1},
         {"id":"missing-loop","type":"expect-desired-audio","operator":"eq",
          "instanceId":"background-music","absent":false,"asset":"music","purpose":"music"}
-    ])json");
+    ])json")
+                                  .value();
     const auto report = run_playback(expectations);
     const auto& results = report["steps"][0]["expectations"];
     REQUIRE(results.size() == 4);
@@ -219,69 +224,77 @@ TEST_CASE("headless audio expectations resolve owner-qualified loops and localiz
     write_test_audio(fixture.root() / "assets/localized.wav", 8);
     auto project = load_minimal_compiled_project();
     project["flowPrediction"] = nullptr;
-    auto locale = project["localization"]["locales"][0];
+    auto locale = jsoncons::json(project["localization"]["locales"][0]);
     locale["locale"] = "fr";
     locale["displayName"] = "French";
     locale["nativeName"] = "French";
     locale["parentLocale"] = "en";
     project["localization"]["locales"].push_back(locale);
-    auto catalog = project["localization"]["catalogs"][0];
+    auto catalog = jsoncons::json(project["localization"]["catalogs"][0]);
     catalog["locale"] = "fr";
     project["localization"]["catalogs"].push_back(catalog);
-    project["resources"]["assets"] = nlohmann::json::parse(R"json([
+    project["resources"]["assets"] = noveltea::core::json_access::parse(R"json([
       {"id":"radio","kind":"audio","path":"assets/base.wav","aliases":[],
        "audioLoop":{"startMs":125,"endMs":1500},
        "localized":[{"locale":"fr","state":"variant","asset":{"kind":"asset","id":"radio-fr"}}]},
       {"id":"radio-fr","kind":"audio","path":"assets/localized.wav","aliases":[],
        "audioLoop":{"startMs":250,"endMs":2500}}
-    ])json");
-    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
-    auto event = [](nlohmann::json instruction) {
-        return nlohmann::json{
-            {"id", instruction["id"]},
-            {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-            {"completionDependencies", nlohmann::json::array()},
-            {"instruction", std::move(instruction)}};
+    ])json")
+                                         .value();
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
+    auto event = [](jsoncons::json instruction) {
+        return jsoncons::json(jsoncons::json::object(
+            {{"id", instruction["id"]},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+             {"completionDependencies", jsoncons::json::array()},
+             {"instruction", std::move(instruction)}}));
     };
-    auto loop = nlohmann::json::parse(R"json({
+    auto loop = noveltea::core::json_access::parse(R"json({
       "id":"session-loop","kind":"audio-cue","action":"play","purpose":"ambience",
       "lifetime":"desired-loop","owner":"runtime-session","instanceId":"radio",
       "replacementGroup":null,"asset":{"kind":"asset","id":"radio"},"fadeMs":0,
       "gain":1.0,"pan":0.0,"panSource":null,"pausePolicy":"gameplay","causality":"causal",
       "synchronized":false,"skipBehavior":"stop","waitForCompletion":false
-    })json");
+    })json")
+                    .value();
     auto scoped = loop;
     scoped["id"] = "scene-loop";
     scoped["owner"] = "invocation";
     scoped["loopRange"] = "full";
-    auto filter = nlohmann::json::parse(R"json({
+    auto filter = noveltea::core::json_access::parse(R"json({
       "id":"session-filter","kind":"audio-filter","owner":"runtime-session","action":"upsert",
       "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass",
       "params":{"cutoffHz":800,"order":2,"wet":1},"fadeMs":0
-    })json");
+    })json")
+                      .value();
     auto overlay = filter;
     overlay["id"] = "scene-filter";
     overlay["owner"] = "invocation";
     overlay["params"]["cutoffHz"] = 400;
-    const auto hold = nlohmann::json::parse(R"json({
+    const auto hold = noveltea::core::json_access::parse(R"json({
       "id":"hold","kind":"show-text","speaker":null,"autosaveSafePoint":false,"wait":"input",
       "text":{"markup":"plain","source":{"kind":"inline","text":"Hold"}}
-    })json");
+    })json")
+                          .value();
     auto clear = overlay;
     clear["id"] = "clear-filter";
     clear["action"] = "remove";
     clear["params"] = nullptr;
     auto hold2 = hold;
     hold2["id"] = "hold-again";
-    auto scene = nlohmann::json::parse(R"json({
+    auto scene = noveltea::core::json_access::parse(R"json({
       "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
       "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
       "program":{"events":[]},"terminal":{"kind":"complete-game"}
-    })json");
+    })json")
+                     .value();
     for (const auto& instruction : {loop, scoped, filter, overlay, hold, clear, hold2})
         scene["program"]["events"].push_back(event(instruction));
-    project["definitions"]["scenes"] = nlohmann::json::array({scene});
-    auto expectations = nlohmann::json::parse(R"json([
+    project["definitions"]["scenes"] = jsoncons::json::array({scene});
+    auto expectations = noveltea::core::json_access::parse(R"json([
       {"id":"winner","type":"expect-audio-filter","operator":"eq",
        "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass","absent":false,
        "cutoffHz":400,"order":2,"wet":1,"declaringOwner":{"kind":"scene","scene":"opening"}},
@@ -291,32 +304,33 @@ TEST_CASE("headless audio expectations resolve owner-qualified loops and localiz
       {"id":"scene","type":"expect-desired-audio","operator":"eq",
        "instanceOwner":{"kind":"scene","scene":"opening"},"instanceId":"radio","absent":false,
        "asset":"radio","purpose":"ambience","loopRange":"full"}
-    ])json");
+    ])json")
+                            .value();
     auto localized = expectations;
-    localized[1]["loopRange"] = {{"startMs", 250}, {"endMs", 2500}};
+    localized[1]["loopRange"] = jsoncons::json::object({{"startMs", 250}, {"endMs", 2500}});
     auto fallback = localized;
     fallback[0]["cutoffHz"] = 800;
-    fallback[0]["declaringOwner"] = {{"kind", "session"}};
+    fallback[0]["declaringOwner"] = jsoncons::json::object({{"kind", "session"}});
     auto wrong = localized;
     wrong[0]["cutoffHz"] = 999;
     wrong[1]["loopRange"] = "full";
-    nlohmann::json steps = nlohmann::json::array();
-    auto step = [&](nlohmann::json input, const nlohmann::json& expected) {
-        steps.push_back(
-            {{"index", steps.size()}, {"input", std::move(input)}, {"expectations", expected}});
+    jsoncons::json steps = jsoncons::json::array();
+    auto step = [&](jsoncons::json input, const jsoncons::json& expected) {
+        steps.push_back(jsoncons::json::object(
+            {{"index", steps.size()}, {"input", std::move(input)}, {"expectations", expected}}));
     };
-    step({{"type", "advance-time"}, {"microseconds", 0}}, expectations);
-    step({{"type", "set-text-locale"}, {"locale", "fr"}}, localized);
-    step({{"type", "quick-save"}}, localized);
-    step({{"type", "continue"}}, fallback);
-    step({{"type", "quick-load"}}, localized);
-    step({{"type", "advance-time"}, {"microseconds", 0}}, wrong);
+    step(jsoncons::json::object({{"type", "advance-time"}, {"microseconds", 0}}), expectations);
+    step(jsoncons::json::object({{"type", "set-text-locale"}, {"locale", "fr"}}), localized);
+    step(jsoncons::json::object({{"type", "quick-save"}}), localized);
+    step(jsoncons::json::object({{"type", "continue"}}), fallback);
+    step(jsoncons::json::object({{"type", "quick-load"}}), localized);
+    step(jsoncons::json::object({{"type", "advance-time"}, {"microseconds", 0}}), wrong);
     const auto report = run_playback_steps(project, steps, localized, fixture.root());
-    INFO(report.dump());
+    INFO(noveltea::core::json_access::dump(report));
     REQUIRE(report["steps"].size() == steps.size());
     for (std::size_t i = 0; i < 5; ++i) {
         CHECK(report["steps"][i]["handled"] == true);
-        for (const auto& result : report["steps"][i]["expectations"])
+        for (const auto& result : (report["steps"][i]["expectations"]).array_range())
             CHECK(result["passed"] == true);
     }
     const auto& mismatch = report["steps"][5]["expectations"];
@@ -335,21 +349,23 @@ TEST_CASE("headless audio filter expectations follow foreground owner precedence
     write_test_audio(fixture.root() / "assets/radio.wav", 8000);
     auto project = load_minimal_compiled_project();
     project["flowPrediction"] = nullptr;
-    project["resources"]["assets"] = nlohmann::json::parse(R"json([
+    project["resources"]["assets"] = noveltea::core::json_access::parse(R"json([
       {"id":"radio","kind":"audio","path":"assets/radio.wav","aliases":[]}
-    ])json");
-    project["settings"]["rollback"] = {{"enabled", true}};
+    ])json")
+                                         .value();
+    project["settings"]["rollback"] = jsoncons::json::object({{"enabled", true}});
     auto& rooms = project["definitions"]["rooms"];
-    auto hall = rooms.front();
+    auto hall = (rooms).at(0);
     hall["id"] = "hall";
-    project["roomStageMounts"]["hall"] = nlohmann::json::array();
-    rooms.front()["exits"] = nlohmann::json::parse(R"json([{
+    project["roomStageMounts"]["hall"] = jsoncons::json::array();
+    (rooms).at(0)["exits"] = noveltea::core::json_access::parse(R"json([{
       "id":"north","direction":"north","condition":{"kind":"always"},
       "label":{"markup":"plain","source":{"kind":"inline","text":"North"}},
       "onRejected":[],"target":{"kind":"room","id":"hall"},"transition":null
-    }])json");
-    rooms.front()["lifecycle"]["afterEnter"] =
-        nlohmann::json::array({{{"id", "seed"}, {"kind", "run-lua"}, {"source", R"lua(
+    }])json")
+                                 .value();
+    (rooms).at(0)["lifecycle"]["afterEnter"] = jsoncons::json::array(
+        {jsoncons::json::object({{"id", "seed"}, {"kind", "run-lua"}, {"source", R"lua(
             local bus = {kind='bus', purpose='ambience'}
             assert(audio.set_filter(bus, {kind='low-pass', cutoff_hz=1000}, {owner='session'}))
             assert(audio.set_filter(bus, {kind='low-pass', cutoff_hz=800}, {owner='room', room='start'}))
@@ -361,19 +377,21 @@ TEST_CASE("headless audio filter expectations follow foreground owner precedence
             assert(audio.set_filter('radio', {kind='high-pass', cutoff_hz=160}, {owner='room', room='start'}))
             assert(audio.set_filter('radio', {kind='reverb', room_size=0.6, damping=0.2, wet=0.5, width=0.8},
                 {owner='current-room'}))
-        )lua"}},
-                               {{"id", "call"},
-                                {"kind", "call-scene"},
-                                {"scene", {{"kind", "scene"}, {"id", "opening"}}}}});
+        )lua"}}),
+         jsoncons::json::object(
+             {{"id", "call"},
+              {"kind", "call-scene"},
+              {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}})});
     rooms.push_back(std::move(hall));
-    auto event = [](nlohmann::json instruction) {
-        return nlohmann::json{
-            {"id", instruction["id"]},
-            {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-            {"completionDependencies", nlohmann::json::array()},
-            {"instruction", std::move(instruction)}};
+    auto event = [](jsoncons::json instruction) {
+        return jsoncons::json(jsoncons::json::object(
+            {{"id", instruction["id"]},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+             {"completionDependencies", jsoncons::json::array()},
+             {"instruction", std::move(instruction)}}));
     };
-    auto instructions = nlohmann::json::parse(R"json([
+    auto instructions = noveltea::core::json_access::parse(R"json([
       {"id":"scene-filter","kind":"audio-filter","owner":"invocation","action":"upsert",
        "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass",
        "params":{"cutoffHz":400,"order":2,"wet":1},"fadeMs":0},
@@ -387,16 +405,18 @@ TEST_CASE("headless audio filter expectations follow foreground owner precedence
       {"id":"clear-current","kind":"audio-filter","owner":"active-room","action":"remove",
        "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass","params":null,"fadeMs":0},
       {"id":"after-current","kind":"wait-input","skippable":true}
-    ])json");
-    auto scene = nlohmann::json::parse(R"json({
+    ])json")
+                            .value();
+    auto scene = noveltea::core::json_access::parse(R"json({
       "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
       "inputs":[],"outcomes":[],"stage":{"kind":"inherited"},
       "program":{"events":[]},"terminal":{"kind":"return","outcome":null}
-    })json");
-    for (const auto& instruction : instructions)
+    })json")
+                     .value();
+    for (const auto& instruction : (instructions).array_range())
         scene["program"]["events"].push_back(event(instruction));
-    project["definitions"]["scenes"] = nlohmann::json::array({scene});
-    project["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+    project["definitions"]["scenes"] = jsoncons::json::array({scene});
+    project["definitions"]["dialogues"] = noveltea::core::json_access::parse(R"json([{
       "id":"intro","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
       "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
       "settings":{"logMode":"everything","showDisabledChoices":true},
@@ -413,25 +433,30 @@ TEST_CASE("headless audio filter expectations follow foreground owner precedence
            "logged":true,"showOnce":false,"speaker":null,
            "text":{"markup":"plain","source":{"kind":"inline","text":"Second"}}}
         ]}]}
-    }])json");
-    const auto winner = [](nlohmann::json owner, int cutoff) {
-        return nlohmann::json{{"id", "winner"},
-                              {"type", "expect-audio-filter"},
-                              {"operator", "eq"},
-                              {"target", {{"kind", "bus"}, {"purpose", "ambience"}}},
-                              {"filterKind", "low-pass"},
-                              {"absent", false},
-                              {"cutoffHz", cutoff},
-                              {"order", 2},
-                              {"wet", 1},
-                              {"declaringOwner", std::move(owner)}};
+    }])json")
+                                              .value();
+    const auto winner = [](jsoncons::json owner, int cutoff) {
+        return jsoncons::json(jsoncons::json::object(
+            {{"id", "winner"},
+             {"type", "expect-audio-filter"},
+             {"operator", "eq"},
+             {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "ambience"}})},
+             {"filterKind", "low-pass"},
+             {"absent", false},
+             {"cutoffHz", cutoff},
+             {"order", 2},
+             {"wet", 1},
+             {"declaringOwner", std::move(owner)}}));
     };
-    const auto scene_filter = winner({{"kind", "scene"}, {"scene", "opening"}}, 400);
-    const auto dialogue_filter = winner({{"kind", "dialogue"}, {"dialogue", "intro"}}, 200);
-    const auto current_filter = winner({{"kind", "current-room"}}, 600);
-    const auto named_filter = winner({{"kind", "named-room"}, {"room", "start"}}, 800);
-    const auto session_filter = winner({{"kind", "session"}}, 1000);
-    const auto room_audio = nlohmann::json::parse(R"json([
+    const auto scene_filter =
+        winner(jsoncons::json::object({{"kind", "scene"}, {"scene", "opening"}}), 400);
+    const auto dialogue_filter =
+        winner(jsoncons::json::object({{"kind", "dialogue"}, {"dialogue", "intro"}}), 200);
+    const auto current_filter = winner(jsoncons::json::object({{"kind", "current-room"}}), 600);
+    const auto named_filter =
+        winner(jsoncons::json::object({{"kind", "named-room"}, {"room", "start"}}), 800);
+    const auto session_filter = winner(jsoncons::json::object({{"kind", "session"}}), 1000);
+    const auto room_audio = noveltea::core::json_access::parse(R"json([
       {"id":"session-loop","type":"expect-desired-audio","operator":"eq","instanceOwner":{"kind":"session"},
        "instanceId":"radio","absent":false,"asset":"radio","purpose":"ambience","loopRange":"full"},
       {"id":"named-loop","type":"expect-desired-audio","operator":"eq","instanceOwner":{"kind":"named-room","room":"start"},
@@ -449,7 +474,8 @@ TEST_CASE("headless audio filter expectations follow foreground owner precedence
        "target":{"kind":"instance","instanceOwner":{"kind":"current-room"},"instanceId":"radio"},
        "filterKind":"reverb","absent":false,"roomSize":0.6,"damping":0.2,"wet":0.5,"width":0.8,
        "declaringOwner":{"kind":"current-room"}}
-    ])json");
+    ])json")
+                                .value();
     auto hall_audio = room_audio;
     for (const auto index : {1, 2}) {
         auto& loop = hall_audio[index];
@@ -465,30 +491,30 @@ TEST_CASE("headless audio filter expectations follow foreground owner precedence
              {"cutoffHz", "order", "wet", "roomSize", "damping", "width", "declaringOwner"})
             filter.erase(field);
     }
-    nlohmann::json steps = nlohmann::json::array();
-    auto step = [&](nlohmann::json input, const nlohmann::json& expected, bool in_hall = false) {
+    jsoncons::json steps = jsoncons::json::array();
+    auto step = [&](jsoncons::json input, const jsoncons::json& expected, bool in_hall = false) {
         auto observations = in_hall ? hall_audio : room_audio;
         observations.push_back(expected);
-        steps.push_back({{"index", steps.size()},
-                         {"input", std::move(input)},
-                         {"expectations", std::move(observations)}});
+        steps.push_back(jsoncons::json::object({{"index", steps.size()},
+                                                {"input", std::move(input)},
+                                                {"expectations", std::move(observations)}}));
     };
-    step({{"type", "advance-time"}, {"microseconds", 0}}, scene_filter);
-    step({{"type", "continue"}}, scene_filter);
-    step({{"type", "continue"}}, dialogue_filter);
-    step({{"type", "continue"}}, scene_filter);
-    step({{"type", "continue"}}, current_filter);
-    step({{"type", "continue"}}, named_filter);
-    step({{"type", "continue"}}, named_filter);
-    step({{"type", "navigate"}, {"exit", "north"}}, session_filter, true);
-    step({{"type", "rollback"}}, named_filter);
-    step({{"type", "rollforward"}}, session_filter, true);
-    const auto report = run_playback_steps(project, steps, nlohmann::json::array(), fixture.root());
-    INFO(report.dump());
+    step(jsoncons::json::object({{"type", "advance-time"}, {"microseconds", 0}}), scene_filter);
+    step(jsoncons::json::object({{"type", "continue"}}), scene_filter);
+    step(jsoncons::json::object({{"type", "continue"}}), dialogue_filter);
+    step(jsoncons::json::object({{"type", "continue"}}), scene_filter);
+    step(jsoncons::json::object({{"type", "continue"}}), current_filter);
+    step(jsoncons::json::object({{"type", "continue"}}), named_filter);
+    step(jsoncons::json::object({{"type", "continue"}}), named_filter);
+    step(jsoncons::json::object({{"type", "navigate"}, {"exit", "north"}}), session_filter, true);
+    step(jsoncons::json::object({{"type", "rollback"}}), named_filter);
+    step(jsoncons::json::object({{"type", "rollforward"}}), session_filter, true);
+    const auto report = run_playback_steps(project, steps, jsoncons::json::array(), fixture.root());
+    INFO(noveltea::core::json_access::dump(report));
     REQUIRE(report["steps"].size() == steps.size());
-    for (const auto& entry : report["steps"]) {
+    for (const auto& entry : (report["steps"]).array_range()) {
         CHECK(entry["handled"] == true);
-        for (const auto& expectation : entry["expectations"])
+        for (const auto& expectation : (entry["expectations"]).array_range())
             CHECK(expectation["passed"] == true);
     }
     CHECK(report["passed"] == true);
@@ -498,11 +524,14 @@ TEST_CASE("headless player-loop uses isolated profile state and rejects mixed se
           "[player-loop]")
 {
     auto project = load_minimal_compiled_project();
-    project["unlocks"] = {{"ending", {{"kind", "ending"}}}};
-    project["profileProperties"] = {
-        {"count",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
-    const auto steps = nlohmann::json::parse(R"json([
+    project["unlocks"] =
+        jsoncons::json::object({{"ending", jsoncons::json::object({{"kind", "ending"}})}});
+    project["profileProperties"] =
+        jsoncons::json::object({{"count", jsoncons::json::object({{"type", "integer"},
+                                                                  {"nullable", false},
+                                                                  {"hasDefault", true},
+                                                                  {"defaultValue", 0}})}});
+    const auto steps = noveltea::core::json_access::parse(R"json([
       {"index":0,"input":{"type":"set-profile-state","properties":{"count":2}},
        "expectations":[{"id":"seeded","type":"expect-profile-property","operator":"eq","propertyId":"count","value":2}]},
       {"index":1,"input":{"type":"advance-time","microseconds":0},"expectations":[]},
@@ -512,7 +541,8 @@ TEST_CASE("headless player-loop uses isolated profile state and rejects mixed se
       {"index":3,"input":{"type":"set-profile-state","unlocks":["ending"],"properties":{"count":3}},
        "expectations":[{"id":"updated","type":"expect-profile-property","operator":"eq","propertyId":"count","value":3},
                        {"id":"unlocked","type":"expect-profile-unlocked","operator":"eq","unlockId":"ending"}]}
-    ])json");
+    ])json")
+                           .value();
     const auto report = run_playback_steps(project, steps);
     REQUIRE(report["steps"].size() == 4);
     CHECK(report["passed"] == false);
@@ -520,15 +550,16 @@ TEST_CASE("headless player-loop uses isolated profile state and rejects mixed se
     CHECK(report["steps"][2]["handled"] == false);
     CHECK_FALSE(report["steps"][2]["diagnostics"].empty());
     CHECK(report["steps"][3]["handled"] == true);
-    for (const auto& step : report["steps"])
-        for (const auto& expectation : step["expectations"])
+    for (const auto& step : (report["steps"]).array_range())
+        for (const auto& expectation : step["expectations"].array_range())
             CHECK(expectation["passed"] == true);
 
-    const auto fresh =
-        run_playback_steps(project, nlohmann::json::array(), nlohmann::json::parse(R"json([
+    const auto fresh = run_playback_steps(project, jsoncons::json::array(),
+                                          noveltea::core::json_access::parse(R"json([
           {"id":"default","type":"expect-profile-property","operator":"eq","propertyId":"count","value":0},
           {"id":"locked","type":"expect-profile-unlocked","operator":"eq","unlockId":"ending","unlocked":false}
-        ])json"));
+        ])json")
+                                              .value());
     CHECK(fresh["passed"] == true);
 }
 
@@ -536,8 +567,8 @@ TEST_CASE("headless player-loop clamps unavailable history and rejects an empty 
           "[player-loop]")
 {
     auto project = load_minimal_compiled_project();
-    project["settings"]["rollback"] = {{"enabled", false}};
-    const auto steps = nlohmann::json::parse(R"json([
+    project["settings"]["rollback"] = jsoncons::json::object({{"enabled", false}});
+    const auto steps = noveltea::core::json_access::parse(R"json([
       {"index":0,"input":{"type":"rollback","clamp":true},"expectations":[
         {"id":"disabled","type":"expect-rollback-available","operator":"eq","canRollback":false,
          "canRollforward":false,"rollbackDepth":0,"rollforwardDepth":0}]},
@@ -546,7 +577,8 @@ TEST_CASE("headless player-loop clamps unavailable history and rejects an empty 
       {"index":3,"input":{"type":"quick-load"},"expectations":[]},
       {"index":4,"input":{"type":"set-voice-locale","locale":null},"expectations":[]},
       {"index":5,"input":{"type":"set-voice-locale","locale":"undeclared"},"expectations":[]}
-    ])json");
+    ])json")
+                           .value();
     const auto report = run_playback_steps(project, steps);
     REQUIRE(report["steps"].size() == 6);
     CHECK(report["passed"] == false);
@@ -569,23 +601,25 @@ TEST_CASE("headless player-loop restores room history and quicksave independentl
 {
     auto project = load_minimal_compiled_project();
     auto& rooms = project["definitions"]["rooms"];
-    auto hall = rooms.front();
+    auto hall = (rooms).at(0);
     hall["id"] = "hall";
-    hall["exits"] = nlohmann::json::parse(R"json([{
+    hall["exits"] = noveltea::core::json_access::parse(R"json([{
       "id":"south-exit","condition":{"kind":"always"},"direction":"south",
       "label":{"markup":"plain","source":{"kind":"inline","text":"South"}},
       "onRejected":[],"target":{"kind":"room","id":"start"},"transition":null
-    }])json");
-    rooms.front()["exits"] = nlohmann::json::parse(R"json([{
+    }])json")
+                        .value();
+    (rooms).at(0)["exits"] = noveltea::core::json_access::parse(R"json([{
       "id":"north-exit","condition":{"kind":"always"},"direction":"north",
       "label":{"markup":"plain","source":{"kind":"inline","text":"North"}},
       "onRejected":[],"target":{"kind":"room","id":"hall"},"transition":null
-    }])json");
+    }])json")
+                                 .value();
     rooms.push_back(std::move(hall));
-    project["roomStageMounts"]["hall"] = nlohmann::json::array();
+    project["roomStageMounts"]["hall"] = jsoncons::json::array();
     SECTION("structured rollback and rollforward preserve the timeline")
     {
-        const auto steps = nlohmann::json::parse(R"json([
+        const auto steps = noveltea::core::json_access::parse(R"json([
           {"index":0,"input":{"type":"navigate","exit":"north-exit"},"expectations":[
             {"id":"depth","type":"expect-rollback-available","operator":"eq","canRollback":true,
              "canRollforward":false,"rollbackDepth":1,"rollforwardDepth":0}]},
@@ -598,9 +632,10 @@ TEST_CASE("headless player-loop restores room history and quicksave independentl
           {"index":3,"input":{"type":"rollforward"},"expectations":[
             {"id":"forward","type":"current-room","operator":"eq","roomId":"hall"}]},
           {"index":4,"input":{"type":"rollforward","clamp":true},"expectations":[]}
-        ])json");
+        ])json")
+                               .value();
         const auto report = run_playback_steps(project, steps);
-        INFO(report.dump());
+        INFO(noveltea::core::json_access::dump(report));
         CHECK(report["passed"] == false);
         REQUIRE(report["steps"].size() == 5);
         CHECK(report["steps"][1]["handled"] == false);
@@ -608,22 +643,23 @@ TEST_CASE("headless player-loop restores room history and quicksave independentl
         CHECK(report["steps"][2]["stepsApplied"] == 1);
         CHECK(report["steps"][3]["stepsApplied"] == 1);
         CHECK(report["steps"][4]["stepsApplied"] == 0);
-        for (const auto& step : report["steps"])
-            for (const auto& expectation : step["expectations"])
+        for (const auto& step : (report["steps"]).array_range())
+            for (const auto& expectation : step["expectations"].array_range())
                 CHECK(expectation["passed"] == true);
     }
     SECTION("quicksave restores with Project rollback disabled")
     {
-        project["settings"]["rollback"] = {{"enabled", false}};
-        const auto report = run_playback_steps(project, nlohmann::json::parse(R"json([
+        project["settings"]["rollback"] = jsoncons::json::object({{"enabled", false}});
+        const auto report = run_playback_steps(project, noveltea::core::json_access::parse(R"json([
           {"index":0,"input":{"type":"quick-save"},"expectations":[]},
           {"index":1,"input":{"type":"navigate","exit":"north-exit"},"expectations":[]},
           {"index":2,"input":{"type":"quick-load"},"expectations":[
             {"id":"restored","type":"current-room","operator":"eq","roomId":"start"},
             {"id":"disabled","type":"expect-rollback-available","operator":"eq","canRollback":false,
              "canRollforward":false,"rollbackDepth":0,"rollforwardDepth":0}]}
-        ])json"));
-        INFO(report.dump());
+        ])json")
+                                                            .value());
+        INFO(noveltea::core::json_access::dump(report));
         CHECK(report["passed"] == true);
         CHECK(report["steps"][0]["handled"] == true);
         CHECK(report["steps"][2]["handled"] == true);
@@ -632,22 +668,25 @@ TEST_CASE("headless player-loop restores room history and quicksave independentl
     {
         // A one-byte budget cannot hold any checkpoint: requesting capture
         // produces a warning, while ordinary runs must never produce it.
-        project["settings"]["rollback"] = {{"enabled", true}, {"memoryBudgetBytes", 1}};
-        const auto steps = nlohmann::json::parse(R"json([
+        project["settings"]["rollback"] =
+            jsoncons::json::object({{"enabled", true}, {"memoryBudgetBytes", 1}});
+        const auto steps = noveltea::core::json_access::parse(R"json([
           {"index":0,"input":{"type":"navigate","exit":"north-exit"},"expectations":[]}
-        ])json");
-        auto final = nlohmann::json::parse(R"json([
+        ])json")
+                               .value();
+        auto final = noveltea::core::json_access::parse(R"json([
           {"id":"no-capture","type":"diagnostic","operator":"absent","code":"rollback.checkpoint_budget_exceeded"}
-        ])json");
+        ])json")
+                         .value();
         CHECK(run_playback_steps(project, steps, final)["passed"] == true);
         final[0]["operator"] = "present";
-        final.push_back({{"id", "history"},
-                         {"type", "expect-rollback-available"},
-                         {"operator", "eq"},
-                         {"canRollback", false},
-                         {"canRollforward", false}});
+        final.push_back(jsoncons::json::object({{"id", "history"},
+                                                {"type", "expect-rollback-available"},
+                                                {"operator", "eq"},
+                                                {"canRollback", false},
+                                                {"canRollforward", false}}));
         const auto active = run_playback_steps(project, steps, final);
-        INFO(active.dump());
+        INFO(noveltea::core::json_access::dump(active));
         CHECK(active["passed"] == true);
         project["settings"]["rollback"]["enabled"] = false;
         final[0]["operator"] = "absent";
@@ -659,12 +698,17 @@ TEST_CASE("headless player-loop replays a seeded New Game Plus branch and scoped
           "[player-loop]")
 {
     auto project = load_minimal_compiled_project();
-    project["unlocks"] = {{"ending", {{"kind", "ending"}}}};
-    project["profileProperties"] = {
-        {"count",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
-    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
-    project["definitions"]["scenes"] = nlohmann::json::parse(R"json([{
+    project["unlocks"] =
+        jsoncons::json::object({{"ending", jsoncons::json::object({{"kind", "ending"}})}});
+    project["profileProperties"] =
+        jsoncons::json::object({{"count", jsoncons::json::object({{"type", "integer"},
+                                                                  {"nullable", false},
+                                                                  {"hasDefault", true},
+                                                                  {"defaultValue", 0}})}});
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
+    project["definitions"]["scenes"] = noveltea::core::json_access::parse(R"json([{
       "id":"opening","displayName":{"markup":"plain","source":{"id":1,"kind":"message"}},
       "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
       "program":{"events":[
@@ -690,8 +734,9 @@ TEST_CASE("headless player-loop replays a seeded New Game Plus branch and scoped
         {"id":"stop","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"stop","kind":"wait-input","skippable":false}}
       ]},"terminal":{"kind":"complete-game"}
-    }])json");
-    const auto steps = nlohmann::json::parse(R"json([
+    }])json")
+                                           .value();
+    const auto steps = noveltea::core::json_access::parse(R"json([
       {"index":0,"input":{"type":"set-profile-state","unlocks":["ending"],"seen":[
         {"kind":"scene-choice","recordId":"opening","stepId":"first","optionId":"yes"}]},
        "expectations":[
@@ -705,18 +750,20 @@ TEST_CASE("headless player-loop replays a seeded New Game Plus branch and scoped
         {"id":"second-seen","type":"expect-seen","operator":"eq","target":{"kind":"scene-choice","recordId":"opening","stepId":"second","optionId":"yes"}}]},
       {"index":4,"input":{"type":"continue"},"expectations":[
         {"id":"line-seen","type":"expect-seen","operator":"eq","target":{"kind":"scene-text","recordId":"opening","seenKey":"shared-line"}}]}
-    ])json");
+    ])json")
+                           .value();
     const auto recorded = run_playback_steps(project, steps);
-    INFO(recorded.dump());
+    INFO(noveltea::core::json_access::dump(recorded));
     REQUIRE(recorded["passed"] == true);
     const auto replayed = run_playback_steps(project, steps);
     CHECK(replayed == recorded);
-    const auto fresh =
-        run_playback_steps(project, nlohmann::json::array(), nlohmann::json::parse(R"json([
+    const auto fresh = run_playback_steps(project, jsoncons::json::array(),
+                                          noveltea::core::json_access::parse(R"json([
       {"id":"ordinary","type":"expect-profile-property","operator":"eq","propertyId":"count","value":1},
       {"id":"not-seeded","type":"expect-seen","operator":"eq","target":{"kind":"scene-choice","recordId":"opening","stepId":"first","optionId":"yes"},"seen":false}
-    ])json"));
-    INFO(fresh.dump());
+    ])json")
+                                              .value());
+    INFO(noveltea::core::json_access::dump(fresh));
     CHECK(fresh["passed"] == true);
 }
 
@@ -724,10 +771,12 @@ TEST_CASE("headless player-loop resolves Dialogue line aliases and choice identi
           "[player-loop]")
 {
     auto project = load_minimal_compiled_project();
-    project["entrypoint"] = {{"kind", "dialogue"},
-                             {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
-    project["unlocks"] = {{"ending", {{"kind", "ending"}}}};
-    project["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "opening"}})}});
+    project["unlocks"] =
+        jsoncons::json::object({{"ending", jsoncons::json::object({{"kind", "ending"}})}});
+    project["definitions"]["dialogues"] = noveltea::core::json_access::parse(R"json([{
       "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
       "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
       "settings":{"logMode":"everything","showDisabledChoices":true},
@@ -749,8 +798,9 @@ TEST_CASE("headless player-loop resolves Dialogue line aliases and choice identi
              "logged":true,"showOnce":false,"speaker":null,"seenTracking":"never",
              "text":{"markup":"plain","source":{"kind":"inline","text":"Never"}}}
           ]}]}
-    }])json");
-    const auto steps = nlohmann::json::parse(R"json([
+    }])json")
+                                              .value();
+    const auto steps = noveltea::core::json_access::parse(R"json([
       {"index":0,"input":{"type":"set-profile-state","seen":[
         {"kind":"dialogue-line","recordId":"opening","seenKey":"shared"}]},
        "expectations":[
@@ -771,9 +821,10 @@ TEST_CASE("headless player-loop resolves Dialogue line aliases and choice identi
          {"id":"other","type":"expect-seen","operator":"eq","target":{"kind":"dialogue-line","recordId":"opening","itemId":"other"}}]},
       {"index":4,"input":{"type":"dialogue-choice","edge":"yes"},"expectations":[
          {"id":"alias","type":"expect-seen","operator":"eq","target":{"kind":"dialogue-line","recordId":"opening","seenKey":"shared"}}]}
-    ])json");
+    ])json")
+                           .value();
     const auto report = run_playback_steps(project, steps);
-    INFO(report.dump());
+    INFO(noveltea::core::json_access::dump(report));
     CHECK(report["passed"] == false);
     REQUIRE(report["steps"].size() == 5);
     CHECK(report["steps"][0]["handled"] == true);
@@ -781,8 +832,8 @@ TEST_CASE("headless player-loop resolves Dialogue line aliases and choice identi
     CHECK(report["steps"][1]["diagnostics"][0]["code"] == "profile.invalid_seen_target");
     CHECK(report["steps"][3]["handled"] == true);
     CHECK(report["steps"][4]["handled"] == true);
-    for (const auto& step : report["steps"])
-        for (const auto& expectation : step["expectations"])
+    for (const auto& step : (report["steps"]).array_range())
+        for (const auto& expectation : step["expectations"].array_range())
             CHECK(expectation["passed"] == true);
 }
 
@@ -790,9 +841,10 @@ TEST_CASE("headless player-loop accepts explicit seenKey on dialogue and scene c
           "[player-loop]")
 {
     auto project = load_minimal_compiled_project();
-    project["entrypoint"] = {{"kind", "dialogue"},
-                             {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
-    project["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "opening"}})}});
+    project["definitions"]["dialogues"] = noveltea::core::json_access::parse(R"json([{
       "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
       "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
       "settings":{"logMode":"everything","showDisabledChoices":true},
@@ -807,8 +859,9 @@ TEST_CASE("headless player-loop accepts explicit seenKey on dialogue and scene c
              "logged":true,"showOnce":false,"speaker":null,
              "text":{"markup":"plain","source":{"kind":"inline","text":"Next"}}}
           ]}]}
-    }])json");
-    project["definitions"]["scenes"] = nlohmann::json::parse(R"json([{
+    }])json")
+                                              .value();
+    project["definitions"]["scenes"] = noveltea::core::json_access::parse(R"json([{
       "id":"after","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
       "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
       "program":{"events":[
@@ -824,8 +877,9 @@ TEST_CASE("headless player-loop accepts explicit seenKey on dialogue and scene c
           "id":"done","kind":"show-text","speaker":null,"autosaveSafePoint":false,"wait":"input",
           "text":{"markup":"plain","source":{"kind":"inline","text":"Done"}}}}
       ]},"terminal":{"kind":"complete-game"}
-    }])json");
-    const auto steps = nlohmann::json::parse(R"json([
+    }])json")
+                                           .value();
+    const auto steps = noveltea::core::json_access::parse(R"json([
       {"index":0,"input":{"type":"set-profile-state","seen":[
         {"kind":"dialogue-choice","recordId":"opening","seenKey":"shared-choice"},
         {"kind":"scene-choice","recordId":"after","seenKey":"scene-choice-key"}]},
@@ -838,9 +892,10 @@ TEST_CASE("headless player-loop accepts explicit seenKey on dialogue and scene c
           "target":{"kind":"scene-choice","recordId":"after","seenKey":"scene-choice-key"}},
          {"id":"s-item","type":"expect-seen","operator":"eq",
           "target":{"kind":"scene-choice","recordId":"after","stepId":"pick","optionId":"opt-a"}}]}
-    ])json");
+    ])json")
+                           .value();
     const auto report = run_playback_steps(project, steps);
-    INFO(report.dump());
+    INFO(noveltea::core::json_access::dump(report));
     CHECK(report["passed"] == true);
 }
 
@@ -855,14 +910,17 @@ TEST_CASE("headless set-voice-locale drives purpose-aware Voice asset resolution
     }
     auto project = load_minimal_compiled_project();
     project["flowPrediction"] = nullptr;
-    project["localization"]["audioLocales"] = nlohmann::json::array({"ja"});
-    project["resources"]["assets"] = nlohmann::json::parse(R"json([
+    project["localization"]["audioLocales"] = jsoncons::json::array({"ja"});
+    project["resources"]["assets"] = noveltea::core::json_access::parse(R"json([
       {"id":"voice-line","kind":"audio","path":"assets/voice_en.ogg","aliases":[],
        "localized":[{"locale":"ja","state":"variant","asset":{"kind":"asset","id":"voice-line-ja"}}]},
       {"id":"voice-line-ja","kind":"audio","path":"assets/voice_ja_missing.ogg","aliases":[]}
-    ])json");
-    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "voice"}}}};
-    project["definitions"]["scenes"] = nlohmann::json::parse(R"json([{
+    ])json")
+                                         .value();
+    project["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "voice"}})}});
+    project["definitions"]["scenes"] = noveltea::core::json_access::parse(R"json([{
       "id":"voice","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
       "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
       "program":{"events":[
@@ -878,49 +936,54 @@ TEST_CASE("headless set-voice-locale drives purpose-aware Voice asset resolution
           "id":"hold","kind":"show-text","speaker":null,"autosaveSafePoint":false,"wait":"input",
           "text":{"markup":"plain","source":{"kind":"inline","text":"Spoken"}}}}
       ]},"terminal":{"kind":"complete-game"}
-    }])json");
+    }])json")
+                                           .value();
 
-    const auto run_with_voice = [&](nlohmann::json voice_locale) {
-        const nlohmann::json request = {
+    const auto run_with_voice = [&](jsoncons::json voice_locale) {
+        const jsoncons::json request = jsoncons::json::object({
             {"project", project},
             {"projectRoot", project_root.root().string()},
-            {"spec",
-             {{"schema", "noveltea.editor.playback"},
-              {"version", 1},
-              {"id", "voice-locale"},
-              {"steps",
-               nlohmann::json::array({
-                   {{"index", 0},
-                    {"input", {{"type", "set-voice-locale"}, {"locale", std::move(voice_locale)}}},
-                    {"expectations", nlohmann::json::array()}},
-               })},
-              {"finalExpectations", nlohmann::json::array()}}},
-        };
-        const auto result = noveltea::tooling::run_headless_test(request.dump());
+            {"spec", jsoncons::json::object(
+                         {{"schema", "noveltea.editor.playback"},
+                          {"version", 1},
+                          {"id", "voice-locale"},
+                          {"steps", jsoncons::json::array({
+                                        jsoncons::json::object(
+                                            {{"index", 0},
+                                             {"input", jsoncons::json::object(
+                                                           {{"type", "set-voice-locale"},
+                                                            {"locale", std::move(voice_locale)}})},
+                                             {"expectations", jsoncons::json::array()}}),
+                                    })},
+                          {"finalExpectations", jsoncons::json::array()}})},
+        });
+        const auto result =
+            noveltea::tooling::run_headless_test(noveltea::core::json_access::dump(request));
         INFO(result.response_json);
         REQUIRE(result.exit_code == 0);
-        const auto response = nlohmann::json::parse(result.response_json, nullptr, false);
-        REQUIRE(response.value("ok", false));
+        const auto response = noveltea::core::json_access::parse(result.response_json).value();
+        REQUIRE(noveltea::core::json_access::value_or(response, "ok", false));
         return response["report"];
     };
 
     const auto en_report = run_with_voice(nullptr);
-    INFO(en_report.dump());
+    INFO(noveltea::core::json_access::dump(en_report));
     CHECK(en_report["passed"] == true);
 
     const auto ja_report = run_with_voice("ja");
-    INFO(ja_report.dump());
+    INFO(noveltea::core::json_access::dump(ja_report));
     CHECK(ja_report["passed"] == false);
 }
 
 TEST_CASE("native semantic playback evaluates typed expectations after a settled step")
 {
-    const auto report = run_playback(nlohmann::json::array(
-        {{{"id", "room"}, {"type", "current-room"}, {"operator", "eq"}, {"roomId", "start"}},
-         {{"id", "no-error"},
-          {"type", "diagnostic"},
-          {"operator", "absent"},
-          {"code", "runtime.synthetic"}}}));
+    const auto report = run_playback(jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "room"}, {"type", "current-room"}, {"operator", "eq"}, {"roomId", "start"}}),
+         jsoncons::json::object({{"id", "no-error"},
+                                 {"type", "diagnostic"},
+                                 {"operator", "absent"},
+                                 {"code", "runtime.synthetic"}})}));
 
     CHECK(report["passed"] == true);
     REQUIRE(report["steps"].size() == 1);
@@ -932,14 +995,15 @@ TEST_CASE("native semantic playback evaluates typed expectations after a settled
 
 TEST_CASE("native semantic playback reports failed step and final expectations deterministically")
 {
-    const auto report = run_playback(nlohmann::json::array({{{"id", "wrong-room"},
-                                                             {"type", "current-room"},
-                                                             {"operator", "eq"},
-                                                             {"roomId", "elsewhere"}}}),
-                                     nlohmann::json::array({{{"id", "final-room"},
-                                                             {"type", "current-room"},
-                                                             {"operator", "eq"},
-                                                             {"roomId", "elsewhere"}}}));
+    const auto report =
+        run_playback(jsoncons::json::array({jsoncons::json::object({{"id", "wrong-room"},
+                                                                    {"type", "current-room"},
+                                                                    {"operator", "eq"},
+                                                                    {"roomId", "elsewhere"}})}),
+                     jsoncons::json::array({jsoncons::json::object({{"id", "final-room"},
+                                                                    {"type", "current-room"},
+                                                                    {"operator", "eq"},
+                                                                    {"roomId", "elsewhere"}})}));
 
     CHECK(report["passed"] == false);
     CHECK(report["steps"][0]["expectations"][0]["passed"] == false);
@@ -954,24 +1018,29 @@ TEST_CASE("native spatial playback checks settled geometry and pre-action warnin
     ProjectRootFixture root;
     auto project = load_minimal_compiled_project();
     auto& room = project["definitions"]["rooms"][0];
-    room["features"].push_back(nlohmann::json::parse(R"({
+    room["features"].push_back(noveltea::core::json_access::parse(R"({
         "id":"door","label":"Door","inventories":[],"properties":[],
         "propertyAssignments":[],"traits":[]
-    })"));
-    project["stages"][0]["nodes"].push_back(nlohmann::json::parse(R"({
+    })")
+                                   .value());
+    project["stages"][0]["nodes"].push_back(noveltea::core::json_access::parse(R"({
         "id":"door",
         "inputRegions":[{"id":"door","shape":"rect",
             "rect":{"x":1922,"y":500,"width":20,"height":50},"hitTolerance":5}]
-    })"));
-    project["roomStageMounts"]["start"][0]["regionBindings"] = nlohmann::json::parse(R"([
+    })")
+                                                .value());
+    project["roomStageMounts"]["start"][0]["regionBindings"] =
+        noveltea::core::json_access::parse(R"([
         {"node":{"compositionInstances":[],"terminal":["door"]},
          "regionId":"door","target":{"kind":"owner-feature","featureId":"door"}}
-    ])");
-    const auto expectation = nlohmann::json::parse(R"({
+    ])")
+            .value();
+    const auto expectation = noveltea::core::json_access::parse(R"({
         "id":"door-clickable","type":"spatial-clickable","operator":"present",
         "targetKind":"room-feature","targetId":"door","roomId":"start"
-    })");
-    auto spec = nlohmann::json::parse(R"({
+    })")
+                                 .value();
+    auto spec = noveltea::core::json_access::parse(R"({
         "schema":"noveltea.editor.playback","version":1,"id":"spatial",
         "steps":[{"index":0,"input":{"type":"advance-time","microseconds":0},
                   "expectations":[]},
@@ -979,17 +1048,20 @@ TEST_CASE("native spatial playback checks settled geometry and pre-action warnin
                     "subject":{"kind":"feature","ownerKind":"room","ownerId":"start","featureId":"door"}},
                   "verifyClickable":true,"expectations":[]}],
         "finalExpectations":[]
-    })");
+    })")
+                    .value();
     spec["steps"][0]["expectations"].push_back(expectation);
     const auto run = [&](bool sweep = false) {
-        const nlohmann::json request{{"project", project},
-                                     {"projectRoot", root.root().string()},
-                                     {"spec", spec},
-                                     {"verifySpatial", sweep}};
-        const auto result = noveltea::tooling::run_headless_test(request.dump());
+        const jsoncons::json request =
+            jsoncons::json::object({{"project", project},
+                                    {"projectRoot", root.root().string()},
+                                    {"spec", spec},
+                                    {"verifySpatial", sweep}});
+        const auto result =
+            noveltea::tooling::run_headless_test(noveltea::core::json_access::dump(request));
         INFO(result.response_json);
         REQUIRE(result.exit_code == 0);
-        const auto response = nlohmann::json::parse(result.response_json);
+        const auto response = noveltea::core::json_access::parse(result.response_json).value();
         REQUIRE(response["ok"] == true);
         return response["report"];
     };
@@ -1010,7 +1082,8 @@ TEST_CASE("native spatial playback checks settled geometry and pre-action warnin
 
     // A neutral region hidden beneath a Controller may be enabled or
     // re-created live. The semantic activation must still execute.
-    target["controller"] = {{"script", {{"kind", "script"}, {"id", "bootstrap"}}}};
+    target["controller"] = jsoncons::json::object(
+        {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "bootstrap"}})}});
     target["visible"] = false;
     report = run(true);
     CHECK(report["steps"][0]["expectations"][0]["spatial"]["verdict"] == "inconclusive");
@@ -1032,50 +1105,57 @@ TEST_CASE("native spatial playback checks settled geometry and pre-action warnin
 TEST_CASE(
     "native test suite orders entries, continues after failures and errors, and preserves reports")
 {
-    const auto passing_spec = nlohmann::json{{"schema", "noveltea.editor.playback"},
-                                             {"version", 1},
-                                             {"id", "z-pass"},
-                                             {"steps", nlohmann::json::array()},
-                                             {"finalExpectations", nlohmann::json::array()}};
+    const auto passing_spec =
+        jsoncons::json(jsoncons::json::object({{"schema", "noveltea.editor.playback"},
+                                               {"version", 1},
+                                               {"id", "z-pass"},
+                                               {"steps", jsoncons::json::array()},
+                                               {"finalExpectations", jsoncons::json::array()}}));
     auto failing_spec = passing_spec;
     failing_spec["id"] = "a-fail";
-    failing_spec["finalExpectations"] = nlohmann::json::array({{{"id", "wrong-room"},
-                                                                {"type", "current-room"},
-                                                                {"operator", "eq"},
-                                                                {"roomId", "elsewhere"}}});
+    failing_spec["finalExpectations"] =
+        jsoncons::json::array({jsoncons::json::object({{"id", "wrong-room"},
+                                                       {"type", "current-room"},
+                                                       {"operator", "eq"},
+                                                       {"roomId", "elsewhere"}})});
     ProjectRootFixture project_root;
-    const nlohmann::json request = {
-        {"project", load_minimal_compiled_project()},
-        {"projectRoot", project_root.root().string()},
-        {"catalog",
-         {{"schema", "noveltea.runtime-test-catalog"},
-          {"entries", nlohmann::json::array(
-                          {{{"id", "z-pass"},
-                            {"status", "runnable"},
-                            {"runner", "runtime"},
-                            {"spec", passing_spec}},
-                           {{"id", "m-error"},
-                            {"status", "runnable"},
-                            {"runner", "runtime"},
-                            {"spec", nlohmann::json::object()}},
-                           {{"id", "b-blocked"},
-                            {"status", "blocked"},
-                            {"diagnostics", nlohmann::json::array({{{"severity", "error"},
-                                                                    {"path", "/tests/b-blocked"},
-                                                                    {"message", "Not ready."}}})}},
-                           {{"id", "a-fail"},
-                            {"status", "runnable"},
-                            {"runner", "runtime"},
-                            {"spec", failing_spec}}})}}}};
+    const jsoncons::json request = jsoncons::json::object(
+        {{"project", load_minimal_compiled_project()},
+         {"projectRoot", project_root.root().string()},
+         {"catalog",
+          jsoncons::json::object(
+              {{"schema", "noveltea.runtime-test-catalog"},
+               {"entries", jsoncons::json::array(
+                               {jsoncons::json::object({{"id", "z-pass"},
+                                                        {"status", "runnable"},
+                                                        {"runner", "runtime"},
+                                                        {"spec", passing_spec}}),
+                                jsoncons::json::object({{"id", "m-error"},
+                                                        {"status", "runnable"},
+                                                        {"runner", "runtime"},
+                                                        {"spec", jsoncons::json::object()}}),
+                                jsoncons::json::object(
+                                    {{"id", "b-blocked"},
+                                     {"status", "blocked"},
+                                     {"diagnostics", jsoncons::json::array({jsoncons::json::object(
+                                                         {{"severity", "error"},
+                                                          {"path", "/tests/b-blocked"},
+                                                          {"message", "Not ready."}})})}}),
+                                jsoncons::json::object({{"id", "a-fail"},
+                                                        {"status", "runnable"},
+                                                        {"runner", "runtime"},
+                                                        {"spec", failing_spec}})})}})}});
 
-    const auto result = noveltea::tooling::run_test_suite(request.dump());
+    const auto result =
+        noveltea::tooling::run_test_suite(noveltea::core::json_access::dump(request));
     REQUIRE(result.exit_code == 0);
-    const auto response = nlohmann::json::parse(result.response_json);
+    const auto response = noveltea::core::json_access::parse(result.response_json).value();
     REQUIRE(response["ok"] == true);
     CHECK(response["success"] == false);
     const auto& report = response["report"];
     CHECK(report["counts"] ==
-          nlohmann::json{{"total", 4}, {"passed", 1}, {"failed", 1}, {"blocked", 1}, {"error", 1}});
+          jsoncons::json(jsoncons::json::object(
+              {{"total", 4}, {"passed", 1}, {"failed", 1}, {"blocked", 1}, {"error", 1}})));
     REQUIRE(report["entries"].size() == 4);
     CHECK(report["entries"][0]["id"] == "a-fail");
     CHECK(report["entries"][0]["status"] == "failed");
@@ -1094,55 +1174,78 @@ TEST_CASE(
 TEST_CASE("native test suite admits system-owned preset shader binaries without package entries")
 {
     ProjectRootFixture project_root;
-    const nlohmann::json shader_materials = {
+    const jsoncons::json shader_materials = jsoncons::json::object({
         {"schema", "noveltea.shader-materials"},
         {"shaders",
-         {{"preset-engine2d",
-           {{"display_name", "Preset Engine2D"},
-            {"interface_contract", "noveltea.material-preset:engine-2d:1"},
-            {"interface_fingerprint",
-             "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
-            {"roles", nlohmann::json::array({"engine-2d"})},
-            {"role_bindings", nlohmann::json::object()},
-            {"stages",
-             {{"vertex",
-               {{"compiled",
-                 {{"glsl-330", {{"runtimePath", "system:/shaders/bgfx/glsl-330/quad.vs.bin"}}},
-                  {"metal", {{"runtimePath", "system:/shaders/bgfx/metal/quad.vs.bin"}}}}}}},
-              {"fragment",
-               {{"compiled",
-                 {{"glsl-330", {{"runtimePath", "system:/shaders/bgfx/glsl-330/quad.fs.bin"}}},
-                  {"metal", {{"runtimePath", "system:/shaders/bgfx/metal/quad.fs.bin"}}}}}}}}},
-            {"uniforms", nlohmann::json::object()},
-            {"samplers", nlohmann::json::object()}}}}},
-        {"materials",
-         {{"preset-material",
-           {{"display_name", "Preset Material"},
-            {"role", "engine-2d"},
-            {"shader", "preset-engine2d"},
-            {"uniforms", nlohmann::json::object()},
-            {"textures", nlohmann::json::object()}}}}},
-    };
-    const nlohmann::json spec = {{"schema", "noveltea.editor.playback"},
-                                 {"version", 1},
-                                 {"id", "system-preset"},
-                                 {"steps", nlohmann::json::array()},
-                                 {"finalExpectations", nlohmann::json::array()}};
-    const nlohmann::json request = {{"project", load_minimal_compiled_project()},
-                                    {"projectRoot", project_root.root().string()},
-                                    {"shaderMaterialMetadata", shader_materials},
-                                    {"shaderVariants", nlohmann::json::array({"glsl-330"})},
-                                    {"catalog",
-                                     {{"schema", "noveltea.runtime-test-catalog"},
-                                      {"entries", nlohmann::json::array({{{"id", "system-preset"},
+         jsoncons::json::object(
+             {{"preset-engine2d",
+               jsoncons::json::object(
+                   {{"display_name", "Preset Engine2D"},
+                    {"interface_contract", "noveltea.material-preset:engine-2d:1"},
+                    {"interface_fingerprint",
+                     "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
+                    {"roles", jsoncons::json::array({"engine-2d"})},
+                    {"role_bindings", jsoncons::json::object()},
+                    {"stages",
+                     jsoncons::json::object(
+                         {{"vertex",
+                           jsoncons::json::object(
+                               {{"compiled",
+                                 jsoncons::json::object(
+                                     {{"glsl-330",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/glsl-330/quad.vs.bin"}})},
+                                      {"metal",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/metal/quad.vs.bin"}})}})}})},
+                          {"fragment",
+                           jsoncons::json::object(
+                               {{"compiled",
+                                 jsoncons::json::object(
+                                     {{"glsl-330",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/glsl-330/quad.fs.bin"}})},
+                                      {"metal",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/metal/quad.fs.bin"}})}})}})}})},
+                    {"uniforms", jsoncons::json::object()},
+                    {"samplers", jsoncons::json::object()}})}})},
+        {"materials", jsoncons::json::object(
+                          {{"preset-material",
+                            jsoncons::json::object({{"display_name", "Preset Material"},
+                                                    {"role", "engine-2d"},
+                                                    {"shader", "preset-engine2d"},
+                                                    {"uniforms", jsoncons::json::object()},
+                                                    {"textures", jsoncons::json::object()}})}})},
+    });
+    const jsoncons::json spec =
+        jsoncons::json::object({{"schema", "noveltea.editor.playback"},
+                                {"version", 1},
+                                {"id", "system-preset"},
+                                {"steps", jsoncons::json::array()},
+                                {"finalExpectations", jsoncons::json::array()}});
+    const jsoncons::json request = jsoncons::json::object(
+        {{"project", load_minimal_compiled_project()},
+         {"projectRoot", project_root.root().string()},
+         {"shaderMaterialMetadata", shader_materials},
+         {"shaderVariants", jsoncons::json::array({"glsl-330"})},
+         {"catalog",
+          jsoncons::json::object(
+              {{"schema", "noveltea.runtime-test-catalog"},
+               {"entries", jsoncons::json::array({jsoncons::json::object({{"id", "system-preset"},
                                                                           {"status", "runnable"},
                                                                           {"runner", "runtime"},
-                                                                          {"spec", spec}}})}}}};
+                                                                          {"spec", spec}})})}})}});
 
-    const auto result = noveltea::tooling::run_test_suite(request.dump());
+    const auto result =
+        noveltea::tooling::run_test_suite(noveltea::core::json_access::dump(request));
     INFO(result.response_json);
     REQUIRE(result.exit_code == 0);
-    const auto response = nlohmann::json::parse(result.response_json);
+    const auto response = noveltea::core::json_access::parse(result.response_json).value();
     REQUIRE(response["ok"] == true);
     CHECK(response["success"] == true);
     CHECK(response["report"]["counts"]["passed"] == 1);
@@ -1158,58 +1261,63 @@ TEST_CASE("native test suite preserves external UI runner failures")
 #else
     ScopedEnvironmentVariable runner("NOVELTEA_ENGINE_WORKER", "/usr/bin/false");
 #endif
-    const nlohmann::json request = {
-        {"project", load_minimal_compiled_project()},
-        {"projectRoot", project_root.root().string()},
-        {"catalog",
-         {{"schema", "noveltea.runtime-test-catalog"},
-          {"entries",
-           nlohmann::json::array({{{"id", "ui-error"},
-                                   {"status", "runnable"},
-                                   {"runner", "runtime-ui"},
-                                   {"spec",
-                                    {{"schema", "noveltea.editor.playback"},
-                                     {"version", 1},
-                                     {"id", "ui-error"},
-                                     {"steps", nlohmann::json::array()},
-                                     {"finalExpectations", nlohmann::json::array()}}}}})}}}};
+    const jsoncons::json request = jsoncons::json::object(
+        {{"project", load_minimal_compiled_project()},
+         {"projectRoot", project_root.root().string()},
+         {"catalog",
+          jsoncons::json::object(
+              {{"schema", "noveltea.runtime-test-catalog"},
+               {"entries",
+                jsoncons::json::array({jsoncons::json::object(
+                    {{"id", "ui-error"},
+                     {"status", "runnable"},
+                     {"runner", "runtime-ui"},
+                     {"spec", jsoncons::json::object(
+                                  {{"schema", "noveltea.editor.playback"},
+                                   {"version", 1},
+                                   {"id", "ui-error"},
+                                   {"steps", jsoncons::json::array()},
+                                   {"finalExpectations", jsoncons::json::array()}})}})})}})}});
 
-    const auto result = noveltea::tooling::run_test_suite(request.dump());
+    const auto result =
+        noveltea::tooling::run_test_suite(noveltea::core::json_access::dump(request));
     REQUIRE(result.exit_code == 0);
-    const auto response = nlohmann::json::parse(result.response_json);
+    const auto response = noveltea::core::json_access::parse(result.response_json).value();
     REQUIRE(response["ok"] == true);
     REQUIRE(response["report"]["entries"].size() == 1);
     const auto& entry = response["report"]["entries"][0];
     CHECK(entry["status"] == "error");
     REQUIRE(entry["diagnostics"].size() == 1);
-    CHECK(entry["diagnostics"][0]["message"].get<std::string>().find(
+    CHECK(entry["diagnostics"][0]["message"].as<std::string>().find(
               "Runtime UI Test runner did not produce a response") != std::string::npos);
-    CHECK(entry["diagnostics"][0]["message"].get<std::string>().find("status") !=
+    CHECK(entry["diagnostics"][0]["message"].as<std::string>().find("status") != std::string::npos);
+    CHECK(entry["diagnostics"][0]["message"].as<std::string>().find("Evidence retained at") !=
           std::string::npos);
-    CHECK(entry["diagnostics"][0]["message"].get<std::string>().find("Evidence retained at") !=
-          std::string::npos);
-    CHECK(entry["diagnostics"][0]["message"].get<std::string>().find("runner.log") !=
+    CHECK(entry["diagnostics"][0]["message"].as<std::string>().find("runner.log") !=
           std::string::npos);
 }
 
 TEST_CASE("native test suite treats blocked-only and empty catalogs as successful")
 {
     ProjectRootFixture project_root;
-    for (const auto& entries : std::vector<nlohmann::json>{
-             nlohmann::json::array(),
-             nlohmann::json::array(
-                 {{{"id", "blocked"},
-                   {"status", "blocked"},
-                   {"diagnostics", nlohmann::json::array({{{"severity", "error"},
-                                                           {"path", "/tests/blocked"},
-                                                           {"message", "Not ready."}}})}}})}) {
-        const nlohmann::json request = {
-            {"project", load_minimal_compiled_project()},
-            {"projectRoot", project_root.root().string()},
-            {"catalog", {{"schema", "noveltea.runtime-test-catalog"}, {"entries", entries}}}};
-        const auto result = noveltea::tooling::run_test_suite(request.dump());
+    for (const auto& entries : std::vector<jsoncons::json>{
+             jsoncons::json::array(),
+             jsoncons::json::array({jsoncons::json::object(
+                 {{"id", "blocked"},
+                  {"status", "blocked"},
+                  {"diagnostics", jsoncons::json::array({jsoncons::json::object(
+                                      {{"severity", "error"},
+                                       {"path", "/tests/blocked"},
+                                       {"message", "Not ready."}})})}})})}) {
+        const jsoncons::json request = jsoncons::json::object(
+            {{"project", load_minimal_compiled_project()},
+             {"projectRoot", project_root.root().string()},
+             {"catalog", jsoncons::json::object({{"schema", "noveltea.runtime-test-catalog"},
+                                                 {"entries", entries}})}});
+        const auto result =
+            noveltea::tooling::run_test_suite(noveltea::core::json_access::dump(request));
         REQUIRE(result.exit_code == 0);
-        const auto response = nlohmann::json::parse(result.response_json);
+        const auto response = noveltea::core::json_access::parse(result.response_json).value();
         CHECK(response["ok"] == true);
         CHECK(response["success"] == true);
         CHECK(response["report"]["counts"]["failed"] == 0);
@@ -1219,13 +1327,14 @@ TEST_CASE("native test suite treats blocked-only and empty catalogs as successfu
 
 TEST_CASE("native test suite reports invalid compiled project as a suite-level failure")
 {
-    const nlohmann::json request = {
-        {"project", nlohmann::json::object()},
-        {"catalog",
-         {{"schema", "noveltea.runtime-test-catalog"}, {"entries", nlohmann::json::array()}}}};
-    const auto result = noveltea::tooling::run_test_suite(request.dump());
+    const jsoncons::json request = jsoncons::json::object(
+        {{"project", jsoncons::json::object()},
+         {"catalog", jsoncons::json::object({{"schema", "noveltea.runtime-test-catalog"},
+                                             {"entries", jsoncons::json::array()}})}});
+    const auto result =
+        noveltea::tooling::run_test_suite(noveltea::core::json_access::dump(request));
     CHECK(result.exit_code == 1);
-    const auto response = nlohmann::json::parse(result.response_json);
+    const auto response = noveltea::core::json_access::parse(result.response_json).value();
     CHECK(response["ok"] == false);
     CHECK_FALSE(response.contains("report"));
 }
@@ -1247,139 +1356,163 @@ TEST_CASE("native package export admits semantic shaders sharing compiled binari
     }
 
     const auto shader = [&](std::string_view label) {
-        return nlohmann::json{
+        return jsoncons::json(jsoncons::json::object({
             {"display_name", label},
             {"interface_contract", "noveltea.material-preset:engine-2d:1"},
             {"interface_fingerprint",
              "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
-            {"roles", nlohmann::json::array({"engine-2d"})},
-            {"role_bindings", nlohmann::json::object()},
+            {"roles", jsoncons::json::array({"engine-2d"})},
+            {"role_bindings", jsoncons::json::object()},
             {"stages",
-             {{"vertex",
-               {{"compiled",
-                 {{"glsl-330",
-                   {{"runtimePath", "project:/shaders/derived/glsl-330/shared.vs.bin"},
-                    {"byteHash", shared_hash},
-                    {"byteSize", 1U}}}}}}},
-              {"fragment",
-               {{"compiled",
-                 {{"glsl-330",
-                   {{"runtimePath", "project:/shaders/derived/glsl-330/shared.fs.bin"},
-                    {"byteHash", shared_hash},
-                    {"byteSize", 1U}}}}}}}}},
-            {"uniforms", nlohmann::json::object()},
-            {"samplers", nlohmann::json::object()},
-        };
+             jsoncons::json::object(
+                 {{"vertex",
+                   jsoncons::json::object(
+                       {{"compiled",
+                         jsoncons::json::object(
+                             {{"glsl-330", jsoncons::json::object(
+                                               {{"runtimePath",
+                                                 "project:/shaders/derived/glsl-330/shared.vs.bin"},
+                                                {"byteHash", shared_hash},
+                                                {"byteSize", 1U}})}})}})},
+                  {"fragment",
+                   jsoncons::json::object(
+                       {{"compiled",
+                         jsoncons::json::object(
+                             {{"glsl-330", jsoncons::json::object(
+                                               {{"runtimePath",
+                                                 "project:/shaders/derived/glsl-330/shared.fs.bin"},
+                                                {"byteHash", shared_hash},
+                                                {"byteSize", 1U}})}})}})}})},
+            {"uniforms", jsoncons::json::object()},
+            {"samplers", jsoncons::json::object()},
+        }));
     };
-    const nlohmann::json shader_materials = {
+    const jsoncons::json shader_materials = jsoncons::json::object({
         {"schema", "noveltea.shader-materials"},
-        {"shaders", {{"material-a", shader("A")}, {"material-b", shader("B")}}},
+        {"shaders",
+         jsoncons::json::object({{"material-a", shader("A")}, {"material-b", shader("B")}})},
         {"materials",
-         {{"a",
-           {{"display_name", "A"},
-            {"role", "engine-2d"},
-            {"shader", "material-a"},
-            {"uniforms", nlohmann::json::object()},
-            {"textures", nlohmann::json::object()}}},
-          {"b",
-           {{"display_name", "B"},
-            {"role", "engine-2d"},
-            {"shader", "material-b"},
-            {"uniforms", nlohmann::json::object()},
-            {"textures", nlohmann::json::object()}}}}},
-    };
-    const nlohmann::json options = {
+         jsoncons::json::object(
+             {{"a", jsoncons::json::object({{"display_name", "A"},
+                                            {"role", "engine-2d"},
+                                            {"shader", "material-a"},
+                                            {"uniforms", jsoncons::json::object()},
+                                            {"textures", jsoncons::json::object()}})},
+              {"b", jsoncons::json::object({{"display_name", "B"},
+                                            {"role", "engine-2d"},
+                                            {"shader", "material-b"},
+                                            {"uniforms", jsoncons::json::object()},
+                                            {"textures", jsoncons::json::object()}})}})},
+    });
+    const jsoncons::json options = jsoncons::json::object({
         {"projectName", "Shared Shader Export"},
         {"projectVersion", "1.0"},
         {"display",
-         {{"reference_resolution", {{"width", 1920}, {"height", 1080}}},
-          {"world_raster_policy", "capped"},
-          {"bar_color", "#000000"}}},
+         jsoncons::json::object(
+             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", "#000000"}})},
         {"accessibility",
-         {{"ui_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}},
-          {"text_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}}}},
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
         {"shaderAssetRoot", shader_root.string()},
-        {"shaderVariants", nlohmann::json::array({"glsl-330"})},
+        {"shaderVariants", jsoncons::json::array({"glsl-330"})},
         {"shaderMaterialMetadata", shader_materials},
         {"requiredShaderBinaryPaths",
-         nlohmann::json::array(
+         jsoncons::json::array(
              {"shaders/derived/glsl-330/shared.vs.bin", "shaders/derived/glsl-330/shared.fs.bin"})},
-        {"fileEntries", nlohmann::json::array(
-                            {{{"source", (project_root.root() / "scripts/bootstrap.lua").string()},
-                              {"packagePath", "scripts/bootstrap.lua"},
-                              {"storage", "auto"}}})},
-    };
-    const nlohmann::json request = {
+        {"fileEntries", jsoncons::json::array({jsoncons::json::object(
+                            {{"source", (project_root.root() / "scripts/bootstrap.lua").string()},
+                             {"packagePath", "scripts/bootstrap.lua"},
+                             {"storage", "auto"}})})},
+    });
+    const jsoncons::json request = jsoncons::json::object({
         {"project", load_minimal_compiled_project()},
         {"outputPath", (project_root.root() / "shared-shaders.ntpkg").string()},
         {"options", options},
-    };
+    });
 
-    const auto result = noveltea::tooling::export_package(request.dump());
+    const auto result =
+        noveltea::tooling::export_package(noveltea::core::json_access::dump(request));
     INFO(result.response_json);
     REQUIRE(result.exit_code == 0);
-    const auto response = nlohmann::json::parse(result.response_json, nullptr, false);
-    REQUIRE_FALSE(response.is_discarded());
-    CHECK(response.value("ok", false));
-    CHECK(response.value("success", false));
+    const auto response = noveltea::core::json_access::parse(result.response_json).value();
+
+    CHECK(noveltea::core::json_access::value_or(response, "ok", false));
+    CHECK(noveltea::core::json_access::value_or(response, "success", false));
 }
 
 TEST_CASE("package export certifies prepared video through the normal media inventory")
 {
     ProjectRootFixture root;
     auto project = load_minimal_compiled_project();
-    project["resources"]["assets"].push_back({{"id", "video"},
-                                              {"kind", "video"},
-                                              {"path", "assets/video/source.mov"},
-                                              {"aliases", nlohmann::json::array()}});
-    project["resources"]["animations"] = nlohmann::json::array(
-        {{{"id", "video-animation"},
-          {"canvas", {{"width", 96}, {"height", 64}}},
-          {"defaultMotionId", "idle"},
-          {"motions", nlohmann::json::array({{{"id", "idle"},
-                                              {"kind", "video"},
-                                              {"video", {{"kind", "asset"}, {"id", "video"}}},
-                                              {"markers", nlohmann::json::array()}}})}}});
+    project["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "video"},
+                                {"kind", "video"},
+                                {"path", "assets/video/source.mov"},
+                                {"aliases", jsoncons::json::array()}}));
+    project["resources"]["animations"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "video-animation"},
+         {"canvas", jsoncons::json::object({{"width", 96}, {"height", 64}})},
+         {"defaultMotionId", "idle"},
+         {"motions", jsoncons::json::array({jsoncons::json::object(
+                         {{"id", "idle"},
+                          {"kind", "video"},
+                          {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video"}})},
+                          {"markers", jsoncons::json::array()}})})}})});
     const std::string browser = "assets/.prepared-media/video/opaque.webm";
-    const nlohmann::json media = {
-        {"schema", "noveltea.private.prepared-media"},
-        {"version", 1},
-        {"motions", nlohmann::json::array(
-                        {{{"animationId", "video-animation"},
-                          {"motionId", "idle"},
-                          {"representation", "opaque-vp9-webm"},
-                          {"contentHash", std::string(64, 'a')},
-                          {"frames", nlohmann::json::array({{{"durationMs", 1000}}})},
-                          {"browserVideo", {{"path", browser}, {"width", 96}, {"height", 64}}}}})}};
-    auto files = nlohmann::json::array();
+    const jsoncons::json media = jsoncons::json::object(
+        {{"schema", "noveltea.private.prepared-media"},
+         {"version", 1},
+         {"motions",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"animationId", "video-animation"},
+               {"motionId", "idle"},
+               {"representation", "opaque-vp9-webm"},
+               {"contentHash", std::string(64, 'a')},
+               {"frames", jsoncons::json::array({jsoncons::json::object({{"durationMs", 1000}})})},
+               {"browserVideo",
+                jsoncons::json::object({{"path", browser}, {"width", 96}, {"height", 64}})}})})}});
+    jsoncons::json files = jsoncons::json::array();
     for (const auto& path :
          {std::string{"scripts/bootstrap.lua"}, std::string{"assets/video/source.mov"}, browser})
-        files.push_back({{"source", (root.root() / "scripts/bootstrap.lua").string()},
-                         {"packagePath", path},
-                         {"storage", "auto"}});
-    nlohmann::json request = {
-        {"project", project},
-        {"outputPath", (root.root() / "video.ntpkg").string()},
-        {"options",
-         {{"projectName", "Video Export"},
-          {"projectVersion", "1.0"},
-          {"display",
-           {{"reference_resolution", {{"width", 1920}, {"height", 1080}}},
-            {"world_raster_policy", "capped"},
-            {"bar_color", "#000000"}}},
-          {"accessibility",
-           {{"ui_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}},
-            {"text_scale", {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}}}}},
-          {"fileEntries", files},
-          {"textEntries",
-           nlohmann::json::array({{{"packagePath", "assets/.prepared-media/manifest.json"},
-                                   {"text", media.dump()},
-                                   {"storage", "compressed"}}})}}}};
-    auto result = noveltea::tooling::export_package(request.dump());
+        files.push_back(
+            jsoncons::json::object({{"source", (root.root() / "scripts/bootstrap.lua").string()},
+                                    {"packagePath", path},
+                                    {"storage", "auto"}}));
+    jsoncons::json request = jsoncons::json::object(
+        {{"project", project},
+         {"outputPath", (root.root() / "video.ntpkg").string()},
+         {"options",
+          jsoncons::json::object(
+              {{"projectName", "Video Export"},
+               {"projectVersion", "1.0"},
+               {"display", jsoncons::json::object(
+                               {{"reference_resolution",
+                                 jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+                                {"world_raster_policy", "capped"},
+                                {"bar_color", "#000000"}})},
+               {"accessibility",
+                jsoncons::json::object(
+                    {{"ui_scale", jsoncons::json::object(
+                                      {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+                     {"text_scale",
+                      jsoncons::json::object(
+                          {{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
+               {"fileEntries", files},
+               {"textEntries", jsoncons::json::array({jsoncons::json::object(
+                                   {{"packagePath", "assets/.prepared-media/manifest.json"},
+                                    {"text", noveltea::core::json_access::dump(media)},
+                                    {"storage", "compressed"}})})}})}});
+    auto result = noveltea::tooling::export_package(noveltea::core::json_access::dump(request));
     INFO(result.response_json);
     CHECK(result.exit_code == 0);
-    request["options"]["fileEntries"].erase(2);
-    result = noveltea::tooling::export_package(request.dump());
+    request["options"]["fileEntries"].erase(
+        request["options"]["fileEntries"].array_range().begin() + 2);
+    result = noveltea::tooling::export_package(noveltea::core::json_access::dump(request));
     CHECK(result.exit_code != 0);
     CHECK(result.response_json.find("export.missing_prepared_media") != std::string::npos);
 }
@@ -1387,21 +1520,22 @@ TEST_CASE("package export certifies prepared video through the normal media inve
 TEST_CASE("native UI playback marks compiled-project admission failures for cache recovery")
 {
     ScopedEnvironmentVariable worker("NOVELTEA_ENGINE_WORKER", engine_worker_for_test());
-    const nlohmann::json request = {
-        {"project", nlohmann::json{{"schema", "noveltea.compiled.project"}}},
-        {"spec",
-         {{"schema", "noveltea.editor.playback"},
-          {"version", 1},
-          {"id", "invalid-ui-project"},
-          {"steps", nlohmann::json::array()},
-          {"finalExpectations", nlohmann::json::array()}}},
-    };
+    const jsoncons::json request = jsoncons::json::object({
+        {"project",
+         jsoncons::json(jsoncons::json::object({{"schema", "noveltea.compiled.project"}}))},
+        {"spec", jsoncons::json::object({{"schema", "noveltea.editor.playback"},
+                                         {"version", 1},
+                                         {"id", "invalid-ui-project"},
+                                         {"steps", jsoncons::json::array()},
+                                         {"finalExpectations", jsoncons::json::array()}})},
+    });
 
-    const auto result = noveltea::tooling::run_ui_test(request.dump());
-    const auto response = nlohmann::json::parse(result.response_json, nullptr, false);
-    REQUIRE_FALSE(response.is_discarded());
-    CHECK(response.value("ok", true) == false);
-    CHECK(response.value("compiledProjectAdmissionRejected", false) == true);
+    const auto result = noveltea::tooling::run_ui_test(noveltea::core::json_access::dump(request));
+    const auto response = noveltea::core::json_access::parse(result.response_json).value();
+
+    CHECK(noveltea::core::json_access::value_or(response, "ok", true) == false);
+    CHECK(noveltea::core::json_access::value_or(response, "compiledProjectAdmissionRejected",
+                                                false) == true);
 }
 
 TEST_CASE(
@@ -1413,9 +1547,10 @@ TEST_CASE(
         "editor/src/renderer/test/fixtures/compiled-project-golden/canonical-layout-signal.json";
     std::ifstream stream(path);
     REQUIRE(stream.good());
-    auto project = nlohmann::json::parse(stream);
-    for (auto& system_layout : project["settings"]["systemLayouts"]) {
-        if (system_layout.value("role", std::string{}) == "game-hud")
+    auto project = noveltea::core::json_access::parse(stream).value();
+    for (auto& system_layout : project["settings"]["systemLayouts"].array_range()) {
+        if (noveltea::core::json_access::value_or(system_layout, "role", std::string{}) ==
+            "game-hud")
             system_layout["layout"] = nullptr;
     }
 
@@ -1462,40 +1597,50 @@ return {}
     write_source("scripts/layout.lua", layout_lua);
 
     auto& layouts = project["resources"]["layouts"];
-    auto layout = std::find_if(layouts.begin(), layouts.end(), [](const auto& candidate) {
-        return candidate.value("id", std::string{}) == "stateful-overlay";
+    auto layout = std::find_if(
+        layouts.array_range().begin(), layouts.array_range().end(), [](const auto& candidate) {
+            return noveltea::core::json_access::value_or(candidate, "id", std::string{}) ==
+                   "stateful-overlay";
+        });
+    REQUIRE(layout != layouts.array_range().end());
+    (*layout)["rml"] = jsoncons::json::object(
+        {{"kind", "asset"},
+         {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "text-rml"}})}});
+    (*layout)["rcss"] = jsoncons::json::object(
+        {{"kind", "asset"},
+         {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "text-rcss"}})}});
+    (*layout)["lua"] = jsoncons::json::object({{"kind", "inline"}, {"text", layout_lua}});
+    (*layout)["script"] = jsoncons::json::object({{"enabled", true}, {"namespace", "layout_test"}});
+    (*layout)["dependencies"] = jsoncons::json::object({
+        {"fonts", jsoncons::json::array()},
+        {"images", jsoncons::json::array()},
+        {"materials", jsoncons::json::array()},
+        {"scripts", jsoncons::json::array({"project:/scripts/layout.lua"})},
+        {"stylesheets",
+         jsoncons::json::array({jsoncons::json::object({{"kind", "asset"}, {"id", "text-rcss"}})})},
+        {"data", jsoncons::json::array()},
     });
-    REQUIRE(layout != layouts.end());
-    (*layout)["rml"] = {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "text-rml"}}}};
-    (*layout)["rcss"] = {{"kind", "asset"}, {"asset", {{"kind", "asset"}, {"id", "text-rcss"}}}};
-    (*layout)["lua"] = {{"kind", "inline"}, {"text", layout_lua}};
-    (*layout)["script"] = {{"enabled", true}, {"namespace", "layout_test"}};
-    (*layout)["dependencies"] = {
-        {"fonts", nlohmann::json::array()},
-        {"images", nlohmann::json::array()},
-        {"materials", nlohmann::json::array()},
-        {"scripts", nlohmann::json::array({"project:/scripts/layout.lua"})},
-        {"stylesheets", nlohmann::json::array({{{"kind", "asset"}, {"id", "text-rcss"}}})},
-        {"data", nlohmann::json::array()},
-    };
 
     // Keep the fixture's unrelated title Layout inert so this test isolates the file-backed
     // gameplay Layout while leaving the project-file Script Module available for runtime
     // certification through the same project-root mount.
-    for (auto& candidate : layouts) {
-        if (candidate.value("id", std::string{}) != "hud-assets")
+    for (auto& candidate : layouts.array_range()) {
+        if (noveltea::core::json_access::value_or(candidate, "id", std::string{}) != "hud-assets")
             continue;
-        candidate["dependencies"] = {
-            {"fonts", nlohmann::json::array()},       {"images", nlohmann::json::array()},
-            {"materials", nlohmann::json::array()},   {"scripts", nlohmann::json::array()},
-            {"stylesheets", nlohmann::json::array()}, {"data", nlohmann::json::array()}};
-        candidate["rml"] = {{"kind", "inline"}, {"text", "<div></div>"}};
-        candidate["rcss"] = {{"kind", "inline"}, {"text", ""}};
-        candidate["lua"] = {{"kind", "inline"}, {"text", ""}};
+        candidate["dependencies"] =
+            jsoncons::json::object({{"fonts", jsoncons::json::array()},
+                                    {"images", jsoncons::json::array()},
+                                    {"materials", jsoncons::json::array()},
+                                    {"scripts", jsoncons::json::array()},
+                                    {"stylesheets", jsoncons::json::array()},
+                                    {"data", jsoncons::json::array()}});
+        candidate["rml"] = jsoncons::json::object({{"kind", "inline"}, {"text", "<div></div>"}});
+        candidate["rcss"] = jsoncons::json::object({{"kind", "inline"}, {"text", ""}});
+        candidate["lua"] = jsoncons::json::object({{"kind", "inline"}, {"text", ""}});
         candidate["script"]["enabled"] = false;
     }
 
-    const auto shader_materials = nlohmann::json::parse(R"json({
+    const auto shader_materials = noveltea::core::json_access::parse(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
         "sprite-shader":{"display_name":"Sprite",
@@ -1519,56 +1664,62 @@ return {}
         "layout-material":{"display_name":"Layout","role":"rmlui-decorator",
           "shader":"layout-shader","uniforms":{},"textures":{}}
       }
-    })json");
-    const nlohmann::json request = {
+    })json")
+                                      .value();
+    const jsoncons::json request = jsoncons::json::object({
         {"project", std::move(project)},
         {"projectRoot", project_root.generic_string()},
         {"shaderMaterialMetadata", shader_materials},
         {"spec",
-         {{"schema", "noveltea.editor.playback"},
-          {"version", 1},
-          {"id", "ui-layout-signal"},
-          {"steps",
-           nlohmann::json::array(
-               {{{"index", 0},
-                 {"input",
-                  {{"type", "ui-click"},
-                   {"documentId", "layout:stateful-overlay"},
-                   {"selector", "#confirm"}}},
-                 {"expectations", nlohmann::json::array({{{"id", "signal-mutated-count"},
-                                                          {"type", "property"},
-                                                          {"operator", "eq"},
-                                                          {"scope", "global"},
-                                                          {"ownerId", ""},
-                                                          {"propertyId", "count"},
-                                                          {"value", 7}},
-                                                         {{"id", "confirm-present"},
-                                                          {"type", "ui-element"},
-                                                          {"operator", "present"},
-                                                          {"documentId", "layout:stateful-overlay"},
-                                                          {"selector", "#confirm"},
-                                                          {"field", "present"},
-                                                          {"value", true}},
-                                                         {{"id", "confirm-visible"},
-                                                          {"type", "ui-element"},
-                                                          {"operator", "eq"},
-                                                          {"documentId", "layout:stateful-overlay"},
-                                                          {"selector", "#confirm"},
-                                                          {"field", "visible"},
-                                                          {"value", true}}})}},
-                {{"index", 1},
-                 {"input", {{"type", "continue"}}},
-                 {"expectations", nlohmann::json::array()}}})},
-          {"finalExpectations", nlohmann::json::array()}}},
-    };
+         jsoncons::json::object(
+             {{"schema", "noveltea.editor.playback"},
+              {"version", 1},
+              {"id", "ui-layout-signal"},
+              {"steps",
+               jsoncons::json::array(
+                   {jsoncons::json::object(
+                        {{"index", 0},
+                         {"input",
+                          jsoncons::json::object({{"type", "ui-click"},
+                                                  {"documentId", "layout:stateful-overlay"},
+                                                  {"selector", "#confirm"}})},
+                         {"expectations",
+                          jsoncons::json::array(
+                              {jsoncons::json::object({{"id", "signal-mutated-count"},
+                                                       {"type", "property"},
+                                                       {"operator", "eq"},
+                                                       {"scope", "global"},
+                                                       {"ownerId", ""},
+                                                       {"propertyId", "count"},
+                                                       {"value", 7}}),
+                               jsoncons::json::object({{"id", "confirm-present"},
+                                                       {"type", "ui-element"},
+                                                       {"operator", "present"},
+                                                       {"documentId", "layout:stateful-overlay"},
+                                                       {"selector", "#confirm"},
+                                                       {"field", "present"},
+                                                       {"value", true}}),
+                               jsoncons::json::object({{"id", "confirm-visible"},
+                                                       {"type", "ui-element"},
+                                                       {"operator", "eq"},
+                                                       {"documentId", "layout:stateful-overlay"},
+                                                       {"selector", "#confirm"},
+                                                       {"field", "visible"},
+                                                       {"value", true}})})}}),
+                    jsoncons::json::object(
+                        {{"index", 1},
+                         {"input", jsoncons::json::object({{"type", "continue"}})},
+                         {"expectations", jsoncons::json::array()}})})},
+              {"finalExpectations", jsoncons::json::array()}})},
+    });
 
-    const auto result = noveltea::tooling::run_ui_test(request.dump());
+    const auto result = noveltea::tooling::run_ui_test(noveltea::core::json_access::dump(request));
     INFO(result.response_json);
     REQUIRE(result.exit_code == 0);
-    const auto response = nlohmann::json::parse(result.response_json, nullptr, false);
-    REQUIRE_FALSE(response.is_discarded());
-    INFO(response.dump(2));
-    REQUIRE(response.value("ok", false));
+    const auto response = noveltea::core::json_access::parse(result.response_json).value();
+
+    INFO(noveltea::core::json_access::dump_pretty(response, 2));
+    REQUIRE(noveltea::core::json_access::value_or(response, "ok", false));
     REQUIRE(response.contains("report"));
     CHECK(response["report"]["passed"] == true);
     REQUIRE(response["report"]["steps"].size() == 2);

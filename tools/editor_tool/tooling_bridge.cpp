@@ -1,6 +1,7 @@
 #include "tooling_native_c.h"
+#include <noveltea/core/json_access.hpp>
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -9,6 +10,8 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+namespace json_access = noveltea::core::json_access;
 
 int main(int argc, char** argv)
 {
@@ -32,10 +35,12 @@ int main(int argc, char** argv)
     // Only this development executable supplies a build-tree root; the shipped library stays
     // relocatable.
     if (std::strcmp(argv[1], "font-coverage") == 0) {
-        auto parsed = nlohmann::json::parse(request.begin(), request.end(), nullptr, false);
-        if (parsed.is_object() && (!parsed.contains("systemRoot") || parsed["systemRoot"] == "")) {
-            parsed["systemRoot"] = NOVELTEA_TOOLING_SYSTEM_ASSET_ROOT;
-            const auto text = parsed.dump();
+        auto parsed = json_access::parse(
+            std::string_view(reinterpret_cast<const char*>(request.data()), request.size()));
+        if (parsed && parsed->is_object() &&
+            (!parsed->contains("systemRoot") || parsed->at("systemRoot") == "")) {
+            (*parsed)["systemRoot"] = NOVELTEA_TOOLING_SYSTEM_ASSET_ROOT;
+            const auto text = json_access::dump(*parsed);
             request.assign(text.begin(), text.end());
         }
     }

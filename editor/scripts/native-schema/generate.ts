@@ -5,7 +5,6 @@ import {
   type NativeOperationId,
   type NativeOperationRegistration,
 } from '../../src/shared/project-schema/native-schema-operations';
-import { generateCppTypes } from './types';
 
 export type JsonSchema = Record<string, unknown>;
 export type NativeOperation = NativeOperationRegistration & { value?: unknown };
@@ -23,7 +22,6 @@ export interface NativeContracts {
   nodes: Record<string, NativeNode>;
   roots: Record<string, string>;
   operations: NativeOperationRegistration[];
-  types: string;
 }
 
 const structuralChecks = new Set([
@@ -305,6 +303,5 @@ export function generateNativeContracts(
     nodes,
     roots,
     operations: [...operations.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
-    types: generateCppTypes(schemas),
   };
 }

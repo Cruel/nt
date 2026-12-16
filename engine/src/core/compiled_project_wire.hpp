@@ -2,7 +2,7 @@
 
 #include "noveltea/core/compiled_project.hpp"
 
-#include <nlohmann/json_fwd.hpp>
+#include <jsoncons/json_fwd.hpp>
 
 #include <optional>
 #include <string>
@@ -249,18 +249,18 @@ struct SharedProject {
 };
 
 [[nodiscard]] Result<SharedProject, Diagnostics>
-decode_shared_project(const nlohmann::json& document, std::string source_path = {});
+decode_shared_project(const jsoncons::basic_json<char>& document, std::string source_path = {});
 
 // Shared closed primitives are exposed only from this codec namespace so 5C can reuse exactly these
 // decoders instead of introducing program-local substitutes.
-[[nodiscard]] Result<Condition, Diagnostics> decode_condition(const nlohmann::json& value,
-                                                              std::string source_path = {},
-                                                              std::string json_pointer = {});
-[[nodiscard]] Result<Effect, Diagnostics> decode_effect(const nlohmann::json& value,
+[[nodiscard]] Result<Condition, Diagnostics>
+decode_condition(const jsoncons::basic_json<char>& value, std::string source_path = {},
+                 std::string json_pointer = {});
+[[nodiscard]] Result<Effect, Diagnostics> decode_effect(const jsoncons::basic_json<char>& value,
                                                         std::string source_path = {},
                                                         std::string json_pointer = {});
-[[nodiscard]] Result<FlowTarget, Diagnostics> decode_flow_target(const nlohmann::json& value,
-                                                                 std::string source_path = {},
-                                                                 std::string json_pointer = {});
+[[nodiscard]] Result<FlowTarget, Diagnostics>
+decode_flow_target(const jsoncons::basic_json<char>& value, std::string source_path = {},
+                   std::string json_pointer = {});
 
 } // namespace noveltea::core::compiled::wire

@@ -2,20 +2,15 @@
 
 // Shared private worker protocol. No graphics or Project-authoring dependencies.
 #include "native_cli_render_transport.hpp"
-
-#include <nlohmann/json.hpp>
-
-#include <set>
+#include "native_cli_render_json.hpp"
 
 namespace noveltea::cli::render_transport {
-using Json = nlohmann::json;
-
 inline Json diagnostic(std::string code, std::string message, std::string severity = "error")
 {
-    return {{"code", std::move(code)},
-            {"path", "/"},
-            {"severity", std::move(severity)},
-            {"message", std::move(message)}};
+    return Json::object({{"code", std::move(code)},
+                         {"path", "/"},
+                         {"severity", std::move(severity)},
+                         {"message", std::move(message)}});
 }
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
@@ -25,7 +20,8 @@ constexpr std::size_t wire_limit = 16 * 1024 * 1024;
 constexpr std::size_t control_limit = 2 * wire_limit + 1024 * 1024;
 inline void write_json(const fs::path& path, const Json& value, std::size_t limit = wire_limit)
 {
-    const auto bytes = value.dump();
+    std::string bytes;
+    value.dump(bytes);
     if (bytes.size() > limit)
         fail(4, "render.request_limit", "Render IPC exceeds its byte limit.");
     write_private(path, bytes);
@@ -33,25 +29,11 @@ inline void write_json(const fs::path& path, const Json& value, std::size_t limi
 
 inline Json parse_unique_object(std::string_view bytes, int code)
 {
-    bool duplicate = false;
-    std::vector<std::set<std::string>> objects;
-    auto result = Json::parse(
-        bytes,
-        [&](int, Json::parse_event_t event, Json& parsed) {
-            if (event == Json::parse_event_t::object_start)
-                objects.emplace_back();
-            else if (event == Json::parse_event_t::key) {
-                if (!objects.back().insert(parsed.get<std::string>()).second)
-                    duplicate = true;
-            } else if (event == Json::parse_event_t::object_end)
-                objects.pop_back();
-            return true;
-        },
-        false);
-    if (!result.is_object() || duplicate)
+    auto result = decode_unique_object(bytes);
+    if (!result)
         fail(code, code == 70 ? "render.invalid_response" : "render.invalid_inputs",
              "Expected a JSON object without duplicate keys.");
-    return result;
+    return std::move(*result);
 }
 
 inline Json read_json(const fs::path& path, std::size_t limit = wire_limit)
@@ -69,7 +51,7 @@ inline bool valid_diagnostics(const Json& values)
 {
     if (!values.is_array())
         return false;
-    for (const auto& value : values) {
+    for (const auto& value : values.array_range()) {
         if (!exact_keys(value, {"code", "path", "message", "severity"}) ||
             !value["code"].is_string() || !value["path"].is_string() ||
             !value["message"].is_string() || !value["severity"].is_string() ||
@@ -91,14 +73,13 @@ inline bool valid_renderer(const Json& value)
 {
     return exact_keys(value, {"backend", "acceleration", "vendor", "device", "version"}) &&
            value["backend"].is_string() &&
-           std::string_view(value["backend"].get_ref<const std::string&>()) ==
-               native_render_backend &&
+           value["backend"].as_string_view() == native_render_backend &&
            (value["acceleration"] == "hardware" || value["acceleration"] == "software" ||
             value["acceleration"] == "unknown") &&
            (native_render_backend != "metal" || value["acceleration"] != "software") &&
-           value["vendor"].is_string() && !value["vendor"].get_ref<const std::string&>().empty() &&
-           value["device"].is_string() && !value["device"].get_ref<const std::string&>().empty() &&
-           value["version"].is_string() && !value["version"].get_ref<const std::string&>().empty();
+           value["vendor"].is_string() && !value["vendor"].as_string_view().empty() &&
+           value["device"].is_string() && !value["device"].as_string_view().empty() &&
+           value["version"].is_string() && !value["version"].as_string_view().empty();
 }
 
 inline Json run_worker(const fs::path& worker, const fs::path& staging, Json request,
@@ -117,13 +98,14 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
             if (process.status == 0 || process.status == 2)
                 fail(70, "render.invalid_response", "Worker did not return its required response.");
             retryable = process.status >= 128;
-            response = {{"ok", false},
-                        {"exitCode", 6},
-                        {"renderer", nullptr},
-                        {"diagnostics",
-                         Json::array({diagnostic("render.worker_failed",
-                                                 "Worker terminated without a response (status " +
-                                                     std::to_string(process.status) + ").")})}};
+            response = Json::object(
+                {{"ok", false},
+                 {"exitCode", 6},
+                 {"renderer", nullptr},
+                 {"diagnostics",
+                  Json::array({diagnostic("render.worker_failed",
+                                          "Worker terminated without a response (status " +
+                                              std::to_string(process.status) + ").")})}});
         } else {
             response = read_json(response_path);
             const bool frame = request["operation"] == "render-frame";
@@ -135,9 +117,9 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
                       : exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
                                               "diagnostics", "renderer"})) ||
                 response["schema"] != "noveltea.engine-render-response" ||
-                !response["version"].is_number_unsigned() || response["version"] != 1 ||
-                response["requestId"] != request["requestId"] || !response["ok"].is_boolean() ||
-                !response["exitCode"].is_number_integer() ||
+                !response["version"].is_uint64() || response["version"] != 1 ||
+                response["requestId"] != request["requestId"] || !response["ok"].is_bool() ||
+                !(response["exitCode"].is_int64() || response["exitCode"].is_uint64()) ||
                 !valid_diagnostics(response["diagnostics"]) ||
                 !(valid_renderer(response["renderer"]) ||
                   (!success && response["renderer"].is_null())) ||
@@ -153,15 +135,13 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
                     fail(70, "render.invalid_response", "Worker returned the wrong renderer.");
                 if (frame &&
                     (response["sourceRevision"] != request["sourceRevision"] ||
-                     !response["width"].is_number_unsigned() ||
-                     response["width"] != request["width"] ||
-                     !response["height"].is_number_unsigned() ||
-                     response["height"] != request["height"] ||
-                     !response["timeMs"].is_number_unsigned() ||
-                     response["timeMs"] != request["timeMs"] || !response["pngSha256"].is_string()))
+                     !response["width"].is_uint64() || response["width"] != request["width"] ||
+                     !response["height"].is_uint64() || response["height"] != request["height"] ||
+                     !response["timeMs"].is_uint64() || response["timeMs"] != request["timeMs"] ||
+                     !response["pngSha256"].is_string()))
                     fail(70, "render.invalid_response", "Worker frame identity mismatch.");
             } else if (response["exitCode"] == 6) {
-                for (const auto& item : response["diagnostics"])
+                for (const auto& item : response["diagnostics"].array_range())
                     retryable |= item["code"] == "render.graphics_init_failed";
             }
         }
@@ -171,7 +151,7 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
         (void)retryable;
 #else
         if (attempt == 0 && request["backend"] == "auto" && retryable) {
-            for (auto item : response["diagnostics"]) {
+            for (auto item : response["diagnostics"].array_range()) {
                 item["severity"] = "warning";
                 warnings.push_back(std::move(item));
             }

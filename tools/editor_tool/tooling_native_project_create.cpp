@@ -1,4 +1,5 @@
 #include "tooling_native_project_create.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include "../project_authoring/contracts.hpp"
 #include "../project_authoring/room_session.hpp"
@@ -27,11 +28,12 @@
 
 namespace {
 namespace fs = std::filesystem;
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 Json failure(std::string error, std::string_view kind = "mutation")
 {
-    return {{"ok", false}, {"error", std::move(error)}, {"kind", kind}};
+    return Json::object({{"ok", false}, {"error", std::move(error)}, {"kind", kind}});
 }
 
 std::string id_for(std::string_view name)
@@ -88,7 +90,7 @@ Json native_project_create(const Json& request)
         if (!request.contains("projectRoot") || !request.at("projectRoot").is_string() ||
             !request.contains("name") || !request.at("name").is_string())
             return failure("Native Project creation requires directory and name.");
-        auto name = request.at("name").get<std::string>();
+        auto name = request.at("name").as<std::string>();
         const auto first = name.find_first_not_of(" \r\n\t");
         if (first == std::string::npos)
             return failure("Project name is required.");
@@ -97,7 +99,7 @@ Json native_project_create(const Json& request)
         const auto id = id_for(name);
         if (id.empty())
             return failure("Project name must contain at least one ASCII letter or number.");
-        const auto target = request.at("projectRoot").get<std::string>();
+        const auto target = request.at("projectRoot").as<std::string>();
         const fs::path requested = fs::path(std::u8string(target.begin(), target.end()));
         if (!requested.is_absolute())
             return failure("Native Project creation requires an absolute destination.");
@@ -125,30 +127,31 @@ Json native_project_create(const Json& request)
         }
         if (staging.root.empty())
             return failure("Cannot allocate an exclusive Project staging directory.");
-        const auto templates = Json::parse(noveltea::authoring::project_creation_files_json());
+        const auto templates =
+            json_access::parse(noveltea::authoring::project_creation_files_json()).value();
         if (!templates.is_object() || templates.size() < 7)
             throw std::runtime_error("Native Project creation template is incomplete.");
-        for (const auto& [relative, source] : templates.items()) {
+        for (const auto& [relative, source] : templates.object_range()) {
             if (!source.is_string() || relative.empty() || relative.starts_with('/') ||
                 relative.find("..") != std::string::npos)
                 throw std::runtime_error("Invalid generated Project template file.");
-            std::string bytes = source.get<std::string>();
+            std::string bytes = source.as<std::string>();
             if (relative == "project.yaml") {
                 const auto changed = noveltea::authoring::edit_yaml_source(
                     bytes, {{.path = "/project/id",
-                             .value_json = Json(id).dump(),
+                             .value_json = json_access::dump(Json(id)),
                              .omission_default_json = std::nullopt},
                             {.path = "/project/name",
-                             .value_json = Json(name).dump(),
+                             .value_json = json_access::dump(Json(name)),
                              .omission_default_json = std::nullopt},
                             {.path = "/settings/app/displayName",
-                             .value_json = Json(name).dump(),
+                             .value_json = json_access::dump(Json(name)),
                              .omission_default_json = std::nullopt},
                             {.path = "/settings/app/applicationId",
-                             .value_json = Json("org.noveltea." + id).dump(),
+                             .value_json = json_access::dump(Json("org.noveltea." + id)),
                              .omission_default_json = std::nullopt},
                             {.path = "/settings/app/saveNamespace",
-                             .value_json = Json("org.noveltea." + id).dump(),
+                             .value_json = json_access::dump(Json("org.noveltea." + id)),
                              .omission_default_json = std::nullopt}});
                 if (!changed.accepted)
                     throw std::runtime_error("Cannot specialize native Project manifest: " +
@@ -190,10 +193,11 @@ Json native_project_create(const Json& request)
         staging.root.clear();
         const auto root_utf8 = destination.u8string();
         const auto manifest_utf8 = (destination / "project.yaml").u8string();
-        return {{"ok", true},
-                {"projectRoot", std::string(root_utf8.begin(), root_utf8.end())},
-                {"projectFilePath", std::string(manifest_utf8.begin(), manifest_utf8.end())},
-                {"projectId", id}};
+        return Json::object(
+            {{"ok", true},
+             {"projectRoot", std::string(root_utf8.begin(), root_utf8.end())},
+             {"projectFilePath", std::string(manifest_utf8.begin(), manifest_utf8.end())},
+             {"projectId", id}});
     } catch (const std::exception& error) {
         return failure(error.what());
     }

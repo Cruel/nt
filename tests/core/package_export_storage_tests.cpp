@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <noveltea/core/package_export.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
@@ -52,8 +53,8 @@ TEST_CASE("runtime package notice source bytes are unchanged and pinned to their
     PackageExportOptions options;
     options.project_name = "Notice Test";
     options.project_version = "1.0.0";
-    options.display = nlohmann::json::object();
-    options.accessibility = nlohmann::json::object();
+    options.display = jsoncons::json::object();
+    options.accessibility = jsoncons::json::object();
     options.file_entries.push_back({
         .source = notice_path,
         .package_path = "licenses/support/NOTICE.md",
@@ -64,7 +65,7 @@ TEST_CASE("runtime package notice source bytes are unchanged and pinned to their
                                     .package_path = "licenses/index.json"});
     std::vector<std::byte> package;
     const auto output =
-        ProjectPackageWriter::write_to_memory(nlohmann::json::object(), options, package);
+        ProjectPackageWriter::write_to_memory(jsoncons::json::object(), options, package);
     REQUIRE(output.success);
     mz_zip_archive zip{};
     REQUIRE(mz_zip_reader_init_mem(&zip, package.data(), package.size(), 0));
@@ -78,7 +79,7 @@ TEST_CASE("runtime package notice source bytes are unchanged and pinned to their
 
     write_file(notice_path, text + "modified");
     const auto stale =
-        ProjectPackageWriter::write_to_memory(nlohmann::json::object(), options, package);
+        ProjectPackageWriter::write_to_memory(jsoncons::json::object(), options, package);
     CHECK_FALSE(stale.success);
     CHECK(std::ranges::any_of(stale.diagnostics, [](const auto& issue) {
         return issue.message.find("changed since export preparation") != std::string::npos;
@@ -91,12 +92,12 @@ TEST_CASE("runtime package exporter writes canonical ZIP timestamps")
     PackageExportOptions options;
     options.project_name = "Deterministic Package";
     options.project_version = "1.0.0";
-    options.display = nlohmann::json::object();
-    options.accessibility = nlohmann::json::object();
+    options.display = jsoncons::json::object();
+    options.accessibility = jsoncons::json::object();
 
     std::vector<std::byte> package;
     const auto result =
-        ProjectPackageWriter::write_to_memory(nlohmann::json::object(), options, package);
+        ProjectPackageWriter::write_to_memory(jsoncons::json::object(), options, package);
     REQUIRE(result.success);
 
     mz_zip_archive archive{};
@@ -135,8 +136,8 @@ TEST_CASE("runtime package exporter stores compressed media and long-form audio 
     PackageExportOptions options;
     options.project_name = "Storage Policy";
     options.project_version = "1.0.0";
-    options.display = nlohmann::json::object();
-    options.accessibility = nlohmann::json::object();
+    options.display = jsoncons::json::object();
+    options.accessibility = jsoncons::json::object();
     options.file_entries = {
         PackageExportFileEntry{root / "voice.ogg", "audio/voice.ogg"},
         PackageExportFileEntry{root / "voice.opus", "audio/voice.opus"},
@@ -151,7 +152,7 @@ TEST_CASE("runtime package exporter stores compressed media and long-form audio 
 
     std::vector<std::byte> package;
     const auto result =
-        ProjectPackageWriter::write_to_memory(nlohmann::json::object(), options, package);
+        ProjectPackageWriter::write_to_memory(jsoncons::json::object(), options, package);
     REQUIRE(result.success);
 
     mz_zip_archive archive{};
@@ -182,8 +183,8 @@ TEST_CASE("runtime package exporter honors semantic streaming storage at arbitra
     PackageExportOptions options;
     options.project_name = "Streaming Storage";
     options.project_version = "1.0.0";
-    options.display = nlohmann::json::object();
-    options.accessibility = nlohmann::json::object();
+    options.display = jsoncons::json::object();
+    options.accessibility = jsoncons::json::object();
     options.file_entries = {
         PackageExportFileEntry{root / "theme.wav", "assets/audio/theme.wav",
                                PackageExportStorage::Stored},
@@ -200,7 +201,7 @@ TEST_CASE("runtime package exporter honors semantic streaming storage at arbitra
 
     std::vector<std::byte> package;
     const auto result =
-        ProjectPackageWriter::write_to_memory(nlohmann::json::object(), options, package);
+        ProjectPackageWriter::write_to_memory(jsoncons::json::object(), options, package);
     REQUIRE(result.success);
 
     mz_zip_archive archive{};
@@ -225,8 +226,8 @@ TEST_CASE("runtime package exporter rejects compressed entries required for stre
     PackageExportOptions options;
     options.project_name = "Streaming Validation";
     options.project_version = "1.0.0";
-    options.display = nlohmann::json::object();
-    options.accessibility = nlohmann::json::object();
+    options.display = jsoncons::json::object();
+    options.accessibility = jsoncons::json::object();
     options.file_entries = {
         PackageExportFileEntry{root / "theme.wav", "assets/audio/theme.wav",
                                PackageExportStorage::Compressed},
@@ -235,7 +236,7 @@ TEST_CASE("runtime package exporter rejects compressed entries required for stre
 
     std::vector<std::byte> package;
     const auto result =
-        ProjectPackageWriter::write_to_memory(nlohmann::json::object(), options, package);
+        ProjectPackageWriter::write_to_memory(jsoncons::json::object(), options, package);
     CHECK_FALSE(result.success);
     CHECK(package.empty());
     REQUIRE_FALSE(result.diagnostics.empty());

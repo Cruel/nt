@@ -2,7 +2,7 @@
 
 #include "noveltea/core/json_access.hpp"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <array>
 #include <cstdint>
@@ -14,44 +14,50 @@
 namespace noveltea::core {
 namespace {
 
-nlohmann::json encode_color(const RichTextColor& color)
+jsoncons::json encode_color(const RichTextColor& color)
 {
-    return {{"r", color.r}, {"g", color.g}, {"b", color.b}, {"a", color.a}};
+    return jsoncons::json::object({{"r", color.r}, {"g", color.g}, {"b", color.b}, {"a", color.a}});
 }
 
-nlohmann::json encode_material_value(const RichTextMaterialValue& value)
+jsoncons::json encode_material_value(const RichTextMaterialValue& value)
 {
     return std::visit(
-        [](const auto& item) -> nlohmann::json {
+        [](const auto& item) -> jsoncons::json {
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, RichTextMaterialColor>)
-                return nlohmann::json{{"kind", "color"},
-                                      {"value", {item.r, item.g, item.b, item.a}}};
+                return jsoncons::json::object(
+                    {{"kind", "color"},
+                     {"value", jsoncons::json::array({item.r, item.g, item.b, item.a})}});
             else if constexpr (std::is_same_v<T, std::array<float, 2>> ||
                                std::is_same_v<T, std::array<float, 3>> ||
                                std::is_same_v<T, std::array<float, 4>>)
-                return nlohmann::json{{"kind", "vector"}, {"value", item}};
+                return jsoncons::json::object(
+                    {{"kind", "vector"},
+                     {"value",
+                      jsoncons::json(jsoncons::json_array_arg, item.begin(), item.end())}});
             else if constexpr (std::is_same_v<T, bool>)
-                return nlohmann::json{{"kind", "bool"}, {"value", item}};
+                return jsoncons::json::object({{"kind", "bool"}, {"value", item}});
             else if constexpr (std::is_same_v<T, int>)
-                return nlohmann::json{{"kind", "int"}, {"value", item}};
+                return jsoncons::json::object({{"kind", "int"}, {"value", item}});
             else
-                return nlohmann::json{{"kind", "float"}, {"value", item}};
+                return jsoncons::json::object({{"kind", "float"}, {"value", item}});
         },
         value);
 }
 
-nlohmann::json encode_style(const RichTextStyle& style)
+jsoncons::json encode_style(const RichTextStyle& style)
 {
-    nlohmann::json attributes = nlohmann::json::array();
+    jsoncons::json attributes = jsoncons::json::array();
     for (const auto& attribute : style.material_attributes)
-        attributes.push_back({{"name", attribute.name}, {"value", attribute.value}});
-    nlohmann::json overrides = nlohmann::json::array();
+        attributes.push_back(
+            jsoncons::json::object({{"name", attribute.name}, {"value", attribute.value}}));
+    jsoncons::json overrides = jsoncons::json::array();
     for (const auto& override_value : style.material_overrides) {
-        overrides.push_back({{"name", override_value.name},
-                             {"value", encode_material_value(override_value.value)}});
+        overrides.push_back(
+            jsoncons::json::object({{"name", override_value.name},
+                                    {"value", encode_material_value(override_value.value)}}));
     }
-    return {
+    return jsoncons::json::object({
         {"style_id", style.style_id},
         {"font_alias", style.font_alias},
         {"material_id", style.material_id},
@@ -66,12 +72,12 @@ nlohmann::json encode_style(const RichTextStyle& style)
         {"outline_color", encode_color(style.outline_color)},
         {"outline_thickness", style.outline_thickness},
         {"diff", style.diff},
-    };
+    });
 }
 
-nlohmann::json encode_run(const RichTextRun& run)
+jsoncons::json encode_run(const RichTextRun& run)
 {
-    nlohmann::json encoded = {
+    jsoncons::json encoded = jsoncons::json::object({
         {"text", run.text},
         {"style", encode_style(run.style)},
         {"beat", static_cast<int>(run.beat)},
@@ -80,16 +86,16 @@ nlohmann::json encode_run(const RichTextRun& run)
         {"absolute_speed", run.absolute_speed},
         {"new_group", run.new_group},
         {"start_on_new_line", run.start_on_new_line},
-    };
+    });
     if (run.icon)
-        encoded["icon"] = {{"asset_id", run.icon->asset_id.text()},
-                           {"scale", run.icon->scale},
-                           {"align", run.icon->align},
-                           {"tint", run.icon->tint}};
+        encoded["icon"] = jsoncons::json::object({{"asset_id", run.icon->asset_id.text()},
+                                                  {"scale", run.icon->scale},
+                                                  {"align", run.icon->align},
+                                                  {"tint", run.icon->tint}});
     return encoded;
 }
 
-std::optional<RichTextMaterialValue> decode_material_value(const nlohmann::json& value)
+std::optional<RichTextMaterialValue> decode_material_value(const jsoncons::json& value)
 {
     if (!value.is_object())
         return std::nullopt;
@@ -141,7 +147,7 @@ std::optional<RichTextMaterialValue> decode_material_value(const nlohmann::json&
     return std::nullopt;
 }
 
-template<class T> bool read_optional(const nlohmann::json& object, std::string_view key, T& out)
+template<class T> bool read_optional(const jsoncons::json& object, std::string_view key, T& out)
 {
     const auto* value = json_access::member(object, key);
     if (!value)
@@ -153,12 +159,12 @@ template<class T> bool read_optional(const nlohmann::json& object, std::string_v
     return true;
 }
 
-template<class T> bool read_required(const nlohmann::json& object, std::string_view key, T& out)
+template<class T> bool read_required(const jsoncons::json& object, std::string_view key, T& out)
 {
     return json_access::member(object, key) != nullptr && read_optional(object, key, out);
 }
 
-bool decode_color(const nlohmann::json& value, RichTextColor& color)
+bool decode_color(const jsoncons::json& value, RichTextColor& color)
 {
     return value.is_object() && read_optional(value, "r", color.r) &&
            read_optional(value, "g", color.g) && read_optional(value, "b", color.b) &&
@@ -167,37 +173,38 @@ bool decode_color(const nlohmann::json& value, RichTextColor& color)
 
 } // namespace
 
-nlohmann::json encode_rich_text_document(const RichTextDocument& document)
+jsoncons::json encode_rich_text_document(const RichTextDocument& document)
 {
-    nlohmann::json runs = nlohmann::json::array();
+    jsoncons::json runs = jsoncons::json::array();
     for (const auto& run : document.runs)
         runs.push_back(encode_run(run));
-    nlohmann::json breaks = nlohmann::json::array();
+    jsoncons::json breaks = jsoncons::json::array();
     for (const auto& page_break : document.page_breaks) {
-        breaks.push_back({{"run_index", page_break.run_index}, {"delay_ms", page_break.delay_ms}});
+        breaks.push_back(jsoncons::json::object(
+            {{"run_index", page_break.run_index}, {"delay_ms", page_break.delay_ms}}));
     }
-    return {{"source", document.source},
-            {"plain_text", document.plain_text},
-            {"runs", std::move(runs)},
-            {"page_breaks", std::move(breaks)}};
+    return jsoncons::json::object({{"source", document.source},
+                                   {"plain_text", document.plain_text},
+                                   {"runs", std::move(runs)},
+                                   {"page_breaks", std::move(breaks)}});
 }
 
-nlohmann::json encode_rich_text_page(const RichTextPage& page)
+jsoncons::json encode_rich_text_page(const RichTextPage& page)
 {
-    nlohmann::json runs = nlohmann::json::array();
+    jsoncons::json runs = jsoncons::json::array();
     for (const auto& run : page.runs)
         runs.push_back(encode_run(run));
-    return {{"plain_text", page.plain_text}, {"runs", std::move(runs)}};
+    return jsoncons::json::object({{"plain_text", page.plain_text}, {"runs", std::move(runs)}});
 }
 
-nlohmann::json encode_rich_text_timeline_item(const RichTextTimelineItem& item)
+jsoncons::json encode_rich_text_timeline_item(const RichTextTimelineItem& item)
 {
     if (item.type == RichTextTimelineItem::Type::PageBreak)
-        return {{"type", "page_break"}, {"delay_ms", item.delay_ms}};
-    return {{"type", "text"}, {"page", encode_rich_text_page(item.page)}};
+        return jsoncons::json::object({{"type", "page_break"}, {"delay_ms", item.delay_ms}});
+    return jsoncons::json::object({{"type", "text"}, {"page", encode_rich_text_page(item.page)}});
 }
 
-bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& out)
+bool decode_rich_text_document(const jsoncons::json& value, RichTextDocument& out)
 {
     if (!value.is_object())
         return false;
@@ -207,13 +214,13 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
         !read_required(value, "plain_text", document.plain_text))
         return false;
 
-    const auto runs = value.find("runs");
-    if (runs == value.end())
+    const auto* runs = json_access::member(value, "runs");
+    if (!runs)
         return false;
     {
         if (!runs->is_array())
             return false;
-        for (const auto& run_value : *runs) {
+        for (const auto& run_value : runs->array_range()) {
             if (!run_value.is_object())
                 return false;
             RichTextRun run;
@@ -222,18 +229,18 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
                 !read_required(run_value, "start_on_new_line", run.start_on_new_line))
                 return false;
 
-            const auto style_value = run_value.find("style");
-            if (style_value != run_value.end()) {
+            const auto* style_value = json_access::member(run_value, "style");
+            if (style_value) {
                 if (!style_value->is_object() ||
                     !read_optional(*style_value, "style_id", run.style.style_id) ||
                     !read_optional(*style_value, "font_alias", run.style.font_alias) ||
                     !read_optional(*style_value, "material_id", run.style.material_id))
                     return false;
-                if (const auto attributes = style_value->find("material_attributes");
-                    attributes != style_value->end()) {
+                if (const auto* attributes =
+                        json_access::member(*style_value, "material_attributes")) {
                     if (!attributes->is_array())
                         return false;
-                    for (const auto& attribute : *attributes) {
+                    for (const auto& attribute : attributes->array_range()) {
                         if (!attribute.is_object())
                             return false;
                         RichTextMaterialAttribute item;
@@ -243,11 +250,11 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
                         run.style.material_attributes.push_back(std::move(item));
                     }
                 }
-                if (const auto overrides = style_value->find("material_overrides");
-                    overrides != style_value->end()) {
+                if (const auto* overrides =
+                        json_access::member(*style_value, "material_overrides")) {
                     if (!overrides->is_array())
                         return false;
-                    for (const auto& override_value : *overrides) {
+                    for (const auto& override_value : overrides->array_range()) {
                         if (!override_value.is_object())
                             return false;
                         const auto* payload = json_access::member(override_value, "value");
@@ -270,11 +277,11 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
                     !std::isfinite(run.style.outline_thickness) ||
                     !read_optional(*style_value, "diff", run.style.diff))
                     return false;
-                if (const auto color = style_value->find("color");
-                    color != style_value->end() && !decode_color(*color, run.style.color))
+                if (const auto* color = json_access::member(*style_value, "color");
+                    color && !decode_color(*color, run.style.color))
                     return false;
-                if (const auto color = style_value->find("outline_color");
-                    color != style_value->end() && !decode_color(*color, run.style.outline_color))
+                if (const auto* color = json_access::member(*style_value, "outline_color");
+                    color && !decode_color(*color, run.style.outline_color))
                     return false;
             }
 
@@ -335,13 +342,13 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
         }
     }
 
-    const auto page_breaks = value.find("page_breaks");
-    if (page_breaks == value.end())
+    const auto* page_breaks = json_access::member(value, "page_breaks");
+    if (!page_breaks)
         return false;
     {
         if (!page_breaks->is_array())
             return false;
-        for (const auto& break_value : *page_breaks) {
+        for (const auto& break_value : page_breaks->array_range()) {
             if (!break_value.is_object())
                 return false;
             RichTextPageBreak page;

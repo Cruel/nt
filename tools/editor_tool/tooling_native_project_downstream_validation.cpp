@@ -8,6 +8,7 @@
 #include "../project_authoring/room_session.hpp"
 
 #include <noveltea/core/fingerprint.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/rich_text.hpp>
 #include <noveltea/core/typography.hpp>
@@ -32,6 +33,8 @@
 #endif
 
 namespace noveltea::tooling {
+
+namespace json_access = noveltea::core::json_access;
 
 bool notice_fences_current(const Json& projection, const std::filesystem::path& root);
 
@@ -139,11 +142,11 @@ Json font_coverage_projection_to_keys_json(const FontCoverageProjection& project
 {
     Json keys = Json::array();
     for (const auto& locale : projection.locales)
-        keys.push_back({{"locale", locale.locale},
-                        {"supported", locale.supported},
-                        {"hasActiveText", locale.has_active_text},
-                        {"fingerprint", locale.locale_fingerprint},
-                        {"fontSources", locale.font_sources}});
+        keys.push_back(Json::object({{"locale", locale.locale},
+                                     {"supported", locale.supported},
+                                     {"hasActiveText", locale.has_active_text},
+                                     {"fingerprint", locale.locale_fingerprint},
+                                     {"fontSources", locale.font_sources}}));
     return keys;
 }
 
@@ -155,25 +158,25 @@ std::optional<FontCoverageProjection> restore_font_coverage_keys_json(const Json
     projection.materialized = false;
     projection.locales.reserve(keys.size());
     std::set<std::string> seen;
-    for (const auto& item : keys) {
+    for (const auto& item : keys.array_range()) {
         if (!item.is_object() || item.size() != 5 || !item.at("locale").is_string() ||
-            !item.at("supported").is_boolean() || !item.at("hasActiveText").is_boolean() ||
+            !item.at("supported").is_bool() || !item.at("hasActiveText").is_bool() ||
             !item.at("fingerprint").is_string() || !item.at("fontSources").is_array())
             return std::nullopt;
         FontCoverageLocaleInput locale;
-        locale.locale = item.at("locale").get<std::string>();
+        locale.locale = item.at("locale").as<std::string>();
         if (locale.locale.empty() || !seen.insert(locale.locale).second)
             return std::nullopt;
-        locale.supported = item.at("supported").get<bool>();
-        locale.has_active_text = item.at("hasActiveText").get<bool>();
-        locale.locale_fingerprint = item.at("fingerprint").get<std::string>();
+        locale.supported = item.at("supported").as<bool>();
+        locale.has_active_text = item.at("hasActiveText").as<bool>();
+        locale.locale_fingerprint = item.at("fingerprint").as<std::string>();
         if (!valid_font_fingerprint(locale.locale_fingerprint))
             return std::nullopt;
         std::set<std::string> sources;
-        for (const auto& font : item.at("fontSources")) {
+        for (const auto& font : item.at("fontSources").array_range()) {
             if (!font.is_string())
                 return std::nullopt;
-            sources.insert(font.get<std::string>());
+            sources.insert(font.as<std::string>());
         }
         sources.insert(std::string(noveltea::kSystemFontAsset));
         locale.font_sources.assign(sources.begin(), sources.end());
@@ -188,9 +191,9 @@ Json font_coverage_projection_to_json(const FontCoverageProjection& projection)
     for (const auto& locale : projection.locales) {
         Json messages = Json::array();
         for (const auto& message : locale.messages) {
-            Json entry{{"messageId", message.message_id},
-                       {"sourcePath", message.source_path},
-                       {"text", message.text}};
+            Json entry = Json::object({{"messageId", message.message_id},
+                                       {"sourcePath", message.source_path},
+                                       {"text", message.text}});
             if (message.font_stack_index != FontCoverageMessageUse::kDefaultIndex)
                 entry["fonts"] = locale.font_stacks.at(message.font_stack_index);
             if (message.style_index != FontCoverageMessageUse::kDefaultIndex) {
@@ -206,12 +209,12 @@ Json font_coverage_projection_to_json(const FontCoverageProjection& projection)
             }
             messages.push_back(std::move(entry));
         }
-        result.push_back({{"locale", locale.locale},
-                          {"supported", locale.supported},
-                          {"hasActiveText", locale.has_active_text},
-                          {"fonts", locale.default_fonts},
-                          {"fingerprint", std::string{}},
-                          {"messages", std::move(messages)}});
+        result.push_back(Json::object({{"locale", locale.locale},
+                                       {"supported", locale.supported},
+                                       {"hasActiveText", locale.has_active_text},
+                                       {"fonts", locale.default_fonts},
+                                       {"fingerprint", std::string{}},
+                                       {"messages", std::move(messages)}}));
     }
     return result;
 }
@@ -273,9 +276,10 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
             source.root, *state.font_inputs, source.revisions(),
             state.current_font_proofs(source.watch_epoch()), materialize_on_miss);
     }();
-    const auto work = result["fontCoverageResult"].value("work", Json::object());
-    result["work"]["fontCoverageRuns"] = work.value("executedLocales", 0);
-    result["work"]["fontCoverageReusedLocales"] = work.value("reusedLocales", 0);
+    const auto work =
+        json_access::value_or(result["fontCoverageResult"], "work", Json(Json::object()));
+    result["work"]["fontCoverageRuns"] = json_access::value_or(work, "executedLocales", 0);
+    result["work"]["fontCoverageReusedLocales"] = json_access::value_or(work, "reusedLocales", 0);
     state.certified_font_result.reset();
     state.certified_system_font_generation = 0;
     state.certified_font_inputs.reset();
@@ -283,7 +287,8 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
     // A deterministic missing-glyph diagnostic is as reusable as successful
     // coverage. Only uncertain execution/source failures (ok=false) must
     // re-enter the tool when the Project and font generations are unchanged.
-    if (!result["fontCoverageResult"].value("ok", false) || !source.watcher_proven())
+    if (!json_access::value_or(result["fontCoverageResult"], "ok", false) ||
+        !source.watcher_proven())
         return;
     const auto* revisions = source.revisions();
     if (!revisions)
@@ -332,35 +337,35 @@ Json stage_ledger(const NativeDownstreamValidationCache& state)
     if (!state.portable_check || !state.notice_check || !state.font_inputs ||
         !state.material_records || !state.material_assets)
         return nullptr;
-    Json projection = {
-        {"fontCoverageKeys", font_coverage_projection_to_keys_json(*state.font_inputs)},
-        {"materialCompilerPrograms", state.material_programs},
-        {"materialEffectiveInputs", state.material_effective}};
-    return {{"projection", std::move(projection)},
-            {"projectionSources", state.external_projection_sources},
-            {"portable",
-             {{"inputs", state.portable_check->inputs},
-              {"paths", state.portable_check->watched_paths},
-              {"revisions", state.portable_check->source_revisions}}},
-            {"notices",
-             {{"inputs", state.notice_check->inputs},
-              {"paths", state.notice_check->watched_paths},
-              {"revisions", state.notice_check->source_revisions}}},
-            {"materials", *state.material_records},
-            {"assets", *state.material_assets},
-            {"materialSources", state.material_sources},
-            {"stageTextProjectionSources", state.stage_text_projection_sources},
-            {"spatialCompiler",
-             state.spatial_diagnostics && state.spatial_mask_inputs &&
-                     state.spatial_sources == state.spatial_mask_sources
-                 ? Json{{"sources", state.spatial_sources},
-                        {"diagnostics", *state.spatial_diagnostics},
-                        {"maskInputs", *state.spatial_mask_inputs},
-                        {"labelIndependentRecords", state.spatial_label_independent_records},
-                        {"layoutTextProofs", state.spatial_layout_text_proofs}}
-                 : Json(nullptr)},
-            {"fonts", noveltea::tooling::font_coverage_ledger_json()},
-            {"shaders", state.shader_cache.ledger()}};
+    Json projection = Json::object(
+        {{"fontCoverageKeys", font_coverage_projection_to_keys_json(*state.font_inputs)},
+         {"materialCompilerPrograms", state.material_programs},
+         {"materialEffectiveInputs", state.material_effective}});
+    return Json::object(
+        {{"projection", std::move(projection)},
+         {"projectionSources", state.external_projection_sources},
+         {"portable", Json::object({{"inputs", state.portable_check->inputs},
+                                    {"paths", state.portable_check->watched_paths},
+                                    {"revisions", state.portable_check->source_revisions}})},
+         {"notices", Json::object({{"inputs", state.notice_check->inputs},
+                                   {"paths", state.notice_check->watched_paths},
+                                   {"revisions", state.notice_check->source_revisions}})},
+         {"materials", *state.material_records},
+         {"assets", *state.material_assets},
+         {"materialSources", state.material_sources},
+         {"stageTextProjectionSources", state.stage_text_projection_sources},
+         {"spatialCompiler",
+          state.spatial_diagnostics && state.spatial_mask_inputs &&
+                  state.spatial_sources == state.spatial_mask_sources
+              ? Json(Json::object(
+                    {{"sources", state.spatial_sources},
+                     {"diagnostics", *state.spatial_diagnostics},
+                     {"maskInputs", *state.spatial_mask_inputs},
+                     {"labelIndependentRecords", state.spatial_label_independent_records},
+                     {"layoutTextProofs", state.spatial_layout_text_proofs}}))
+              : Json::null()},
+         {"fonts", noveltea::tooling::font_coverage_ledger_json()},
+         {"shaders", state.shader_cache.ledger()}});
 }
 
 std::string serialize_stage_ledger(const NativeDownstreamValidationCache& state)
@@ -371,7 +376,7 @@ std::string serialize_stage_ledger(const NativeDownstreamValidationCache& state)
         timed;
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::StageLedgerSerializations>();
-    auto serialized = stages.dump();
+    auto serialized = json_access::dump(stages);
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::StageLedgerBytesSerialized>(serialized.size());
     return serialized;
@@ -397,7 +402,8 @@ void validate_material_stage(NativeDownstreamValidationCache& state,
                                            checkpoint);
     }();
     const auto& compiled = result.at("materialCompilerResult");
-    if (compiled.value("ok", false) && compiled.value("success", false)) {
+    if (json_access::value_or(compiled, "ok", false) &&
+        json_access::value_or(compiled, "success", false)) {
         result["materialReflectionDiagnostics"] =
             stage ? stage->reflections
                   : state.shader_cache.reflected_materials(compiled, effective, shader_work,
@@ -494,7 +500,7 @@ bool restore_stages(NativeDownstreamValidationCache& state,
         if (serialized.empty())
             return false;
         try {
-            const auto ledger = Json::parse(serialized);
+            const auto ledger = json_access::parse(serialized).value();
             if (!ledger.is_object() || ledger.size() != 11 ||
                 !ledger.at("projection").is_object() || ledger.at("projection").size() != 3 ||
                 !ledger.at("materials").is_object() || !ledger.at("assets").is_object() ||
@@ -513,7 +519,7 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             const auto* revisions = source.revisions();
             if (!revisions)
                 throw std::runtime_error("No verified external validation source revision.");
-            const auto projection_sources = ledger.at("projectionSources").get<SourceRevisions>();
+            const auto projection_sources = ledger.at("projectionSources").as<SourceRevisions>();
             if (projection_sources != complete_project_source_revisions(revisions))
                 throw std::runtime_error("Stale external input projection generation.");
             // The saved Material program projection is valid only for the
@@ -522,11 +528,11 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             // Without this comparison, a cold or background validation can
             // import the old programs after adding a Material record.
             const auto sources =
-                ledger.at("materialSources").get<std::map<std::string, std::string>>();
+                ledger.at("materialSources").as<std::map<std::string, std::string>>();
             if (sources != material_source_revisions(revisions))
                 throw std::runtime_error("Stale Material stage source generation.");
             const auto text_sources =
-                ledger.at("stageTextProjectionSources").get<std::map<std::string, std::string>>();
+                ledger.at("stageTextProjectionSources").as<std::map<std::string, std::string>>();
             if (text_sources != stage_text_projection_revisions(revisions))
                 throw std::runtime_error("Stale Stage Text font projection source generation.");
             const auto check =
@@ -534,8 +540,8 @@ bool restore_stages(NativeDownstreamValidationCache& state,
                 if (!value.is_object() || value.size() != 3 || !value.at("inputs").is_object() ||
                     !value.at("paths").is_array() || !value.at("revisions").is_object())
                     throw std::runtime_error("Malformed external validation ledger.");
-                auto paths = value.at("paths").get<std::set<std::string>>();
-                auto saved = value.at("revisions").get<std::map<std::string, std::string>>();
+                auto paths = value.at("paths").as<std::set<std::string>>();
+                auto saved = value.at("revisions").as<std::map<std::string, std::string>>();
                 if (saved.size() != paths.size())
                     throw std::runtime_error("Malformed external validation source proofs.");
                 for (const auto& path : paths) {
@@ -575,23 +581,25 @@ bool restore_stages(NativeDownstreamValidationCache& state,
                 spatial.at("labelIndependentRecords").is_object() &&
                 spatial.at("layoutTextProofs").is_object()) {
                 const auto compiler_sources =
-                    spatial.at("sources").get<std::map<std::string, std::string>>();
+                    spatial.at("sources").as<std::map<std::string, std::string>>();
                 if (compiler_sources == compiled_semantic_source_revisions(revisions) &&
-                    std::ranges::all_of(spatial.at("diagnostics"), [](const Json& item) {
-                        return item.is_object() && item.contains("code") &&
-                               item.at("code").is_string() && item.contains("path") &&
-                               item.at("path").is_string() && item.contains("message") &&
-                               item.at("message").is_string() &&
-                               item.value("severity", "") == "error";
-                    })) {
+                    std::ranges::all_of(
+                        spatial.at("diagnostics").array_range(), [](const Json& item) {
+                            return item.is_object() && item.contains("code") &&
+                                   item.at("code").is_string() && item.contains("path") &&
+                                   item.at("path").is_string() && item.contains("message") &&
+                                   item.at("message").is_string() &&
+                                   json_access::value_or(item, "severity", std::string("")) ==
+                                       "error";
+                        })) {
                     state.spatial_sources = compiler_sources;
                     state.spatial_diagnostics = spatial.at("diagnostics");
                     state.spatial_mask_inputs = spatial.at("maskInputs");
                     state.spatial_mask_sources = compiler_sources;
                     state.spatial_label_independent_records =
-                        spatial.at("labelIndependentRecords").get<std::map<std::string, Json>>();
+                        spatial.at("labelIndependentRecords").as<std::map<std::string, Json>>();
                     state.spatial_layout_text_proofs =
-                        spatial.at("layoutTextProofs").get<std::map<std::string, std::string>>();
+                        spatial.at("layoutTextProofs").as<std::map<std::string, std::string>>();
                 }
             }
             // A cold ledger hit can restore independent stage evidence without ever
@@ -636,7 +644,7 @@ void restore_independent_stage_evidence(NativeDownstreamValidationCache& state,
     // each validator re-proves those keys when its new inputs are submitted.
     // Never import the old portable, notice or Material projection here.
     try {
-        const auto ledger = Json::parse(serialized);
+        const auto ledger = json_access::parse(serialized).value();
         if (!ledger.is_object() || (ledger.size() != 8 && ledger.size() != 9 &&
                                     ledger.size() != 10 && ledger.size() != 11))
             return;
@@ -703,8 +711,8 @@ std::optional<std::string> native_distribution_notice_error(const std::filesyste
     const auto add = [&](const Json& notice) -> std::optional<std::string> {
         if (!notice.is_object() || !notice.contains("path") || !notice.at("path").is_string())
             return "Invalid distribution notice input.";
-        const auto path = notice.at("path").get<std::string>();
-        const auto name = notice.value("displayName", std::string{});
+        const auto path = notice.at("path").as<std::string>();
+        const auto name = json_access::value_or(notice, "displayName", std::string{});
         const bool explicit_name = !name.empty();
         const auto extension = std::filesystem::path(path).extension().string();
         std::string lowered = extension;
@@ -725,18 +733,19 @@ std::optional<std::string> native_distribution_notice_error(const std::filesyste
     };
     const auto& settings = project.at("settings");
     if (settings.contains("distributionNotices") && settings.at("distributionNotices").is_array())
-        for (const auto& notice : settings.at("distributionNotices"))
+        for (const auto& notice : settings.at("distributionNotices").array_range())
             if (auto error = add(notice))
                 return error;
     if (project.contains("assets") && project.at("assets").is_object())
-        for (const auto& [_, record] : project.at("assets").items()) {
+        for (const auto& [_, record] : project.at("assets").object_range()) {
             if (!record.contains("data") || !record.at("data").is_object())
                 continue;
             const auto& asset = record.at("data");
             if (!asset.contains("attachments") || !asset.at("attachments").is_array())
                 continue;
-            for (const auto& attachment : asset.at("attachments")) {
-                if (attachment.value("purpose", std::string{}) != "distribution-notice")
+            for (const auto& attachment : asset.at("attachments").array_range()) {
+                if (json_access::value_or(attachment, "purpose", std::string{}) !=
+                    "distribution-notice")
                     continue;
                 if (auto error = add(attachment))
                     return error;
@@ -786,22 +795,25 @@ Json portable_inputs(const Json& project)
     const auto& assets = project.contains("assets") ? project.at("assets") : empty;
     const auto& layouts = project.contains("layouts") ? project.at("layouts") : empty;
     const auto& materials = project.contains("materials") ? project.at("materials") : empty;
-    result["notices"] = project.at("settings").value("distributionNotices", Json::array());
+    result["notices"] =
+        json_access::value_or(project.at("settings"), "distributionNotices", Json(Json::array()));
     result["assets"] = Json::object();
-    for (const auto& [id, record] : assets.items()) {
+    for (const auto& [id, record] : assets.object_range()) {
         const auto& data = record.at("data");
-        result["assets"][id] = {{"source", data.value("source", Json())},
-                                {"attachments", data.value("attachments", Json::array())}};
+        result["assets"][id] = Json::object(
+            {{"source", json_access::value_or(data, "source", Json::null())},
+             {"attachments", json_access::value_or(data, "attachments", Json(Json::array()))}});
         if (data.contains("modelDependencies"))
             result["assets"][id]["modelDependencies"] = data.at("modelDependencies");
     }
     result["layouts"] = Json::object();
-    for (const auto& [id, record] : layouts.items())
+    for (const auto& [id, record] : layouts.object_range())
         if (const auto& data = record.at("data");
             data.contains("dependencies") && data.at("dependencies").is_object())
-            result["layouts"][id] = data.at("dependencies").value("scripts", Json::array());
+            result["layouts"][id] =
+                json_access::value_or(data.at("dependencies"), "scripts", Json(Json::array()));
     result["materials"] = Json::object();
-    for (const auto& [id, record] : materials.items()) {
+    for (const auto& [id, record] : materials.object_range()) {
         const auto& data = record.at("data");
         if (data.contains("shader"))
             result["materials"][id] = data.at("shader");
@@ -881,16 +893,16 @@ Json windows_notice_fences(const Json& projection, const std::filesystem::path& 
     const auto add = [&](const Json& notice) {
         if (!notice.is_object() || !notice.contains("path") || !notice.at("path").is_string())
             return;
-        const auto relative = notice.at("path").get<std::string>();
+        const auto relative = notice.at("path").as<std::string>();
         const auto path = std::filesystem::path(relative);
         if (!relative.empty() && !path.is_absolute() && path == path.lexically_normal() &&
             relative.find_first_of(":\\") == std::string::npos)
             fences[relative] = windows_notice_change_time(root / path);
     };
-    for (const auto& notice : projection.at("settings"))
+    for (const auto& notice : projection.at("settings").array_range())
         add(notice);
-    for (const auto& [_, entries] : projection.at("assets").items())
-        for (const auto& notice : entries)
+    for (const auto& [_, entries] : projection.at("assets").object_range())
+        for (const auto& notice : entries.array_range())
             add(notice);
     return fences;
 }
@@ -902,7 +914,7 @@ bool notice_fences_current(const Json& projection, const std::filesystem::path& 
     if (!projection.contains("windowsChangeStamps") ||
         projection.at("windowsChangeStamps") != windows_notice_fences(projection, root))
         return false;
-    for (const auto& [_, stamp] : projection.at("windowsChangeStamps").items())
+    for (const auto& [_, stamp] : projection.at("windowsChangeStamps").object_range())
         if (stamp == "unreadable")
             return false;
     return true;
@@ -918,16 +930,21 @@ Json notice_inputs(const Json& project, const std::filesystem::path& root)
     Json result = Json::object();
     const Json empty = Json::object();
     const auto& assets = project.contains("assets") ? project.at("assets") : empty;
-    result["settings"] = project.at("settings").value("distributionNotices", Json::array());
+    result["settings"] =
+        json_access::value_or(project.at("settings"), "distributionNotices", Json(Json::array()));
     result["assets"] = Json::object();
-    for (const auto& [id, record] : assets.items()) {
+    for (const auto& [id, record] : assets.object_range()) {
         const auto& data = record.at("data");
         if (!data.contains("attachments") || !data.at("attachments").is_array())
             continue;
-        for (const auto& attachment : data.at("attachments"))
+        for (const auto& attachment : data.at("attachments").array_range())
             if (attachment.is_object() &&
-                attachment.value("purpose", std::string{}) == "distribution-notice")
+                json_access::value_or(attachment, "purpose", std::string{}) ==
+                    "distribution-notice") {
+                if (!result["assets"].contains(id))
+                    result["assets"][id] = Json::array();
                 result["assets"][id].push_back(attachment);
+            }
     }
 #if defined(_WIN32)
     result["windowsChangeStamps"] = windows_notice_fences(result, root);
@@ -945,8 +962,8 @@ std::optional<std::set<std::string>> observed_external_paths(const Json& paths,
     if (!revisions)
         return std::nullopt;
     std::set<std::string> watched;
-    for (const auto& entry : paths) {
-        const auto path = entry.get<std::string>();
+    for (const auto& entry : paths.array_range()) {
+        const auto path = entry.as<std::string>();
         // Tracked YAML has its own exact native semantic/source authority.
         // A Room YAML label edit must not revoke the external-input stage.
         if (path == "project.yaml" || path == "editor.yaml" || path == "traits.yaml" ||
@@ -968,12 +985,12 @@ void append_pattern_texts(const Json& pattern, const std::string& id, const std:
 {
     if (!pattern.is_object())
         return;
-    if (pattern.value("kind", std::string{}) == "text") {
+    if (json_access::value_or(pattern, "kind", std::string{}) == "text") {
         if (pattern.contains("text") && pattern.at("text").is_string())
-            messages.push_back(
-                {{"messageId", id}, {"sourcePath", path}, {"text", pattern.at("text")}});
+            messages.push_back(Json::object(
+                {{"messageId", id}, {"sourcePath", path}, {"text", pattern.at("text")}}));
     } else if (pattern.contains("cases") && pattern.at("cases").is_object()) {
-        for (const auto& [_, value] : pattern.at("cases").items())
+        for (const auto& [_, value] : pattern.at("cases").object_range())
             append_pattern_texts(value, id, path, messages);
     }
 }
@@ -981,7 +998,7 @@ void append_pattern_texts(const Json& pattern, const std::string& id, const std:
 Json effective_translation(const Json& localization, std::string locale, const std::string& id)
 {
     std::set<std::string> visited;
-    const auto source = localization.value("sourceLocale", std::string{});
+    const auto source = json_access::value_or(localization, "sourceLocale", std::string{});
     const auto& locales = localization.at("locales");
     // Look up a locale's entries without copying the entire translation DOM
     // for each Message. This projection is read-only for the whole request.
@@ -995,8 +1012,9 @@ Json effective_translation(const Json& localization, std::string locale, const s
             return translations.at(locale).at(id);
         if (!locales.contains(locale))
             break;
-        const auto& parent = locales.at(locale).value("parentLocale", Json(nullptr));
-        locale = parent.is_string() ? parent.get<std::string>() : std::string{};
+        const auto& parent =
+            json_access::value_or(locales.at(locale), "parentLocale", Json::null());
+        locale = parent.is_string() ? parent.as<std::string>() : std::string{};
     }
     return nullptr;
 }
@@ -1010,15 +1028,16 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
     FontCoverageProjection projection;
     if (locales.empty())
         return projection;
-    const auto source_locale = localization.at("sourceLocale").get<std::string>();
+    const auto source_locale = localization.at("sourceLocale").as<std::string>();
     trace_native_validation("native font inputs: resolving source localization views");
     // The internal opt-in source view also covers the source locale; the public
     // localization view command continues to reject source-locale requests.
     const auto sources = source.localization_source_view(project);
     trace_native_validation("native font inputs: source views resolved");
-    if (!sources.value("ok", false) || !sources.contains("messages"))
-        throw std::runtime_error(sources.value(
-            "error", std::string("Native localization source projection is unavailable.")));
+    if (!json_access::value_or(sources, "ok", false) || !sources.contains("messages"))
+        throw std::runtime_error(json_access::value_or(
+            sources, "error",
+            std::string("Native localization source projection is unavailable.")));
     // Locale names are rendered in the language selector even when the
     // authored Message inventory contains no text in that language. Keep the
     // native coverage projection aware of the runtime's deterministic autonyms.
@@ -1032,34 +1051,39 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
     namespace typography_model = noveltea::core::compiled;
     // Only shaping inputs are needed here. Material applications are validated
     // by the Project's Material/graph stages and cannot affect glyph coverage.
-    Json wire = project.value("typography", Json::object());
-    wire["fontFamilies"] = wire.value("fontFamilies", Json::object());
-    wire["styles"] = wire.value("styles", Json::object());
-    wire["fallbackFontStack"] = wire.value("fallbackFontStack", Json::array());
-    for (auto& family : wire["fontFamilies"]) {
-        family["syntheticStyles"] = family.value("syntheticStyles", true);
+    Json wire = json_access::value_or(project, "typography", Json(Json::object()));
+    wire["fontFamilies"] = json_access::value_or(wire, "fontFamilies", Json(Json::object()));
+    wire["styles"] = json_access::value_or(wire, "styles", Json(Json::object()));
+    wire["fallbackFontStack"] =
+        json_access::value_or(wire, "fallbackFontStack", Json(Json::array()));
+    for (auto& member : wire["fontFamilies"].object_range()) {
+        auto& family = member.value();
+        family["syntheticStyles"] = json_access::value_or(family, "syntheticStyles", true);
         for (const auto* field : {"regular", "bold", "italic", "boldItalic"})
             if (family.contains(field))
-                family[field] = {{"kind", "asset"}, {"id", family.at(field).at("$ref").at("id")}};
+                family[field] =
+                    Json::object({{"kind", "asset"}, {"id", family.at(field).at("$ref").at("id")}});
     }
-    for (auto& style : wire["styles"])
-        style.erase("material");
-    auto decoded = core::decode_compiled_typography({{"typography", wire}}, "typography.yaml");
+    for (auto& member : wire["styles"].object_range())
+        member.value().erase("material");
+    auto decoded =
+        core::decode_compiled_typography(Json::object({{"typography", wire}}), "typography.yaml");
     if (!decoded)
         throw std::runtime_error("Cannot decode typography for font coverage.");
     const auto& typography = decoded.value();
     typography_model::Localization typed_localization{};
     typed_localization.source_locale = source_locale;
-    typed_localization.default_locale = localization.at("defaultLocale").get<std::string>();
-    for (const auto& [locale, definition] : locales.items()) {
+    typed_localization.default_locale = localization.at("defaultLocale").as<std::string>();
+    for (const auto& [locale, definition] : locales.object_range()) {
         typography_model::LocaleDefinition typed{};
         typed.locale = locale;
-        if (const auto parent = definition.value("parentLocale", Json(nullptr)); parent.is_string())
-            typed.parent_locale = parent.get<std::string>();
-        const auto selected = definition.value("fontStack", Json(nullptr));
+        if (const auto parent = json_access::value_or(definition, "parentLocale", Json::null());
+            parent.is_string())
+            typed.parent_locale = parent.as<std::string>();
+        const auto selected = json_access::value_or(definition, "fontStack", Json::null());
         if (selected.is_array())
-            for (const auto& id : selected) {
-                auto parsed = core::FontFamilyId::create(id.get<std::string>());
+            for (const auto& id : selected.array_range()) {
+                auto parsed = core::FontFamilyId::create(id.as<std::string>());
                 if (!parsed)
                     throw std::runtime_error("Invalid locale Font Family ID.");
                 typed.font_stack.push_back(std::move(parsed).value());
@@ -1079,10 +1103,10 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
         if (!assets.contains(id.text()))
             throw std::runtime_error("Unknown Font Asset: " + id.text());
         const auto& asset = assets.at(id.text()).at("data");
-        if (asset.value("kind", std::string{}) != "font")
+        if (json_access::value_or(asset, "kind", std::string{}) != "font")
             throw std::runtime_error("Font Family face must reference a font Asset: " + id.text());
         return asset_path_cache
-            .emplace(id.text(), "project:/" + asset.at("source").at("path").get<std::string>())
+            .emplace(id.text(), "project:/" + asset.at("source").at("path").as<std::string>())
             .first->second;
     };
     const Json empty_formats = Json::object();
@@ -1091,8 +1115,10 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
             ? sources.at("usageFormats")
             : empty_formats;
     const bool has_active_text =
-        std::any_of(usage_formats.begin(), usage_formats.end(), [](const Json& format) {
-            return format.is_object() && format.value("markup", std::string{}) == "active-text";
+        std::ranges::any_of(usage_formats.object_range(), [](const auto& member) {
+            const auto& format = member.value();
+            return format.is_object() &&
+                   json_access::value_or(format, "markup", std::string{}) == "active-text";
         });
 
     // Pre-extract locale-independent message metadata and usages once across all locales.
@@ -1117,11 +1143,11 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
             : empty_messages;
     std::vector<MessageSourceSpec> source_specs;
     source_specs.reserve(sources.at("messages").size());
-    for (const auto& view : sources.at("messages")) {
+    for (const auto& view : sources.at("messages").array_range()) {
         MessageSourceSpec spec;
-        spec.id = view.at("id").get<std::string>();
-        spec.named = view.value("kind", std::string{}) == "named";
-        spec.source_text = view.at("source").get<std::string>();
+        spec.id = view.at("id").as<std::string>();
+        spec.named = json_access::value_or(view, "kind", std::string{}) == "named";
+        spec.source_text = view.at("source").as<std::string>();
         if (spec.named && named_messages.contains(spec.id)) {
             const auto& source_entry = named_messages.at(spec.id);
             if (source_entry.contains("pattern"))
@@ -1130,8 +1156,8 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
         std::vector<std::string> usage_paths;
         if (view.contains("usages") && view.at("usages").is_array() && !view.at("usages").empty()) {
             usage_paths.reserve(view.at("usages").size());
-            for (const auto& usage : view.at("usages"))
-                usage_paths.push_back(usage.get<std::string>());
+            for (const auto& usage : view.at("usages").array_range())
+                usage_paths.push_back(usage.as<std::string>());
         } else {
             usage_paths.push_back("/localization/messages/" + spec.id + "/source");
         }
@@ -1139,15 +1165,16 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
         for (auto& source_path : usage_paths) {
             UsageSpec usage;
             usage.source_path = std::move(source_path);
-            if (const auto fmt_it = usage_formats.find(usage.source_path);
-                fmt_it != usage_formats.end() && fmt_it->is_object()) {
+            if (const auto fmt_it = json_access::member(usage_formats, usage.source_path);
+                fmt_it != nullptr && fmt_it->is_object()) {
                 const auto& format = *fmt_it;
-                usage.is_active_text = format.value("markup", std::string{}) == "active-text";
-                usage.static_text = format.value("staticText", false);
+                usage.is_active_text =
+                    json_access::value_or(format, "markup", std::string{}) == "active-text";
+                usage.static_text = json_access::value_or(format, "staticText", false);
                 if (format.contains("allowedStyles")) {
                     std::set<std::string> sorted_styles;
-                    for (const auto& style : format.at("allowedStyles"))
-                        sorted_styles.insert(style.get<std::string>());
+                    for (const auto& style : format.at("allowedStyles").array_range())
+                        sorted_styles.insert(style.as<std::string>());
                     usage.allowed_styles.reserve(sorted_styles.size());
                     for (const auto& style : sorted_styles) {
                         auto parsed = core::TextStyleId::create(style);
@@ -1156,7 +1183,7 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
                         usage.allowed_styles.push_back(std::move(parsed).value());
                     }
                 } else if (format.contains("style") && format.at("style").is_string()) {
-                    auto parsed = core::TextStyleId::create(format.at("style").get<std::string>());
+                    auto parsed = core::TextStyleId::create(format.at("style").as<std::string>());
                     if (!parsed)
                         throw std::runtime_error("Invalid Text Style ID.");
                     usage.style_id = std::move(parsed).value();
@@ -1187,11 +1214,11 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
                                             std::vector<std::string>& texts) -> void {
         if (!pattern.is_object())
             return;
-        if (pattern.value("kind", std::string{}) == "text") {
+        if (json_access::value_or(pattern, "kind", std::string{}) == "text") {
             if (pattern.contains("text") && pattern.at("text").is_string())
-                texts.push_back(pattern.at("text").get<std::string>());
+                texts.push_back(pattern.at("text").as<std::string>());
         } else if (pattern.contains("cases") && pattern.at("cases").is_object()) {
-            for (const auto& [_, value] : pattern.at("cases").items())
+            for (const auto& [_, value] : pattern.at("cases").object_range())
                 self(self, value, texts);
         }
     };
@@ -1208,7 +1235,7 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
 
         FontCoverageLocaleInput locale_input;
         locale_input.locale = locale;
-        locale_input.supported = definition.value("supported", false);
+        locale_input.supported = json_access::value_or(definition, "supported", false);
         locale_input.has_active_text = has_active_text;
 
         std::set<std::string> distinct_fonts{std::string(noveltea::kSystemFontAsset)};
@@ -1299,14 +1326,14 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
             spec.letter_spacing = run_style.letter_spacing;
             spec.open_type_features = run_style.open_type_features;
             spec.text_style = text_style_name;
-            spec.style_signature = Json{{"family", alias},
-                                        {"fontStyle", bits},
-                                        {"size", size},
-                                        {"lineHeight", run_style.line_height},
-                                        {"letterSpacing", run_style.letter_spacing},
-                                        {"openTypeFeatures", run_style.open_type_features},
-                                        {"syntheticStyles", run_style.synthetic_styles}}
-                                       .dump();
+            spec.style_signature =
+                json_access::dump(Json::object({{"family", alias},
+                                                {"fontStyle", bits},
+                                                {"size", size},
+                                                {"lineHeight", run_style.line_height},
+                                                {"letterSpacing", run_style.letter_spacing},
+                                                {"openTypeFeatures", run_style.open_type_features},
+                                                {"syntheticStyles", run_style.synthetic_styles}}));
             spec.explicit_typography = true;
             const auto index = static_cast<std::uint32_t>(locale_input.styles.size());
             locale_input.styles.push_back(std::move(spec));
@@ -1375,9 +1402,11 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
         std::vector<std::string> effective_texts;
         for (const auto& spec : source_specs) {
             const auto target = effective_translation(localization, locale, spec.id);
-            const bool translated = target.is_object() && !target.value("useSource", false);
-            const std::string text =
-                translated ? target.value("text", std::string{}) : spec.source_text;
+            const bool translated =
+                target.is_object() && !json_access::value_or(target, "useSource", false);
+            const std::string text = translated
+                                         ? json_access::value_or(target, "text", std::string{})
+                                         : spec.source_text;
             const Json* pattern = nullptr;
             if (translated && target.contains("pattern"))
                 pattern = &target.at("pattern");
@@ -1414,7 +1443,7 @@ native_font_coverage_projection(const NativeDownstreamValidationSource& source, 
             locale_input.messages.push_back(FontCoverageMessageUse{
                 .message_id = "locale-display-name:" + locale,
                 .source_path = "/localization/locales/" + locale + "/displayName",
-                .text = definition.at("displayName").get<std::string>()});
+                .text = definition.at("displayName").as<std::string>()});
         locale_input.font_sources.assign(distinct_fonts.begin(), distinct_fonts.end());
         locale_input.locale_fingerprint = compute_font_coverage_locale_fingerprint(locale_input);
         projection.locales.push_back(std::move(locale_input));
@@ -1430,8 +1459,9 @@ Json drop_mask_inputs(const Json& project)
         if (project.contains(field))
             inputs[field] = project.at(field);
     if (project.contains("localization"))
-        inputs["localization"] = {
-            {"assets", project.at("localization").value("assets", Json::object())}};
+        inputs["localization"] =
+            Json::object({{"assets", json_access::value_or(project.at("localization"), "assets",
+                                                           Json(Json::object()))}});
     return inputs;
 }
 
@@ -1441,55 +1471,66 @@ Json downstream_diagnostics(const Json& result, bool compiled_eligible,
     Json diagnostics = Json::array();
     const auto add = [&](std::string code, std::string path, std::string message,
                          std::string severity = "error") {
-        diagnostics.push_back({{"code", std::move(code)},
-                               {"path", std::move(path)},
-                               {"severity", std::move(severity)},
-                               {"message", std::move(message)}});
+        diagnostics.push_back(Json::object({{"code", std::move(code)},
+                                            {"path", std::move(path)},
+                                            {"severity", std::move(severity)},
+                                            {"message", std::move(message)}}));
     };
     const auto append = [&](std::string_view field) {
-        for (const auto& finding : result.value(std::string(field), Json::array()))
+        for (const auto findings = json_access::value_or(result, field, Json(Json::array()));
+             const auto& finding : findings.array_range())
             diagnostics.push_back(finding);
     };
     if (result.contains("portableFailure"))
-        add("source.portable", "/", result.at("portableFailure").get<std::string>());
+        add("source.portable", "/", result.at("portableFailure").as<std::string>());
     if (!compiled_eligible)
         add("COMPILER_ENTRYPOINT_REQUIRED", "/entrypoint",
             "A Room, Scene, or Dialogue entrypoint is required for compiled gameplay.");
     append("spatialDiagnostics");
     if (result.contains("noticeValidationFailure"))
         add("authoring.distribution-notice.invalid", "/settings/distributionNotices",
-            result.at("noticeValidationFailure").get<std::string>());
+            result.at("noticeValidationFailure").as<std::string>());
     append("dropMaskDiagnostics");
     append("modelDiagnostics");
     const auto& coverage = result.at("fontCoverageResult");
-    for (const auto& item : coverage.value("diagnostics", Json::array())) {
+    for (const auto values = json_access::value_or(coverage, "diagnostics", Json(Json::array()));
+         const auto& item : values.array_range()) {
         std::string stack;
-        for (const auto& font : item.value("fontStack", Json::array())) {
+        for (const auto values = json_access::value_or(item, "fontStack", Json(Json::array()));
+             const auto& font : values.array_range()) {
             if (!stack.empty())
                 stack += ", ";
-            stack += font.get<std::string>();
+            stack += font.as<std::string>();
         }
-        add(item.value("code", "localization.font_coverage"), item.value("path", "/localization"),
-            item.value("message", std::string{}) + " Message: " +
-                item.value("messageId", std::string{}) + ". Effective stack: " + stack + ".",
-            item.value("severity", "error"));
+        add(json_access::value_or(item, "code", std::string("localization.font_coverage")),
+            json_access::value_or(item, "path", std::string("/localization")),
+            json_access::value_or(item, "message", std::string{}) +
+                " Message: " + json_access::value_or(item, "messageId", std::string{}) +
+                ". Effective stack: " + stack + ".",
+            json_access::value_or(item, "severity", std::string("error")));
     }
-    if (!coverage.value("ok", false) || !coverage.value("success", false))
+    if (!json_access::value_or(coverage, "ok", false) ||
+        !json_access::value_or(coverage, "success", false))
         add("native.localization.font_coverage", "/localization",
-            coverage.value("error", std::string("Font coverage validation failed.")));
+            json_access::value_or(coverage, "error",
+                                  std::string("Font coverage validation failed.")));
     if (result.contains("materialCompilerResult")) {
         const auto& compiled = result.at("materialCompilerResult");
         bool shader_error = false;
-        for (const auto& item : compiled.value("diagnostics", Json::array())) {
-            const auto severity = item.value("severity", std::string("error"));
+        for (const auto values =
+                 json_access::value_or(compiled, "diagnostics", Json(Json::array()));
+             const auto& item : values.array_range()) {
+            const auto severity = json_access::value_or(item, "severity", std::string("error"));
             shader_error = shader_error || severity == "error";
-            add("native.shader." + item.value("code", std::string("compile")),
-                item.value("path", item.value("sourcePath", std::string("/materials"))),
-                item.value("message", std::string{}), severity);
+            add("native.shader." + json_access::value_or(item, "code", std::string("compile")),
+                json_access::value_or(
+                    item, "path",
+                    json_access::value_or(item, "sourcePath", std::string("/materials"))),
+                json_access::value_or(item, "message", std::string{}), severity);
             // The saved compiler reports physical paths; the working compiler
             // reports virtual identities. Both publish the same canonical
             // Project source, retaining genuine compiler coordinates only.
-            auto path = item.value("sourcePath", std::string{});
+            auto path = json_access::value_or(item, "sourcePath", std::string{});
             if (path.starts_with("project:/"))
                 path.erase(0, 9);
             else {
@@ -1501,7 +1542,7 @@ Json downstream_diagnostics(const Json& result, bool compiled_eligible,
                     path.assign(relative.begin(), relative.end());
                 }
             }
-            auto& finding = diagnostics.back();
+            auto& finding = diagnostics.at(diagnostics.size() - 1);
             const auto relative = std::filesystem::path(std::u8string(path.begin(), path.end()));
             if (path.starts_with("shaders/") && relative == relative.lexically_normal()) {
                 finding["sourcePath"] = "project:/" + path;
@@ -1513,7 +1554,7 @@ Json downstream_diagnostics(const Json& result, bool compiled_eligible,
             } else {
                 finding["path"] = "/shaders";
             }
-            auto message = finding.at("message").get<std::string>();
+            auto message = finding.at("message").as<std::string>();
             const auto encoded_root = source.root.generic_u8string();
             const auto root = std::string(encoded_root.begin(), encoded_root.end()) + "/";
             for (std::size_t at = 0; (at = message.find(root, at)) != std::string::npos;) {
@@ -1522,9 +1563,12 @@ Json downstream_diagnostics(const Json& result, bool compiled_eligible,
             }
             finding["message"] = std::move(message);
         }
-        if ((!compiled.value("ok", false) || !compiled.value("success", false)) && !shader_error)
+        if ((!json_access::value_or(compiled, "ok", false) ||
+             !json_access::value_or(compiled, "success", false)) &&
+            !shader_error)
             add("native.shader.compile", "/shaders",
-                compiled.value("error", std::string("Shader compilation failed.")));
+                json_access::value_or(compiled, "error",
+                                      std::string("Shader compilation failed.")));
         append("materialReflectionDiagnostics");
     }
     return diagnostics;
@@ -1614,7 +1658,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                                                            "portableIncrementalValidation");
                     return source.recheck_portable_sources(*changes);
                 }();
-                if (rechecked.value("ok", false)) {
+                if (json_access::value_or(rechecked, "ok", false)) {
                     for (const auto& path : *changes)
                         state.portable_check->source_revisions[path] = revisions->at(path);
                     incremental_text_restored = restore_stages(state, source, {}, result, true,
@@ -1675,7 +1719,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                                                            "portableIncrementalValidation");
                     return source.recheck_portable_sources(*changes);
                 }();
-                if (rechecked.value("ok", false)) {
+                if (json_access::value_or(rechecked, "ok", false)) {
                     for (const auto& path : *changes)
                         state.portable_check->source_revisions[path] = revisions->at(path);
                     portable_incremental = true;
@@ -1695,9 +1739,9 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                     timed;
                 return source.check_portable_sources(admitted);
             }();
-            if (!portable.value("ok", false)) {
-                result["portableFailure"] = portable.value(
-                    "error", std::string("Native Project source preparation failed."));
+            if (!json_access::value_or(portable, "ok", false)) {
+                result["portableFailure"] = json_access::value_or(
+                    portable, "error", std::string("Native Project source preparation failed."));
             } else {
                 // Persist only the paths backed by this source authority's
                 // exact bytes. The next observation revokes changed paths;
@@ -1737,10 +1781,10 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 result["noticeValidationFailure"] = *notice_error;
             } else {
                 Json paths = Json::array();
-                for (const auto& notice : notice_key.at("settings"))
+                for (const auto& notice : notice_key.at("settings").array_range())
                     paths.push_back(notice.at("path"));
-                for (const auto& [_, entries] : notice_key.at("assets").items())
-                    for (const auto& notice : entries)
+                for (const auto& [_, entries] : notice_key.at("assets").object_range())
+                    for (const auto& notice : entries.array_range())
                         paths.push_back(notice.at("path"));
                 const auto* current = source.revisions();
                 if (!current)
@@ -1816,22 +1860,22 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 if (!left.is_object() || !right.is_object())
                     return left == right;
                 std::size_t left_count = 0;
-                for (const auto& [key, val] : left.items()) {
+                for (const auto& [key, val] : left.object_range()) {
                     if (key == "label" || key == "description")
                         continue;
                     ++left_count;
-                    const auto found = right.find(key);
-                    if (found == right.end() || *found != val)
+                    const auto found = json_access::member(right, key);
+                    if (!found || *found != val)
                         return false;
                 }
                 std::size_t right_count = 0;
-                for (const auto& [key, _] : right.items())
+                for (const auto& [key, _] : right.object_range())
                     if (key != "label" && key != "description")
                         ++right_count;
                 return left_count == right_count;
             };
             std::set<std::string> changed_materials;
-            for (const auto& [id, authored] : materials.items())
+            for (const auto& [id, authored] : materials.object_range())
                 if (!same_assets || !state.material_records ||
                     !state.material_records->contains(id) ||
                     !material_shader_fields_equal(state.material_records->at(id), authored) ||
@@ -1842,24 +1886,25 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             bool expanded;
             do {
                 expanded = false;
-                for (const auto& [id, authored] : materials.items()) {
+                for (const auto& [id, authored] : materials.object_range()) {
                     if (changed_materials.contains(id) || !authored.is_object())
                         continue;
-                    const auto data_it = authored.find("data");
-                    if (data_it == authored.end() || !data_it->is_object())
+                    const auto data_it = json_access::member(authored, "data");
+                    if (!data_it || !data_it->is_object())
                         continue;
-                    const auto base_it = data_it->find("base");
-                    if (base_it == data_it->end() || !base_it->is_object() ||
-                        base_it->value("kind", std::string{}) != "material")
+                    const auto base_it = json_access::member(*data_it, "base");
+                    if (!base_it || !base_it->is_object() ||
+                        json_access::value_or(*base_it, "kind", std::string{}) != "material")
                         continue;
                     // Normalized native references are {$ref: {id: ...}},
                     // unlike the shorthand stored in authored YAML.
-                    const auto ref_it = base_it->find("material");
-                    if (ref_it == base_it->end() || !ref_it->is_object())
+                    const auto ref_it = json_access::member(*base_it, "material");
+                    if (!ref_it || !ref_it->is_object())
                         continue;
-                    const auto target_it = ref_it->find("$ref");
-                    if (target_it != ref_it->end() && target_it->is_object() &&
-                        changed_materials.contains(target_it->value("id", std::string{})))
+                    const auto target_it = json_access::member(*ref_it, "$ref");
+                    if (target_it != nullptr && target_it->is_object() &&
+                        changed_materials.contains(
+                            json_access::value_or(*target_it, "id", std::string{})))
                         expanded = changed_materials.insert(id).second || expanded;
                 }
             } while (expanded);
@@ -1870,7 +1915,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             Json material_programs = Json::object();
             Json material_effective = Json::object();
             result["work"]["materialInputReuses"] = changed_materials.empty() ? 1 : 0;
-            for (const auto& [id, _] : materials.items()) {
+            for (const auto& [id, _] : materials.object_range()) {
                 if (!changed_materials.contains(id)) {
                     material_effective[id] = state.material_effective.at(id);
                     if (state.material_programs.contains(id))
@@ -1884,7 +1929,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                     if (!resolved)
                         throw std::runtime_error("Native validated Material resolution failed: " +
                                                  id);
-                    const auto effective_material = Json::parse(*resolved);
+                    const auto effective_material = json_access::parse(*resolved).value();
                     material_effective[id] = effective_material;
                     // The effective Material has already been resolved,
                     // including inheritance and physical shader inputs.
@@ -1892,14 +1937,15 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                     const auto compiler_request =
                         noveltea::authoring::material_shader_program_request(id, *resolved);
                     if (!compiler_request.empty()) {
-                        const auto programs = Json::parse(compiler_request).at("programs");
+                        const auto programs =
+                            json_access::parse(compiler_request).value().at("programs");
                         if (!programs.empty())
                             material_programs[id] = programs;
                     }
                     // Public validate certifies preset programs too; unlike
                     // regular runtime lowering, it cannot trust preset binaries
                     // without the native stage's physical compiler evidence.
-                    if (!effective_material.at("custom").get<bool>()) {
+                    if (!effective_material.at("custom").as<bool>()) {
                         const auto& shader_source = effective_material.at("shader");
                         Json program = Json::object();
                         for (const auto* field :
@@ -1909,7 +1955,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                         program["interfaceFingerprint"] =
                             effective_material.at("interfaceFingerprint");
                         const auto key =
-                            "preset-" + effective_material.at("preset").get<std::string>();
+                            "preset-" + effective_material.at("preset").as<std::string>();
                         material_programs[id][key] = std::move(program);
                     }
                 }
@@ -1996,9 +2042,11 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         // A new shader certification may change a custom Material's model
         // channel compatibility even when its authored record is unchanged.
         if (result.contains("materialCompilerResult") &&
-            result.at("work").value("shaderStageReuses", 0) == 0 &&
-            std::ranges::any_of(state.material_effective, [](const auto& material) {
-                return material.value("role", "") == "engine-3d" && material.value("custom", false);
+            json_access::value_or(result.at("work"), "shaderStageReuses", 0) == 0 &&
+            std::ranges::any_of(state.material_effective.object_range(), [](const auto& member) {
+                const auto& material = member.value();
+                return json_access::value_or(material, "role", std::string("")) == "engine-3d" &&
+                       json_access::value_or(material, "custom", false);
             }))
             reuse = false;
         const auto* semantic_identity = options.working_semantic_identity;
@@ -2013,18 +2061,19 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         };
         // Only the reflection consumed by semantic lowering is relevant;
         // output locations, cache bookkeeping and timings are not inputs.
-        Json shader_evidence;
+        Json shader_evidence = Json::null();
         if (result.contains("materialCompilerResult")) {
             const auto& compiled = result.at("materialCompilerResult");
-            if (compiled.value("ok", false) && compiled.value("success", false)) {
+            if (json_access::value_or(compiled, "ok", false) &&
+                json_access::value_or(compiled, "success", false)) {
                 shader_evidence = Json::object();
-                for (const auto& output : compiled.at("outputs")) {
-                    auto& names = shader_evidence[output.at("program").get<std::string>()];
+                for (const auto& output : compiled.at("outputs").array_range()) {
+                    auto& names = shader_evidence[output.at("program").as<std::string>()];
                     if (names.is_null())
                         names = Json::object();
-                    for (const auto& input : output.at("reflectedInputs"))
+                    for (const auto& input : output.at("reflectedInputs").array_range())
                         if (input.at("kind") == "sampled-image")
-                            names[input.at("name").get<std::string>()] = true;
+                            names[input.at("name").as<std::string>()] = true;
                 }
             }
         }
@@ -2080,10 +2129,10 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             }
             Json diagnostics = Json::array();
             const auto add = [&](std::string code, std::string path, std::string message) {
-                diagnostics.push_back({{"code", std::move(code)},
-                                       {"severity", "error"},
-                                       {"path", std::move(path)},
-                                       {"message", std::move(message)}});
+                diagnostics.push_back(Json::object({{"code", std::move(code)},
+                                                    {"severity", "error"},
+                                                    {"path", std::move(path)},
+                                                    {"message", std::move(message)}}));
             };
             std::optional<Json> compiled;
             cli::NativeMessageWorkflowEvidence message_workflow;
@@ -2123,12 +2172,14 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                         auto lowered = lower_model(authored, path);
                         if (semantic_identity) {
                             const auto id =
-                                authored.at("asset").at("$ref").at("id").get<std::string>();
+                                authored.at("asset").at("$ref").at("id").as<std::string>();
                             const auto& data =
                                 state.complete_project->at("assets").at(id).at("data");
-                            remember_source(data.at("source").at("path").get<std::string>());
+                            remember_source(data.at("source").at("path").as<std::string>());
                             for (const auto& dependency :
-                                 data.value("modelDependencies", std::vector<std::string>{}))
+                                 (data.contains("modelDependencies")
+                                      ? data.at("modelDependencies").as<std::vector<std::string>>()
+                                      : std::vector<std::string>{}))
                                 remember_source(dependency);
                         }
                         return lowered;
@@ -2142,10 +2193,10 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                          noveltea::cli::compiled_project_drop_mask_sources(*compiled))
                         remember_source(path);
                 for (const auto& warning : warnings)
-                    diagnostics.push_back({{"code", warning.code},
-                                           {"severity", "warning"},
-                                           {"path", warning.json_pointer},
-                                           {"message", warning.message}});
+                    diagnostics.push_back(Json::object({{"code", warning.code},
+                                                        {"severity", "warning"},
+                                                        {"path", warning.json_pointer},
+                                                        {"message", warning.message}}));
             } catch (const authoring::WorkingValidationSuperseded&) {
                 throw;
             } catch (const noveltea::cli::NativeCompileDiagnostic& error) {
@@ -2227,7 +2278,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             // after daemon restart, rather than assembling an unrelated Project.
             if (state.material_assets &&
                 state.material_sources == material_source_revisions(&revisions)) {
-                state.model_inputs = Json{{"assets", *state.material_assets}};
+                state.model_inputs = Json(Json::object({{"assets", *state.material_assets}}));
             } else {
                 if (!state.complete_project ||
                     state.complete_project_compiler_sources != mask_sources) {
@@ -2235,8 +2286,9 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                     state.complete_project_sources = complete_project_source_revisions(&revisions);
                     state.complete_project_compiler_sources = mask_sources;
                 }
-                state.model_inputs =
-                    Json{{"assets", state.complete_project->value("assets", Json::object())}};
+                state.model_inputs = Json(Json::object(
+                    {{"assets", json_access::value_or(*state.complete_project, "assets",
+                                                      Json(Json::object()))}}));
             }
             state.model_input_sources = std::move(model_sources);
         }
@@ -2249,7 +2301,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             *state.model_inputs, root, revisions, state.model_inspections, source.working_overlays,
             source.working_deletions);
         if (!options.full_validation) {
-            for (const auto& finding : result.at("dropMaskDiagnostics")) {
+            for (const auto& finding : result.at("dropMaskDiagnostics").array_range()) {
                 result["cliDiagnostics"].push_back(finding);
                 if (result.contains("diagnostics"))
                     result["diagnostics"].push_back(finding);
@@ -2258,11 +2310,11 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 result["valid"] = false;
                 result["exitCode"] = 1;
             }
-            for (const auto& finding : result.at("modelDiagnostics")) {
+            for (const auto& finding : result.at("modelDiagnostics").array_range()) {
                 result["cliDiagnostics"].push_back(finding);
                 if (result.contains("diagnostics"))
                     result["diagnostics"].push_back(finding);
-                if (finding.value("severity", "error") == "error") {
+                if (json_access::value_or(finding, "severity", std::string("error")) == "error") {
                     result["valid"] = false;
                     result["exitCode"] = 1;
                 }
@@ -2272,9 +2324,11 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     if (options.full_validation) {
         result["downstreamDiagnostics"] =
             downstream_diagnostics(result, options.compiled_eligible, source);
-        if (std::ranges::any_of(result.at("downstreamDiagnostics"), [](const Json& finding) {
-                return finding.value("severity", "error") == "error";
-            })) {
+        if (std::ranges::any_of(result.at("downstreamDiagnostics").array_range(),
+                                [](const Json& finding) {
+                                    return json_access::value_or(finding, "severity",
+                                                                 std::string("error")) == "error";
+                                })) {
             result["valid"] = false;
             result["exitCode"] = 1;
             state.semantic_compilation_current = false;
@@ -2282,7 +2336,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     }
     check();
     const bool source_current = source.revisions() != nullptr;
-    if (promote_semantic_candidate && source_current && result.value("valid", false)) {
+    if (promote_semantic_candidate && source_current &&
+        json_access::value_or(result, "valid", false)) {
         ScopedPhysicalValidationStage physical(work_counts, physical_stages,
                                                "saveContractFinalize");
         // Validation lowers with shape-only mask evidence so independent

@@ -143,7 +143,7 @@ The final classified search dispositions are:
 | Search family | Disposition |
 | --- | --- |
 | `noveltea.runtime.project`, old model/controller/save names in decoder and fuzz tests | Required strict-rejection coverage; no production path accepts them. |
-| `to_json`/`from_json` and nlohmann uses in named codec/adapter modules | Required external JSON boundary; enforced by `json-boundary-policy`. |
+| jsoncons uses in named codec/adapter modules | Required external JSON boundary; enforced by `json-boundary-policy`. |
 | `ProjectDocument` wording in editor store/preview documentation | Editor document lifecycle terminology only; it does not name a legacy runtime model or wire schema. |
 | Historical old-engine terminology | Historical reference under `docs/archive` or `refs`, or an explicit rejected-obsolete disposition. |
 | `RuntimeLayoutManager` | Retained low-level mounted-document realization beneath the presentation coordinator. The obsolete callback transition manager and raw-target/string-channel tween owner were deleted when targeted finite realization became live. A redesigned backend-local `animation::TweenService` retains reusable interpolation without semantic lifecycle authority. |

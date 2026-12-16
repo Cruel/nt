@@ -35,7 +35,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <bgfx/bgfx.h>
 #include <lua.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -4941,7 +4941,7 @@ TEST_CASE("Layout admission rejection preserves the live RmlUi document and its 
         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(project_source.good());
     const auto project = core::decode_compiled_project(
-        nlohmann::json::parse(project_source, nullptr, false), "layout-admission");
+        noveltea::core::json_access::parse(project_source).value(), "layout-admission");
     REQUIRE(project);
     REQUIRE(realizer.bind_session(project.value(), *host::HostGeneration::from_number(4)));
     presentation::RuntimeMountedLayout layout{
@@ -5027,28 +5027,30 @@ TEST_CASE("RuntimeUI resolves Project named cursors from RCSS without Layout dep
         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
     std::ifstream stream(path);
     REQUIRE(stream.good());
-    auto document = nlohmann::json::parse(stream, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
-    document["resources"]["assets"].push_back({
-        {"aliases", nlohmann::json::array()},
+    auto document = noveltea::core::json_access::parse(stream).value();
+
+    document["resources"]["assets"].push_back(jsoncons::json::object({
+        {"aliases", jsoncons::json::array()},
         {"height", 24},
         {"id", "cursor-image"},
         {"kind", "image"},
         {"path", "assets/images/cursor-image.png"},
         {"sampling", "linear"},
         {"width", 32},
-    });
-    document["settings"]["cursors"] = {
+    }));
+    document["settings"]["cursors"] = jsoncons::json::object({
         {"defaults",
-         {{"default", {{"cursor", "default"}, {"kind", "system"}}},
-          {"hotspot", {{"kind", "inherit"}, {"semantic", "pointer"}}},
-          {"pointer", {{"id", "tea-pointer"}, {"kind", "named"}}}}},
+         jsoncons::json::object(
+             {{"default", jsoncons::json::object({{"cursor", "default"}, {"kind", "system"}})},
+              {"hotspot", jsoncons::json::object({{"kind", "inherit"}, {"semantic", "pointer"}})},
+              {"pointer", jsoncons::json::object({{"id", "tea-pointer"}, {"kind", "named"}})}})},
         {"named",
-         nlohmann::json::array({{{"hotspotX", 1},
-                                 {"hotspotY", 2},
-                                 {"id", "tea-pointer"},
-                                 {"image", {{"id", "cursor-image"}, {"kind", "asset"}}}}})},
-    };
+         jsoncons::json::array({jsoncons::json::object(
+             {{"hotspotX", 1},
+              {"hotspotY", 2},
+              {"id", "tea-pointer"},
+              {"image", jsoncons::json::object({{"id", "cursor-image"}, {"kind", "asset"}})}})})},
+    });
     auto project = noveltea::core::decode_compiled_project(document, "cursor-project.json");
     REQUIRE(project);
     fixture.project_assets().add("assets/images/cursor-image.png", solid_cursor_tga(32, 24));
@@ -5109,15 +5111,16 @@ TEST_CASE("RuntimeUI Lua semantic cursors resolve through Project cursor default
         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
     std::ifstream stream(path);
     REQUIRE(stream.good());
-    auto document = nlohmann::json::parse(stream, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
-    document["settings"]["cursors"] = {
+    auto document = noveltea::core::json_access::parse(stream).value();
+
+    document["settings"]["cursors"] = jsoncons::json::object({
         {"defaults",
-         {{"default", {{"cursor", "crosshair"}, {"kind", "system"}}},
-          {"hotspot", {{"cursor", "wait"}, {"kind", "system"}}},
-          {"pointer", {{"cursor", "text"}, {"kind", "system"}}}}},
-        {"named", nlohmann::json::array()},
-    };
+         jsoncons::json::object(
+             {{"default", jsoncons::json::object({{"cursor", "crosshair"}, {"kind", "system"}})},
+              {"hotspot", jsoncons::json::object({{"cursor", "wait"}, {"kind", "system"}})},
+              {"pointer", jsoncons::json::object({{"cursor", "text"}, {"kind", "system"}})}})},
+        {"named", jsoncons::json::array()},
+    });
     auto project = noveltea::core::decode_compiled_project(document, "cursor-project.json");
     REQUIRE(project);
     ui.configure_project_cursors(*project.value_if());
@@ -5144,26 +5147,26 @@ TEST_CASE("RuntimeUI resolves direct RCSS image cursors through the cursor autho
         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
     std::ifstream stream(path);
     REQUIRE(stream.good());
-    auto project_document = nlohmann::json::parse(stream, nullptr, false);
-    REQUIRE_FALSE(project_document.is_discarded());
-    project_document["resources"]["assets"].push_back({
-        {"aliases", nlohmann::json::array()},
+    auto project_document = noveltea::core::json_access::parse(stream).value();
+
+    project_document["resources"]["assets"].push_back(jsoncons::json::object({
+        {"aliases", jsoncons::json::array()},
         {"height", 64},
         {"id", "cursor-image"},
         {"kind", "image"},
         {"path", "assets/images/cursor-image.png"},
         {"sampling", "nearest"},
         {"width", 256},
-    });
-    project_document["resources"]["assets"].push_back({
-        {"aliases", nlohmann::json::array()},
+    }));
+    project_document["resources"]["assets"].push_back(jsoncons::json::object({
+        {"aliases", jsoncons::json::array()},
         {"height", 24},
         {"id", "small-cursor-image"},
         {"kind", "image"},
         {"path", "assets/images/small-cursor-image.png"},
         {"sampling", "linear"},
         {"width", 32},
-    });
+    }));
     auto project = noveltea::core::decode_compiled_project(project_document, "cursor-project.json");
     REQUIRE(project);
     fixture.project_assets().add("assets/images/cursor-image.png", solid_cursor_tga(256, 64));
@@ -5235,17 +5238,17 @@ TEST_CASE("RuntimeUI rejects direct RCSS image cursors outside the Layout depend
         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
     std::ifstream stream(path);
     REQUIRE(stream.good());
-    auto project_document = nlohmann::json::parse(stream, nullptr, false);
-    REQUIRE_FALSE(project_document.is_discarded());
-    project_document["resources"]["assets"].push_back({
-        {"aliases", nlohmann::json::array()},
+    auto project_document = noveltea::core::json_access::parse(stream).value();
+
+    project_document["resources"]["assets"].push_back(jsoncons::json::object({
+        {"aliases", jsoncons::json::array()},
         {"height", 32},
         {"id", "cursor-image"},
         {"kind", "image"},
         {"path", "assets/images/cursor-image.png"},
         {"sampling", "linear"},
         {"width", 32},
-    });
+    }));
     auto project = noveltea::core::decode_compiled_project(project_document, "cursor-project.json");
     REQUIRE(project);
     ui.configure_project_cursors(*project.value_if());
@@ -5297,17 +5300,17 @@ TEST_CASE("RuntimeUI retains the effective cursor until a Lua image cursor becom
         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
     std::ifstream stream(path);
     REQUIRE(stream.good());
-    auto project_document = nlohmann::json::parse(stream, nullptr, false);
-    REQUIRE_FALSE(project_document.is_discarded());
-    project_document["resources"]["assets"].push_back({
-        {"aliases", nlohmann::json::array()},
+    auto project_document = noveltea::core::json_access::parse(stream).value();
+
+    project_document["resources"]["assets"].push_back(jsoncons::json::object({
+        {"aliases", jsoncons::json::array()},
         {"height", 1},
         {"id", "dynamic-cursor"},
         {"kind", "image"},
         {"path", "assets/images/dynamic-cursor.png"},
         {"sampling", "nearest"},
         {"width", 1},
-    });
+    }));
     auto project = noveltea::core::decode_compiled_project(project_document, "cursor-project.json");
     REQUIRE(project);
     ui.configure_project_cursors(*project.value_if());
@@ -5356,17 +5359,17 @@ TEST_CASE("RuntimeUI terminal Lua cursor image failures fall back without retryi
         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
     std::ifstream stream(path);
     REQUIRE(stream.good());
-    auto project_document = nlohmann::json::parse(stream, nullptr, false);
-    REQUIRE_FALSE(project_document.is_discarded());
-    project_document["resources"]["assets"].push_back({
-        {"aliases", nlohmann::json::array()},
+    auto project_document = noveltea::core::json_access::parse(stream).value();
+
+    project_document["resources"]["assets"].push_back(jsoncons::json::object({
+        {"aliases", jsoncons::json::array()},
         {"height", 1},
         {"id", "broken-cursor"},
         {"kind", "image"},
         {"path", "assets/images/broken-cursor.png"},
         {"sampling", "nearest"},
         {"width", 1},
-    });
+    }));
     auto project = noveltea::core::decode_compiled_project(project_document, "cursor-project.json");
     REQUIRE(project);
     ui.configure_project_cursors(*project.value_if());

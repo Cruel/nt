@@ -6,7 +6,6 @@
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/package_export.hpp"
-#include "noveltea/core/json_access.hpp"
 #include "noveltea/presentation/runtime_presentation_model.hpp"
 
 #include <algorithm>
@@ -17,7 +16,6 @@
 #include <limits>
 #include <memory>
 #include <span>
-#include <nlohmann/json.hpp>
 #include <set>
 #include <sstream>
 #include <string>
@@ -232,54 +230,24 @@ decode_indexed_runtime_package(const assets::ZipAssetSource& source, std::string
             return core::Result<core::LoadedCompiledPackage, core::Diagnostics>::failure(
                 load_failure("content.runtime_notice_invalid",
                              "Notice index exceeds the size limit.", std::string(logical_path)));
-        const auto index = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
-        bool valid = index.is_object() && index.size() == 2 && index.contains("schema") &&
-                     index["schema"].is_string() && index["schema"] == "noveltea.project-notices" &&
-                     index.contains("notices") && index["notices"].is_array();
+        const std::string_view index_text(reinterpret_cast<const char*>(bytes.data()),
+                                          bytes.size());
+        const auto decoded_notices = core::decode_project_notice_index_json(index_text, 512);
+        bool valid = decoded_notices.has_value();
         std::set<std::string> declared_notices{"licenses/index.json"};
-        std::string previous_source_path;
         if (valid) {
-            // Keep package validation within the runtime viewer's bounded catalog contract.
-            valid = index["notices"].size() <= 512;
-        }
-        if (valid) {
-            for (const auto& notice : index["notices"]) {
-                if (!notice.is_object() || notice.size() != 4 || !notice.contains("path") ||
-                    !notice["path"].is_string() || !notice.contains("source") ||
-                    !notice["source"].is_string() || !notice.contains("displayName") ||
-                    !notice["displayName"].is_string() || !notice.contains("contentHash") ||
-                    !notice["contentHash"].is_string()) {
+            for (const auto& notice : *decoded_notices) {
+                if (!core::ProjectPackageWriter::is_safe_package_path(notice.source) ||
+                    !declared_notices.insert(notice.path).second) {
                     valid = false;
                     break;
                 }
-                const auto entry_path =
-                    core::json_access::value_or<std::string>(notice, "path", "");
-                const auto source_path =
-                    core::json_access::value_or<std::string>(notice, "source", "");
-                const auto hash =
-                    core::json_access::value_or<std::string>(notice, "contentHash", "");
-                auto extension = std::filesystem::path(source_path).extension().string();
-                std::transform(
-                    extension.begin(), extension.end(), extension.begin(),
-                    [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
-                if (entry_path != "licenses/" + source_path ||
-                    !core::ProjectPackageWriter::is_safe_package_path(source_path) ||
-                    (extension != ".txt" && extension != ".md") ||
-                    (!previous_source_path.empty() && source_path <= previous_source_path) ||
-                    core::json_access::value_or<std::string>(notice, "displayName", "").empty() ||
-                    hash.size() != 71 || !hash.starts_with("sha256:") ||
-                    !declared_notices.insert(entry_path).second) {
-                    valid = false;
-                    break;
-                }
-                previous_source_path = source_path;
-                auto document = read_package_blob(source, entry_path, logical_path);
+                auto document = read_package_blob(source, notice.path, logical_path);
                 if (!document || document.value_if()->bytes.size() > 1024 * 1024 ||
                     !core::ProjectPackageWriter::is_valid_distribution_notice_text(
                         std::as_bytes(std::span(document.value_if()->bytes))) ||
-                    "sha256:" + core::sha256_hex(
-                                    std::as_bytes(std::span(document.value_if()->bytes))) !=
-                        hash) {
+                    core::sha256_hex(std::as_bytes(std::span(document.value_if()->bytes))) !=
+                        notice.sha256) {
                     valid = false;
                     break;
                 }

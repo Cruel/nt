@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/save_state_codec.hpp"
@@ -7,7 +8,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <fstream>
 
 using namespace noveltea;
@@ -96,14 +97,16 @@ public:
     PresentationCheckpointStatus status{.revision = CheckpointStatusRevision::from_number(0)};
 };
 
-nlohmann::json document()
+jsoncons::json document()
 {
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(input.good());
-    auto doc = nlohmann::json::parse(input);
-    doc["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
-    doc["definitions"]["scenes"] = nlohmann::json::parse(R"json([{
+    auto doc = noveltea::core::json_access::parse(input).value();
+    doc["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
+    doc["definitions"]["scenes"] = noveltea::core::json_access::parse(R"json([{
         "id":"opening","displayName":{"markup":"plain","source":{"id":1,"kind":"message"}},
         "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
         "program":{"events":[
@@ -118,21 +121,26 @@ nlohmann::json document()
           {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
            "instruction":{"id":"after","kind":"wait-input","skippable":false}}
         ]},"terminal":{"kind":"complete-game"}
-    }])json");
-    doc["stages"] = nlohmann::json::parse(R"json([{"id":"canvas","space":"canvas-2d","nodes":[
+    }])json")
+                                       .value();
+    doc["stages"] =
+        noveltea::core::json_access::parse(R"json([{"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"a","composition":{"kind":"composition","id":"badge"}},
         {"id":"b","composition":{"kind":"composition","id":"badge"},"inputs":{"count":2}},
         {"id":"camera","camera":{"projection":"canvas-2d"}}
-    ]}])json");
-    doc["compositions"] = nlohmann::json::parse(R"json([{"id":"badge",
+    ]}])json")
+            .value();
+    doc["compositions"] = noveltea::core::json_access::parse(R"json([{"id":"badge",
         "inputs":{"count":{"type":"integer","default":1}},
         "signals":{"selected":{"count":{"type":"integer"}}},
         "nodes":[{"id":"button","inputRegion":{"shape":"rect","rect":{"x":0,"y":0,"width":10,"height":10},
         "signal":{"name":"selected","payload":{"count":{"input":"count"}}}}}]
-    }])json");
-    doc["roomStageMounts"] = nlohmann::json::parse(R"json(
+    }])json")
+                              .value();
+    doc["roomStageMounts"] = noveltea::core::json_access::parse(R"json(
         {"start":[{"slotId":"main","stage":{"kind":"stage","id":"canvas"}}]}
-    )json");
+    )json")
+                                 .value();
     return doc;
 }
 
@@ -162,12 +170,15 @@ MountedCompositionSignal signal(const StageSnapshot& snapshot, const char* mount
 TEST_CASE("Profile commands and conditions share one speculative runtime transaction", "[profile]")
 {
     auto doc = document();
-    doc["unlocks"] = {{"ending", {{"kind", "ending"}}}};
-    doc["profileProperties"] = {
-        {"count",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    doc["unlocks"] =
+        jsoncons::json::object({{"ending", jsoncons::json::object({{"kind", "ending"}})}});
+    doc["profileProperties"] =
+        jsoncons::json::object({{"count", jsoncons::json::object({{"type", "integer"},
+                                                                  {"nullable", false},
+                                                                  {"hasDefault", true},
+                                                                  {"defaultValue", 0}})}});
     auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
-    events = nlohmann::json::parse(R"json([
+    events = noveltea::core::json_access::parse(R"json([
         {"id":"start","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"start","kind":"wait-input","skippable":false}},
         {"id":"progress","timeline":{"trackId":"main","startMs":0,"durationMs":0},
@@ -192,7 +203,8 @@ TEST_CASE("Profile commands and conditions share one speculative runtime transac
           {"id":"reset","kind":"clear-profile-property","propertyId":"count"}]}},
         {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"after","kind":"wait-input","skippable":false}}
-    ])json");
+    ])json")
+                 .value();
     SECTION("Unknown literal Unlock is rejected by the compiled contract")
     {
         events[1]["instruction"]["operations"][0]["unlockId"] = "missing";
@@ -316,7 +328,7 @@ TEST_CASE("Seen text and choices stay local until the runtime admission succeeds
     const int tracking = GENERATE(0, 1, 2);
     auto doc = document();
     auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
-    events = nlohmann::json::parse(R"json([
+    events = noveltea::core::json_access::parse(R"json([
         {"id":"line","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"line","kind":"show-text",
          "autosaveSafePoint":false,"speaker":null,
@@ -332,7 +344,8 @@ TEST_CASE("Seen text and choices stay local until the runtime admission succeeds
          "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false}},
         {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"after","kind":"wait-input","skippable":false}}
-    ])json");
+    ])json")
+                 .value();
     if (tracking != 0) {
         events[0]["instruction"]["seenKey"] = "shared-line";
         events[1]["instruction"]["options"][0]["seenKey"] = "shared-choice";
@@ -398,10 +411,11 @@ TEST_CASE("Dialogue page reveal never earns seen credit until its final advance"
 {
     const int tracking = GENERATE(0, 1, 2);
     auto doc = document();
-    doc["entrypoint"] = {{"kind", "dialogue"},
-                         {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
-    doc["definitions"]["scenes"] = nlohmann::json::array();
-    doc["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+    doc["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "opening"}})}});
+    doc["definitions"]["scenes"] = jsoncons::json::array();
+    doc["definitions"]["dialogues"] = noveltea::core::json_access::parse(R"json([{
         "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
         "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
         "settings":{"logMode":"everything","showDisabledChoices":true},
@@ -415,7 +429,8 @@ TEST_CASE("Dialogue page reveal never earns seen credit until its final advance"
            "logged":true,"showOnce":false,"speaker":null,"text":{
              "markup":"plain","source":{"kind":"inline","text":"Next"}}}
         ]}]}
-    }])json");
+    }])json")
+                                          .value();
     auto& line_data = doc["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"][0];
     if (tracking != 0)
         line_data["seenKey"] = "shared-line";
@@ -494,10 +509,11 @@ TEST_CASE("Dialogue choices resolve authored seen identities at selection", "[pr
 {
     const int tracking = GENERATE(0, 1, 2);
     auto doc = document();
-    doc["entrypoint"] = {{"kind", "dialogue"},
-                         {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
-    doc["definitions"]["scenes"] = nlohmann::json::array();
-    doc["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+    doc["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "opening"}})}});
+    doc["definitions"]["scenes"] = jsoncons::json::array();
+    doc["definitions"]["dialogues"] = noveltea::core::json_access::parse(R"json([{
         "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
         "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
         "settings":{"logMode":"everything","showDisabledChoices":true},
@@ -513,7 +529,8 @@ TEST_CASE("Dialogue choices resolve authored seen identities at selection", "[pr
                "logged":true,"showOnce":false,"speaker":null,
                "text":{"markup":"plain","source":{"kind":"inline","text":"Next"}}}
             ]}]}
-    }])json");
+    }])json")
+                                          .value();
     auto& edge = doc["definitions"]["dialogues"][0]["program"]["edges"][0];
     if (tracking != 0)
         edge["seenKey"] = "shared-choice";
@@ -551,7 +568,7 @@ TEST_CASE("Scene fast-forward credits reached input lines but not immediate text
 {
     auto doc = document();
     auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
-    events = nlohmann::json::parse(R"json([
+    events = noveltea::core::json_access::parse(R"json([
         {"id":"line","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"line","kind":"show-text",
           "autosaveSafePoint":false,"speaker":null,
@@ -566,7 +583,8 @@ TEST_CASE("Scene fast-forward credits reached input lines but not immediate text
           "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"immediate"}},
         {"id":"stop","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"stop","kind":"wait-input","skippable":false}}
-    ])json");
+    ])json")
+                 .value();
     auto decoded = decode_compiled_project(doc, "profile-skip.json");
     REQUIRE(decoded);
     auto& project = decoded.value();
@@ -635,7 +653,7 @@ TEST_CASE("Composition cuts roll back and signal waits match the mounted instanc
     auto saved = make_save_state(project, session.presentation_state());
     REQUIRE(saved);
     auto encoded = encode_save_state(project, saved.value());
-    REQUIRE(encoded);
+    REQUIRE(encoded.has_value());
     auto loaded = decode_save_state(project, encoded.value(), "composition-save.json");
     REQUIRE(loaded);
     auto restored = FlowExecutor::restore_session(project, loaded.value());
@@ -654,22 +672,25 @@ TEST_CASE("Stage Text style cuts roll back and restore the admitted non-default 
           "[composition][runtime][stage-text]")
 {
     auto doc = document();
-    doc["typography"] = nlohmann::json::parse(R"json({
+    doc["typography"] = noveltea::core::json_access::parse(R"json({
         "fontFamilies":{},"fallbackFontStack":[],
         "styles":{"normal":{},"accent":{"size":32},"unrelated":{}}
-    })json");
+    })json")
+                            .value();
     auto& badge = doc["compositions"][0];
-    badge["inputs"]["style"] = nlohmann::json::parse(R"json({
+    badge["inputs"]["style"] = noveltea::core::json_access::parse(R"json({
         "type":"text-style","allowedStyles":["normal","accent"],
         "default":{"kind":"text-style","id":"normal"}
-    })json");
-    badge["nodes"].push_back(nlohmann::json::parse(R"json({
+    })json")
+                                   .value();
+    badge["nodes"].push_back(noveltea::core::json_access::parse(R"json({
         "id":"caption","text":{"content":{"markup":"plain","source":{"kind":"message","id":1}},
         "bounds":{"x":0,"y":0,"width":100,"height":40},"style":"normal"},
         "bindings":{"text.style":"style"}
-    })json"));
+    })json")
+                                 .value());
     auto& cue = doc["definitions"]["scenes"][0]["program"]["events"][0]["instruction"];
-    cue["set"]["style"] = {{"kind", "text-style"}, {"id", "accent"}};
+    cue["set"]["style"] = jsoncons::json::object({{"kind", "text-style"}, {"id", "accent"}});
     auto invalid_doc = doc;
     invalid_doc["definitions"]["scenes"][0]["program"]["events"][0]["instruction"]["set"]["style"]
                ["id"] = "unrelated";
@@ -744,30 +765,35 @@ TEST_CASE("Current Room Composition binding yields to a matching Scene wait",
           "[composition][runtime]")
 {
     auto doc = document();
-    doc["entrypoint"] = {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+    doc["entrypoint"] = jsoncons::json::object(
+        {{"kind", "room"}, {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
     auto& definition = doc["definitions"]["scenes"][0];
-    definition["stage"] = {{"kind", "inherited"}};
-    definition["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+    definition["stage"] = jsoncons::json::object({{"kind", "inherited"}});
+    definition["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
     auto& events = definition["program"]["events"];
-    events.erase(events.begin());
+    events.erase((events).array_range().begin());
     events[0]["instruction"]["owner"] = "active-room";
     auto& rooms = doc["definitions"]["rooms"];
-    auto other = rooms[0];
+    auto other = jsoncons::json(rooms[0]);
     other["id"] = "other";
-    rooms[0]["lifecycle"]["afterEnter"] = nlohmann::json::parse(R"json([
+    rooms[0]["lifecycle"]["afterEnter"] = noveltea::core::json_access::parse(R"json([
         {"id":"visit-scene","kind":"call-scene","scene":{"kind":"scene","id":"opening"}}
-    ])json");
-    rooms[0]["exits"] = nlohmann::json::parse(R"json([
+    ])json")
+                                              .value();
+    rooms[0]["exits"] = noveltea::core::json_access::parse(R"json([
         {"id":"leave","condition":{"kind":"always"},"direction":"south",
          "label":{"markup":"plain","source":{"id":1,"kind":"message"}},
          "target":{"kind":"room","id":"other"},"transition":null,"onRejected":[]}
-    ])json");
+    ])json")
+                            .value();
     rooms.push_back(std::move(other));
-    doc["roomStageMounts"]["other"] = nlohmann::json::array();
-    doc["roomStageMounts"]["start"][0]["signalBindings"] = nlohmann::json::parse(R"json([
+    doc["roomStageMounts"]["other"] = jsoncons::json::array();
+    doc["roomStageMounts"]["start"][0]["signalBindings"] =
+        noveltea::core::json_access::parse(R"json([
         {"instance":{"compositionInstances":[],"terminal":["a"]},
          "signalId":"selected","target":{"kind":"exit","id":"leave"}}
-    ])json");
+    ])json")
+            .value();
     auto decoded = decode_compiled_project(doc, "room-composition-signal.json");
     REQUIRE(decoded);
     auto& project = decoded.value();
@@ -805,28 +831,30 @@ TEST_CASE(
     auto doc = document();
     auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
     // Stop on a serializable input wait immediately before starting the operation.
-    auto before = events[2];
+    auto before = jsoncons::json(events[2]);
     before["id"] = "before";
     before["instruction"]["id"] = "before";
-    auto motion = events[0];
+    auto motion = jsoncons::json(events[0]);
     motion["id"] = "motion";
-    motion["instruction"] = nlohmann::json::parse(R"json({
+    motion["instruction"] = noveltea::core::json_access::parse(R"json({
         "id":"motion","kind":"stage-motion","mode":"once","owner":"invocation",
         "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["a"]}},
         "track":{"kind":"record","id":"cue-track"},"persistence":"transient",
         "await":false,"skippable":true,"playbackRate":1,"clock":"gameplay"
-    })json");
-    auto second_wait = events[1];
+    })json")
+                                .value();
+    auto second_wait = jsoncons::json(events[1]);
     second_wait["id"] = "second";
     second_wait["instruction"]["id"] = "second";
-    events = nlohmann::json::array({before, motion, events[1], second_wait, events[2]});
-    doc["motionTracks"] = nlohmann::json::parse(R"json([{
+    events = jsoncons::json::array({before, motion, events[1], second_wait, events[2]});
+    doc["motionTracks"] = noveltea::core::json_access::parse(R"json([{
         "id":"cue-track","durationMs":100,"loop":"once","blend":"replace",
         "root":{"type":"keyframes","durationMs":100,"target":"self","property":"position",
                 "frames":[{"timeMs":0,"value":[0,0,0]},{"timeMs":100,"value":[10,0,0]}]},
         "markers":[{"timeMs":0,"name":"start","signal":{"name":"selected","payload":{"count":{"input":"count"}}}},
                    {"timeMs":100,"name":"end","signal":{"name":"selected","payload":{"count":{"input":"count"}}}}]
-    }])json");
+    }])json")
+                              .value();
     auto decoded = decode_compiled_project(doc, "composition-marker.json");
     REQUIRE(decoded);
     auto& project = decoded.value();

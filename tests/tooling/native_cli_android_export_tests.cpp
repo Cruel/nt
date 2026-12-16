@@ -1,6 +1,7 @@
 #include "native_cli_platform_stage.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <miniz/miniz.h>
 
 #include <chrono>
@@ -18,6 +19,7 @@
 namespace {
 namespace fs = std::filesystem;
 using Json = noveltea::cli::PlatformJson;
+namespace ja = noveltea::core::json_access;
 
 void require(bool condition, const std::string& description)
 {
@@ -76,24 +78,25 @@ void certify_android_export(const fs::path& root)
 #endif
     write(jdk / "release", "JAVA_VERSION=\"17.0.9\"\n");
 
-    Json descriptor{
-        {"templateId", "android-arm64-test"},
-        {"buildId", "android-test-build"},
-        {"files", Json::array()},
-        {"android",
-         {{"gradleProjectRoot", "source/android"},
-          {"gradleWrapperPath", "source/android/gradlew"},
-          {"bundletoolPath", "source/android/tools/bundletool-1.18.1.jar"},
-          {"applicationModule", "app"},
-          {"activityClass", "org.noveltea.player.MainActivity"},
-          {"nativeLibraryName", "noveltea-player"},
-          {"targetSdk", 35},
-          {"compileSdk", 35},
-          {"toolchain", {{"java", "17"}, {"gradle", "8.9"}, {"buildTools", "35.0.0"}}}}}};
+    Json descriptor = Json::object(
+        {{"templateId", "android-arm64-test"},
+         {"buildId", "android-test-build"},
+         {"files", Json::array()},
+         {"android", Json::object({{"gradleProjectRoot", "source/android"},
+                                   {"gradleWrapperPath", "source/android/gradlew"},
+                                   {"bundletoolPath", "source/android/tools/bundletool-1.18.1.jar"},
+                                   {"applicationModule", "app"},
+                                   {"activityClass", "org.noveltea.player.MainActivity"},
+                                   {"nativeLibraryName", "noveltea-player"},
+                                   {"targetSdk", 35},
+                                   {"compileSdk", 35},
+                                   {"toolchain", Json::object({{"java", "17"},
+                                                               {"gradle", "8.9"},
+                                                               {"buildTools", "35.0.0"}})}})}});
     const auto add_template = [&](std::string relative, std::string bytes, int mode = 0644) {
         write(template_root / relative, bytes);
-        descriptor["files"].push_back(
-            {{"path", relative}, {"sha256", sha(bytes)}, {"size", bytes.size()}, {"mode", mode}});
+        descriptor["files"].push_back(Json::object(
+            {{"path", relative}, {"sha256", sha(bytes)}, {"size", bytes.size()}, {"mode", mode}}));
     };
     add_template("source/android/gradlew", "mock-wrapper", 0755);
     add_template("source/android/gradle/wrapper/gradle-wrapper.properties",
@@ -104,39 +107,44 @@ void certify_android_export(const fs::path& root)
     add_template("source/android/prebuilt-system/fonts/LiberationSans.ttf", "certified-font");
     add_template("licenses/index.json", "license-index");
     add_template("licenses/NOVELTEA.txt", "copyright");
-    write(template_root / "template.json", descriptor.dump());
+    write(template_root / "template.json", ja::dump(descriptor));
     write(template_root / ".noveltea-template.json", "{}");
     write(root / "icon.png", "source-icon");
 
-    const Json admission{{"profile", Json::object()},
-                         {"project",
-                          {{"settings",
-                            {{"app",
-                              {{"applicationId", "com.example.tea"},
-                               {"displayName", "Tea & Tales"},
-                               {"versionName", "2.4.1"},
-                               {"saveNamespace", "tea-save"},
-                               {"buildNumber", 10},
-                               {"android",
-                                {{"applicationId", "org.noveltea.test"},
-                                 {"versionCode", 41},
-                                 {"allowBackup", false},
-                                 {"isGame", true}}}}}}}}}};
-    const Json profile{{"target", "android"},
-                       {"architecture", "arm64"},
-                       {"buildFlavor", "release"},
-                       {"packageAccess", "android-private-copy"},
-                       {"android", {{"abi", "arm64-v8a"}, {"artifact", "both"}, {"minSdk", 24}}},
-                       {"localization", Json::object()},
-                       {"assetMemory", {{"kind", "builtin"}, {"preset", "balanced"}}}};
-    const Json package_options{{"kind", "runtime"},
-                               {"display",
-                                {{"reference_resolution", {{"width", 800}, {"height", 600}}},
-                                 {"world_raster_policy", "pixel-perfect"},
-                                 {"bar_color", "#000000"}}},
-                               {"accessibility", {{"ui_scale", 1.0}, {"text_scale", 1.0}}}};
+    const Json admission = Json::object(
+        {{"profile", Json::object()},
+         {"project",
+          Json::object(
+              {{"settings",
+                Json::object(
+                    {{"app", Json::object(
+                                 {{"applicationId", "com.example.tea"},
+                                  {"displayName", "Tea & Tales"},
+                                  {"versionName", "2.4.1"},
+                                  {"saveNamespace", "tea-save"},
+                                  {"buildNumber", 10},
+                                  {"android", Json::object({{"applicationId", "org.noveltea.test"},
+                                                            {"versionCode", 41},
+                                                            {"allowBackup", false},
+                                                            {"isGame", true}})}})}})}})}});
+    const Json profile = Json::object(
+        {{"target", "android"},
+         {"architecture", "arm64"},
+         {"buildFlavor", "release"},
+         {"packageAccess", "android-private-copy"},
+         {"android", Json::object({{"abi", "arm64-v8a"}, {"artifact", "both"}, {"minSdk", 24}})},
+         {"localization", Json::object()},
+         {"assetMemory", Json::object({{"kind", "builtin"}, {"preset", "balanced"}})}});
+    const Json package_options = Json::object(
+        {{"kind", "runtime"},
+         {"display",
+          Json::object({{"reference_resolution", Json::object({{"width", 800}, {"height", 600}})},
+                        {"world_raster_policy", "pixel-perfect"},
+                        {"bar_color", "#000000"}})},
+         {"accessibility", Json::object({{"ui_scale", 1.0}, {"text_scale", 1.0}})}});
     const noveltea::cli::PlatformResolvedExportSettings settings{
-        {{"javaHome", jdk.string()}, {"androidSdk", sdk.string()}}, Json::object(), false};
+        Json::object({{"javaHome", jdk.string()}, {"androidSdk", sdk.string()}}), Json::object(),
+        false};
     noveltea::cli::PlatformExportTools tools;
     bool shader_ok = false;
     bool fail_gradle = false;
@@ -155,13 +163,14 @@ void certify_android_export(const fs::path& root)
     tools.prepare_package = [&](const Json&, const Json& native_profile, const fs::path& target) {
         shader_ok = native_profile.at("shaderVariants") == Json::array({"essl-300"});
         write(target, "runtime-game-payload");
-        return Json{{"ok", true},
-                    {"artifact",
-                     {{"compiledProject", Json::object()}, {"packageOptions", package_options}}}};
+        return Json(
+            Json::object({{"ok", true},
+                          {"artifact", Json::object({{"compiledProject", Json::object()},
+                                                     {"packageOptions", package_options}})}}));
     };
     tools.resize_image = [&](const Json& request) {
-        write(request.at("outputPath").get<std::string>(), "icon-bytes");
-        return Json{{"ok", true}};
+        write(request.at("outputPath").as<std::string>(), "icon-bytes");
+        return Json(Json::object({{"ok", true}}));
     };
     tools.physical_sources_current = [](const Json&) { return true; };
     tools.inspect_command = [&](const std::string& command,
@@ -297,7 +306,7 @@ void certify_android_export(const fs::path& root)
             false, false, settings, lock, tools, freshness);
     };
     const auto first = export_one(false, [] { return true; });
-    require(first.envelope.value("success", false), first.envelope.dump());
+    require(ja::value_or(first.envelope, "success", false), ja::dump(first.envelope));
     require(shader_ok, "Android runtime preparation omitted essl-300 shaders.");
     require(first.envelope.at("artifacts").size() == 3, "Expected APK, AAB and report.");
     const auto report =
@@ -309,7 +318,7 @@ void certify_android_export(const fs::path& root)
     const auto original_apk = read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk");
     fail_gradle = true;
     const auto failed = export_one(true, [] { return true; });
-    require(!failed.envelope.value("success", true) &&
+    require(!ja::value_or(failed.envelope, "success", true) &&
                 failed.envelope.at("diagnostics")[0].at("code") == "android-gradle-failed",
             "Gradle failure must block publication with an actionable diagnostic.");
     require(read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk") == original_apk,
@@ -317,14 +326,14 @@ void certify_android_export(const fs::path& root)
     fail_gradle = false;
     fail_after_build = true;
     const auto inspection_failed = export_one(true, [] { return true; });
-    require(!inspection_failed.envelope.value("success", true),
+    require(!ja::value_or(inspection_failed.envelope, "success", true),
             "Artifact readback failure must block publication.");
     require(read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk") == original_apk,
             "Readback failure replaced the previously published artifact.");
     fail_after_build = false;
     corrupt_system = true;
     const auto invalid_system = export_one(true, [] { return true; });
-    require(!invalid_system.envelope.value("success", true) &&
+    require(!ja::value_or(invalid_system.envelope, "success", true) &&
                 read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk") == original_apk,
             "Corrupt staged Android system assets must not replace the prior distribution.");
     corrupt_system = false;
@@ -332,23 +341,22 @@ void certify_android_export(const fs::path& root)
                              NoticeFault::MissingInventory}) {
         notice_fault = fault;
         const auto rejected = export_one(true, [] { return true; });
-        require(!rejected.envelope.value("success", true) &&
+        require(!ja::value_or(rejected.envelope, "success", true) &&
                     read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk") == original_apk,
                 "Invalid engine notice inventory must not replace the prior Android export.");
     }
     notice_fault = NoticeFault::None;
     const auto stale = export_one(true, [] { return false; });
-    require(!stale.envelope.value("success", true) &&
+    require(!ja::value_or(stale.envelope, "success", true) &&
                 read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk") == original_apk,
             "Stale Project inputs must leave the previous Android export unchanged.");
 
     const auto invalid_signing = noveltea::cli::validate_native_platform_export_settings(
-        {{{"javaHome", jdk.string()}},
-         {{"android",
-           {{"keystorePath", "/missing"},
-            {"keyAlias", "key"},
-            {"storePasswordReference", "literal-secret"},
-            {"keyPasswordReference", "env:KEY_PASSWORD"}}}},
+        {Json::object({{"javaHome", jdk.string()}}),
+         Json::object({{"android", Json::object({{"keystorePath", "/missing"},
+                                                 {"keyAlias", "key"},
+                                                 {"storePasswordReference", "literal-secret"},
+                                                 {"keyPasswordReference", "env:KEY_PASSWORD"}})}}),
          true},
         profile);
     require(invalid_signing && invalid_signing->envelope.at("diagnostics")[0].at("code") ==
@@ -362,11 +370,11 @@ void certify_android_export(const fs::path& root)
             "Could not set mock Android signing credentials.");
     const noveltea::cli::PlatformResolvedExportSettings signed_settings{
         settings.toolchains,
-        {{"android",
-          {{"keystorePath", (root / "release-keystore.jks").string()},
-           {"keyAlias", "noveltea"},
-           {"storePasswordReference", "env:NOVELTEA_TEST_STORE_SECRET"},
-           {"keyPasswordReference", "env:NOVELTEA_TEST_KEY_SECRET"}}}},
+        Json::object({{"android",
+                       Json::object({{"keystorePath", (root / "release-keystore.jks").string()},
+                                     {"keyAlias", "noveltea"},
+                                     {"storePasswordReference", "env:NOVELTEA_TEST_STORE_SECRET"},
+                                     {"keyPasswordReference", "env:NOVELTEA_TEST_KEY_SECRET"}})}}),
         true};
     sign_release = true;
     {
@@ -374,8 +382,8 @@ void certify_android_export(const fs::path& root)
         const auto signed_result = noveltea::cli::stage_native_platform_export(
             admission, profile, descriptor, template_root, root / "icon.png", output, true, false,
             false, false, signed_settings, lock, tools, [] { return true; });
-        require(signed_result.envelope.value("success", false) &&
-                    signed_result.envelope.value("signingApplied", false),
+        require(ja::value_or(signed_result.envelope, "success", false) &&
+                    ja::value_or(signed_result.envelope, "signingApplied", false),
                 "Explicit Android keystore signing must be applied and verified.");
     }
     const auto signed_report =

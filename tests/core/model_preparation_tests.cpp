@@ -10,7 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -23,7 +23,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace noveltea::authoring;
 using namespace noveltea::core;
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 struct Fixture {
     fs::path root = fs::temp_directory_path() /
@@ -43,16 +43,17 @@ struct Fixture {
     }
     auto prepare(const Json& document)
     {
-        write("fixture.gltf", document.dump());
+        write("fixture.gltf", noveltea::core::json_access::dump(document));
         return prepare_model_source(root / "fixture.gltf", root);
     }
 };
 
 Json basic()
 {
-    return Json::parse(R"({"asset":{"version":"2.0"},
+    return noveltea::core::json_access::parse(R"({"asset":{"version":"2.0"},
       "scenes":[{"name":"One","nodes":[0]},{"name":"Two","nodes":[1]}],
-      "nodes":[{"name":"Root"},{"name":"Other"}]})");
+      "nodes":[{"name":"Root"},{"name":"Other"}]})")
+        .value();
 }
 
 void append_u32(std::string& bytes, std::uint32_t value)
@@ -96,7 +97,7 @@ TEST_CASE("Host model preparation accepts multiple scenes without default", "[mo
 TEST_CASE("Host prepares skinned sparse morph geometry and exact scalar animation", "[model]")
 {
     Fixture fixture;
-    auto source = Json::parse(R"({
+    auto source = noveltea::core::json_access::parse(R"({
       "asset":{"version":"2.0"},"scene":0,
       "scenes":[{"nodes":[0]}],
       "nodes":[{"name":"Face","mesh":0,"skin":0,"children":[1],"weights":[0.25]},
@@ -125,7 +126,8 @@ TEST_CASE("Host prepares skinned sparse morph geometry and exact scalar animatio
         {"bufferView":6,"componentType":5121,"count":3,"type":"VEC4"},
         {"bufferView":7,"componentType":5126,"count":3,"type":"VEC4"}],
       "animations":[{"name":"Blink","samplers":[{"input":4,"output":5,"interpolation":"STEP"}],
-        "channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}]})");
+        "channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}]})")
+                      .value();
     auto bytes = float_bytes({0, 0, 0, 1, 0, 0, 0, 1, 0});
     bytes.append(12, '\0');
     bytes += float_bytes({0.99995f, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0});
@@ -182,23 +184,33 @@ TEST_CASE("Stage import preserves Model-owned animation and exact nested rest fr
 {
     Fixture fixture;
     auto source = basic();
-    source["scenes"][0]["nodes"] = {0, 1, 2};
-    source["scenes"][1]["nodes"] = {4};
-    source["nodes"][0]["translation"] = {10, 0, 0};
+    source["scenes"][0]["nodes"] = jsoncons::json::array({0, 1, 2});
+    source["scenes"][1]["nodes"] = Json::array({4});
+    source["nodes"][0]["translation"] = jsoncons::json::array({10, 0, 0});
     source["nodes"].push_back(
-        {{"name", "Parent"}, {"translation", {2, 3, 4}}, {"scale", {2, 2, 2}}, {"children", {3}}});
-    source["nodes"].push_back({{"name", "Nested"}, {"translation", {1, 2, 3}}});
-    source["nodes"].push_back({{"name", "Second"}});
+        jsoncons::json::object({{"name", "Parent"},
+                                {"translation", jsoncons::json::array({2, 3, 4})},
+                                {"scale", jsoncons::json::array({2, 2, 2})},
+                                {"children", Json::array({3})}}));
+    source["nodes"].push_back(jsoncons::json::object(
+        {{"name", "Nested"}, {"translation", jsoncons::json::array({1, 2, 3})}}));
+    source["nodes"].push_back(jsoncons::json::object({{"name", "Second"}}));
     fixture.write("clip.bin", float_bytes({0, 1, 10, 0, 0, 12, 0, 0}));
-    source["buffers"] = Json::parse(R"([{"uri":"clip.bin","byteLength":32}])");
-    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":8},
-        {"buffer":0,"byteOffset":8,"byteLength":24}])");
-    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
+    source["buffers"] =
+        noveltea::core::json_access::parse(R"([{"uri":"clip.bin","byteLength":32}])").value();
+    source["bufferViews"] = noveltea::core::json_access::parse(R"([{"buffer":0,"byteLength":8},
+        {"buffer":0,"byteOffset":8,"byteLength":24}])")
+                                .value();
+    source["accessors"] =
+        noveltea::core::json_access::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
         "type":"SCALAR","min":[0],"max":[1]},
-        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])");
-    source["animations"] = Json::parse(R"([{"name":"Coupled","samplers":[{"input":0,"output":1}],
+        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])")
+            .value();
+    source["animations"] = noveltea::core::json_access::parse(
+                               R"([{"name":"Coupled","samplers":[{"input":0,"output":1}],
         "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}},
-                    {"sampler":0,"target":{"node":1,"path":"translation"}}]}])");
+                    {"sampler":0,"target":{"node":1,"path":"translation"}}]}])")
+                               .value();
     const auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
     ModelStageImportRequest request;
@@ -239,8 +251,10 @@ TEST_CASE("Stage import orthographic camera preserves glTF vertical projection",
     Fixture fixture;
     auto source = basic();
     source["nodes"][0]["camera"] = 0;
-    source["cameras"] = Json::parse(R"([{"type":"orthographic","orthographic":
-        {"xmag":3,"ymag":2,"znear":0.1,"zfar":100}}])");
+    source["cameras"] =
+        noveltea::core::json_access::parse(R"([{"type":"orthographic","orthographic":
+        {"xmag":3,"ymag":2,"znear":0.1,"zfar":100}}])")
+            .value();
     const auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
     ModelStageImportRequest request;
@@ -264,20 +278,27 @@ TEST_CASE("Static Model occurrence admission locks only the promoted root", "[mo
     Fixture fixture;
     auto source = basic();
     source["nodes"][0]["children"] = Json::array({2, 3});
-    source["nodes"].push_back({{"name", "Door"}});
-    source["nodes"].push_back(
-        {{"name", "Sheared"}, {"matrix", {1, 0, 0, 0, .5, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}});
+    source["nodes"].push_back(jsoncons::json::object({{"name", "Door"}}));
+    source["nodes"].push_back(jsoncons::json::object(
+        {{"name", "Sheared"},
+         {"matrix", jsoncons::json::array({1, 0, 0, 0, .5, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1})}}));
     fixture.write("clips.bin", float_bytes({0, 1, 0, 0, 0, 1, 0, 0}));
-    source["buffers"] = Json::parse(R"([{"uri":"clips.bin","byteLength":32}])");
-    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":8},
-        {"buffer":0,"byteOffset":8,"byteLength":24}])");
-    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
+    source["buffers"] =
+        noveltea::core::json_access::parse(R"([{"uri":"clips.bin","byteLength":32}])").value();
+    source["bufferViews"] = noveltea::core::json_access::parse(R"([{"buffer":0,"byteLength":8},
+        {"buffer":0,"byteOffset":8,"byteLength":24}])")
+                                .value();
+    source["accessors"] =
+        noveltea::core::json_access::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
         "type":"SCALAR","min":[0],"max":[1]},
-        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])");
-    source["animations"] = Json::parse(R"([{"name":"MoveRoot","samplers":[{"input":0,"output":1}],
+        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])")
+            .value();
+    source["animations"] = noveltea::core::json_access::parse(
+                               R"([{"name":"MoveRoot","samplers":[{"input":0,"output":1}],
         "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]},
         {"name":"OpenDoor","samplers":[{"input":0,"output":1}],
-        "channels":[{"sampler":0,"target":{"node":2,"path":"translation"}}]}])");
+        "channels":[{"sampler":0,"target":{"node":2,"path":"translation"}}]}])")
+                               .value();
     const auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
     ModelOccurrenceSelectors selectors;
@@ -315,8 +336,8 @@ TEST_CASE("Host static Model overrides retain authored signed TRS axes", "[model
 {
     Fixture fixture;
     auto source = basic();
-    source["nodes"][0]["translation"] = {1, 2, 3};
-    source["nodes"][0]["scale"] = {2, -3, 4};
+    source["nodes"][0]["translation"] = jsoncons::json::array({1, 2, 3});
+    source["nodes"][0]["scale"] = jsoncons::json::array({2, -3, 4});
     const auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
     ModelOccurrenceSelectors selectors;
@@ -357,11 +378,17 @@ TEST_CASE("Host model preparation hashes dependencies and normalizes triangle st
     Fixture fixture;
     auto source = basic();
     source["nodes"][0]["mesh"] = 0;
-    source["buffers"] = Json::parse(R"([{"uri":"data.bin","byteLength":48}])");
-    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":48}])");
-    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,
-      "count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}])");
-    source["meshes"] = Json::parse(R"([{"primitives":[{"attributes":{"POSITION":0},"mode":5}]}])");
+    source["buffers"] =
+        noveltea::core::json_access::parse(R"([{"uri":"data.bin","byteLength":48}])").value();
+    source["bufferViews"] =
+        noveltea::core::json_access::parse(R"([{"buffer":0,"byteLength":48}])").value();
+    source["accessors"] =
+        noveltea::core::json_access::parse(R"([{"bufferView":0,"componentType":5126,
+      "count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}])")
+            .value();
+    source["meshes"] = noveltea::core::json_access::parse(
+                           R"([{"primitives":[{"attributes":{"POSITION":0},"mode":5}]}])")
+                           .value();
     fixture.write("data.bin", float_bytes({0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0}));
     const auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
@@ -382,9 +409,12 @@ TEST_CASE("Host model preparation rejects over-budget and unsupported geometry",
     Fixture fixture;
     auto source = basic();
     source["nodes"][0]["mesh"] = 0;
-    source["accessors"] = Json::parse(R"([{"componentType":5126,
-      "count":65537,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}])");
-    source["meshes"] = Json::parse(R"([{"primitives":[{"attributes":{"POSITION":0}}]}])");
+    source["accessors"] = noveltea::core::json_access::parse(R"([{"componentType":5126,
+      "count":65537,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}])")
+                              .value();
+    source["meshes"] =
+        noveltea::core::json_access::parse(R"([{"primitives":[{"attributes":{"POSITION":0}}]}])")
+            .value();
     CHECK_FALSE(fixture.prepare(source));
     source["accessors"][0]["count"] = 3;
     source["meshes"][0]["primitives"][0]["mode"] = 1;
@@ -397,11 +427,17 @@ TEST_CASE("Host model preparation splits flat normal seams and supplies fallback
     Fixture fixture;
     auto source = basic();
     source["nodes"][0]["mesh"] = 0;
-    source["buffers"] = Json::parse(R"([{"uri":"data.bin","byteLength":48}])");
-    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":48}])");
-    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,
-        "count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,1]}])");
-    source["meshes"] = Json::parse(R"([{"primitives":[{"attributes":{"POSITION":0},"mode":6}]}])");
+    source["buffers"] =
+        noveltea::core::json_access::parse(R"([{"uri":"data.bin","byteLength":48}])").value();
+    source["bufferViews"] =
+        noveltea::core::json_access::parse(R"([{"buffer":0,"byteLength":48}])").value();
+    source["accessors"] =
+        noveltea::core::json_access::parse(R"([{"bufferView":0,"componentType":5126,
+        "count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,1]}])")
+            .value();
+    source["meshes"] = noveltea::core::json_access::parse(
+                           R"([{"primitives":[{"attributes":{"POSITION":0},"mode":6}]}])")
+                           .value();
     fixture.write("data.bin", float_bytes({0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}));
     const auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
@@ -428,13 +464,19 @@ TEST_CASE("Sparse position accessors and triangle fans normalize to indexed tria
     Fixture fixture;
     auto source = basic();
     source["nodes"][0]["mesh"] = 0;
-    source["buffers"] = Json::parse(R"([{"uri":"sparse.bin","byteLength":52}])");
-    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":4},
-        {"buffer":0,"byteOffset":4,"byteLength":48}])");
-    source["accessors"] = Json::parse(R"([{"componentType":5126,"count":4,"type":"VEC3",
+    source["buffers"] =
+        noveltea::core::json_access::parse(R"([{"uri":"sparse.bin","byteLength":52}])").value();
+    source["bufferViews"] = noveltea::core::json_access::parse(R"([{"buffer":0,"byteLength":4},
+        {"buffer":0,"byteOffset":4,"byteLength":48}])")
+                                .value();
+    source["accessors"] =
+        noveltea::core::json_access::parse(R"([{"componentType":5126,"count":4,"type":"VEC3",
         "min":[0,0,0],"max":[1,1,0],"sparse":{"count":4,
-        "indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":1}}}])");
-    source["meshes"] = Json::parse(R"([{"primitives":[{"attributes":{"POSITION":0},"mode":6}]}])");
+        "indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":1}}}])")
+            .value();
+    source["meshes"] = noveltea::core::json_access::parse(
+                           R"([{"primitives":[{"attributes":{"POSITION":0},"mode":6}]}])")
+                           .value();
     fixture.write("sparse.bin",
                   std::string("\0\1\2\3", 4) + float_bytes({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}));
     const auto prepared = fixture.prepare(source);
@@ -453,16 +495,22 @@ TEST_CASE("Swapped duplicate Open clips invalidate ordinal bindings from actual 
     Fixture fixture;
     auto source = basic();
     fixture.write("clips.bin", float_bytes({0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0}));
-    source["buffers"] = Json::parse(R"([{"uri":"clips.bin","byteLength":44}])");
-    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":8},
-        {"buffer":0,"byteOffset":8,"byteLength":24}])");
-    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
+    source["buffers"] =
+        noveltea::core::json_access::parse(R"([{"uri":"clips.bin","byteLength":44}])").value();
+    source["bufferViews"] = noveltea::core::json_access::parse(R"([{"buffer":0,"byteLength":8},
+        {"buffer":0,"byteOffset":8,"byteLength":24}])")
+                                .value();
+    source["accessors"] =
+        noveltea::core::json_access::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
         "type":"SCALAR","min":[0],"max":[1]},
-        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])");
-    source["animations"] = Json::parse(R"([{"name":"Open","samplers":[{"input":0,"output":1}],
+        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])")
+            .value();
+    source["animations"] =
+        noveltea::core::json_access::parse(R"([{"name":"Open","samplers":[{"input":0,"output":1}],
         "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]},
         {"name":"Open","samplers":[{"input":0,"output":1}],
-        "channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}])");
+        "channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}])")
+            .value();
     const auto first = fixture.prepare(source);
     REQUIRE(first);
     CHECK_FALSE(prepare_model_files("doors", first.value()));
@@ -508,12 +556,14 @@ TEST_CASE("Model geometry limits accept the boundary and reject the next primiti
     Fixture fixture;
     auto source = basic();
     source["nodes"][0]["mesh"] = 0;
-    source["accessors"] = Json::parse(R"([
+    source["accessors"] = noveltea::core::json_access::parse(R"([
         {"componentType":5126,"count":65536,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
-        {"componentType":5125,"count":196608,"type":"SCALAR"}])");
-    const Json primitive = Json::parse(R"({"attributes":{"POSITION":0},"indices":1})");
-    source["meshes"] =
-        Json::array({{{"primitives", Json::array({primitive, primitive, primitive, primitive})}}});
+        {"componentType":5125,"count":196608,"type":"SCALAR"}])")
+                              .value();
+    const Json primitive =
+        noveltea::core::json_access::parse(R"({"attributes":{"POSITION":0},"indices":1})").value();
+    source["meshes"] = Json::array({jsoncons::json::object(
+        {{"primitives", Json::array({primitive, primitive, primitive, primitive})}})});
     {
         const auto accepted = fixture.prepare(source);
         REQUIRE(accepted);
@@ -538,7 +588,7 @@ TEST_CASE("Model scene and hierarchy budgets reject over-limit valid trees", "[m
     Fixture fixture;
     auto source = basic();
     source["nodes"] = Json::array();
-    source["scenes"] = Json::array({{{"nodes", Json::array()}}});
+    source["scenes"] = Json::array({jsoncons::json::object({{"nodes", Json::array()}})});
     for (std::uint32_t i = 0; i < model_limits::scene_nodes; ++i) {
         source["nodes"].push_back(Json::object());
         source["scenes"][0]["nodes"].push_back(i);
@@ -557,7 +607,8 @@ TEST_CASE("Model scene and hierarchy budgets reject over-limit valid trees", "[m
         source["nodes"].push_back(node);
     }
     REQUIRE(fixture.prepare(source));
-    source["nodes"].back()["children"] = Json::array({model_limits::hierarchy_depth});
+    (source["nodes"]).at((source["nodes"]).size() - 1)["children"] =
+        Json::array({model_limits::hierarchy_depth});
     source["nodes"].push_back(Json::object());
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
 }
@@ -568,14 +619,14 @@ TEST_CASE("Host and prepared Model scene-count limits agree", "[model]")
     auto source = basic();
     source["scenes"] = Json::array();
     for (std::uint32_t i = 0; i < model_limits::asset_scenes; ++i)
-        source["scenes"].push_back({{"nodes", {0}}});
+        source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({0})}}));
     const auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
     REQUIRE(prepared.value().model.scenes.size() == model_limits::asset_scenes);
     const auto encoded = encode_prepared_model(prepared.value().model);
     REQUIRE(encoded);
     REQUIRE(decode_prepared_model(encoded.value()));
-    source["scenes"].push_back({{"nodes", {0}}});
+    source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({0})}}));
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
     auto oversized = prepared.value().model;
     oversized.scenes.push_back(oversized.scenes.front());
@@ -590,32 +641,38 @@ TEST_CASE("Model clip count and keyframe budgets are independent", "[model]")
     for (std::uint32_t i = 0; i <= model_limits::channel_keys; ++i)
         append_u32(times, std::bit_cast<std::uint32_t>(static_cast<float>(i)));
     fixture.write("times.bin", times);
-    source["buffers"] = Json::array({{{"uri", "times.bin"}, {"byteLength", times.size()}}});
-    source["bufferViews"] = Json::array({{{"buffer", 0}, {"byteLength", times.size()}}});
-    source["accessors"] = Json::parse(R"([
+    source["buffers"] =
+        Json::array({jsoncons::json::object({{"uri", "times.bin"}, {"byteLength", times.size()}})});
+    source["bufferViews"] =
+        Json::array({jsoncons::json::object({{"buffer", 0}, {"byteLength", times.size()}})});
+    source["accessors"] = noveltea::core::json_access::parse(R"([
         {"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
-        {"componentType":5126,"count":2,"type":"VEC3"}])");
-    const auto clip = Json::parse(R"({"name":"Move","samplers":[{"input":0,"output":1}],
-        "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]})");
+        {"componentType":5126,"count":2,"type":"VEC3"}])")
+                              .value();
+    const auto clip =
+        noveltea::core::json_access::parse(R"({"name":"Move","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]})")
+            .value();
     source["animations"] = Json::array();
     for (std::uint32_t i = 0; i < model_limits::clips; ++i)
         source["animations"].push_back(clip);
     REQUIRE(fixture.prepare(source));
     source["animations"].push_back(clip);
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
-    source["animations"].erase(source["animations"].size() - 1);
+    (source["animations"])
+        .erase((source["animations"]).array_range().begin() + (source["animations"].size() - 1));
     // 8193 scenes x 128 clips exceeds the independent scene/clip metadata cap.
     source["scenes"] = Json::array();
     for (std::size_t i = 0; i < 8193; ++i)
-        source["scenes"].push_back({{"nodes", Json::array({0})}});
+        source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({0})}}));
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
     source["scenes"] = basic()["scenes"];
     source["animations"] = Json::array({clip});
-    for (auto& accessor : source["accessors"])
+    for (auto& accessor : (source["accessors"]).array_range())
         accessor["count"] = model_limits::channel_keys;
     source["accessors"][0]["max"] = Json::array({model_limits::channel_keys - 1});
     REQUIRE(fixture.prepare(source));
-    for (auto& accessor : source["accessors"])
+    for (auto& accessor : (source["accessors"]).array_range())
         accessor["count"] = model_limits::channel_keys + 1;
     source["accessors"][0]["max"] = Json::array({model_limits::channel_keys});
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
@@ -625,14 +682,15 @@ TEST_CASE("Model texture slot and source byte budgets fail closed", "[model]")
 {
     Fixture fixture;
     auto source = basic();
-    source["images"] = Json::array(
-        {{{"uri",
-           "data:image/"
-           "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
-           "iZk9HQAAAABJRU5ErkJggg=="}}});
-    source["textures"] = Json::array({{{"source", 0}}});
-    const auto material =
-        Json::parse(R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
+    source["images"] = Json::array({jsoncons::json::object(
+        {{"uri",
+          "data:image/"
+          "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
+          "iZk9HQAAAABJRU5ErkJggg=="}})});
+    source["textures"] = Json::array({jsoncons::json::object({{"source", 0}})});
+    const auto material = noveltea::core::json_access::parse(
+                              R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})")
+                              .value();
     source["materials"] = Json::array();
     for (std::uint32_t i = 0; i < model_limits::texture_slots; ++i)
         source["materials"].push_back(material);
@@ -671,14 +729,18 @@ TEST_CASE("Model animation accepts normalized short rotation accessors", "[model
     append_u32(bytes, 0);
     append_u32(bytes, 23170u | (23170u << 16));
     fixture.write("rotation.bin", bytes);
-    source["buffers"] = Json::parse(R"([{"uri":"rotation.bin","byteLength":24}])");
-    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteOffset":0,"byteLength":8},
-        {"buffer":0,"byteOffset":8,"byteLength":16}])");
+    source["buffers"] = json_access::parse(R"([{"uri":"rotation.bin","byteLength":24}])").value();
+    source["bufferViews"] = json_access::parse(R"([{"buffer":0,"byteOffset":0,"byteLength":8},
+        {"buffer":0,"byteOffset":8,"byteLength":16}])")
+                                .value();
     source["accessors"] =
-        Json::parse(R"([{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
-        {"bufferView":1,"componentType":5122,"normalized":true,"count":2,"type":"VEC4"}])");
-    source["animations"] = Json::parse(R"([{"name":"Turn","samplers":[{"input":0,"output":1}],
-        "channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]}])");
+        json_access::parse(R"([{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
+        {"bufferView":1,"componentType":5122,"normalized":true,"count":2,"type":"VEC4"}])")
+            .value();
+    source["animations"] =
+        json_access::parse(R"([{"name":"Turn","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]}])")
+            .value();
     auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
     const auto& values = prepared.value().clips.at(0).channels.at(0).values;
@@ -697,13 +759,13 @@ TEST_CASE("Host model preparation compares decoded image MIME declarations", "[m
 {
     Fixture fixture;
     auto source = basic();
-    source["images"] = Json::array(
-        {{{"mimeType", "image/png"},
-          {"uri",
-           "data:image/"
-           "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
-           "iZk9HQAAAABJRU5ErkJggg=="}}});
-    auto document = source.dump();
+    source["images"] = Json::array({Json::object(
+        {{"mimeType", "image/png"},
+         {"uri",
+          "data:image/"
+          "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
+          "iZk9HQAAAABJRU5ErkJggg=="}})});
+    auto document = json_access::dump(source);
     const std::string declaration = R"("mimeType":"image/png")";
     const auto start = document.find(declaration);
     REQUIRE(start != std::string::npos);
@@ -782,15 +844,16 @@ TEST_CASE("Host model preparation preserves PBR channels and emissive strength",
 {
     Fixture fixture;
     auto source = basic();
-    source["images"] = Json::array(
-        {{{"uri",
-           "data:image/"
-           "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
-           "iZk9HQAAAABJRU5ErkJggg=="}}});
-    source["textures"] = Json::array({{{"source", 0}}});
-    source["extensionsUsed"] = {"KHR_materials_emissive_strength", "KHR_texture_transform"};
-    source["extensionsRequired"] = {"KHR_materials_emissive_strength"};
-    source["materials"] = Json::parse(R"([{
+    source["images"] = Json::array({jsoncons::json::object(
+        {{"uri",
+          "data:image/"
+          "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
+          "iZk9HQAAAABJRU5ErkJggg=="}})});
+    source["textures"] = Json::array({jsoncons::json::object({{"source", 0}})});
+    source["extensionsUsed"] =
+        Json::array({"KHR_materials_emissive_strength", "KHR_texture_transform"});
+    source["extensionsRequired"] = Json::array({"KHR_materials_emissive_strength"});
+    source["materials"] = noveltea::core::json_access::parse(R"([{
       "name":"Metal", "pbrMetallicRoughness":{
         "metallicFactor":0.25,"roughnessFactor":0.75,
         "baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.1,0.2]}}},
@@ -798,7 +861,8 @@ TEST_CASE("Host model preparation preserves PBR channels and emissive strength",
       "normalTexture":{"index":0,"scale":2},
       "occlusionTexture":{"index":0,"strength":0.5},
       "emissiveTexture":{"index":0},"emissiveFactor":[0.5,0.25,0],
-      "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4}}}])");
+      "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4}}}])")
+                              .value();
     const auto result = fixture.prepare(source);
     REQUIRE(result);
     const auto& material = result.value().model.materials[0];
@@ -990,11 +1054,11 @@ TEST_CASE("VRM source admission rejects unsupported extensions and invalid rig o
     };
     const auto json_size = word(12);
     REQUIRE(json_size <= bytes.size() - 28);
-    const auto document = Json::parse(bytes.substr(20, json_size));
+    const auto document = noveltea::core::json_access::parse(bytes.substr(20, json_size)).value();
     const auto payload = bytes.substr(28 + json_size);
     Fixture fixture;
     const auto prepare = [&](const Json& variant) {
-        auto json = variant.dump();
+        auto json = noveltea::core::json_access::dump(variant);
         json.append((4 - json.size() % 4) % 4, ' ');
         std::string glb;
         append_u32(glb, 0x46546c67);
@@ -1027,17 +1091,19 @@ TEST_CASE("VRM source admission rejects unsupported extensions and invalid rig o
     CHECK(std::ranges::any_of(optional.value().diagnostics, [](const auto& diagnostic) {
         return diagnostic.code == "model.ignored_extension";
     }));
-    variant["extensionsRequired"] = {"VRMC_springBone_limit"};
+    variant["extensionsRequired"] = Json::array({"VRMC_springBone_limit"});
     rejected(variant, "model.unsupported_extension");
     variant = document;
-    variant["nodes"][0]["scale"] = {0, 1, 1};
+    variant["nodes"][0]["scale"] = jsoncons::json::array({0, 1, 1});
     rejected(variant, "model.invalid_source");
     variant = document;
     variant["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"].erase("hips");
     rejected(variant, "model.invalid_source");
     variant = document;
-    variant["nodes"][2]["extensions"]["VRMC_node_constraint"] = {
-        {"specVersion", "1.0"}, {"constraint", {{"rotation", {{"source", 18}}}}}};
+    variant["nodes"][2]["extensions"]["VRMC_node_constraint"] = jsoncons::json::object(
+        {{"specVersion", "1.0"},
+         {"constraint",
+          jsoncons::json::object({{"rotation", jsoncons::json::object({{"source", 18}})}})}});
     rejected(variant, "model.invalid_source");
     variant = document;
     auto& spring = variant["extensions"]["VRMC_springBone"];

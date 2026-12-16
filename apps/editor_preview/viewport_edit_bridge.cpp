@@ -15,9 +15,11 @@
 #include <numbers>
 #include <set>
 #include <emscripten/emscripten.h>
-#include <nlohmann/json.hpp>
 
 namespace noveltea::editor_preview {
+namespace {
+using Json = jsoncons::json;
+} // namespace
 extern Engine* g_engine;
 
 namespace {
@@ -226,7 +228,7 @@ std::optional<Color> parse_editor_color(std::string_view hex)
     return Color{rgb[0], rgb[1], rgb[2], 1};
 }
 
-std::optional<WorldViewportStyle> parse_world_style(const nlohmann::json& json)
+std::optional<WorldViewportStyle> parse_world_style(const Json& json)
 {
     if (!json.is_object() || json.size() != 9)
         return std::nullopt;
@@ -281,14 +283,14 @@ std::optional<core::StageNodeAddress> parse_address(const char* json,
 {
     if (!json)
         return std::nullopt;
-    const auto path = nlohmann::json::parse(json, nullptr, false);
-    if (!path.is_array() || path.size() > core::max_stage_node_depth)
+    const auto path = core::json_access::parse(json);
+    if (!path || !path->is_array() || path->size() > core::max_stage_node_depth)
         return std::nullopt;
     core::StageNodeAddress address;
     if (standalone)
         address.composition_instances.push_back(
             {core::StageNodeId::create("preview-instance").value()});
-    for (const auto& part : path) {
+    for (const auto& part : path->array_range()) {
         const auto segment = core::json_access::get<std::string>(part);
         if (!segment)
             return std::nullopt;
@@ -318,9 +320,9 @@ const core::MountedStageNode* selected_node(const core::MountedStage& stage)
     return it == stage.nodes.end() ? nullptr : &*it;
 }
 
-nlohmann::json address_json(const core::StageNodeAddress& address)
+Json address_json(const core::StageNodeAddress& address)
 {
-    nlohmann::json path = nlohmann::json::array();
+    Json path = Json::array();
     std::size_t first = 0;
     if (composition_owner) {
         // Synthetic camera and root mount have no authored counterpart.
@@ -356,30 +358,30 @@ bool parse_selection(const char* json, bool standalone = composition_owner.has_v
 {
     if (!json)
         return false;
-    auto paths = nlohmann::json::parse(json, nullptr, false);
+    auto paths = core::json_access::parse(json);
+    if (!paths)
+        return false;
     std::optional<std::uint32_t> model_node;
-    if (paths.is_object()) {
-        if (!paths.contains("paths") || !paths.contains("modelNode") ||
-            !paths["modelNode"].is_number_unsigned())
-            return false;
-        const auto index = core::json_access::get<std::uint64_t>(paths["modelNode"]);
-        if (!index || *index > UINT32_MAX)
+    if (paths->is_object()) {
+        const auto index = core::json_access::member_as<std::uint64_t>(*paths, "modelNode");
+        const auto* paths_member = core::json_access::member(*paths, "paths");
+        if (!paths_member || !index || *index > UINT32_MAX)
             return false;
         model_node = static_cast<std::uint32_t>(*index);
-        auto nested = std::move(paths["paths"]);
-        paths = std::move(nested);
+        Json nested = *paths_member;
+        *paths = std::move(nested);
     }
-    if (!paths.is_array() || paths.size() > 8192)
+    if (!paths->is_array() || paths->size() > 8192)
         return false;
     std::vector<core::StageNodeAddress> addresses;
-    if (!paths.empty() && paths.front().is_string()) {
-        const auto address = parse_address(paths.dump().c_str(), standalone);
+    if (!paths->empty() && paths->array_range().begin()->is_string()) {
+        const auto address = parse_address(core::json_access::dump(*paths).c_str(), standalone);
         if (!address)
             return false;
         addresses.push_back(*address);
     } else
-        for (const auto& path : paths) {
-            const auto address = parse_address(path.dump().c_str(), standalone);
+        for (const auto& path : paths->array_range()) {
+            const auto address = parse_address(core::json_access::dump(path).c_str(), standalone);
             if (!address || std::ranges::find(addresses, *address) != addresses.end())
                 return false;
             addresses.push_back(*address);
@@ -1623,10 +1625,10 @@ void cancel(bool clear_released = false)
     }
 }
 
-nlohmann::json sample_value(const core::TransformOverride& sample)
+Json sample_value(const core::TransformOverride& sample)
 {
-    const auto vec = [](Vec3 value) { return nlohmann::json::array({value.x, value.y, value.z}); };
-    nlohmann::json result = nlohmann::json::object();
+    const auto vec = [](Vec3 value) { return Json::array({value.x, value.y, value.z}); };
+    Json result = Json::object();
     if (sample.position)
         result["position"] = vec(*sample.position);
     if (sample.rotation)
@@ -1640,7 +1642,7 @@ nlohmann::json sample_value(const core::TransformOverride& sample)
 
 const char* sample_json(const core::TransformOverride& sample)
 {
-    result_json = sample_value(sample).dump();
+    result_json = core::json_access::dump(sample_value(sample));
     return result_json.c_str();
 }
 
@@ -1648,43 +1650,46 @@ const char* group_json(const std::vector<ViewportEditOverlay::GroupSample>& samp
 {
     if (samples.empty())
         return "";
-    nlohmann::json transforms = nlohmann::json::array();
+    Json transforms = Json::array();
     for (const auto& sample : samples) {
-        nlohmann::json path = nlohmann::json::array();
+        Json path = Json::array();
         for (const auto& id : sample.source.path)
             path.push_back(id.text());
-        transforms.push_back(
-            {{"nodePath", std::move(path)}, {"transform", sample_value(sample.transform)}});
+        transforms.push_back(Json::object(
+            {{"nodePath", std::move(path)}, {"transform", sample_value(sample.transform)}}));
     }
-    result_json = nlohmann::json{{"kind", "group"}, {"transforms", std::move(transforms)}}.dump();
+    result_json = core::json_access::dump(
+        Json::object({{"kind", "group"}, {"transforms", std::move(transforms)}}));
     return result_json.c_str();
 }
 
 const char* bounds_json(const ViewportEditOverlay::BoundsSample& sample)
 {
     if (const auto& attachment = sample.attachment) {
-        nlohmann::json geometry;
+        Json geometry = Json::null();
         if (const auto* box = std::get_if<core::InputBox>(&attachment->geometry)) {
-            geometry = {{"kind", "input-box"},
-                        {"regionId", attachment->region->text()},
-                        {"minimum", {box->minimum.x, box->minimum.y, box->minimum.z}},
-                        {"maximum", {box->maximum.x, box->maximum.y, box->maximum.z}}};
+            geometry = Json::object(
+                {{"kind", "input-box"},
+                 {"regionId", attachment->region->text()},
+                 {"minimum", Json::array({box->minimum.x, box->minimum.y, box->minimum.z})},
+                 {"maximum", Json::array({box->maximum.x, box->maximum.y, box->maximum.z})}});
         } else {
             const auto r = std::get<Rect>(attachment->geometry);
-            geometry = {
-                {"kind", "drop-plane"},
-                {"bounds", {{"x", r.x}, {"y", r.y}, {"width", r.width}, {"height", r.height}}}};
+            geometry = Json::object(
+                {{"kind", "drop-plane"},
+                 {"bounds",
+                  Json::object(
+                      {{"x", r.x}, {"y", r.y}, {"width", r.width}, {"height", r.height}})}});
         }
-        result_json =
-            nlohmann::json{{"kind", "attachment"}, {"geometry", std::move(geometry)}}.dump();
+        result_json = core::json_access::dump(
+            Json::object({{"kind", "attachment"}, {"geometry", std::move(geometry)}}));
         return result_json.c_str();
     }
     const auto b = sample.bounds;
-    result_json =
-        nlohmann::json{
-            {"kind", "bounds"},
-            {"bounds", {{"x", b.x}, {"y", b.y}, {"width", b.width}, {"height", b.height}}}}
-            .dump();
+    result_json = core::json_access::dump(Json::object(
+        {{"kind", "bounds"},
+         {"bounds",
+          Json::object({{"x", b.x}, {"y", b.y}, {"width", b.width}, {"height", b.height}})}}));
     return result_json.c_str();
 }
 
@@ -1849,12 +1854,15 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_style(const char* style_json, in
         return 0;
     if (!style_json)
         return 0;
-    const auto json = nlohmann::json::parse(style_json, nullptr, false);
-    if (!json.is_object() || json.size() != 2 || !json.contains("world") ||
-        !json.contains("canvas"))
+    const auto json = core::json_access::parse(style_json);
+    if (!json || !json->is_object() || json->size() != 2)
         return 0;
-    const auto world = parse_world_style(json["world"]);
-    const auto canvas = parse_world_style(json["canvas"]);
+    const auto* world_member = core::json_access::member(*json, "world");
+    const auto* canvas_member = core::json_access::member(*json, "canvas");
+    if (!world_member || !canvas_member)
+        return 0;
+    const auto world = parse_world_style(*world_member);
+    const auto canvas = parse_world_style(*canvas_member);
     if (!world || !canvas)
         return 0;
     pending_viewport_styles = ViewportStyles{*world, *canvas};
@@ -1918,15 +1926,17 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     auto operation = parse_operation(tool, axis);
     if (!snap_json)
         return 0;
-    const auto json = nlohmann::json::parse(snap_json, nullptr, false);
+    const auto json = core::json_access::parse(snap_json);
+    if (!json)
+        return 0;
     std::optional<ViewportSnapConfig> snap;
-    if (!json.is_null()) {
-        if (!json.is_object() || json.size() != 4)
+    if (!json->is_null()) {
+        if (!json->is_object() || json->size() != 4)
             return 0;
-        const auto enabled = core::json_access::member_as<bool>(json, "enabled");
-        const auto move = core::json_access::member_as<float>(json, "moveStep");
-        const auto rotate = core::json_access::member_as<float>(json, "rotateStepDeg");
-        const auto scale = core::json_access::member_as<float>(json, "scaleStep");
+        const auto enabled = core::json_access::member_as<bool>(*json, "enabled");
+        const auto move = core::json_access::member_as<float>(*json, "moveStep");
+        const auto rotate = core::json_access::member_as<float>(*json, "rotateStepDeg");
+        const auto scale = core::json_access::member_as<float>(*json, "scaleStep");
         if (!enabled || !move || !rotate || !scale)
             return 0;
         snap = ViewportSnapConfig{*enabled, *move, *rotate, *scale};
@@ -2028,7 +2038,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_pick(const char* project
         if (!owner || owner->room != room.value())
             return "";
     }
-    nlohmann::json result = nullptr;
+    Json result = Json::null();
     if (const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y})) {
         const Rect visible_viewport{0, 0, frame.viewport.width, frame.viewport.height};
         std::vector<ViewportPickOutput> outputs;
@@ -2038,12 +2048,12 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_pick(const char* project
             outputs.push_back(make_pick_output(frame, output, false));
         if (const auto hit =
                 pick_room_mount(*frame.snapshot, outputs, visible_viewport, *point, room.value())) {
-            result = {{"slotId", hit->slot.text()}, {"stageId", hit->stage.text()}};
+            result = Json::object({{"slotId", hit->slot.text()}, {"stageId", hit->stage.text()}});
             if (hit->composition)
                 result["compositionId"] = hit->composition->text();
         }
     }
-    result_json = result.dump();
+    result_json = core::json_access::dump(result);
     return result_json.c_str();
 }
 
@@ -2056,7 +2066,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
     const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
     if (!view || view->generation != *configured_generation || !point || !frame)
         return "";
-    nlohmann::json path = nlohmann::json::array();
+    Json path = Json::array();
     std::vector<ViewportPickOutput> outputs;
     outputs.reserve(frame->outputs.size());
     for (const auto& output : frame->outputs)
@@ -2066,7 +2076,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
                                {0, 0, frame->viewport.width, frame->viewport.height}, *point)) {
         path = address_json(node->key.address);
     }
-    result_json = path.dump();
+    result_json = core::json_access::dump(path);
     return result_json.c_str();
 }
 
@@ -2089,11 +2099,11 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick_model_node(float x,
     for (const auto& stage : frame->snapshot->stages)
         for (const auto& node : stage.nodes)
             if (node.occurrence == hit->occurrence) {
-                const auto path = address_json(node.key.address);
+                const Json path = address_json(node.key.address);
                 if (path.empty())
                     return "";
-                result_json =
-                    nlohmann::json{{"nodePath", path}, {"modelNode", hit->model_node}}.dump();
+                result_json = core::json_access::dump(
+                    Json::object({{"nodePath", path}, {"modelNode", hit->model_node}}));
                 return result_json.c_str();
             }
     return "";
@@ -2279,7 +2289,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* acti
     if (mode == "update")
         return "[]";
     const auto selection = std::exchange(marquee, std::nullopt);
-    nlohmann::json paths = nlohmann::json::array();
+    Json paths = Json::array();
     for (const auto& output : frame->outputs) {
         if (output.surface || output.geometry.stage != selection->stage ||
             output.geometry.camera != selection->camera)
@@ -2302,7 +2312,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* acti
             }
         break;
     }
-    result_json = paths.dump();
+    result_json = core::json_access::dump(paths);
     return result_json.c_str();
 }
 
@@ -2488,7 +2498,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_project_canvas_point(float x,
         const auto projected = project_canvas_point(it->geometry, *point);
         if (!projected)
             return "";
-        result_json = nlohmann::json::array({projected->x, projected->y}).dump();
+        result_json = core::json_access::dump(Json::array({projected->x, projected->y}));
         return result_json.c_str();
     }
     return "";
@@ -2802,10 +2812,10 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_readout()
     const auto readout = overlay.readout();
     if (!readout)
         return "";
-    result_json = nlohmann::json{{"handle", readout->handle},
-                                 {"deltaSummary", readout->delta_summary},
-                                 {"localFallback", readout->local_fallback}}
-                      .dump();
+    result_json =
+        core::json_access::dump(Json::object({{"handle", readout->handle},
+                                              {"deltaSummary", readout->delta_summary},
+                                              {"localFallback", readout->local_fallback}}));
     return result_json.c_str();
 }
 
@@ -2821,10 +2831,8 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_update(float x, float y,
         const auto sample = overlay.active_model_commit();
         if (!sample)
             return "";
-        result_json = nlohmann::json{{"kind", "model-node"},
-                                     {"key", *key},
-                                     {"transform", sample_value(*sample)}}
-                          .dump();
+        result_json = core::json_access::dump(Json::object(
+            {{"kind", "model-node"}, {"key", *key}, {"transform", sample_value(*sample)}}));
         return result_json.c_str();
     }
     const auto samples = overlay.samples(*generation);
@@ -2866,10 +2874,10 @@ noveltea_viewport_edit_release(float x, float y, const char* overlay_id, unsigne
     }
     generation.reset();
     if (model_key && model_commit) {
-        result_json = nlohmann::json{{"kind", "model-node"},
-                                     {"key", *model_key},
-                                     {"transform", sample_value(*model_commit)}}
-                          .dump();
+        result_json =
+            core::json_access::dump(Json::object({{"kind", "model-node"},
+                                                  {"key", *model_key},
+                                                  {"transform", sample_value(*model_commit)}}));
         return result_json.c_str();
     }
     return sample_json(*sample);
@@ -2945,12 +2953,12 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
         view->record_id != record || view->revision != revision ||
         composition_owner != view->composition_owner)
         return 0;
-    const auto ids = nlohmann::json::parse(retired, nullptr, false);
-    if (!ids.is_array() || ids.size() > 8192)
+    const auto ids = core::json_access::parse(retired);
+    if (!ids || !ids->is_array() || ids->size() > 8192)
         return 0;
     std::vector<std::string> retired_ids;
-    retired_ids.reserve(ids.size());
-    for (const auto& id : ids) {
+    retired_ids.reserve(ids->size());
+    for (const auto& id : ids->array_range()) {
         auto value = core::json_access::get<std::string>(id);
         if (!value)
             return 0;

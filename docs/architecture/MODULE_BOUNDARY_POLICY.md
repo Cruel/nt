@@ -31,7 +31,7 @@ enforces these direct dependency directions:
 
 The same direction applies to resolved NovelTea include directives and explicit CMake target edges.
 Lower modules may not acquire host/backend dependencies indirectly through a source include. Content
-may include nlohmann-json and miniz headers and link their approved private compile targets.
+may include jsoncons and miniz headers and link their approved private compile targets.
 `script_lua` may include and link Lua/sol2. Domain, runtime, and presentation do not admit those or
 SDL, bgfx/bimg/bx, RmlUi, ImGui, miniaudio, or text-backend includes. Engine owns those backend
 families and full Twink.

@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -27,7 +28,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -619,23 +620,24 @@ CompiledProject placement_independent_order_project(bool move_lower_occurrence)
         "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
-    auto document = nlohmann::json::parse(source);
+    auto document = noveltea::core::json_access::parse(source).value();
 
     auto& stage_defs = document["stages"];
-    auto stage = std::ranges::find_if(
-        stage_defs, [](const auto& value) { return value["id"] == "room:start:default"; });
-    REQUIRE(stage != stage_defs.end());
+    auto stage =
+        std::find_if((stage_defs).array_range().begin(), (stage_defs).array_range().end(),
+                     [](const auto& value) { return value["id"] == "room:start:default"; });
+    REQUIRE(stage != (stage_defs).array_range().end());
     auto& nodes = (*stage)["nodes"];
-    auto slot = std::ranges::find_if(
-        nodes, [](const auto& value) { return value["id"] == "key-placement"; });
-    REQUIRE(slot != nodes.end());
+    auto slot = std::find_if((nodes).array_range().begin(), (nodes).array_range().end(),
+                             [](const auto& value) { return value["id"] == "key-placement"; });
+    REQUIRE(slot != (nodes).array_range().end());
     (*slot)["painterOrder"] = 20;
     auto second_slot = *slot;
     second_slot["id"] = "alternate-placement";
     second_slot["painterOrder"] = 10;
     second_slot.erase("canvasLayout");
     if (move_lower_occurrence)
-        second_slot["transform"]["position"] = {1344, 108, 0};
+        second_slot["transform"]["position"] = jsoncons::json::array({1344, 108, 0});
     nodes.push_back(std::move(second_slot));
     auto& claims = document["roomStageMounts"]["start"][0]["slotClaims"];
     REQUIRE(claims.size() == 1);
@@ -643,21 +645,22 @@ CompiledProject placement_independent_order_project(bool move_lower_occurrence)
 
     auto& instances = document["interactableInstances"];
     const auto original =
-        std::find_if(instances.begin(), instances.end(),
-                     [](const nlohmann::json& value) { return value["id"] == "key"; });
-    REQUIRE(original != instances.end());
+        std::find_if((instances).array_range().begin(), (instances).array_range().end(),
+                     [](const jsoncons::json& value) { return value["id"] == "key"; });
+    REQUIRE(original != (instances).array_range().end());
     auto second = *original;
     second["id"] = "key-2";
     instances.push_back(std::move(second));
 
-    claims.push_back(
-        {{"node", nlohmann::json::array({"alternate-placement"})},
+    claims.push_back(jsoncons::json::object(
+        {{"node", jsoncons::json::array({"alternate-placement"})},
          {"placementId", "alternate-placement"},
-         {"occupants",
-          nlohmann::json::array({{{"condition", {{"kind", "always"}}},
-                                  {"id", "key-2"},
-                                  {"interactable", {{"id", "key-2"}, {"kind", "interactable"}}},
-                                  {"visible", true}}})}});
+         {"occupants", jsoncons::json::array({jsoncons::json::object(
+                           {{"condition", jsoncons::json::object({{"kind", "always"}})},
+                            {"id", "key-2"},
+                            {"interactable",
+                             jsoncons::json::object({{"id", "key-2"}, {"kind", "interactable"}})},
+                            {"visible", true}})})}}));
 
     auto decoded = decode_compiled_project(document, "placement-independent-order.json");
     REQUIRE(decoded);

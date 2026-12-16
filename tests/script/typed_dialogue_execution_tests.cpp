@@ -13,14 +13,14 @@
 #include <string>
 #include <string_view>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace noveltea::script::test {
 namespace {
 
 using TypedExecutionKernel = runtime::RuntimeExecutor;
 
-nlohmann::json load_document(std::string_view filename)
+jsoncons::json load_document(std::string_view filename)
 {
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -28,23 +28,23 @@ nlohmann::json load_document(std::string_view filename)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     return document;
 }
 
-core::CompiledProject decode_document(nlohmann::json document, std::string_view source_name)
+core::CompiledProject decode_document(jsoncons::json document, std::string_view source_name)
 {
     auto decoded = core::decode_compiled_project(document, std::string(source_name));
     REQUIRE(decoded);
     return std::move(decoded).value();
 }
 
-nlohmann::json& definition_by_id(nlohmann::json& definitions, std::string_view collection,
+jsoncons::json& definition_by_id(jsoncons::json& definitions, std::string_view collection,
                                  std::string_view id)
 {
-    for (auto& definition : definitions[std::string(collection)]) {
-        if (definition["id"].get<std::string>() == id)
+    for (auto& definition : (definitions[std::string(collection)]).array_range()) {
+        if (definition["id"].as<std::string>() == id)
             return definition;
     }
     FAIL("Compiled fixture definition is missing");
@@ -129,12 +129,12 @@ void progress_intro_to_choice(TypedExecutionKernel& kernel)
     REQUIRE(core::flow_blocker_kind(active_blocker(kernel)) == core::FlowBlockerKind::Input);
 }
 
-nlohmann::json minimal_dialogue_program(std::string_view log_mode, bool line_logged,
+jsoncons::json minimal_dialogue_program(std::string_view log_mode, bool line_logged,
                                         bool choice_logged,
                                         std::string_view line_effect_source = {})
 {
-    auto program = nlohmann::json::parse(
-        R"json({
+    auto program = noveltea::core::json_access::parse(
+                       R"json({
           "blocks": [
             {
               "defaultSpeaker": null,
@@ -188,18 +188,19 @@ nlohmann::json minimal_dialogue_program(std::string_view log_mode, bool line_log
             }
           ],
           "entryBlockId": "start"
-        })json",
-        nullptr, false);
-    REQUIRE_FALSE(program.is_discarded());
+        })json")
+                       .value();
+
     program["blocks"][0]["segments"][0]["logged"] = line_logged;
     program["edges"][1]["logged"] = choice_logged;
     if (!line_effect_source.empty()) {
-        program["blocks"][0]["segments"][0]["effects"] =
-            nlohmann::json::array({{{"id", "line-effect"},
-                                    {"kind", "run-lua"},
-                                    {"source", std::string(line_effect_source)}}});
+        program["blocks"][0]["segments"][0]["effects"] = jsoncons::json::array(
+            {jsoncons::json::object({{"id", "line-effect"},
+                                     {"kind", "run-lua"},
+                                     {"source", std::string(line_effect_source)}})});
     }
-    program["settings"] = {{"logMode", std::string(log_mode)}, {"showDisabledChoices", true}};
+    program["settings"] =
+        jsoncons::json::object({{"logMode", std::string(log_mode)}, {"showDisabledChoices", true}});
     return program;
 }
 
@@ -212,11 +213,12 @@ core::CompiledProject make_minimal_dialogue_project(std::string_view log_mode, b
     auto program =
         minimal_dialogue_program(log_mode, line_logged, choice_logged, line_effect_source);
     intro["program"] = std::move(program);
-    intro["settings"] = intro["program"]["settings"];
+    intro["settings"] = jsoncons::json(intro.at("program").at("settings"));
     intro["program"].erase("settings");
-    intro["completion"] = {{"kind", "end"}};
-    document["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+    intro["completion"] = jsoncons::json::object({{"kind", "end"}});
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
     return decode_document(std::move(document), "minimal-dialogue-runtime.json");
 }
 
@@ -321,10 +323,10 @@ TEST_CASE("Dialogue Window retains inherited presentation and bounds entries ind
     dialogue["windowPolicy"] = "append";
     dialogue["includeChoicesInWindow"] = true;
     dialogue["maxWindowEntries"] = 3;
-    dialogue["meta"] = {{"base", true}, {"tone", "dialogue"}};
+    dialogue["meta"] = jsoncons::json::object({{"base", true}, {"tone", "dialogue"}});
     auto& block = dialogue["program"]["blocks"][0];
-    block["meta"] = {{"tone", "block"}};
-    block["segments"][2]["meta"] = {{"tone", "line"}};
+    block["meta"] = jsoncons::json::object({{"tone", "block"}});
+    block["segments"][2]["meta"] = jsoncons::json::object({{"tone", "line"}});
     SECTION("clear-before-append on the next line")
     {
         dialogue["program"]["blocks"][3]["segments"][0]["clearWindow"] = true;
@@ -332,8 +334,9 @@ TEST_CASE("Dialogue Window retains inherited presentation and bounds entries ind
     SECTION("explicit clear-window segment")
     {
         auto& segments = dialogue["program"]["blocks"][3]["segments"];
-        segments.insert(segments.begin(),
-                        nlohmann::json{{"id", "clear-window"}, {"kind", "clear-window"}});
+        segments.insert((segments).array_range().begin(),
+                        jsoncons::json(jsoncons::json::object(
+                            {{"id", "clear-window"}, {"kind", "clear-window"}})));
     }
     auto project = decode_document(std::move(document), "dialogue-window.json");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
@@ -390,30 +393,40 @@ TEST_CASE("Dialogue nested If resumes a yielding command without re-evaluating t
     auto document = load_document("dialogue-program.json");
     auto& intro = definition_by_id(document["definitions"], "dialogues", "intro");
     auto program = minimal_dialogue_program("everything", true, true);
-    program["blocks"][0]["segments"][0]["effects"] = nlohmann::json::array({
-        {{"id", "branch"},
-         {"kind", "if"},
-         {"condition", {{"kind", "always"}}},
-         {"then",
-          nlohmann::json::array({
-              {{"id", "yield"}, {"kind", "run-lua"}, {"source", "yielding_dialogue_effect()"}},
-              {{"id", "nested-after"},
-               {"kind", "notify"},
-               {"message",
-                {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "nested-after"}}}}}},
-          })},
-         {"else", nlohmann::json::array()}},
-        {{"id", "root-after"},
-         {"kind", "notify"},
-         {"message",
-          {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "root-after"}}}}}},
+    program["blocks"][0]["segments"][0]["effects"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "branch"},
+             {"kind", "if"},
+             {"condition", jsoncons::json::object({{"kind", "always"}})},
+             {"then", jsoncons::json::array({
+                          jsoncons::json::object({{"id", "yield"},
+                                                  {"kind", "run-lua"},
+                                                  {"source", "yielding_dialogue_effect()"}}),
+                          jsoncons::json::object(
+                              {{"id", "nested-after"},
+                               {"kind", "notify"},
+                               {"message", jsoncons::json::object(
+                                               {{"markup", "plain"},
+                                                {"source", jsoncons::json::object(
+                                                               {{"kind", "inline"},
+                                                                {"text", "nested-after"}})}})}}),
+                      })},
+             {"else", jsoncons::json::array()}}),
+        jsoncons::json::object(
+            {{"id", "root-after"},
+             {"kind", "notify"},
+             {"message", jsoncons::json::object(
+                             {{"markup", "plain"},
+                              {"source", jsoncons::json::object(
+                                             {{"kind", "inline"}, {"text", "root-after"}})}})}}),
     });
     intro["program"] = std::move(program);
-    intro["settings"] = intro["program"]["settings"];
+    intro["settings"] = jsoncons::json(intro.at("program").at("settings"));
     intro["program"].erase("settings");
-    intro["completion"] = {{"kind", "end"}};
-    document["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+    intro["completion"] = jsoncons::json::object({{"kind", "end"}});
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
 
     auto project = decode_document(std::move(document), "nested-dialogue-command.json");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
@@ -555,7 +568,7 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
     install_dialogue_functions(fixture.runtime);
     auto document = load_document("dialogue-program.json");
     auto& hero = definition_by_id(document["definitions"], "characters", "hero");
-    auto angry = hero["expressions"][0];
+    auto angry = jsoncons::json(hero["expressions"][0]);
     angry["id"] = "angry";
     hero["expressions"].push_back(std::move(angry));
     auto rival = hero;
@@ -563,61 +576,69 @@ TEST_CASE("typed Dialogue Stage and Media Slots are self-contained retained pres
     document["definitions"]["characters"].push_back(std::move(rival));
 
     auto& intro = definition_by_id(document["definitions"], "dialogues", "intro");
-    intro["stageSlots"] = nlohmann::json::array({
-        {{"id", "speaker-left"},
-         {"speakerSync", true},
-         {"initial",
-          {{"character", {{"kind", "character"}, {"id", "hero"}}},
-           {"profileId", "stage"},
-           {"poseId", "default"},
-           {"expressionId", "neutral"},
-           {"appearanceId", nullptr},
-           {"position", "left"},
-           {"offset", {{"x", 0.0}, {"y", 0.0}}},
-           {"scale", 1.0},
-           {"visible", true}}}},
+    intro["stageSlots"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "speaker-left"},
+             {"speakerSync", true},
+             {"initial",
+              jsoncons::json::object(
+                  {{"character", jsoncons::json::object({{"kind", "character"}, {"id", "hero"}})},
+                   {"profileId", "stage"},
+                   {"poseId", "default"},
+                   {"expressionId", "neutral"},
+                   {"appearanceId", nullptr},
+                   {"position", "left"},
+                   {"offset", jsoncons::json::object({{"x", 0.0}, {"y", 0.0}})},
+                   {"scale", 1.0},
+                   {"visible", true}})}}),
     });
-    intro["mediaSlots"] = nlohmann::json::array({
-        {{"id", "portrait"},
-         {"visible", true},
-         {"initial",
-          {{"kind", "character"},
-           {"character", {{"kind", "character"}, {"id", "hero"}}},
-           {"profileId", "stage"},
-           {"poseId", "default"},
-           {"expressionId", "neutral"},
-           {"appearanceId", nullptr}}}},
+    intro["mediaSlots"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "portrait"},
+             {"visible", true},
+             {"initial",
+              jsoncons::json::object(
+                  {{"kind", "character"},
+                   {"character", jsoncons::json::object({{"kind", "character"}, {"id", "hero"}})},
+                   {"profileId", "stage"},
+                   {"poseId", "default"},
+                   {"expressionId", "neutral"},
+                   {"appearanceId", nullptr}})}}),
     });
     auto& first_line = intro["program"]["blocks"][0]["segments"][0];
-    first_line["cues"] = nlohmann::json::array({
-        {{"id", "stage-update"},
-         {"kind", "stage"},
-         {"position", {{"offset", 0}, {"order", 0}}},
-         {"mutation",
-          {{"slotId", "speaker-left"},
-           {"action", "update"},
-           {"position", "right"},
-           {"offset", {{"x", 5.0}, {"y", -3.0}}},
-           {"scale", 1.2}}}},
-        {{"id", "speaker-expression"},
-         {"kind", "speaker-expression"},
-         {"position", {{"offset", 0}, {"order", 1}}},
-         {"expressionId", "angry"}},
-        {{"id", "media-hide"},
-         {"kind", "media"},
-         {"position", {{"offset", 0}, {"order", 2}}},
-         {"mutation", {{"slotId", "portrait"}, {"action", "hide"}}}},
+    first_line["cues"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "stage-update"},
+             {"kind", "stage"},
+             {"position", jsoncons::json::object({{"offset", 0}, {"order", 0}})},
+             {"mutation",
+              jsoncons::json::object({{"slotId", "speaker-left"},
+                                      {"action", "update"},
+                                      {"position", "right"},
+                                      {"offset", jsoncons::json::object({{"x", 5.0}, {"y", -3.0}})},
+                                      {"scale", 1.2}})}}),
+        jsoncons::json::object({{"id", "speaker-expression"},
+                                {"kind", "speaker-expression"},
+                                {"position", jsoncons::json::object({{"offset", 0}, {"order", 1}})},
+                                {"expressionId", "angry"}}),
+        jsoncons::json::object(
+            {{"id", "media-hide"},
+             {"kind", "media"},
+             {"position", jsoncons::json::object({{"offset", 0}, {"order", 2}})},
+             {"mutation", jsoncons::json::object({{"slotId", "portrait"}, {"action", "hide"}})}}),
     });
     auto& second_line = intro["program"]["blocks"][0]["segments"][1];
-    second_line["cues"] = nlohmann::json::array({
-        {{"id", "stage-rival"},
-         {"kind", "stage"},
-         {"position", {{"offset", 0}, {"order", 0}}},
-         {"mutation",
-          {{"slotId", "speaker-left"},
-           {"action", "update"},
-           {"character", {{"kind", "character"}, {"id", "rival"}}},
-           {"position", "center"}}}},
+    second_line["cues"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "stage-rival"},
+             {"kind", "stage"},
+             {"position", jsoncons::json::object({{"offset", 0}, {"order", 0}})},
+             {"mutation",
+              jsoncons::json::object(
+                  {{"slotId", "speaker-left"},
+                   {"action", "update"},
+                   {"character", jsoncons::json::object({{"kind", "character"}, {"id", "rival"}})},
+                   {"position", "center"}})}}),
     });
 
     auto project = decode_document(std::move(document), "dialogue-presentation.json");
@@ -734,23 +755,28 @@ TEST_CASE("typed Dialogue nested Return resumes its caller and failed effects do
         auto& intro = definition_by_id(document["definitions"], "dialogues", "intro");
         intro["program"] = minimal_dialogue_program("nothing", false, false);
         intro["program"].erase("settings");
-        intro["settings"] = {{"logMode", "nothing"}, {"showDisabledChoices", true}};
-        intro["completion"] = {{"kind", "return"}};
+        intro["settings"] =
+            jsoncons::json::object({{"logMode", "nothing"}, {"showDisabledChoices", true}});
+        intro["completion"] = jsoncons::json::object({{"kind", "return"}});
         auto& opening = definition_by_id(document["definitions"], "scenes", "opening");
-        opening["program"]["events"] = nlohmann::json::array({
-            {{"id", "call"},
-             {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-             {"completionDependencies", nlohmann::json::array()},
-             {"instruction",
-              {{"autosaveSafePoint", false},
-               {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}},
-               {"id", "call"},
-               {"kind", "call-dialogue"},
-               {"startBlockId", "final"}}}},
+        opening["program"]["events"] = jsoncons::json::array({
+            jsoncons::json::object(
+                {{"id", "call"},
+                 {"timeline",
+                  jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+                 {"completionDependencies", jsoncons::json::array()},
+                 {"instruction",
+                  jsoncons::json::object({{"autosaveSafePoint", false},
+                                          {"dialogue", jsoncons::json::object({{"kind", "dialogue"},
+                                                                               {"id", "intro"}})},
+                                          {"id", "call"},
+                                          {"kind", "call-dialogue"},
+                                          {"startBlockId", "final"}})}}),
         });
-        opening["terminal"] = {{"kind", "complete-game"}};
-        document["entrypoint"] = {{"kind", "scene"},
-                                  {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+        document["entrypoint"] = jsoncons::json::object(
+            {{"kind", "scene"},
+             {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
         auto project = decode_document(std::move(document), "dialogue-nested-return.json");
         auto created = test_support::create_execution_kernel(project, fixture.runtime);
         REQUIRE(created);

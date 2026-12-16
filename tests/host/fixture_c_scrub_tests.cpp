@@ -9,7 +9,7 @@
 
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <array>
 #include <cmath>
@@ -20,13 +20,13 @@
 
 namespace noveltea::host {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 Json load_json(const std::filesystem::path& path)
 {
     std::ifstream input(path);
     REQUIRE(input.good());
-    return Json::parse(input);
+    return noveltea::core::json_access::parse(input).value();
 }
 
 struct EngineShutdown {
@@ -85,23 +85,28 @@ TEST_CASE("Fixture C focused presenter random access pixel readback", "[fixture-
     Json display = settings.at("display");
     display["accessibility"] = settings.at("accessibility");
     Json mounts = Json::array();
-    for (const auto& mount : game.at("roomStageMounts").at("hall"))
-        mounts.push_back({{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}});
-    const Json document = {{"schema", "noveltea.stage-preview"},
-                           {"environment",
-                            {{"profile",
-                              {{"name", "project"},
-                               {"nativeResolution", {{"width", 1920}, {"height", 1080}}},
-                               {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}}}},
-                             {"project", display}}},
-                           {"stages", game.at("stages")},
-                           {"compositions", game.at("compositions")},
-                           {"mounts", mounts},
-                           {"motionTracks", game.at("motionTracks")},
-                           {"animations", game.at("resources").at("animations")},
-                           {"layouts", Json::array()},
-                           {"shaderMaterials", materials},
-                           {"sampleTimeMs", 0}};
+    for (const auto& mount : (game.at("roomStageMounts").at("hall")).array_range())
+        mounts.push_back(jsoncons::json::object(
+            {{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}}));
+    const Json document = jsoncons::json::object(
+        {{"schema", "noveltea.stage-preview"},
+         {"environment",
+          jsoncons::json::object(
+              {{"profile", jsoncons::json::object(
+                               {{"name", "project"},
+                                {"nativeResolution",
+                                 jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+                                {"scalePolicy", jsoncons::json::object(
+                                                    {{"ui", "inherit"}, {"text", "inherit"}})}})},
+               {"project", display}})},
+         {"stages", game.at("stages")},
+         {"compositions", game.at("compositions")},
+         {"mounts", mounts},
+         {"motionTracks", game.at("motionTracks")},
+         {"animations", game.at("resources").at("animations")},
+         {"layouts", Json::array()},
+         {"shaderMaterials", materials},
+         {"sampleTimeMs", 0}});
     core::editor::FocusedEditorDocumentRequest request{
         .request_id = "fixture-c",
         .apply_sequence = 1,
@@ -112,24 +117,24 @@ TEST_CASE("Fixture C focused presenter random access pixel readback", "[fixture-
         .revision = "sha256:" + std::string(64, 'a'),
         .resource_revision = "sha256:" + std::string(64, 'b'),
         .resources = {},
-        .data_json = document.dump(),
+        .data_json = noveltea::core::json_access::dump(document),
         .room_adapter = false};
-    for (const auto& resource : resources) {
+    for (const auto& resource : (resources).array_range()) {
         core::editor::FocusedEditorManifestProjection entry{
-            .resource_id = resource.at("resourceId"),
-            .source_kind = resource.at("sourceKind"),
-            .logical_path = resource.at("logicalPath"),
-            .content_hash = resource.at("contentHash"),
-            .byte_size = resource.at("byteSize"),
-            .kind = resource.at("kind")};
+            .resource_id = resource.at("resourceId").as<std::string>(),
+            .source_kind = resource.at("sourceKind").as<std::string>(),
+            .logical_path = resource.at("logicalPath").as<std::string>(),
+            .content_hash = resource.at("contentHash").as<std::string>(),
+            .byte_size = resource.at("byteSize").as<std::uint64_t>(),
+            .kind = resource.at("kind").as<std::string>()};
         if (entry.source_kind == "authoring-asset") {
-            entry.asset_id = resource.at("assetId").get<std::string>();
-            entry.sampling = resource.at("sampling").get<std::string>();
-            entry.width = resource.at("width");
-            entry.height = resource.at("height");
+            entry.asset_id = resource.at("assetId").as<std::string>();
+            entry.sampling = resource.at("sampling").as<std::string>();
+            entry.width = resource.at("width").as<std::uint32_t>();
+            entry.height = resource.at("height").as<std::uint32_t>();
         } else {
-            entry.shader_id = resource.at("shaderId").get<std::string>();
-            entry.shader_stage = resource.at("shaderStage").get<std::string>();
+            entry.shader_id = resource.at("shaderId").as<std::string>();
+            entry.shader_stage = resource.at("shaderStage").as<std::string>();
             entry.shader_variant = core::editor::EditorPreviewShaderVariant::Glsl330;
         }
         request.resources.push_back(std::move(entry));
@@ -212,13 +217,13 @@ TEST_CASE("Fixture C focused presenter random access pixel readback", "[fixture-
     // resources and mount inputs, removing only the three driver definitions.
     // Equality of every byte is stronger than the RGB-region tolerance.
     auto neutral_document = document;
-    for (auto& composition : neutral_document["compositions"])
-        for (auto& node : composition["nodes"])
+    for (auto& composition : (neutral_document["compositions"]).array_range())
+        for (auto& node : (composition["nodes"]).array_range())
             node.erase("reactiveDrivers");
     neutral_request.request_id = "fixture-c-neutral-control";
     neutral_request.apply_sequence = 2;
     neutral_request.revision = "sha256:" + std::string(64, 'c');
-    neutral_request.data_json = neutral_document.dump();
+    neutral_request.data_json = noveltea::core::json_access::dump(neutral_document);
     REQUIRE(preview.apply_focused_editor_document(std::move(neutral_request)));
     for (int frame = 0; frame < 120; ++frame) {
         REQUIRE(engine.tick());
@@ -249,7 +254,7 @@ TEST_CASE("Fixture E inline and standalone Stage absolute scrub", "[.][fixture-e
     REQUIRE(output);
     const std::filesystem::path root(directory);
     auto decoded = core::editor::decode_focused_editor_document_request_text(
-        load_json(root / "focused-document.json").dump());
+        noveltea::core::json_access::dump(load_json(root / "focused-document.json")));
     REQUIRE(decoded);
     auto request = std::move(decoded).value();
     REQUIRE_FALSE(request.static_only);
@@ -316,7 +321,7 @@ TEST_CASE("Focused Typography playback uses native page and hard-wait state",
     REQUIRE(directory);
     const std::filesystem::path root(directory);
     auto decoded = core::editor::decode_focused_editor_document_request_text(
-        load_json(root / "focused-document.json").dump());
+        noveltea::core::json_access::dump(load_json(root / "focused-document.json")));
     REQUIRE(decoded);
     auto request = std::move(decoded).value();
     REQUIRE(request.text_style_adapter);
@@ -397,7 +402,8 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     REQUIRE(directory != nullptr);
     const std::filesystem::path root(directory);
     const auto envelope = load_json(root / "focused-document.json");
-    auto decoded = core::editor::decode_focused_editor_document_request_text(envelope.dump());
+    auto decoded = core::editor::decode_focused_editor_document_request_text(
+        noveltea::core::json_access::dump(envelope));
     REQUIRE(decoded);
     auto request = std::move(decoded).value();
     REQUIRE_FALSE(request.static_only);
@@ -527,12 +533,12 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
 
     // A candidate referencing a missing Font Family must not replace the
     // previously admitted text or its resource lease set.
-    auto data = Json::parse(rejected.data_json);
+    auto data = noveltea::core::json_access::parse(rejected.data_json).value();
     data["typography"]["styles"]["caption-style"]["fontFamily"] = "not-admitted";
     rejected.apply_sequence = generation + 1;
     rejected.request_id = "invalid-text-candidate";
     rejected.revision = "sha256:" + std::string(64, 'c');
-    rejected.data_json = data.dump();
+    rejected.data_json = noveltea::core::json_access::dump(data);
     (void)preview.apply_focused_editor_document(std::move(rejected));
     for (int frame = 0; frame < 20; ++frame)
         REQUIRE(engine.tick());

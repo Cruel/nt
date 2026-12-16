@@ -6,12 +6,12 @@ namespace noveltea::core::compiled::wire::detail {
 namespace {
 
 std::optional<std::vector<SceneInputBinding>>
-decode_dialogue_scene_input_bindings(Decoder& decoder, const nlohmann::json& value,
+decode_dialogue_scene_input_bindings(Decoder& decoder, const jsoncons::json& value,
                                      std::string_view pointer)
 {
     return decoder.array<SceneInputBinding>(
         value, pointer,
-        [&](const nlohmann::json& binding,
+        [&](const jsoncons::json& binding,
             const std::string& binding_pointer) -> std::optional<SceneInputBinding> {
             if (!decoder.object(binding, binding_pointer, {"inputId", "value"}))
                 return std::nullopt;
@@ -31,7 +31,7 @@ decode_dialogue_scene_input_bindings(Decoder& decoder, const nlohmann::json& val
 }
 
 std::optional<ActorPosition> decode_dialogue_actor_position(Decoder& decoder,
-                                                            const nlohmann::json& value,
+                                                            const jsoncons::json& value,
                                                             std::string_view pointer)
 {
     return decoder.enumeration<ActorPosition>(value, pointer,
@@ -41,7 +41,7 @@ std::optional<ActorPosition> decode_dialogue_actor_position(Decoder& decoder,
 }
 
 std::optional<DialogueSlotMutationAction>
-decode_dialogue_slot_action(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_slot_action(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     return decoder.enumeration<DialogueSlotMutationAction>(
         value, pointer,
@@ -52,7 +52,7 @@ decode_dialogue_slot_action(Decoder& decoder, const nlohmann::json& value, std::
 }
 
 std::optional<DialogueMediaContent>
-decode_dialogue_media(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_media(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected Dialogue media content object.", std::string(pointer));
@@ -116,7 +116,7 @@ decode_dialogue_media(Decoder& decoder, const nlohmann::json& value, std::string
 }
 
 std::optional<DialogueStageSlotState>
-decode_dialogue_stage_state(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_stage_state(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
                         {"appearanceId", "character", "expressionId", "offset", "poseId",
@@ -188,17 +188,17 @@ struct DecodedDialogueLinePresentation {
 };
 
 std::optional<DecodedDialogueLinePresentation>
-decode_dialogue_line_presentation(Decoder& decoder, const nlohmann::json& value,
+decode_dialogue_line_presentation(Decoder& decoder, const jsoncons::json& value,
                                   std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"media", "speakerExpressionId", "stage"}))
         return std::nullopt;
-    const auto speaker_expression_it = value.find("speakerExpressionId");
+    const auto* speaker_expression_it = json_access::member(value, "speakerExpressionId");
     const auto* stage_value = decoder.member(value, "stage", pointer);
     const auto* media_value = decoder.member(value, "media", pointer);
     std::optional<CharacterExpressionId> speaker_expression;
     bool speaker_expression_ok = true;
-    if (speaker_expression_it != value.end()) {
+    if (speaker_expression_it) {
         speaker_expression = decoder.id<CharacterExpressionId>(
             *speaker_expression_it, pointer_child(pointer, "speakerExpressionId"));
         speaker_expression_ok = speaker_expression.has_value();
@@ -207,7 +207,7 @@ decode_dialogue_line_presentation(Decoder& decoder, const nlohmann::json& value,
         stage_value
             ? decoder.array<DialogueStageMutation>(
                   *stage_value, pointer_child(pointer, "stage"),
-                  [&](const nlohmann::json& mutation,
+                  [&](const jsoncons::json& mutation,
                       const std::string& mutation_pointer) -> std::optional<DialogueStageMutation> {
                       if (!mutation.is_object()) {
                           decoder.error(k_code_type, "Expected Dialogue Stage mutation object.",
@@ -243,7 +243,7 @@ decode_dialogue_line_presentation(Decoder& decoder, const nlohmann::json& value,
                           .offset = std::nullopt,
                           .scale = std::nullopt,
                       };
-                      if (const auto it = mutation.find("character"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "character")) {
                           auto decoded = decode_reference<CharacterId>(
                               decoder, *it, pointer_child(mutation_pointer, "character"),
                               "character");
@@ -251,28 +251,28 @@ decode_dialogue_line_presentation(Decoder& decoder, const nlohmann::json& value,
                               return std::nullopt;
                           result.character = std::move(*decoded);
                       }
-                      if (const auto it = mutation.find("profileId"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "profileId")) {
                           auto decoded = decoder.id<CharacterPresentationProfileId>(
                               *it, pointer_child(mutation_pointer, "profileId"));
                           if (!decoded)
                               return std::nullopt;
                           result.profile_id = std::move(*decoded);
                       }
-                      if (const auto it = mutation.find("poseId"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "poseId")) {
                           auto decoded = decoder.id<CharacterPoseId>(
                               *it, pointer_child(mutation_pointer, "poseId"));
                           if (!decoded)
                               return std::nullopt;
                           result.pose_id = std::move(*decoded);
                       }
-                      if (const auto it = mutation.find("expressionId"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "expressionId")) {
                           auto decoded = decoder.id<CharacterExpressionId>(
                               *it, pointer_child(mutation_pointer, "expressionId"));
                           if (!decoded)
                               return std::nullopt;
                           result.expression_id = std::move(*decoded);
                       }
-                      if (const auto it = mutation.find("appearanceId"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "appearanceId")) {
                           if (it->is_null()) {
                               result.appearance_id = std::optional<CharacterAppearanceId>{};
                           } else {
@@ -284,21 +284,21 @@ decode_dialogue_line_presentation(Decoder& decoder, const nlohmann::json& value,
                                   std::optional<CharacterAppearanceId>{std::move(*decoded)};
                           }
                       }
-                      if (const auto it = mutation.find("position"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "position")) {
                           auto decoded = decode_dialogue_actor_position(
                               decoder, *it, pointer_child(mutation_pointer, "position"));
                           if (!decoded)
                               return std::nullopt;
                           result.position = *decoded;
                       }
-                      if (const auto it = mutation.find("offset"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "offset")) {
                           auto decoded = decode_vector2(decoder, *it,
                                                         pointer_child(mutation_pointer, "offset"));
                           if (!decoded)
                               return std::nullopt;
                           result.offset = *decoded;
                       }
-                      if (const auto it = mutation.find("scale"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "scale")) {
                           auto decoded =
                               decoder.finite_number(*it, pointer_child(mutation_pointer, "scale"));
                           if (!decoded || *decoded <= 0.0) {
@@ -316,7 +316,7 @@ decode_dialogue_line_presentation(Decoder& decoder, const nlohmann::json& value,
         media_value
             ? decoder.array<DialogueMediaMutation>(
                   *media_value, pointer_child(pointer, "media"),
-                  [&](const nlohmann::json& mutation,
+                  [&](const jsoncons::json& mutation,
                       const std::string& mutation_pointer) -> std::optional<DialogueMediaMutation> {
                       if (!mutation.is_object()) {
                           decoder.error(k_code_type, "Expected Dialogue Media mutation object.",
@@ -339,7 +339,7 @@ decode_dialogue_line_presentation(Decoder& decoder, const nlohmann::json& value,
                           return std::nullopt;
                       DialogueMediaMutation result{
                           .slot_id = std::move(*slot), .action = *action, .content = std::nullopt};
-                      if (const auto it = mutation.find("content"); it != mutation.end()) {
+                      if (const auto* it = json_access::member(mutation, "content")) {
                           auto decoded = decode_dialogue_media(
                               decoder, *it, pointer_child(mutation_pointer, "content"));
                           if (!decoded)
@@ -356,7 +356,7 @@ decode_dialogue_line_presentation(Decoder& decoder, const nlohmann::json& value,
 }
 
 std::optional<DialogueCuePosition> decode_dialogue_cue_position(Decoder& decoder,
-                                                                const nlohmann::json& value,
+                                                                const jsoncons::json& value,
                                                                 std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"offset", "order"}))
@@ -376,7 +376,7 @@ std::optional<DialogueCuePosition> decode_dialogue_cue_position(Decoder& decoder
 }
 
 std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder,
-                                                                const nlohmann::json& value,
+                                                                const jsoncons::json& value,
                                                                 std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -691,10 +691,9 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
         const auto* mutation = decoder.member(value, "mutation", pointer);
         if (mutation == nullptr)
             return std::nullopt;
-        nlohmann::json presentation = nlohmann::json::object();
-        presentation["stage"] = nlohmann::json::array();
-        presentation["media"] = nlohmann::json::array();
-        presentation[*kind] = nlohmann::json::array({*mutation});
+        auto presentation = jsoncons::json::object(
+            {{"stage", jsoncons::json::array()}, {"media", jsoncons::json::array()}});
+        presentation.insert_or_assign(*kind, jsoncons::json::array({*mutation}));
         auto decoded = decode_dialogue_line_presentation(decoder, presentation,
                                                          pointer_child(pointer, "mutation"));
         if (!decoded)
@@ -712,24 +711,24 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
 }
 
 std::optional<DialogueWindowPresentation>
-decode_dialogue_window_presentation(Decoder& decoder, const nlohmann::json& value,
+decode_dialogue_window_presentation(Decoder& decoder, const jsoncons::json& value,
                                     std::string_view pointer)
 {
     DialogueWindowPresentation result;
-    if (const auto it = value.find("presentationMode"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "presentationMode")) {
         result.presentation_mode =
             decoder.string(*it, pointer_child(pointer, "presentationMode"), true);
         if (!result.presentation_mode)
             return std::nullopt;
     }
-    if (const auto it = value.find("windowPolicy"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "windowPolicy")) {
         result.window_policy = decoder.enumeration<DialogueWindowPolicy>(
             *it, pointer_child(pointer, "windowPolicy"),
             {{"replace", DialogueWindowPolicy::Replace}, {"append", DialogueWindowPolicy::Append}});
         if (!result.window_policy)
             return std::nullopt;
     }
-    if (const auto it = value.find("meta"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "meta")) {
         auto meta = decode_persistable_value(decoder, *it, pointer_child(pointer, "meta"));
         if (!meta || !std::holds_alternative<PersistableValue::Object>(meta->value)) {
             decoder.error(k_code_type, "Dialogue Window metadata must be an object.",
@@ -742,7 +741,7 @@ decode_dialogue_window_presentation(Decoder& decoder, const nlohmann::json& valu
 }
 
 std::optional<DialogueSegment>
-decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_segment(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Expected a Dialogue segment object.", std::string(pointer));
@@ -793,7 +792,7 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
         auto cues = cues_value
                         ? decoder.array<DialogueSemanticCue>(
                               *cues_value, pointer_child(pointer, "cues"),
-                              [&](const nlohmann::json& cue, const std::string& cue_pointer) {
+                              [&](const jsoncons::json& cue, const std::string& cue_pointer) {
                                   return decode_dialogue_semantic_cue(decoder, cue, cue_pointer);
                               })
                         : std::nullopt;
@@ -809,7 +808,7 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
                                      std::move(*text),
                                      std::move(*cues),
                                      std::move(*window)};
-            if (const auto it = value.find("clearWindow"); it != value.end()) {
+            if (const auto* it = json_access::member(value, "clearWindow")) {
                 auto clear = decoder.boolean(*it, pointer_child(pointer, "clearWindow"));
                 if (!clear)
                     return std::nullopt;
@@ -817,7 +816,7 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
             }
             if (!decode_seen_fields(decoder, value, pointer, line))
                 return std::nullopt;
-            if (const auto it = value.find("blockRollback"); it != value.end()) {
+            if (const auto* it = json_access::member(value, "blockRollback")) {
                 auto block = decoder.boolean(*it, pointer_child(pointer, "blockRollback"));
                 if (!block)
                     return std::nullopt;
@@ -873,7 +872,7 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
         decoder.object(value, pointer, {"condition", "id", "kind", "payload"});
         std::optional<RuntimeValue> payload;
         bool payload_ok = true;
-        if (const auto it = value.find("payload"); it != value.end()) {
+        if (const auto* it = json_access::member(value, "payload")) {
             payload = decode_runtime_value(decoder, *it, pointer_child(pointer, "payload"));
             payload_ok = payload.has_value();
         }
@@ -893,7 +892,7 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
 }
 
 std::optional<DialogueProgram>
-decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_program(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"blocks", "edges", "entryBlockId"}))
         return std::nullopt;
@@ -904,7 +903,7 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
         blocks_value
             ? decoder.array<DialogueBlock>(
                   *blocks_value, pointer_child(pointer, "blocks"),
-                  [&](const nlohmann::json& block,
+                  [&](const jsoncons::json& block,
                       const std::string& block_pointer) -> std::optional<DialogueBlock> {
                       if (!block.is_object()) {
                           decoder.error(k_code_type, "Expected a Dialogue block object.",
@@ -964,7 +963,7 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                               segments_value
                                   ? decoder.array<DialogueSegment>(
                                         *segments_value, pointer_child(block_pointer, "segments"),
-                                        [&](const nlohmann::json& segment,
+                                        [&](const jsoncons::json& segment,
                                             const std::string& segment_pointer) {
                                             return decode_dialogue_segment(decoder, segment,
                                                                            segment_pointer);
@@ -999,7 +998,7 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
         edges_value
             ? decoder.array<DialogueEdge>(
                   *edges_value, pointer_child(pointer, "edges"),
-                  [&](const nlohmann::json& edge,
+                  [&](const jsoncons::json& edge,
                       const std::string& edge_pointer) -> std::optional<DialogueEdge> {
                       if (!edge.is_object()) {
                           decoder.error(k_code_type, "Expected a Dialogue edge object.",
@@ -1106,7 +1105,7 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                                     : std::nullopt;
 }
 
-std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const nlohmann::json& value,
+std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const jsoncons::json& value,
                                                   std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -1164,7 +1163,7 @@ std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const nlohma
         stage_slots_value
             ? decoder.array<DialogueStageSlotDefinition>(
                   *stage_slots_value, pointer_child(pointer, "stageSlots"),
-                  [&](const nlohmann::json& slot, const std::string& slot_pointer)
+                  [&](const jsoncons::json& slot, const std::string& slot_pointer)
                       -> std::optional<DialogueStageSlotDefinition> {
                       if (!decoder.object(slot, slot_pointer, {"id", "initial", "speakerSync"}))
                           return std::nullopt;
@@ -1196,7 +1195,7 @@ std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const nlohma
         media_slots_value
             ? decoder.array<DialogueMediaSlotDefinition>(
                   *media_slots_value, pointer_child(pointer, "mediaSlots"),
-                  [&](const nlohmann::json& slot, const std::string& slot_pointer)
+                  [&](const jsoncons::json& slot, const std::string& slot_pointer)
                       -> std::optional<DialogueMediaSlotDefinition> {
                       if (!decoder.object(slot, slot_pointer, {"id", "initial", "visible"}))
                           return std::nullopt;
@@ -1246,19 +1245,19 @@ std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const nlohma
                               std::move(*stage_slots), std::move(*media_slots), std::move(*program),
                               std::move(*settings),    std::move(*completion)};
     result.window = std::move(*window);
-    if (const auto it = value.find("layout"); it != value.end() && !it->is_null()) {
+    if (const auto* it = json_access::member(value, "layout"); it && !it->is_null()) {
         result.layout =
             decode_reference<LayoutId>(decoder, *it, pointer_child(pointer, "layout"), "layout");
         if (!result.layout)
             return std::nullopt;
     }
-    if (const auto it = value.find("includeChoicesInWindow"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "includeChoicesInWindow")) {
         auto include = decoder.boolean(*it, pointer_child(pointer, "includeChoicesInWindow"));
         if (!include)
             return std::nullopt;
         result.include_choices_in_window = *include;
     }
-    if (const auto it = value.find("maxWindowEntries"); it != value.end()) {
+    if (const auto* it = json_access::member(value, "maxWindowEntries")) {
         auto max = decoder.unsigned_integer<std::size_t>(
             *it, pointer_child(pointer, "maxWindowEntries"), true);
         if (!max || *max > 100000) {

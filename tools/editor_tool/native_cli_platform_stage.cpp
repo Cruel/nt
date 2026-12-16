@@ -1,4 +1,5 @@
 #include "native_cli_platform_stage.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "native_cli_paths.hpp"
 #include "../project_authoring/native_runtime_artifact.hpp"
 
@@ -47,6 +48,7 @@ namespace noveltea::cli {
 namespace {
 namespace fs = std::filesystem;
 using Json = PlatformJson;
+namespace json_access = noveltea::core::json_access;
 
 struct SourceChanged : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -237,26 +239,27 @@ void validate_parents(const fs::path& destination)
 
 std::vector<PublicationEntry> journal_entries(const fs::path& destination, const Json& journal)
 {
-    if (journal.value("format", "") != "noveltea.native-platform-publication" ||
+    if (json_access::value_or(journal, "format", std::string("")) !=
+            "noveltea.native-platform-publication" ||
         journal.contains("formatVersion") || !journal.contains("nonce") ||
         !journal.at("nonce").is_string() || !journal.contains("accepted") ||
-        !journal.at("accepted").is_boolean() || !journal.contains("outputs") ||
+        !journal.at("accepted").is_bool() || !journal.contains("outputs") ||
         !journal.at("outputs").is_array() || !journal.contains("rollingBack") ||
-        !journal.at("rollingBack").is_boolean())
+        !journal.at("rollingBack").is_bool())
         throw std::runtime_error("Platform publication journal has an unsupported schema.");
-    const auto nonce = journal.at("nonce").get<std::string>();
+    const auto nonce = journal.at("nonce").as<std::string>();
     if (nonce.empty() || nonce.size() > 70 ||
         !std::all_of(nonce.begin(), nonce.end(),
                      [](unsigned char c) { return (c >= '0' && c <= '9') || c == '-'; }))
         throw std::runtime_error("Platform publication journal has an invalid generation.");
     std::vector<PublicationEntry> entries;
     std::set<std::string> kinds;
-    for (const auto& item : journal.at("outputs")) {
+    for (const auto& item : journal.at("outputs").array_range()) {
         if (!item.is_object() || !item.contains("kind") || !item.at("kind").is_string() ||
-            !item.contains("hadPrevious") || !item.at("hadPrevious").is_boolean() ||
-            !item.contains("removeOnly") || !item.at("removeOnly").is_boolean())
+            !item.contains("hadPrevious") || !item.at("hadPrevious").is_bool() ||
+            !item.contains("removeOnly") || !item.at("removeOnly").is_bool())
             throw std::runtime_error("Invalid platform publication journal entry.");
-        const auto kind = item.at("kind").get<std::string>();
+        const auto kind = item.at("kind").as<std::string>();
         if (!kinds.insert(kind).second ||
             (kind != "directory" && kind != "android-directory" && kind != "archive" &&
              kind != "symbols" && kind != "archive-tar" && kind != "symbols-tar" &&
@@ -280,11 +283,11 @@ std::vector<PublicationEntry> journal_entries(const fs::path& destination, const
                                      : native_path_from_utf8(base + "-symbols.zip");
         if (kind != "symbols" && kind != "symbols-tar" && kind != "appimage" &&
             kind != "mac-symbols" && kind != "mac-dmg" && kind != "mac-signing-report" &&
-            kind != "mac-manifest" && item.at("removeOnly").get<bool>())
+            kind != "mac-manifest" && item.at("removeOnly").as<bool>())
             throw std::runtime_error("Cannot retire required platform artifact.");
         entries.push_back({final, native_path_from_utf8(path_text(final) + ".stage-" + nonce),
                            native_path_from_utf8(path_text(final) + ".previous-" + nonce),
-                           item.at("hadPrevious").get<bool>(), item.at("removeOnly").get<bool>()});
+                           item.at("hadPrevious").as<bool>(), item.at("removeOnly").as<bool>()});
     }
     if (kinds.size() == 1 && kinds.contains("android-directory"))
         return entries;
@@ -318,10 +321,10 @@ void recover_publication(const fs::path& destination)
         return;
     if (!fs::is_regular_file(status) || fs::is_symlink(status))
         throw std::runtime_error("Unsafe platform publication journal.");
-    const auto journal = Json::parse(read_file(journal_file));
+    const auto journal = json_access::parse_ordered(read_file(journal_file)).value();
     const auto entries = journal_entries(destination, journal);
-    const bool accepted = journal.at("accepted").get<bool>();
-    const bool rolling_back = journal.value("rollingBack", false);
+    const bool accepted = journal.at("accepted").as<bool>();
+    const bool rolling_back = json_access::value_or(journal, "rollingBack", false);
     // Validate the entire transaction before touching any output. Otherwise
     // encountering an ambiguous backup after restoring another artifact can
     // leave the originally complete distribution partially rolled back.
@@ -371,7 +374,7 @@ void recover_publication(const fs::path& destination)
     // The destination lease excludes its former writer; clear only regular
     // orphan bytes after validating the full recovery state.
     const auto orphan = native_path_from_utf8(path_text(journal_file) + ".new-" +
-                                              journal.at("nonce").get<std::string>());
+                                              journal.at("nonce").as<std::string>());
     const auto orphan_status = fs::symlink_status(orphan);
     if (fs::exists(orphan_status)) {
         if (!fs::is_regular_file(orphan_status) || fs::is_symlink(orphan_status))
@@ -385,8 +388,8 @@ void recover_publication(const fs::path& destination)
             // was restored by an earlier (possibly interrupted) rollback pass.
             auto marked = journal;
             marked["rollingBack"] = true;
-            publish_atomic_file(journal_file, marked.dump(2) + '\n',
-                                journal.at("nonce").get<std::string>());
+            publish_atomic_file(journal_file, json_access::dump_pretty(marked, 2) + '\n',
+                                journal.at("nonce").as<std::string>());
         }
         // Reverse order to restore the previous complete artifact set.
         for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
@@ -460,16 +463,16 @@ void publish(const fs::path& destination, const std::vector<PublicationEntry>& e
             : name.ends_with(".AppImage")                     ? "appimage"
             : name.ends_with(".tar.gz")                       ? "archive-tar"
                                                               : "archive";
-        items.push_back({{"kind", kind},
-                         {"hadPrevious", entry.had_previous},
-                         {"removeOnly", entry.remove_only}});
+        items.push_back(Json::object({{"kind", kind},
+                                      {"hadPrevious", entry.had_previous},
+                                      {"removeOnly", entry.remove_only}}));
     }
-    Json journal{{"format", "noveltea.native-platform-publication"},
-                 {"nonce", nonce},
-                 {"accepted", false},
-                 {"rollingBack", false},
-                 {"outputs", items}};
-    publish_atomic_file(journal_file, journal.dump(2) + '\n', nonce);
+    Json journal = Json::object({{"format", "noveltea.native-platform-publication"},
+                                 {"nonce", nonce},
+                                 {"accepted", false},
+                                 {"rollingBack", false},
+                                 {"outputs", items}});
+    publish_atomic_file(journal_file, json_access::dump_pretty(journal, 2) + '\n', nonce);
     try {
         for (const auto& item : entries) {
             validate_parents(destination);
@@ -492,7 +495,7 @@ void publish(const fs::path& destination, const std::vector<PublicationEntry>& e
         // while the journal still permits a complete rollback.
         verify_activation();
         journal["accepted"] = true;
-        publish_atomic_file(journal_file, journal.dump(2) + '\n', nonce);
+        publish_atomic_file(journal_file, json_access::dump_pretty(journal, 2) + '\n', nonce);
     } catch (...) {
         recover_publication(destination);
         throw;
@@ -512,8 +515,12 @@ struct FileEntry {
 
     Json json() const
     {
-        return {{"path", path}, {"origin", origin}, {"originId", origin_id},
-                {"size", size}, {"mode", mode},     {"sha256", sha256}};
+        return Json::object({{"path", path},
+                             {"origin", origin},
+                             {"originId", origin_id},
+                             {"size", size},
+                             {"mode", mode},
+                             {"sha256", sha256}});
     }
 };
 
@@ -813,15 +820,15 @@ void verify_linux_dependencies(const Json& descriptor, const fs::path& player,
         throw std::runtime_error("Linux template is missing its ELF dependency declarations.");
     const auto elf = inspect_linux_elf(read_file(player));
     std::set<std::string> declared;
-    for (const auto& item : descriptor.at("linuxNeeded"))
-        declared.insert(item.get<std::string>());
+    for (const auto& item : descriptor.at("linuxNeeded").array_range())
+        declared.insert(item.as<std::string>());
     if (elf.needed != declared)
         throw std::runtime_error("Linux ELF NEEDED entries disagree with the template.");
     // Template descriptors contain the full readelf RUNPATH/RPATH string for
     // each ELF tag. The loader interprets colon-separated components.
     std::vector<std::string> declared_paths;
-    for (const auto& item : descriptor.at("linuxRpaths")) {
-        const auto combined = item.get<std::string>();
+    for (const auto& item : descriptor.at("linuxRpaths").array_range()) {
+        const auto combined = item.as<std::string>();
         std::size_t start = 0;
         while (true) {
             const auto end = combined.find(':', start);
@@ -886,19 +893,20 @@ void verify_linux_dependencies(const Json& descriptor, const fs::path& player,
 
 Json diagnostic(std::string code, std::string path, std::string message)
 {
-    return {{"code", std::move(code)},
-            {"path", std::move(path)},
-            {"severity", "error"},
-            {"message", std::move(message)}};
+    return Json::object({{"code", std::move(code)},
+                         {"path", std::move(path)},
+                         {"severity", "error"},
+                         {"message", std::move(message)}});
 }
 
 PlatformCliResult failure(std::string code, std::string message, int exit = 4)
 {
     const auto path = code == "WORKSPACE_REVISION_CONFLICT" ? "/output" : "/staging";
-    return {{{"success", false},
-             {"exitCode", exit},
-             {"diagnostics", Json::array({diagnostic(std::move(code), path, message)})}},
-            std::move(message)};
+    return {
+        Json::object({{"success", false},
+                      {"exitCode", exit},
+                      {"diagnostics", Json::array({diagnostic(std::move(code), path, message)})}}),
+        std::move(message)};
 }
 
 PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
@@ -922,22 +930,23 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
             return failure("WORKSPACE_REVISION_CONFLICT", "Web sources changed.", 5);
         const auto& app = admission.at("project").at("settings").at("app");
         const auto& web = profile.at("web");
-        const auto& base = web.at("basePath").get_ref<const std::string&>();
+        const auto base = web.at("basePath").as<std::string>();
         if (base.empty() || base.front() != '/' || base.back() != '/' ||
             base.find("//") != std::string::npos || base.find("..") != std::string::npos ||
             base.find_first_of("\"<>\\?#") != std::string::npos)
             return failure("platform-web-base-path", "Web base path is not safe for deployment.");
-        if (web.value("artifact", "") != "directory-zip")
+        if (json_access::value_or(web, "artifact", std::string("")) != "directory-zip")
             return failure("CLI_NATIVE_CANDIDATE_UNCLAIMED",
                            "Native Web exporter requires directory-zip output.", 70);
-        const auto app_id = app.at("applicationId").get<std::string>();
-        const auto app_name = app.at("displayName").get<std::string>();
-        const auto version = app.at("versionName").get<std::string>();
-        const auto save_namespace = app.at("saveNamespace").get<std::string>();
+        const auto app_id = app.at("applicationId").as<std::string>();
+        const auto app_name = app.at("displayName").as<std::string>();
+        const auto version = app.at("versionName").as<std::string>();
+        const auto save_namespace = app.at("saveNamespace").as<std::string>();
         const auto icon_sha = digest(read_file(icon_source));
         const auto descriptor_sha = digest(read_file(template_directory / "template.json"));
         const auto registry_sha = digest(read_file(template_directory / ".noveltea-template.json"));
-        if (Json::parse(read_file(template_directory / "template.json")) != descriptor)
+        if (json_access::parse_ordered(read_file(template_directory / "template.json")).value() !=
+            descriptor)
             return failure("platform-template-changed", "Web template changed after preflight.", 5);
 
         const auto nonce = random_nonce();
@@ -965,18 +974,27 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
         const auto packaged =
             tools.prepare_package(admission, native_profile, stage / "game.ntpkg");
         check_cancellation(tools);
-        if (!packaged.value("ok", false))
-            return failure(packaged.value("code", "native.platform.package"),
-                           packaged.value("error", "Web runtime package failed."),
-                           packaged.value("code", "") == "WORKSPACE_REVISION_CONFLICT" ? 5 : 6);
+        if (!json_access::value_or(packaged, "ok", false))
+            return failure(
+                json_access::value_or(packaged, "code", std::string("native.platform.package")),
+                json_access::value_or(packaged, "error",
+                                      std::string("Web runtime package failed.")),
+                json_access::value_or(packaged, "code", std::string("")) ==
+                        "WORKSPACE_REVISION_CONFLICT"
+                    ? 5
+                    : 6);
         const auto& artifact = packaged.at("artifact");
         if (!artifact.contains("compiledProject") ||
-            artifact.at("packageOptions").value("kind", "") != "runtime")
+            json_access::value_or(artifact.at("packageOptions"), "kind", std::string("")) !=
+                "runtime")
             return failure("native.runtime.artifact", "Native Web runtime evidence is invalid.", 6);
         const auto& package_options = artifact.at("packageOptions");
-        for (const auto& finding : artifact.value("diagnostics", Json::array()))
-            if (finding.value("severity", "") == "warning" &&
-                finding.value("code", std::string{}).starts_with("localization.export.") &&
+        for (const auto values =
+                 json_access::value_or(artifact, "diagnostics", Json(Json::array()));
+             const auto& finding : values.array_range())
+            if (json_access::value_or(finding, "severity", std::string("")) == "warning" &&
+                json_access::value_or(finding, "code", std::string{})
+                    .starts_with("localization.export.") &&
                 !allow_localization_warnings)
                 return failure("localization.export.warning_override_required",
                                "Localization warnings require --allow-localization-warnings.");
@@ -989,37 +1007,37 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
             "service-worker.js", "DEPLOYMENT.md", "export-manifest.json"};
         std::set<std::string> names;
         std::map<std::string, std::string> dependency_origins;
-        for (const auto& dependency : descriptor.at("runtimeDependencies")) {
-            const auto kind = dependency.value("kind", "");
-            dependency_origins[dependency.at("path").get<std::string>()] =
+        for (const auto& dependency : descriptor.at("runtimeDependencies").array_range()) {
+            const auto kind = json_access::value_or(dependency, "kind", std::string(""));
+            dependency_origins[dependency.at("path").as<std::string>()] =
                 kind == "notice"    ? "notice"
                 : kind == "library" ? "native-dependency"
                                     : "system-asset";
         }
         if (tools.progress)
             tools.progress("staging", "Copying and verifying Web player and template dependencies");
-        for (const auto& declared : descriptor.at("files")) {
+        for (const auto& declared : descriptor.at("files").array_range()) {
             check_cancellation(tools);
-            const auto name = declared.at("path").get<std::string>();
+            const auto name = declared.at("path").as<std::string>();
             if (!names.insert(name).second || reserved.contains(name) ||
                 name.starts_with("icons/web/"))
                 return failure("platform-template-collision",
                                "Web template collides with an output: " + name);
             const auto source = safe_child(template_directory, name);
             if (!fs::is_regular_file(fs::symlink_status(source)) ||
-                fs::file_size(source) != declared.at("size").get<std::uint64_t>() ||
-                digest(read_file(source)) != declared.at("sha256").get<std::string>())
+                fs::file_size(source) != declared.at("size").as<std::uint64_t>() ||
+                digest(read_file(source)) != declared.at("sha256").as<std::string>())
                 return failure("invalid-installed-template", "Web template file changed: " + name,
                                5);
             copy_verified_file(source, safe_child(stage, name));
-            const auto mode = declared.at("mode").get<std::uint32_t>();
+            const auto mode = declared.at("mode").as<std::uint32_t>();
             const auto origin_it = dependency_origins.find(name);
             const auto origin =
                 origin_it == dependency_origins.end() ? "template" : origin_it->second;
             files.push_back(track_file(stage, name, origin,
-                                       "template:" + descriptor.at("templateId").get<std::string>(),
+                                       "template:" + descriptor.at("templateId").as<std::string>(),
                                        mode));
-            if (files.back().sha256 != declared.at("sha256").get<std::string>())
+            if (files.back().sha256 != declared.at("sha256").as<std::string>())
                 return failure("invalid-installed-template", "Web template copy changed.", 5);
             if (name.starts_with("licenses/")) {
                 const auto mounted = "assets/system/" + name;
@@ -1059,7 +1077,7 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
         }
         hash_asset(files.front());
         const auto package_path = files.front().path;
-        const std::string template_id = descriptor.at("templateId").get<std::string>();
+        const std::string template_id = descriptor.at("templateId").as<std::string>();
         if (tools.progress)
             tools.progress("generating-metadata",
                            "Generating Web icons, manifest and browser shell");
@@ -1069,12 +1087,14 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
         for (const unsigned size : {16u, 32u, 180u, 192u, 512u}) {
             check_cancellation(tools);
             const auto temporary = stage / (".web-icon-" + std::to_string(size) + ".png");
-            const auto resized = tools.resize_image({{"sourcePath", path_text(icon_source)},
-                                                     {"outputPath", path_text(temporary)},
-                                                     {"size", size}});
-            if (!resized.value("ok", false))
+            const auto resized =
+                tools.resize_image(Json::object({{"sourcePath", path_text(icon_source)},
+                                                 {"outputPath", path_text(temporary)},
+                                                 {"size", size}}));
+            if (!json_access::value_or(resized, "ok", false))
                 return failure("platform-icon-generation",
-                               resized.value("error", "Web icon resize failed."));
+                               json_access::value_or(resized, "error",
+                                                     std::string("Web icon resize failed.")));
             const auto bytes = read_file(temporary);
             fs::remove(temporary);
             if (size == 16 || size == 32)
@@ -1085,10 +1105,11 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
             files.push_back(track_file(stage, name, "icon", "web-icon", 0644));
             icon_names.push_back(name);
             if (size == 192 || size == 512)
-                web_icons.push_back({{"src", base + name},
-                                     {"sizes", std::to_string(size) + "x" + std::to_string(size)},
-                                     {"type", "image/png"},
-                                     {"purpose", "any maskable"}});
+                web_icons.push_back(
+                    Json::object({{"src", base + name},
+                                  {"sizes", std::to_string(size) + "x" + std::to_string(size)},
+                                  {"type", "image/png"},
+                                  {"purpose", "any maskable"}}));
         }
         const auto ico = make_ico(favicon_images);
         const auto favicon = "icons/web/favicon." + digest(ico).substr(0, 16) + ".ico";
@@ -1097,11 +1118,11 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
         icon_names.push_back(favicon);
 
         const auto& memory = profile.at("assetMemory");
-        if (memory.value("kind", "") != "builtin")
+        if (json_access::value_or(memory, "kind", std::string("")) != "builtin")
             return failure("platform-asset-memory-policy",
                            "Native Web export does not yet support custom asset memory policies.",
                            70);
-        const auto preset = memory.at("preset").get<std::string>();
+        const auto preset = memory.at("preset").as<std::string>();
         const std::map<std::string, std::array<std::uint64_t, 7>> baselines{
             {"low", {67108864, 671088640, 33554432, 33554432, 13421772, 536870912, 6710886}},
             {"balanced",
@@ -1111,51 +1132,53 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
         if (!baselines.contains(preset))
             return failure("platform-asset-memory-policy", "Unknown Web memory preset.");
         const auto& amounts = baselines.at(preset);
-        Json asset_memory{{"preset", preset},
-                          {"preparedCpuBytes", amounts[0]},
-                          {"gpuBytes", amounts[1]},
-                          {"audioBytes", amounts[2]},
-                          {"temporaryBytes", amounts[3]},
-                          {"warmPreparedCpuBytes", amounts[4]},
-                          {"warmGpuBytes", amounts[5]},
-                          {"warmAudioBytes", amounts[6]}};
+        Json asset_memory = Json::object({{"preset", preset},
+                                          {"preparedCpuBytes", amounts[0]},
+                                          {"gpuBytes", amounts[1]},
+                                          {"audioBytes", amounts[2]},
+                                          {"temporaryBytes", amounts[3]},
+                                          {"warmPreparedCpuBytes", amounts[4]},
+                                          {"warmGpuBytes", amounts[5]},
+                                          {"warmAudioBytes", amounts[6]}});
         const auto& raw_display = package_options.at("display");
         const auto& raw_accessibility = package_options.at("accessibility");
-        Json display{{"referenceResolution", raw_display.at("reference_resolution")},
-                     {"worldRasterPolicy", raw_display.at("world_raster_policy")},
-                     {"barColor", raw_display.at("bar_color")}};
-        Json accessibility{{"uiScale", raw_accessibility.at("ui_scale")},
-                           {"textScale", raw_accessibility.at("text_scale")}};
-        Json player{{"format", "noveltea.player-config"},
-                    {"formatVersion", 1},
-                    {"displayName", app_name},
-                    {"applicationId", app_id},
-                    {"saveNamespace", save_namespace},
-                    {"versionName", version},
-                    {"package", {{"path", package_path}, {"sha256", package_sha}}},
-                    {"capabilities", Json::array({"external-url"})},
-                    {"display", display},
-                    {"accessibility", accessibility},
-                    {"assetMemory", asset_memory}};
+        Json display =
+            Json::object({{"referenceResolution", raw_display.at("reference_resolution")},
+                          {"worldRasterPolicy", raw_display.at("world_raster_policy")},
+                          {"barColor", raw_display.at("bar_color")}});
+        Json accessibility = Json::object({{"uiScale", raw_accessibility.at("ui_scale")},
+                                           {"textScale", raw_accessibility.at("text_scale")}});
+        Json player = Json::object(
+            {{"format", "noveltea.player-config"},
+             {"formatVersion", 1},
+             {"displayName", app_name},
+             {"applicationId", app_id},
+             {"saveNamespace", save_namespace},
+             {"versionName", version},
+             {"package", Json::object({{"path", package_path}, {"sha256", package_sha}})},
+             {"capabilities", Json::array({"external-url"})},
+             {"display", display},
+             {"accessibility", accessibility},
+             {"assetMemory", asset_memory}});
         if (app.contains("defaultLocale") && app.at("defaultLocale").is_string())
             player["defaultLocale"] = app.at("defaultLocale");
-        write_file(stage / "player.json", player.dump(2) + '\n');
+        write_file(stage / "player.json", json_access::dump_pretty(player, 2) + '\n');
         files.push_back(
             track_file(stage, "player.json", "generated-metadata", "player-config", 0644));
         const auto& resolution = display.at("referenceResolution");
-        const auto width = resolution.at("width").get<int>();
-        const auto height = resolution.at("height").get<int>();
+        const auto width = resolution.at("width").as<int>();
+        const auto height = resolution.at("height").as<int>();
         if (width <= 0 || height <= 0)
             return failure("platform-runtime-display", "Web display resolution is invalid.");
         const auto divisor = std::gcd(width, height);
-        Json geometry{{"aspectRatio", {{"width", width / divisor}, {"height", height / divisor}}},
-                      {"orientation", width >= height ? "landscape" : "portrait"},
-                      {"barColor", display.at("barColor")}};
+        Json geometry = Json::object({{"aspectRatio", Json::object({{"width", width / divisor},
+                                                                    {"height", height / divisor}})},
+                                      {"orientation", width >= height ? "landscape" : "portrait"},
+                                      {"barColor", display.at("barColor")}});
         const auto orientation = width >= height ? "landscape" : "portrait";
         const auto optional_string = [&](const Json& owner, std::string_view key,
                                          std::string fallback) {
-            const auto it = owner.find(std::string(key));
-            return it != owner.end() && it->is_string() ? it->get<std::string>() : fallback;
+            return json_access::value_or(owner, key, std::move(fallback));
         };
         const auto locale = optional_string(app, "defaultLocale", "en");
         const auto theme = optional_string(app, "themeColor", "#111827");
@@ -1164,19 +1187,20 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
         for (auto& character : encoded_id)
             if (character == ' ')
                 character = '_';
-        Json manifest{{"id", optional_string(app.at("web"), "manifestId", "/" + encoded_id)},
-                      {"name", app_name},
-                      {"short_name", optional_string(app, "shortName", app_name)},
-                      {"start_url", base},
-                      {"scope", base},
-                      {"display", web.at("display")},
-                      {"orientation", orientation},
-                      {"theme_color", theme},
-                      {"background_color", background},
-                      {"icons", web_icons}};
+        Json manifest =
+            Json::object({{"id", optional_string(app.at("web"), "manifestId", "/" + encoded_id)},
+                          {"name", app_name},
+                          {"short_name", optional_string(app, "shortName", app_name)},
+                          {"start_url", base},
+                          {"scope", base},
+                          {"display", web.at("display")},
+                          {"orientation", orientation},
+                          {"theme_color", theme},
+                          {"background_color", background},
+                          {"icons", web_icons}});
         if (app.contains("defaultLocale") && app.at("defaultLocale").is_string())
             manifest["lang"] = app.at("defaultLocale");
-        write_file(stage / "manifest.webmanifest", manifest.dump(2) + '\n');
+        write_file(stage / "manifest.webmanifest", json_access::dump_pretty(manifest, 2) + '\n');
         files.push_back(
             track_file(stage, "manifest.webmanifest", "web-manifest", "web-manifest", 0644));
 
@@ -1194,7 +1218,9 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
                 throw std::runtime_error("Web offline asset inventory is incomplete.");
             concatenated += it->sha256;
         }
-        const auto offline = web.value("pwa", false) && web.value("serviceWorker", "") == "offline";
+        const auto offline =
+            json_access::value_or(web, "pwa", false) &&
+            json_access::value_or(web, "serviceWorker", std::string("")) == "offline";
         if (offline) {
             std::string prefix = "noveltea-" + app_id + "-";
             for (auto& character : prefix)
@@ -1208,7 +1234,7 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
             std::string worker =
                 "const CACHE = " + web_shell_json(prefix + digest(concatenated).substr(0, 20)) +
                 ";\nconst PREFIX = " + web_shell_json(prefix) +
-                ";\nconst ASSETS = " + assets.dump() + ";\n" +
+                ";\nconst ASSETS = " + json_access::dump(assets) + ";\n" +
                 "self.addEventListener('install', event => "
                 "event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => "
                 "self.skipWaiting())));\n"
@@ -1237,11 +1263,12 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
             "long-lived immutable caching for content-hashed .js, .wasm, .ntpkg, and icon files. "
             "Serve index.html, player.json, and manifest.webmanifest with revalidation. Enable "
             "Brotli or gzip compression for JavaScript and Wasm.\n\nHTTPS required: ";
-        deployment += web.value("pwa", false) ? "yes (PWA/service-worker behavior)" : "recommended";
+        deployment += json_access::value_or(web, "pwa", false) ? "yes (PWA/service-worker behavior)"
+                                                               : "recommended";
         deployment += "\nService worker: ";
         deployment += offline ? "offline cache enabled" : "disabled";
         deployment += "\nCross-origin isolation: ";
-        const auto threaded = web.value("threaded", false);
+        const auto threaded = json_access::value_or(web, "threaded", false);
         deployment += threaded ? "required" : "not required";
         deployment += "\n";
         if (threaded)
@@ -1252,55 +1279,60 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
         files.push_back(
             track_file(stage, "DEPLOYMENT.md", "web-deployment", "web-deployment", 0644));
 
-        Json deployment_model{{"target", "web"},
-                              {"architecture", profile.at("architecture")},
-                              {"buildFlavor", profile.at("buildFlavor")},
-                              {"applicationId", app_id},
-                              {"displayName", app_name},
-                              {"versionName", version},
-                              {"saveNamespace", save_namespace},
-                              {"capabilities", Json::array({"external-url"})},
-                              {"capabilityMetadata",
-                               {{"androidPermissions", Json::array()},
-                                {"androidFeatures", Json::array()},
-                                {"webRequirements", Json::array({"external-navigation"})},
-                                {"desktopFeatures", Json::array()}}},
-                              {"display", geometry},
-                              {"packageAccess", profile.at("packageAccess")},
-                              {"templateId", descriptor.at("templateId")},
-                              {"buildId", descriptor.at("buildId")},
-                              {"compiledProjectFormatVersion", 1},
-                              {"playerRuntimeApiVersion", 1},
-                              {"assetMemory", asset_memory}};
+        Json deployment_model =
+            Json::object({{"target", "web"},
+                          {"architecture", profile.at("architecture")},
+                          {"buildFlavor", profile.at("buildFlavor")},
+                          {"applicationId", app_id},
+                          {"displayName", app_name},
+                          {"versionName", version},
+                          {"saveNamespace", save_namespace},
+                          {"capabilities", Json::array({"external-url"})},
+                          {"capabilityMetadata",
+                           Json::object({{"androidPermissions", Json::array()},
+                                         {"androidFeatures", Json::array()},
+                                         {"webRequirements", Json::array({"external-navigation"})},
+                                         {"desktopFeatures", Json::array()}})},
+                          {"display", geometry},
+                          {"packageAccess", profile.at("packageAccess")},
+                          {"templateId", descriptor.at("templateId")},
+                          {"buildId", descriptor.at("buildId")},
+                          {"compiledProjectFormatVersion", 1},
+                          {"playerRuntimeApiVersion", 1},
+                          {"assetMemory", asset_memory}});
         std::sort(files.begin(), files.end(),
                   [](const FileEntry& a, const FileEntry& b) { return a.path < b.path; });
         Json inventory = Json::array();
         for (const auto& file : files)
             inventory.push_back(file.json());
-        write_file(stage / "export-manifest.json",
-                   Json{{"format", "noveltea.platform-export-manifest"},
-                        {"deployment", deployment_model},
-                        {"files", inventory}}
-                           .dump(2) +
-                       '\n');
+        write_file(
+            stage / "export-manifest.json",
+            json_access::dump_pretty(Json::object({{"format", "noveltea.platform-export-manifest"},
+                                                   {"deployment", deployment_model},
+                                                   {"files", inventory}}),
+                                     2) +
+                '\n');
         files.push_back(track_file(stage, "export-manifest.json", "generated-metadata",
                                    "export-manifest", 0644));
         Json archive_entries = Json::array();
         for (const auto& file : files)
-            archive_entries.push_back({{"sourcePath", path_text(safe_child(stage, file.path))},
-                                       {"archivePath", file.path},
-                                       {"size", file.size},
-                                       {"mode", file.mode}});
+            archive_entries.push_back(
+                Json::object({{"sourcePath", path_text(safe_child(stage, file.path))},
+                              {"archivePath", file.path},
+                              {"size", file.size},
+                              {"mode", file.mode}}));
         if (tools.progress)
             tools.progress("finalizing", "Building reproducible Web distribution ZIP");
-        const auto archived =
-            tools.create_archive({{"outputPath", path_text(entries[1].stage)},
-                                  {"format", "zip"},
-                                  {"compression", profile.value("compression", "default")},
-                                  {"entries", archive_entries}});
+        const auto archived = tools.create_archive(Json::object(
+            {{"outputPath", path_text(entries[1].stage)},
+             {"format", "zip"},
+             {"compression", json_access::value_or(profile, "compression", std::string("default"))},
+             {"entries", archive_entries}}));
         check_cancellation(tools);
-        if (!archived.value("ok", false))
-            return failure("platform-archive-failed", archived.value("error", "Web ZIP failed."));
+        if (!json_access::value_or(archived, "ok", false))
+            return failure(
+                "platform-archive-failed",
+                json_access::value_or(archived, "error", std::string("Web ZIP failed.")));
         const auto verify_sources = [&]() {
             if (!source_current() || !tools.physical_sources_current(package_options) ||
                 digest(read_file(icon_source)) != icon_sha)
@@ -1308,11 +1340,11 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
             if (digest(read_file(template_directory / "template.json")) != descriptor_sha ||
                 digest(read_file(template_directory / ".noveltea-template.json")) != registry_sha)
                 throw SourceChanged("Web template registry changed during export.");
-            for (const auto& declared : descriptor.at("files")) {
+            for (const auto& declared : descriptor.at("files").array_range()) {
                 const auto source =
-                    safe_child(template_directory, declared.at("path").get<std::string>());
+                    safe_child(template_directory, declared.at("path").as<std::string>());
                 if (!fs::is_regular_file(fs::symlink_status(source)) ||
-                    digest(read_file(source)) != declared.at("sha256").get<std::string>())
+                    digest(read_file(source)) != declared.at("sha256").as<std::string>())
                     throw SourceChanged("Web player template changed during export.");
             }
         };
@@ -1326,21 +1358,23 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
             verify_sources();
             check_cancellation(tools);
         });
-        Json artifacts = Json::array({{{"kind", "directory"}, {"path", path_text(destination)}},
-                                      {{"kind", "archive"},
+        Json artifacts =
+            Json::array({Json::object({{"kind", "directory"}, {"path", path_text(destination)}}),
+                         Json::object({{"kind", "archive"},
                                        {"path", path_text(archive_path)},
-                                       {"size", fs::file_size(archive_path)}}});
-        return {{{"success", true},
-                 {"exitCode", 0},
-                 {"diagnostics", Json::array()},
-                 {"outputDirectory", path_text(destination)},
-                 {"archivePath", path_text(archive_path)},
-                 {"templateToken", template_id + "@" + descriptor.at("buildId").get<std::string>()},
-                 {"signingRequested", false},
-                 {"signingApplied", false},
-                 {"cancelled", false},
-                 {"artifacts", std::move(artifacts)},
-                 {"deployment", deployment_model}},
+                                       {"size", fs::file_size(archive_path)}})});
+        return {Json::object({{"success", true},
+                              {"exitCode", 0},
+                              {"diagnostics", Json::array()},
+                              {"outputDirectory", path_text(destination)},
+                              {"archivePath", path_text(archive_path)},
+                              {"templateToken",
+                               template_id + "@" + descriptor.at("buildId").as<std::string>()},
+                              {"signingRequested", false},
+                              {"signingApplied", false},
+                              {"cancelled", false},
+                              {"artifacts", std::move(artifacts)},
+                              {"deployment", deployment_model}}),
                 "Native Web platform export succeeded."};
     } catch (const ExportCancelled& error) {
         auto cancelled = failure("export-cancelled", error.what(), 130);
@@ -1370,24 +1404,24 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
             return failure("WORKSPACE_REVISION_CONFLICT", "Linux sources changed.", 5);
         const auto& app = admission.at("project").at("settings").at("app");
         const auto& desktop = profile.at("desktop");
-        const auto executable = desktop.at("executableName").get<std::string>();
+        const auto executable = desktop.at("executableName").as<std::string>();
         if (executable.empty() || executable == "." || executable == ".." ||
             !std::all_of(executable.begin(), executable.end(), [](unsigned char ch) {
                 return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
                        (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '+' || ch == '-';
             }))
             return failure("platform-executable-name-invalid", "Invalid Linux executable name.");
-        const auto kind = desktop.at("artifact").get<std::string>();
+        const auto kind = desktop.at("artifact").as<std::string>();
         if (kind != "zip" && kind != "tar" && kind != "tar.gz" && kind != "appimage")
             return failure("platform-artifact-invalid", "Unsupported Linux export artifact.");
         const auto archive_format = kind == "zip" ? "zip" : "tar.gz";
         const auto appimage = kind == "appimage";
-        const auto app_id = app.at("applicationId").get<std::string>();
-        const auto app_name = app.at("displayName").get<std::string>();
-        const auto version = app.at("versionName").get<std::string>();
-        const auto save_namespace = app.at("saveNamespace").get<std::string>();
-        const auto desktop_id =
-            app.value("desktop", Json::object()).value("linuxDesktopId", app_id);
+        const auto app_id = app.at("applicationId").as<std::string>();
+        const auto app_name = app.at("displayName").as<std::string>();
+        const auto version = app.at("versionName").as<std::string>();
+        const auto save_namespace = app.at("saveNamespace").as<std::string>();
+        const auto desktop_id = json_access::value_or(
+            json_access::value_or(app, "desktop", Json(Json::object())), "linuxDesktopId", app_id);
         if (desktop_id.empty() || desktop_id.front() == '.' || desktop_id.back() == '.' ||
             desktop_id.find('.') == std::string::npos ||
             !std::all_of(desktop_id.begin(), desktop_id.end(),
@@ -1400,7 +1434,8 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
         const auto icon_sha = digest(read_file(icon_source));
         const auto descriptor_sha = digest(read_file(template_directory / "template.json"));
         const auto registry_sha = digest(read_file(template_directory / ".noveltea-template.json"));
-        if (Json::parse(read_file(template_directory / "template.json")) != descriptor)
+        if (json_access::parse_ordered(read_file(template_directory / "template.json")).value() !=
+            descriptor)
             return failure("platform-template-changed", "Linux template changed after preflight.",
                            5);
 
@@ -1410,7 +1445,7 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
                                   (archive_format == std::string_view{"zip"} ? ".zip" : ".tar.gz"));
         const auto symbols_path = native_path_from_utf8(path_text(destination) + "-symbols.tar.gz");
         const auto appimage_path = native_path_from_utf8(path_text(destination) + ".AppImage");
-        const bool with_symbols = profile.value("includeDebugSymbols", false);
+        const bool with_symbols = json_access::value_or(profile, "includeDebugSymbols", false);
         const auto make_entry = [&](const fs::path& final, bool retire = false) {
             return PublicationEntry{final,
                                     native_path_from_utf8(path_text(final) + ".stage-" + nonce),
@@ -1438,19 +1473,28 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
         const auto packaged =
             tools.prepare_package(admission, native_profile, stage / "game.ntpkg");
         check_cancellation(tools);
-        if (!packaged.value("ok", false))
-            return failure(packaged.value("code", "native.platform.package"),
-                           packaged.value("error", "Linux runtime package failed."),
-                           packaged.value("code", "") == "WORKSPACE_REVISION_CONFLICT" ? 5 : 6);
+        if (!json_access::value_or(packaged, "ok", false))
+            return failure(
+                json_access::value_or(packaged, "code", std::string("native.platform.package")),
+                json_access::value_or(packaged, "error",
+                                      std::string("Linux runtime package failed.")),
+                json_access::value_or(packaged, "code", std::string("")) ==
+                        "WORKSPACE_REVISION_CONFLICT"
+                    ? 5
+                    : 6);
         const auto& artifact = packaged.at("artifact");
         if (!artifact.contains("compiledProject") ||
-            artifact.at("packageOptions").value("kind", "") != "runtime")
+            json_access::value_or(artifact.at("packageOptions"), "kind", std::string("")) !=
+                "runtime")
             return failure("native.runtime.artifact", "Linux runtime package evidence is invalid.",
                            6);
         const auto& options = artifact.at("packageOptions");
-        for (const auto& diagnostic : artifact.value("diagnostics", Json::array()))
-            if (diagnostic.value("severity", "") == "warning" &&
-                diagnostic.value("code", std::string{}).starts_with("localization.export.") &&
+        for (const auto values =
+                 json_access::value_or(artifact, "diagnostics", Json(Json::array()));
+             const auto& diagnostic : values.array_range())
+            if (json_access::value_or(diagnostic, "severity", std::string("")) == "warning" &&
+                json_access::value_or(diagnostic, "code", std::string{})
+                    .starts_with("localization.export.") &&
                 !allow_localization_warnings)
                 return failure("localization.export.warning_override_required",
                                "Localization warnings require --allow-localization-warnings.");
@@ -1459,9 +1503,9 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
         std::set<std::string> names{"game.ntpkg"};
         std::map<std::string, fs::path> libraries;
         std::map<std::string, std::string> origins;
-        for (const auto& dependency : descriptor.at("runtimeDependencies")) {
-            const auto name = dependency.at("path").get<std::string>();
-            const auto category = dependency.value("kind", "");
+        for (const auto& dependency : descriptor.at("runtimeDependencies").array_range()) {
+            const auto name = dependency.at("path").as<std::string>();
+            const auto category = json_access::value_or(dependency, "kind", std::string(""));
             origins[name] = category == "notice"    ? "notice"
                             : category == "library" ? "native-dependency"
                                                     : "system-asset";
@@ -1475,9 +1519,9 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
         std::string player_path;
         if (tools.progress)
             tools.progress("staging", "Staging Linux player and verified dependencies");
-        for (const auto& declared : descriptor.at("files")) {
+        for (const auto& declared : descriptor.at("files").array_range()) {
             check_cancellation(tools);
-            const auto name = declared.at("path").get<std::string>();
+            const auto name = declared.at("path").as<std::string>();
             if (!names.insert(name).second || name == "player.json" ||
                 name == "export-manifest.json" || name == "LINUX_METADATA.json" ||
                 name.starts_with("share/applications/") || name.starts_with("share/icons/"))
@@ -1485,16 +1529,16 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
                                "Linux template output collision: " + name);
             const auto source = safe_child(template_directory, name);
             if (!fs::is_regular_file(fs::symlink_status(source)) ||
-                fs::file_size(source) != declared.at("size").get<std::uint64_t>() ||
-                digest(read_file(source)) != declared.at("sha256").get<std::string>())
+                fs::file_size(source) != declared.at("size").as<std::uint64_t>() ||
+                digest(read_file(source)) != declared.at("sha256").as<std::string>())
                 return failure("invalid-installed-template", "Linux template file changed: " + name,
                                5);
-            const auto mode = declared.at("mode").get<std::uint32_t>();
-            const auto role = declared.value("role", "");
+            const auto mode = declared.at("mode").as<std::uint32_t>();
+            const auto role = json_access::value_or(declared, "role", std::string(""));
             if (role == "symbol" || name.ends_with(".debug")) {
                 symbols.push_back({name, "symbol", name, mode,
-                                   declared.at("size").get<std::uint64_t>(),
-                                   declared.at("sha256").get<std::string>()});
+                                   declared.at("size").as<std::uint64_t>(),
+                                   declared.at("sha256").as<std::string>()});
                 continue;
             }
             if (role == "player") {
@@ -1507,8 +1551,8 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
             fs::permissions(target, static_cast<fs::perms>(mode & 0777), fs::perm_options::replace);
             files.push_back(
                 track_file(stage, name, origins.contains(name) ? origins.at(name) : "template",
-                           "template:" + descriptor.at("templateId").get<std::string>(), mode));
-            if (files.back().sha256 != declared.at("sha256").get<std::string>())
+                           "template:" + descriptor.at("templateId").as<std::string>(), mode));
+            if (files.back().sha256 != declared.at("sha256").as<std::string>())
                 return failure("invalid-installed-template", "Linux template copy changed.", 5);
             if (name.starts_with("licenses/")) {
                 const auto mounted = "assets/system/" + name;
@@ -1564,12 +1608,13 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
             if (names.contains(path))
                 return failure("platform-template-collision", "Linux icon path collides.");
             const auto resized =
-                tools.resize_image({{"sourcePath", path_text(icon_source)},
-                                    {"outputPath", path_text(safe_child(stage, path))},
-                                    {"size", size}});
-            if (!resized.value("ok", false))
+                tools.resize_image(Json::object({{"sourcePath", path_text(icon_source)},
+                                                 {"outputPath", path_text(safe_child(stage, path))},
+                                                 {"size", size}}));
+            if (!json_access::value_or(resized, "ok", false))
                 return failure("platform-icon-generation",
-                               resized.value("error", "Linux icon generation failed."));
+                               json_access::value_or(resized, "error",
+                                                     std::string("Linux icon generation failed.")));
             icons.push_back(track_file(stage, path, "icon", "hicolor", 0644));
             files.push_back(icons.back());
         }
@@ -1605,21 +1650,23 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
                         fs::perm_options::replace);
         files.push_back(
             track_file(stage, executable, "generated-metadata", "linux-launcher", 0755));
-        write_file(stage / "LINUX_METADATA.json", Json{{"applicationId", app_id},
-                                                       {"saveNamespace", save_namespace},
-                                                       {"desktopId", desktop_id},
-                                                       {"executable", executable},
-                                                       {"player", binary_target},
-                                                       {"buildId", descriptor.at("buildId")},
-                                                       {"needed", descriptor.at("linuxNeeded")},
-                                                       {"rpaths", descriptor.at("linuxRpaths")}}
-                                                          .dump(2) +
-                                                      '\n');
+        write_file(
+            stage / "LINUX_METADATA.json",
+            json_access::dump_pretty(Json::object({{"applicationId", app_id},
+                                                   {"saveNamespace", save_namespace},
+                                                   {"desktopId", desktop_id},
+                                                   {"executable", executable},
+                                                   {"player", binary_target},
+                                                   {"buildId", descriptor.at("buildId")},
+                                                   {"needed", descriptor.at("linuxNeeded")},
+                                                   {"rpaths", descriptor.at("linuxRpaths")}}),
+                                     2) +
+                '\n');
         files.push_back(
             track_file(stage, "LINUX_METADATA.json", "generated-metadata", "linux-metadata", 0644));
 
         const auto& memory = profile.at("assetMemory");
-        if (memory.value("kind", "") != "builtin")
+        if (json_access::value_or(memory, "kind", std::string("")) != "builtin")
             return failure("platform-asset-memory-policy",
                            "Native Linux custom asset-memory policies are not yet supported.", 70);
         const std::map<std::string, std::array<std::uint64_t, 7>> baselines{
@@ -1628,100 +1675,112 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
              {134217728, 1342177280, 67108864, 67108864, 40265318, 1073741824, 20132659}},
             {"high",
              {268435456, 2684354560, 134217728, 134217728, 107374182, 2147483648, 53687091}}};
-        const auto preset = memory.at("preset").get<std::string>();
+        const auto preset = memory.at("preset").as<std::string>();
         if (!baselines.contains(preset))
             return failure("platform-asset-memory-policy", "Unknown asset-memory preset.");
         const auto& b = baselines.at(preset);
-        const Json asset_memory{{"preset", preset},       {"preparedCpuBytes", b[0]},
-                                {"gpuBytes", b[1]},       {"audioBytes", b[2]},
-                                {"temporaryBytes", b[3]}, {"warmPreparedCpuBytes", b[4]},
-                                {"warmGpuBytes", b[5]},   {"warmAudioBytes", b[6]}};
+        const Json asset_memory = Json::object({{"preset", preset},
+                                                {"preparedCpuBytes", b[0]},
+                                                {"gpuBytes", b[1]},
+                                                {"audioBytes", b[2]},
+                                                {"temporaryBytes", b[3]},
+                                                {"warmPreparedCpuBytes", b[4]},
+                                                {"warmGpuBytes", b[5]},
+                                                {"warmAudioBytes", b[6]}});
         const auto& raw_display = options.at("display");
         const auto& raw_access = options.at("accessibility");
-        const Json display{{"referenceResolution", raw_display.at("reference_resolution")},
-                           {"worldRasterPolicy", raw_display.at("world_raster_policy")},
-                           {"barColor", raw_display.at("bar_color")}};
-        const Json accessibility{{"uiScale", raw_access.at("ui_scale")},
-                                 {"textScale", raw_access.at("text_scale")}};
-        Json player{{"format", "noveltea.player-config"},
-                    {"formatVersion", 1},
-                    {"displayName", app_name},
-                    {"applicationId", app_id},
-                    {"saveNamespace", save_namespace},
-                    {"versionName", version},
-                    {"package", {{"path", "game.ntpkg"}, {"sha256", package_sha}}},
-                    {"capabilities", Json::array({"external-url"})},
-                    {"display", display},
-                    {"accessibility", accessibility},
-                    {"assetMemory", asset_memory}};
+        const Json display =
+            Json::object({{"referenceResolution", raw_display.at("reference_resolution")},
+                          {"worldRasterPolicy", raw_display.at("world_raster_policy")},
+                          {"barColor", raw_display.at("bar_color")}});
+        const Json accessibility = Json::object(
+            {{"uiScale", raw_access.at("ui_scale")}, {"textScale", raw_access.at("text_scale")}});
+        Json player = Json::object(
+            {{"format", "noveltea.player-config"},
+             {"formatVersion", 1},
+             {"displayName", app_name},
+             {"applicationId", app_id},
+             {"saveNamespace", save_namespace},
+             {"versionName", version},
+             {"package", Json::object({{"path", "game.ntpkg"}, {"sha256", package_sha}})},
+             {"capabilities", Json::array({"external-url"})},
+             {"display", display},
+             {"accessibility", accessibility},
+             {"assetMemory", asset_memory}});
         if (app.contains("defaultLocale") && app.at("defaultLocale").is_string())
             player["defaultLocale"] = app.at("defaultLocale");
-        write_file(safe_child(stage, config_path), player.dump(2) + '\n');
+        write_file(safe_child(stage, config_path), json_access::dump_pretty(player, 2) + '\n');
         files.push_back(
             track_file(stage, config_path, "generated-metadata", "player-config", 0644));
         const auto& resolution = display.at("referenceResolution");
-        const auto width = resolution.at("width").get<int>();
-        const auto height = resolution.at("height").get<int>();
+        const auto width = resolution.at("width").as<int>();
+        const auto height = resolution.at("height").as<int>();
         if (width <= 0 || height <= 0)
             return failure("platform-runtime-display", "Linux display resolution is invalid.");
         const auto divisor = std::gcd(width, height);
-        const Json geometry{
-            {"aspectRatio", {{"width", width / divisor}, {"height", height / divisor}}},
-            {"orientation", width >= height ? "landscape" : "portrait"},
-            {"barColor", display.at("barColor")}};
-        const Json deployment{{"target", "linux"},
-                              {"architecture", profile.at("architecture")},
-                              {"buildFlavor", profile.at("buildFlavor")},
-                              {"applicationId", app_id},
-                              {"displayName", app_name},
-                              {"versionName", version},
-                              {"saveNamespace", save_namespace},
-                              {"capabilities", Json::array({"external-url"})},
-                              {"capabilityMetadata",
-                               {{"androidPermissions", Json::array()},
-                                {"androidFeatures", Json::array()},
-                                {"webRequirements", Json::array()},
-                                {"desktopFeatures", Json::array()}}},
-                              {"display", geometry},
-                              {"packageAccess", profile.at("packageAccess")},
-                              {"templateId", descriptor.at("templateId")},
-                              {"buildId", descriptor.at("buildId")},
-                              {"compiledProjectFormatVersion", 1},
-                              {"playerRuntimeApiVersion", 1},
-                              {"assetMemory", asset_memory}};
+        const Json geometry = Json::object(
+            {{"aspectRatio",
+              Json::object({{"width", width / divisor}, {"height", height / divisor}})},
+             {"orientation", width >= height ? "landscape" : "portrait"},
+             {"barColor", display.at("barColor")}});
+        const Json deployment = Json::object(
+            {{"target", "linux"},
+             {"architecture", profile.at("architecture")},
+             {"buildFlavor", profile.at("buildFlavor")},
+             {"applicationId", app_id},
+             {"displayName", app_name},
+             {"versionName", version},
+             {"saveNamespace", save_namespace},
+             {"capabilities", Json::array({"external-url"})},
+             {"capabilityMetadata", Json::object({{"androidPermissions", Json::array()},
+                                                  {"androidFeatures", Json::array()},
+                                                  {"webRequirements", Json::array()},
+                                                  {"desktopFeatures", Json::array()}})},
+             {"display", geometry},
+             {"packageAccess", profile.at("packageAccess")},
+             {"templateId", descriptor.at("templateId")},
+             {"buildId", descriptor.at("buildId")},
+             {"compiledProjectFormatVersion", 1},
+             {"playerRuntimeApiVersion", 1},
+             {"assetMemory", asset_memory}});
         std::sort(files.begin(), files.end(),
                   [](const FileEntry& a, const FileEntry& b) { return a.path < b.path; });
         Json inventory = Json::array();
         Json archive_entries = Json::array();
         for (const auto& file : files) {
             inventory.push_back(file.json());
-            archive_entries.push_back({{"sourcePath", path_text(safe_child(stage, file.path))},
-                                       {"archivePath", file.path},
-                                       {"size", file.size},
-                                       {"mode", file.mode}});
+            archive_entries.push_back(
+                Json::object({{"sourcePath", path_text(safe_child(stage, file.path))},
+                              {"archivePath", file.path},
+                              {"size", file.size},
+                              {"mode", file.mode}}));
         }
-        write_file(stage / "export-manifest.json",
-                   Json{{"format", "noveltea.platform-export-manifest"},
-                        {"deployment", deployment},
-                        {"files", inventory}}
-                           .dump(2) +
-                       '\n');
+        write_file(
+            stage / "export-manifest.json",
+            json_access::dump_pretty(Json::object({{"format", "noveltea.platform-export-manifest"},
+                                                   {"deployment", deployment},
+                                                   {"files", inventory}}),
+                                     2) +
+                '\n');
         files.push_back(track_file(stage, "export-manifest.json", "generated-metadata",
                                    "export-manifest", 0644));
-        archive_entries.push_back({{"sourcePath", path_text(stage / "export-manifest.json")},
-                                   {"archivePath", "export-manifest.json"},
-                                   {"size", fs::file_size(stage / "export-manifest.json")},
-                                   {"mode", 0644}});
+        archive_entries.push_back(
+            Json::object({{"sourcePath", path_text(stage / "export-manifest.json")},
+                          {"archivePath", "export-manifest.json"},
+                          {"size", fs::file_size(stage / "export-manifest.json")},
+                          {"mode", 0644}}));
         if (tools.progress)
             tools.progress("finalizing", "Building Linux distribution and debug-symbol archives");
         const auto pack = [&](const fs::path& path, std::string_view format, const Json& contents) {
-            const auto result =
-                tools.create_archive({{"outputPath", path_text(path)},
-                                      {"format", format},
-                                      {"compression", profile.value("compression", "default")},
-                                      {"entries", contents}});
-            if (!result.value("ok", false))
-                throw std::runtime_error(result.value("error", "Linux archive generation failed."));
+            const auto result = tools.create_archive(
+                Json::object({{"outputPath", path_text(path)},
+                              {"format", format},
+                              {"compression", json_access::value_or(profile, "compression",
+                                                                    std::string("default"))},
+                              {"entries", contents}}));
+            if (!json_access::value_or(result, "ok", false))
+                throw std::runtime_error(json_access::value_or(
+                    result, "error", std::string("Linux archive generation failed.")));
         };
         pack(entries[1].stage, archive_format, archive_entries);
         std::optional<std::string> symbols_sha;
@@ -1736,17 +1795,18 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
                 const auto name = native_path_from_utf8(file.path).filename().string();
                 const auto target = symbol_stage / native_path_from_utf8(name);
                 copy_verified_file(safe_child(template_directory, file.path), target);
-                symbols_entries.push_back({{"sourcePath", path_text(target)},
-                                           {"archivePath", name},
-                                           {"size", file.size},
-                                           {"mode", file.mode}});
+                symbols_entries.push_back(Json::object({{"sourcePath", path_text(target)},
+                                                        {"archivePath", name},
+                                                        {"size", file.size},
+                                                        {"mode", file.mode}}));
             }
             write_file(symbol_stage / "BUILD_ID",
-                       descriptor.at("buildId").get<std::string>() + '\n');
-            symbols_entries.push_back({{"sourcePath", path_text(symbol_stage / "BUILD_ID")},
-                                       {"archivePath", "BUILD_ID"},
-                                       {"size", fs::file_size(symbol_stage / "BUILD_ID")},
-                                       {"mode", 0644}});
+                       descriptor.at("buildId").as<std::string>() + '\n');
+            symbols_entries.push_back(
+                Json::object({{"sourcePath", path_text(symbol_stage / "BUILD_ID")},
+                              {"archivePath", "BUILD_ID"},
+                              {"size", fs::file_size(symbol_stage / "BUILD_ID")},
+                              {"mode", 0644}}));
             pack(entries[2].stage, "tar.gz", symbols_entries);
             symbols_sha = digest(read_file(entries[2].stage));
             fs::remove_all(symbol_stage);
@@ -1829,11 +1889,11 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
                 digest(read_file(template_directory / "template.json")) != descriptor_sha ||
                 digest(read_file(template_directory / ".noveltea-template.json")) != registry_sha)
                 return false;
-            for (const auto& item : descriptor.at("files")) {
+            for (const auto& item : descriptor.at("files").array_range()) {
                 const auto original =
-                    safe_child(template_directory, item.at("path").get<std::string>());
+                    safe_child(template_directory, item.at("path").as<std::string>());
                 if (!fs::is_regular_file(fs::symlink_status(original)) ||
-                    digest(read_file(original)) != item.at("sha256").get<std::string>())
+                    digest(read_file(original)) != item.at("sha256").as<std::string>())
                     return false;
             }
             return true;
@@ -1868,31 +1928,33 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
             if (!sources_fresh())
                 throw SourceChanged("Linux inputs changed during publication.");
         });
-        Json artifacts = Json::array({{{"kind", "directory"}, {"path", path_text(destination)}},
-                                      {{"kind", "archive"},
+        Json artifacts =
+            Json::array({Json::object({{"kind", "directory"}, {"path", path_text(destination)}}),
+                         Json::object({{"kind", "archive"},
                                        {"path", path_text(archive_path)},
-                                       {"size", fs::file_size(archive_path)}}});
-        Json result{{"success", true},
-                    {"exitCode", 0},
-                    {"diagnostics", Json::array()},
-                    {"outputDirectory", path_text(destination)},
-                    {"archivePath", path_text(archive_path)},
-                    {"templateToken", descriptor.at("templateId").get<std::string>() + "@" +
-                                          descriptor.at("buildId").get<std::string>()},
-                    {"signingRequested", false},
-                    {"signingApplied", false},
-                    {"cancelled", false},
-                    {"deployment", deployment}};
+                                       {"size", fs::file_size(archive_path)}})});
+        Json result =
+            Json::object({{"success", true},
+                          {"exitCode", 0},
+                          {"diagnostics", Json::array()},
+                          {"outputDirectory", path_text(destination)},
+                          {"archivePath", path_text(archive_path)},
+                          {"templateToken", descriptor.at("templateId").as<std::string>() + "@" +
+                                                descriptor.at("buildId").as<std::string>()},
+                          {"signingRequested", false},
+                          {"signingApplied", false},
+                          {"cancelled", false},
+                          {"deployment", deployment}});
         if (with_symbols) {
             result["symbolArchivePath"] = path_text(symbols_path);
-            artifacts.push_back({{"kind", "symbols"},
-                                 {"path", path_text(symbols_path)},
-                                 {"size", fs::file_size(symbols_path)}});
+            artifacts.push_back(Json::object({{"kind", "symbols"},
+                                              {"path", path_text(symbols_path)},
+                                              {"size", fs::file_size(symbols_path)}}));
         }
         if (appimage) {
-            artifacts.push_back({{"kind", "appimage"},
-                                 {"path", path_text(appimage_path)},
-                                 {"size", fs::file_size(appimage_path)}});
+            artifacts.push_back(Json::object({{"kind", "appimage"},
+                                              {"path", path_text(appimage_path)},
+                                              {"size", fs::file_size(appimage_path)}}));
         }
         result["artifacts"] = std::move(artifacts);
         return {std::move(result), "Native Linux platform export succeeded."};
@@ -1950,10 +2012,11 @@ std::string mac_icns(const fs::path& icon_source, const fs::path& stage,
     for (const auto& [size, kind] : sizes) {
         check_cancellation(tools);
         const auto scratch = stage / (".mac-icon-" + std::to_string(size) + ".png");
-        const auto resized = tools.resize_image({{"sourcePath", path_text(icon_source)},
-                                                 {"outputPath", path_text(scratch)},
-                                                 {"size", size}});
-        if (!resized.value("ok", false))
+        const auto resized =
+            tools.resize_image(Json::object({{"sourcePath", path_text(icon_source)},
+                                             {"outputPath", path_text(scratch)},
+                                             {"size", size}}));
+        if (!json_access::value_or(resized, "ok", false))
             throw std::runtime_error("macOS icon generation failed.");
         const auto png = read_file(scratch);
         fs::remove(scratch);
@@ -1984,32 +2047,34 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
     try {
         if (destination.extension() != ".app")
             return failure("platform-output-invalid", "macOS destination must end in .app.");
-        if (profile.value("packageAccess", "") != "bundle-resource" ||
-            profile.at("desktop").value("artifact", "") != "app-bundle")
+        if (json_access::value_or(profile, "packageAccess", std::string("")) != "bundle-resource" ||
+            json_access::value_or(profile.at("desktop"), "artifact", std::string("")) !=
+                "app-bundle")
             return failure("platform-artifact-invalid", "macOS requires an app-bundle profile.");
         if (!descriptor.contains("macosMachO") || !descriptor.at("macosMachO").is_array() ||
             !descriptor.contains("macosDependencies") || !descriptor.contains("macosRpaths"))
             return failure("platform-template-macho", "macOS template has no Mach-O inventory.");
         const auto& app = admission.at("project").at("settings").at("app");
-        const auto executable = profile.at("desktop").at("executableName").get<std::string>();
+        const auto executable = profile.at("desktop").at("executableName").as<std::string>();
         if (executable.empty() || executable == "." || executable == ".." ||
             !std::all_of(executable.begin(), executable.end(), [](unsigned char c) {
                 return std::isalnum(c) || c == '.' || c == '_' || c == '+' || c == '-';
             }))
             return failure("platform-executable-name-invalid", "Invalid macOS executable name.");
-        const auto app_id = app.at("applicationId").get<std::string>();
+        const auto app_id = app.at("applicationId").as<std::string>();
         if (app_id.find('.') == std::string::npos || app_id.front() == '.' ||
             app_id.back() == '.' || app_id.find("..") != std::string::npos ||
             !std::all_of(app_id.begin(), app_id.end(),
                          [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '-'; }))
             return failure("platform-bundle-id-invalid", "Invalid macOS bundle identifier.");
-        const auto name = app.at("displayName").get<std::string>();
-        const auto version = app.at("versionName").get<std::string>();
-        const auto save_namespace = app.at("saveNamespace").get<std::string>();
+        const auto name = app.at("displayName").as<std::string>();
+        const auto version = app.at("versionName").as<std::string>();
+        const auto save_namespace = app.at("saveNamespace").as<std::string>();
         const auto descriptor_sha = digest(read_file(template_directory / "template.json"));
         const auto registry_sha = digest(read_file(template_directory / ".noveltea-template.json"));
         const auto icon_sha = digest(read_file(icon_source));
-        if (Json::parse(read_file(template_directory / "template.json")) != descriptor)
+        if (json_access::parse_ordered(read_file(template_directory / "template.json")).value() !=
+            descriptor)
             return failure("platform-template-changed", "macOS template changed after preflight.",
                            5);
 #if !defined(__APPLE__)
@@ -2017,7 +2082,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
             return failure("platform-macos-host-required",
                            "macOS signing, notarization, and DMG creation require a macOS host.");
 #endif
-        const bool symbols_requested = profile.value("includeDebugSymbols", false);
+        const bool symbols_requested = json_access::value_or(profile, "includeDebugSymbols", false);
         const auto base = path_text(destination).substr(0, path_text(destination).size() - 4);
         const std::array<fs::path, 6> outputs{
             destination,
@@ -2060,17 +2125,24 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         const auto packaged =
             tools.prepare_package(admission, native_profile, stage / package_name);
         check_cancellation(tools);
-        if (!packaged.value("ok", false))
-            return failure(packaged.value("code", "native.platform.package"),
-                           packaged.value("error", "macOS runtime package failed."), 6);
+        if (!json_access::value_or(packaged, "ok", false))
+            return failure(
+                json_access::value_or(packaged, "code", std::string("native.platform.package")),
+                json_access::value_or(packaged, "error",
+                                      std::string("macOS runtime package failed.")),
+                6);
         const auto& artifact = packaged.at("artifact");
         if (!artifact.contains("compiledProject") ||
-            artifact.at("packageOptions").value("kind", "") != "runtime")
+            json_access::value_or(artifact.at("packageOptions"), "kind", std::string("")) !=
+                "runtime")
             return failure("native.runtime.artifact", "Invalid macOS package evidence.", 6);
         const auto& options = artifact.at("packageOptions");
-        for (const auto& diagnostic : artifact.value("diagnostics", Json::array()))
-            if (diagnostic.value("severity", "") == "warning" &&
-                diagnostic.value("code", std::string{}).starts_with("localization.export.") &&
+        for (const auto values =
+                 json_access::value_or(artifact, "diagnostics", Json(Json::array()));
+             const auto& diagnostic : values.array_range())
+            if (json_access::value_or(diagnostic, "severity", std::string("")) == "warning" &&
+                json_access::value_or(diagnostic, "code", std::string{})
+                    .starts_with("localization.export.") &&
                 !allow_localization_warnings)
                 return failure("localization.export.warning_override_required",
                                "Localization warnings require --allow-localization-warnings.");
@@ -2081,20 +2153,20 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         std::map<std::string, std::string> library_names;
         std::set<std::string> occupied{package_name};
         bool found_player = false;
-        for (const auto& item : descriptor.at("files")) {
+        for (const auto& item : descriptor.at("files").array_range()) {
             check_cancellation(tools);
-            const auto original = item.at("path").get<std::string>();
-            const auto mode = item.at("mode").get<std::uint32_t>();
-            const auto role = item.value("role", "");
+            const auto original = item.at("path").as<std::string>();
+            const auto mode = item.at("mode").as<std::uint32_t>();
+            const auto role = json_access::value_or(item, "role", std::string(""));
             const auto source = safe_child(template_directory, original);
             if (!fs::is_regular_file(fs::symlink_status(source)) ||
-                fs::file_size(source) != item.at("size").get<std::uint64_t>() ||
-                digest(read_file(source)) != item.at("sha256").get<std::string>())
+                fs::file_size(source) != item.at("size").as<std::uint64_t>() ||
+                digest(read_file(source)) != item.at("sha256").as<std::string>())
                 return failure("invalid-installed-template", "macOS template file changed.", 5);
             if (role == "symbol" || original.starts_with("symbols/")) {
                 symbols.push_back({original, "symbol", original, mode,
-                                   item.at("size").get<std::uint64_t>(),
-                                   item.at("sha256").get<std::string>()});
+                                   item.at("size").as<std::uint64_t>(),
+                                   item.at("sha256").as<std::string>()});
                 continue;
             }
             std::string target;
@@ -2145,17 +2217,15 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         if (!found_player)
             return failure("platform-template-player", "macOS template has no executable.");
         std::set<std::string> declared_macho;
-        for (const auto& item : descriptor.at("macosMachO")) {
-            const auto original = item.at("path").get<std::string>();
+        for (const auto& item : descriptor.at("macosMachO").array_range()) {
+            const auto original = item.at("path").as<std::string>();
             if (!relocation.contains(original) || !declared_macho.insert(original).second)
                 return failure("platform-template-macho", "Invalid macOS Mach-O inventory.");
             const auto actual =
                 inspect_macho_arm64(read_file(safe_child(stage, relocation.at(original))));
-            std::set<std::string> declared_deps(item.at("dependencies").begin(),
-                                                item.at("dependencies").end());
-            const std::set<std::string> declared_rpaths(item.at("rpaths").begin(),
-                                                        item.at("rpaths").end());
-            auto declared_uuid = item.value("uuid", "");
+            auto declared_deps = item.at("dependencies").as<std::set<std::string>>();
+            const auto declared_rpaths = item.at("rpaths").as<std::set<std::string>>();
+            auto declared_uuid = json_access::value_or(item, "uuid", std::string(""));
             std::transform(declared_uuid.begin(), declared_uuid.end(), declared_uuid.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             // The release template uses otool -L: for dylibs its first row
@@ -2166,7 +2236,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                 (!declared_uuid.empty() && actual.uuid != declared_uuid))
                 return failure("platform-template-macho",
                                "Mach-O bytes differ from the certified dependency/UUID inventory.");
-            if (item.value("role", "") == "native-dependency" &&
+            if (json_access::value_or(item, "role", std::string("")) == "native-dependency" &&
                 actual.install_name !=
                     "@rpath/" + fs::path(relocation.at(original)).filename().string())
                 return failure("platform-template-install-name",
@@ -2187,22 +2257,22 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                                    "Unresolved or nonportable Mach-O dependency: " + dependency);
             }
         }
-        for (const auto& item : descriptor.at("files"))
-            if ((item.value("role", "") == "player" ||
-                 item.value("role", "") == "native-dependency") &&
-                !declared_macho.contains(item.at("path").get<std::string>()))
+        for (const auto& item : descriptor.at("files").array_range())
+            if ((json_access::value_or(item, "role", std::string("")) == "player" ||
+                 json_access::value_or(item, "role", std::string("")) == "native-dependency") &&
+                !declared_macho.contains(item.at("path").as<std::string>()))
                 return failure("platform-template-macho", "Undeclared macOS native binary.");
-        const std::set<std::string> global_deps(descriptor.at("macosDependencies").begin(),
-                                                descriptor.at("macosDependencies").end());
-        const std::set<std::string> global_rpaths(descriptor.at("macosRpaths").begin(),
-                                                  descriptor.at("macosRpaths").end());
-        const auto player_original =
-            std::find_if(descriptor.at("files").begin(), descriptor.at("files").end(),
-                         [](const Json& file) { return file.value("role", "") == "player"; });
-        if (player_original == descriptor.at("files").end())
+        const auto global_deps = descriptor.at("macosDependencies").as<std::set<std::string>>();
+        const auto global_rpaths = descriptor.at("macosRpaths").as<std::set<std::string>>();
+        const auto player_original = std::find_if(
+            descriptor.at("files").array_range().begin(),
+            descriptor.at("files").array_range().end(), [](const Json& file) {
+                return json_access::value_or(file, "role", std::string("")) == "player";
+            });
+        if (player_original == descriptor.at("files").array_range().end())
             return failure("platform-template-player", "macOS player declaration is missing.");
         const auto player_macho = inspect_macho_arm64(read_file(
-            safe_child(stage, relocation.at(player_original->at("path").get<std::string>()))));
+            safe_child(stage, relocation.at(player_original->at("path").as<std::string>()))));
         if (player_macho.dependencies != global_deps || player_macho.rpaths != global_rpaths)
             return failure("platform-template-macho", "macOS player dependency inventory differs.");
         const auto player_path = "Contents/MacOS/" + executable;
@@ -2210,13 +2280,16 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
             !player_macho.rpaths.contains("@executable_path/../Frameworks"))
             return failure("platform-template-rpath",
                            "Player is missing the portable Frameworks search path.");
-        const auto locale = app.value("defaultLocale", "en");
-        const auto mac_info = app.value("desktop", Json::object());
-        const auto category = mac_info.value("macosCategory", "public.app-category.games");
-        const auto microphone = mac_info.value("macosMicrophoneUsageDescription", "");
+        const auto locale = json_access::value_or(app, "defaultLocale", std::string("en"));
+        const auto mac_info = json_access::value_or(app, "desktop", Json(Json::object()));
+        const auto category = json_access::value_or(mac_info, "macosCategory",
+                                                    std::string("public.app-category.games"));
+        const auto microphone =
+            json_access::value_or(mac_info, "macosMicrophoneUsageDescription", std::string(""));
         const bool has_microphone =
-            std::find(descriptor.at("capabilities").begin(), descriptor.at("capabilities").end(),
-                      "microphone") != descriptor.at("capabilities").end();
+            std::find(descriptor.at("capabilities").array_range().begin(),
+                      descriptor.at("capabilities").array_range().end(),
+                      "microphone") != descriptor.at("capabilities").array_range().end();
         if (has_microphone && microphone.empty())
             return failure("platform-macos-privacy",
                            "Microphone-enabled macOS template needs a usage description.");
@@ -2270,10 +2343,10 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         files.push_back(
             track_file(stage, "Contents/Resources/AppIcon.icns", "icon", "macos-icns", 0644));
         const auto& memory = profile.at("assetMemory");
-        if (memory.value("kind", "") != "builtin")
+        if (json_access::value_or(memory, "kind", std::string("")) != "builtin")
             return failure("platform-asset-memory-policy",
                            "Native macOS custom asset-memory policies are unavailable.", 70);
-        const auto preset = memory.at("preset").get<std::string>();
+        const auto preset = memory.at("preset").as<std::string>();
         const std::map<std::string, std::array<std::uint64_t, 7>> baselines{
             {"low", {67108864, 671088640, 33554432, 33554432, 13421772, 536870912, 6710886}},
             {"balanced",
@@ -2283,60 +2356,67 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         if (!baselines.contains(preset))
             return failure("platform-asset-memory-policy", "Unknown asset-memory preset.");
         const auto& b = baselines.at(preset);
-        const Json asset_memory{{"preset", preset},       {"preparedCpuBytes", b[0]},
-                                {"gpuBytes", b[1]},       {"audioBytes", b[2]},
-                                {"temporaryBytes", b[3]}, {"warmPreparedCpuBytes", b[4]},
-                                {"warmGpuBytes", b[5]},   {"warmAudioBytes", b[6]}};
+        const Json asset_memory = Json::object({{"preset", preset},
+                                                {"preparedCpuBytes", b[0]},
+                                                {"gpuBytes", b[1]},
+                                                {"audioBytes", b[2]},
+                                                {"temporaryBytes", b[3]},
+                                                {"warmPreparedCpuBytes", b[4]},
+                                                {"warmGpuBytes", b[5]},
+                                                {"warmAudioBytes", b[6]}});
         const auto& raw_display = options.at("display");
         const auto& raw_access = options.at("accessibility");
-        const Json display{{"referenceResolution", raw_display.at("reference_resolution")},
-                           {"worldRasterPolicy", raw_display.at("world_raster_policy")},
-                           {"barColor", raw_display.at("bar_color")}};
-        const Json accessibility{{"uiScale", raw_access.at("ui_scale")},
-                                 {"textScale", raw_access.at("text_scale")}};
-        Json player{{"format", "noveltea.player-config"},
-                    {"formatVersion", 1},
-                    {"displayName", name},
-                    {"applicationId", app_id},
-                    {"saveNamespace", save_namespace},
-                    {"versionName", version},
-                    {"package", {{"path", "game.ntpkg"}, {"sha256", package_sha}}},
-                    {"capabilities", Json::array({"external-url"})},
-                    {"display", display},
-                    {"accessibility", accessibility},
-                    {"assetMemory", asset_memory},
-                    {"defaultLocale", locale}};
-        generated("Contents/Resources/player.json", player.dump(2) + '\n', "player-config");
+        const Json display =
+            Json::object({{"referenceResolution", raw_display.at("reference_resolution")},
+                          {"worldRasterPolicy", raw_display.at("world_raster_policy")},
+                          {"barColor", raw_display.at("bar_color")}});
+        const Json accessibility = Json::object(
+            {{"uiScale", raw_access.at("ui_scale")}, {"textScale", raw_access.at("text_scale")}});
+        Json player = Json::object(
+            {{"format", "noveltea.player-config"},
+             {"formatVersion", 1},
+             {"displayName", name},
+             {"applicationId", app_id},
+             {"saveNamespace", save_namespace},
+             {"versionName", version},
+             {"package", Json::object({{"path", "game.ntpkg"}, {"sha256", package_sha}})},
+             {"capabilities", Json::array({"external-url"})},
+             {"display", display},
+             {"accessibility", accessibility},
+             {"assetMemory", asset_memory},
+             {"defaultLocale", locale}});
+        generated("Contents/Resources/player.json", json_access::dump_pretty(player, 2) + '\n',
+                  "player-config");
         const auto& resolution = display.at("referenceResolution");
-        const auto width = resolution.at("width").get<int>();
-        const auto height = resolution.at("height").get<int>();
+        const auto width = resolution.at("width").as<int>();
+        const auto height = resolution.at("height").as<int>();
         if (width <= 0 || height <= 0)
             return failure("platform-runtime-display", "Invalid macOS reference resolution.");
         const auto divisor = std::gcd(width, height);
-        const Json deployment{
-            {"target", "macos"},
-            {"architecture", profile.at("architecture")},
-            {"buildFlavor", profile.at("buildFlavor")},
-            {"applicationId", app_id},
-            {"displayName", name},
-            {"versionName", version},
-            {"saveNamespace", save_namespace},
-            {"capabilities", Json::array({"external-url"})},
-            {"capabilityMetadata",
-             {{"androidPermissions", Json::array()},
-              {"androidFeatures", Json::array()},
-              {"webRequirements", Json::array()},
-              {"desktopFeatures", Json::array()}}},
-            {"display",
-             {{"aspectRatio", {{"width", width / divisor}, {"height", height / divisor}}},
-              {"orientation", width >= height ? "landscape" : "portrait"},
-              {"barColor", display.at("barColor")}}},
-            {"packageAccess", profile.at("packageAccess")},
-            {"templateId", descriptor.at("templateId")},
-            {"buildId", descriptor.at("buildId")},
-            {"compiledProjectFormatVersion", 1},
-            {"playerRuntimeApiVersion", 1},
-            {"assetMemory", asset_memory}};
+        const Json deployment = Json::object(
+            {{"target", "macos"},
+             {"architecture", profile.at("architecture")},
+             {"buildFlavor", profile.at("buildFlavor")},
+             {"applicationId", app_id},
+             {"displayName", name},
+             {"versionName", version},
+             {"saveNamespace", save_namespace},
+             {"capabilities", Json::array({"external-url"})},
+             {"capabilityMetadata", Json::object({{"androidPermissions", Json::array()},
+                                                  {"androidFeatures", Json::array()},
+                                                  {"webRequirements", Json::array()},
+                                                  {"desktopFeatures", Json::array()}})},
+             {"display",
+              Json::object({{"aspectRatio", Json::object({{"width", width / divisor},
+                                                          {"height", height / divisor}})},
+                            {"orientation", width >= height ? "landscape" : "portrait"},
+                            {"barColor", display.at("barColor")}})},
+             {"packageAccess", profile.at("packageAccess")},
+             {"templateId", descriptor.at("templateId")},
+             {"buildId", descriptor.at("buildId")},
+             {"compiledProjectFormatVersion", 1},
+             {"playerRuntimeApiVersion", 1},
+             {"assetMemory", asset_memory}});
         // Sign nested binaries first, then seal the complete bundle. Never
         // write a resource after codesign: even a manifest would break the seal.
         bool notarized = false;
@@ -2345,7 +2425,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
             return failure("platform-macos-host-required", "macOS signing requires macOS.");
 #else
             const auto& signer = settings.signing.at("macos");
-            const auto identity = signer.at("identity").get<std::string>();
+            const auto identity = signer.at("identity").as<std::string>();
             if (!tools.run_signing_command)
                 return failure("CLI_INTERNAL", "macOS signing executor is missing.", 70);
             std::vector<std::string> frameworks;
@@ -2368,9 +2448,9 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
             if (identity != "-")
                 sign_args.insert(sign_args.begin() + 1, "--timestamp");
             if (signer.contains("entitlementsPath") &&
-                !signer.at("entitlementsPath").get<std::string>().empty()) {
+                !signer.at("entitlementsPath").as<std::string>().empty()) {
                 const auto path =
-                    native_path_from_utf8(signer.at("entitlementsPath").get<std::string>());
+                    native_path_from_utf8(signer.at("entitlementsPath").as<std::string>());
                 if (!fs::is_regular_file(path))
                     return failure("platform.signing_configuration_invalid",
                                    "macOS entitlements file is missing.");
@@ -2384,7 +2464,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                 return failure("platform.signature_verification_failed",
                                "macOS bundle signature verification failed.");
             if (signer.contains("notarizationCommand") &&
-                !signer.at("notarizationCommand").get<std::string>().empty()) {
+                !signer.at("notarizationCommand").as<std::string>().empty()) {
                 const auto notary_zip =
                     native_path_from_utf8(path_text(entries[1].stage) + ".notary.zip");
                 struct RemoveNotary {
@@ -2398,25 +2478,28 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                 Json zip_entries = Json::array();
                 for (fs::recursive_directory_iterator it(stage), end; it != end; ++it)
                     if (it->is_regular_file())
-                        zip_entries.push_back(
+                        zip_entries.push_back(Json::object(
                             {{"sourcePath", path_text(it->path())},
                              {"archivePath",
                               destination.filename().string() + "/" +
                                   it->path().lexically_relative(stage).generic_string()},
                              {"size", fs::file_size(it->path())},
-                             {"mode", 0644}});
-                const auto preflight = tools.create_archive({{"outputPath", path_text(notary_zip)},
-                                                             {"format", "zip"},
-                                                             {"compression", "default"},
-                                                             {"entries", zip_entries}});
-                if (!preflight.value("ok", false))
+                             {"mode", 0644}}));
+                const auto preflight =
+                    tools.create_archive(Json::object({{"outputPath", path_text(notary_zip)},
+                                                       {"format", "zip"},
+                                                       {"compression", "default"},
+                                                       {"entries", zip_entries}}));
+                if (!json_access::value_or(preflight, "ok", false))
                     return failure("platform-archive-failed",
                                    "Cannot prepare notarization upload.");
                 std::vector<std::string> args;
-                for (const auto& arg : signer.value("notarizationArgs", Json::array()))
-                    args.push_back(arg.get<std::string>());
+                for (const auto values =
+                         json_access::value_or(signer, "notarizationArgs", Json(Json::array()));
+                     const auto& arg : values.array_range())
+                    args.push_back(arg.as<std::string>());
                 args.push_back(path_text(notary_zip));
-                if (!tools.run_signing_command(signer.at("notarizationCommand").get<std::string>(),
+                if (!tools.run_signing_command(signer.at("notarizationCommand").as<std::string>(),
                                                args, stage) ||
                     !tools.run_signing_command("xcrun", {"stapler", "staple", path_text(stage)},
                                                stage) ||
@@ -2450,18 +2533,18 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         }
         if (settings.signing_requested) {
             const auto& signer = settings.signing.at("macos");
-            const auto report =
-                Json{{"format", "noveltea.signing-report"},
-                     {"platform", "macos"},
-                     {"templateBuildId", descriptor.at("buildId")},
-                     {"gamePackageSha256", package_sha},
-                     {"identitySha256", digest(signer.at("identity").get<std::string>())},
-                     {"signed", true},
-                     {"verified", true},
-                     {"hardenedRuntime", true},
-                     {"notarized", notarized},
-                     {"stapled", notarized}};
-            write_file(entries[4].stage, report.dump(2) + '\n');
+            const auto report = Json(
+                Json::object({{"format", "noveltea.signing-report"},
+                              {"platform", "macos"},
+                              {"templateBuildId", descriptor.at("buildId")},
+                              {"gamePackageSha256", package_sha},
+                              {"identitySha256", digest(signer.at("identity").as<std::string>())},
+                              {"signed", true},
+                              {"verified", true},
+                              {"hardenedRuntime", true},
+                              {"notarized", notarized},
+                              {"stapled", notarized}}));
+            write_file(entries[4].stage, json_access::dump_pretty(report, 2) + '\n');
         }
         Json inventory = Json::array();
         Json zip_entries = Json::array();
@@ -2470,23 +2553,25 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         for (const auto& file : files) {
             inventory.push_back(file.json());
             zip_entries.push_back(
-                {{"sourcePath", path_text(stage / file.path)},
-                 {"archivePath", destination.filename().string() + "/" + file.path},
-                 {"size", file.size},
-                 {"mode", file.mode}});
+                Json::object({{"sourcePath", path_text(stage / file.path)},
+                              {"archivePath", destination.filename().string() + "/" + file.path},
+                              {"size", file.size},
+                              {"mode", file.mode}}));
         }
-        write_file(entries[5].stage, Json{{"format", "noveltea.platform-export-manifest"},
-                                          {"deployment", deployment},
-                                          {"files", inventory}}
-                                             .dump(2) +
-                                         '\n');
-        const auto archive =
-            tools.create_archive({{"outputPath", path_text(entries[1].stage)},
-                                  {"format", "zip"},
-                                  {"compression", profile.value("compression", "default")},
-                                  {"entries", zip_entries}});
+        write_file(
+            entries[5].stage,
+            json_access::dump_pretty(Json::object({{"format", "noveltea.platform-export-manifest"},
+                                                   {"deployment", deployment},
+                                                   {"files", inventory}}),
+                                     2) +
+                '\n');
+        const auto archive = tools.create_archive(Json::object(
+            {{"outputPath", path_text(entries[1].stage)},
+             {"format", "zip"},
+             {"compression", json_access::value_or(profile, "compression", std::string("default"))},
+             {"entries", zip_entries}}));
         check_cancellation(tools);
-        if (!archive.value("ok", false))
+        if (!json_access::value_or(archive, "ok", false))
             return failure("platform-archive-failed", "macOS bundle ZIP failed.");
         verify_archive(entries[1].stage, stage, files, destination.filename().string() + "/");
         if (symbols_requested) {
@@ -2507,23 +2592,25 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                 const auto path = item.path.substr(std::string("symbols/").size());
                 const auto copy = safe_child(symbol_stage, path);
                 copy_verified_file(safe_child(template_directory, item.path), copy);
-                symbol_entries.push_back({{"sourcePath", path_text(copy)},
-                                          {"archivePath", path},
-                                          {"size", item.size},
-                                          {"mode", item.mode}});
+                symbol_entries.push_back(Json::object({{"sourcePath", path_text(copy)},
+                                                       {"archivePath", path},
+                                                       {"size", item.size},
+                                                       {"mode", item.mode}}));
             }
             write_file(symbol_stage / "BUILD_ID",
-                       descriptor.at("buildId").get<std::string>() + '\n');
-            symbol_entries.push_back({{"sourcePath", path_text(symbol_stage / "BUILD_ID")},
-                                      {"archivePath", "BUILD_ID"},
-                                      {"size", fs::file_size(symbol_stage / "BUILD_ID")},
-                                      {"mode", 0644}});
-            const auto result =
-                tools.create_archive({{"outputPath", path_text(entries[2].stage)},
-                                      {"format", "zip"},
-                                      {"compression", profile.value("compression", "default")},
-                                      {"entries", symbol_entries}});
-            if (!result.value("ok", false))
+                       descriptor.at("buildId").as<std::string>() + '\n');
+            symbol_entries.push_back(
+                Json::object({{"sourcePath", path_text(symbol_stage / "BUILD_ID")},
+                              {"archivePath", "BUILD_ID"},
+                              {"size", fs::file_size(symbol_stage / "BUILD_ID")},
+                              {"mode", 0644}}));
+            const auto result = tools.create_archive(
+                Json::object({{"outputPath", path_text(entries[2].stage)},
+                              {"format", "zip"},
+                              {"compression", json_access::value_or(profile, "compression",
+                                                                    std::string("default"))},
+                              {"entries", symbol_entries}}));
+            if (!json_access::value_or(result, "ok", false))
                 return failure("platform-archive-failed", "macOS symbols archive failed.");
         }
         if (settings.dmg_requested) {
@@ -2569,10 +2656,10 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                 digest(read_file(template_directory / "template.json")) != descriptor_sha ||
                 digest(read_file(template_directory / ".noveltea-template.json")) != registry_sha)
                 return false;
-            for (const auto& item : descriptor.at("files"))
+            for (const auto& item : descriptor.at("files").array_range())
                 if (digest(read_file(
-                        safe_child(template_directory, item.at("path").get<std::string>()))) !=
-                    item.at("sha256").get<std::string>())
+                        safe_child(template_directory, item.at("path").as<std::string>()))) !=
+                    item.at("sha256").as<std::string>())
                     return false;
             return true;
         };
@@ -2622,34 +2709,37 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
             if (!sources_fresh())
                 throw SourceChanged("macOS inputs changed during publication.");
         });
-        Json artifacts = Json::array({{{"kind", "app-bundle"}, {"path", path_text(destination)}},
-                                      {{"kind", "archive"},
+        Json artifacts =
+            Json::array({Json::object({{"kind", "app-bundle"}, {"path", path_text(destination)}}),
+                         Json::object({{"kind", "archive"},
                                        {"path", path_text(outputs[1])},
-                                       {"size", fs::file_size(outputs[1])}},
-                                      {{"kind", "manifest"}, {"path", path_text(outputs[5])}}});
-        Json response{{"success", true},
-                      {"exitCode", 0},
-                      {"diagnostics", Json::array()},
-                      {"outputDirectory", path_text(destination)},
-                      {"archivePath", path_text(outputs[1])},
-                      {"templateToken", descriptor.at("templateId").get<std::string>() + "@" +
-                                            descriptor.at("buildId").get<std::string>()},
-                      {"signingRequested", settings.signing_requested},
-                      {"signingApplied", settings.signing_requested},
-                      {"cancelled", false},
-                      {"deployment", deployment}};
+                                       {"size", fs::file_size(outputs[1])}}),
+                         Json::object({{"kind", "manifest"}, {"path", path_text(outputs[5])}})});
+        Json response =
+            Json::object({{"success", true},
+                          {"exitCode", 0},
+                          {"diagnostics", Json::array()},
+                          {"outputDirectory", path_text(destination)},
+                          {"archivePath", path_text(outputs[1])},
+                          {"templateToken", descriptor.at("templateId").as<std::string>() + "@" +
+                                                descriptor.at("buildId").as<std::string>()},
+                          {"signingRequested", settings.signing_requested},
+                          {"signingApplied", settings.signing_requested},
+                          {"cancelled", false},
+                          {"deployment", deployment}});
         if (symbols_requested) {
             response["symbolArchivePath"] = path_text(outputs[2]);
-            artifacts.push_back({{"kind", "symbols"},
-                                 {"path", path_text(outputs[2])},
-                                 {"size", fs::file_size(outputs[2])}});
+            artifacts.push_back(Json::object({{"kind", "symbols"},
+                                              {"path", path_text(outputs[2])},
+                                              {"size", fs::file_size(outputs[2])}}));
         }
         if (settings.dmg_requested)
-            artifacts.push_back({{"kind", "dmg"},
-                                 {"path", path_text(outputs[3])},
-                                 {"size", fs::file_size(outputs[3])}});
+            artifacts.push_back(Json::object({{"kind", "dmg"},
+                                              {"path", path_text(outputs[3])},
+                                              {"size", fs::file_size(outputs[3])}}));
         if (settings.signing_requested)
-            artifacts.push_back({{"kind", "signing-report"}, {"path", path_text(outputs[4])}});
+            artifacts.push_back(
+                Json::object({{"kind", "signing-report"}, {"path", path_text(outputs[4])}}));
         response["artifacts"] = std::move(artifacts);
         return {std::move(response), "Native macOS platform export succeeded."};
     } catch (const ExportCancelled& error) {
@@ -2717,7 +2807,7 @@ std::string android_env(const char* name)
 
 std::string android_secret(const Json& signer, std::string_view name)
 {
-    const auto reference = signer.at(std::string(name)).get<std::string>();
+    const auto reference = signer.at(std::string(name)).as<std::string>();
     if (!reference.starts_with("env:") || reference.size() <= 4)
         throw std::runtime_error("Android signing secrets must use env:VARIABLE references.");
     const auto variable = reference.substr(4);
@@ -2807,11 +2897,11 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                            "Android Project sources changed before export.", 5);
         const auto& android = descriptor.at("android");
         const auto& selection = profile.at("android");
-        const auto abi = selection.at("abi").get<std::string>();
-        const auto min_sdk = selection.at("minSdk").get<int>();
-        const auto artifact_kind = selection.at("artifact").get<std::string>();
-        const auto flavor = profile.at("buildFlavor").get<std::string>();
-        const auto module = android.at("applicationModule").get<std::string>();
+        const auto abi = selection.at("abi").as<std::string>();
+        const auto min_sdk = selection.at("minSdk").as<int>();
+        const auto artifact_kind = selection.at("artifact").as<std::string>();
+        const auto flavor = profile.at("buildFlavor").as<std::string>();
+        const auto module = android.at("applicationModule").as<std::string>();
         if ((abi != "arm64-v8a" && abi != "x86_64") ||
             (artifact_kind != "apk" && artifact_kind != "aab" && artifact_kind != "both") ||
             (flavor != "debug" && flavor != "release") || module.empty() ||
@@ -2819,17 +2909,18 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                          [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; }))
             return failure("platform-artifact-invalid",
                            "Unsupported Android ABI, flavor or artifact configuration.");
-        if (min_sdk < 24 || min_sdk > android.at("compileSdk").get<int>())
+        if (min_sdk < 24 || min_sdk > android.at("compileSdk").as<int>())
             return failure("android-min-sdk-range",
                            "Android minimum SDK is outside the template-supported range.");
         if (settings.signing_requested && flavor != "release")
             return failure("android-signing-debug-profile",
                            "Android release signing requires a release profile.");
-        const auto sdk =
-            settings.toolchains.value("androidSdk", android_env("ANDROID_SDK_ROOT").empty()
-                                                        ? android_env("ANDROID_HOME")
-                                                        : android_env("ANDROID_SDK_ROOT"));
-        const auto java = settings.toolchains.value("javaHome", android_env("JAVA_HOME"));
+        const auto sdk = json_access::value_or(settings.toolchains, "androidSdk",
+                                               android_env("ANDROID_SDK_ROOT").empty()
+                                                   ? android_env("ANDROID_HOME")
+                                                   : android_env("ANDROID_SDK_ROOT"));
+        const auto java =
+            json_access::value_or(settings.toolchains, "javaHome", android_env("JAVA_HOME"));
         if (sdk.empty() || java.empty())
             return failure("android-toolchain-missing",
                            "Configure toolchains.androidSdk and toolchains.javaHome (or "
@@ -2840,8 +2931,7 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
 #endif
             return path;
         };
-        const auto build_tools_version =
-            android.at("toolchain").at("buildTools").get<std::string>();
+        const auto build_tools_version = android.at("toolchain").at("buildTools").as<std::string>();
         const auto sdk_root = native_path_from_utf8(sdk);
         const auto java_root = native_path_from_utf8(java);
         const auto build_tools = sdk_root / "build-tools" / build_tools_version;
@@ -2855,7 +2945,7 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
         const auto javabin = executable(java_root / "bin" / "java");
         const auto platform_jar =
             sdk_root / "platforms" /
-            ("android-" + std::to_string(android.at("compileSdk").get<int>())) / "android.jar";
+            ("android-" + std::to_string(android.at("compileSdk").as<int>())) / "android.jar";
         const auto required =
             std::array{std::pair{"Java", javabin}, std::pair{"Android platform SDK", platform_jar},
                        std::pair{"aapt2", aapt2}, std::pair{"zipalign", zipalign},
@@ -2867,17 +2957,17 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
         const auto java_release = java_root / "release";
         if (!fs::is_regular_file(fs::symlink_status(java_release)) ||
             read_file(java_release)
-                    .find("JAVA_VERSION=\"" +
-                          android.at("toolchain").at("java").get<std::string>() + ".") ==
-                std::string::npos)
+                    .find("JAVA_VERSION=\"" + android.at("toolchain").at("java").as<std::string>() +
+                          ".") == std::string::npos)
             return failure("android-toolchain-version",
                            "Android template requires Java " +
-                               android.at("toolchain").at("java").get<std::string>() +
+                               android.at("toolchain").at("java").as<std::string>() +
                                " (JAVA_HOME/release mismatch).");
         const auto descriptor_sha = digest(read_file(template_directory / "template.json"));
         const auto registry_sha = digest(read_file(template_directory / ".noveltea-template.json"));
         const auto icon_sha = digest(read_file(icon_source));
-        if (Json::parse(read_file(template_directory / "template.json")) != descriptor)
+        if (json_access::parse_ordered(read_file(template_directory / "template.json")).value() !=
+            descriptor)
             return failure("platform-template-changed", "Android template changed after preflight.",
                            5);
 
@@ -2909,28 +2999,26 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
         const auto generated = scratch / "generated";
         fs::create_directories(project);
         fs::create_directories(entry.stage);
-        for (const auto& file : descriptor.at("files")) {
+        for (const auto& file : descriptor.at("files").array_range()) {
             check_cancellation(tools);
-            const auto relative = file.at("path").get<std::string>();
+            const auto relative = file.at("path").as<std::string>();
             const auto source = safe_child(template_directory, relative);
             if (!fs::is_regular_file(fs::symlink_status(source)) ||
-                fs::file_size(source) != file.at("size").get<std::uint64_t>() ||
-                digest(read_file(source)) != file.at("sha256").get<std::string>())
+                fs::file_size(source) != file.at("size").as<std::uint64_t>() ||
+                digest(read_file(source)) != file.at("sha256").as<std::string>())
                 return failure("invalid-installed-template",
                                "Android template bytes changed: " + relative, 5);
             const auto target = safe_child(project, relative);
             copy_verified_file(source, target);
             fs::permissions(target,
-                            static_cast<fs::perms>(file.at("mode").get<std::uint32_t>() & 0777),
+                            static_cast<fs::perms>(file.at("mode").as<std::uint32_t>() & 0777),
                             fs::perm_options::replace);
         }
         const auto gradle_root =
-            safe_child(project, android.at("gradleProjectRoot").get<std::string>());
-        const auto gradlew =
-            safe_child(project, android.at("gradleWrapperPath").get<std::string>());
+            safe_child(project, android.at("gradleProjectRoot").as<std::string>());
+        const auto gradlew = safe_child(project, android.at("gradleWrapperPath").as<std::string>());
         const auto gradle_wrapper = gradle_root / "gradle/wrapper/gradle-wrapper.jar";
-        const auto bundletool =
-            safe_child(project, android.at("bundletoolPath").get<std::string>());
+        const auto bundletool = safe_child(project, android.at("bundletoolPath").as<std::string>());
         if (!fs::is_regular_file(fs::symlink_status(gradlew)) ||
             !fs::is_regular_file(fs::symlink_status(gradle_wrapper)) ||
             !fs::is_regular_file(fs::symlink_status(bundletool)))
@@ -2939,7 +3027,7 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
         const auto gradle_properties =
             read_file(gradle_root / "gradle/wrapper/gradle-wrapper.properties");
         if (gradle_properties.find("gradle-" +
-                                   android.at("toolchain").at("gradle").get<std::string>() + "-") ==
+                                   android.at("toolchain").at("gradle").as<std::string>() + "-") ==
             std::string::npos)
             return failure("android-toolchain-version",
                            "Android template Gradle wrapper does not match the pinned version.");
@@ -2993,48 +3081,59 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
         const auto package_file = bootstrap / "game.ntpkg";
         const auto packaged = tools.prepare_package(admission, native_profile, package_file);
         check_cancellation(tools);
-        if (!packaged.value("ok", false))
-            return failure(packaged.value("code", "native.platform.package"),
-                           packaged.value("error", "Android runtime package failed."), 6);
+        if (!json_access::value_or(packaged, "ok", false))
+            return failure(
+                json_access::value_or(packaged, "code", std::string("native.platform.package")),
+                json_access::value_or(packaged, "error",
+                                      std::string("Android runtime package failed.")),
+                6);
         const auto& artifact = packaged.at("artifact");
         if (!artifact.contains("compiledProject") ||
-            artifact.at("packageOptions").value("kind", "") != "runtime")
+            json_access::value_or(artifact.at("packageOptions"), "kind", std::string("")) !=
+                "runtime")
             return failure("native.runtime.artifact",
                            "Android runtime package evidence is invalid.", 6);
         const auto& options = artifact.at("packageOptions");
-        for (const auto& finding : artifact.value("diagnostics", Json::array()))
-            if (finding.value("severity", "") == "warning" &&
-                finding.value("code", std::string{}).starts_with("localization.export.") &&
+        for (const auto values =
+                 json_access::value_or(artifact, "diagnostics", Json(Json::array()));
+             const auto& finding : values.array_range())
+            if (json_access::value_or(finding, "severity", std::string("")) == "warning" &&
+                json_access::value_or(finding, "code", std::string{})
+                    .starts_with("localization.export.") &&
                 !allow_localization_warnings)
                 return failure("localization.export.warning_override_required",
                                "Localization warnings require --allow-localization-warnings.");
         const auto package_sha = digest(read_file(package_file));
         const auto& app = admission.at("project").at("settings").at("app");
         const auto& app_android = app.at("android");
-        const auto name = app.at("displayName").get<std::string>();
-        const auto app_id = app_android.value("applicationId", std::string{}).empty()
-                                ? app.at("applicationId").get<std::string>()
-                                : app_android.at("applicationId").get<std::string>();
-        const auto version = app.at("versionName").get<std::string>();
-        const auto version_code = app_android.value("versionCode", app.value("buildNumber", 1));
-        const auto backup = app_android.value("allowBackup", false);
-        const auto is_game = app_android.value("isGame", true);
+        const auto name = app.at("displayName").as<std::string>();
+        const auto app_id =
+            json_access::value_or(app_android, "applicationId", std::string{}).empty()
+                ? app.at("applicationId").as<std::string>()
+                : app_android.at("applicationId").as<std::string>();
+        const auto version = app.at("versionName").as<std::string>();
+        const auto version_code = json_access::value_or(
+            app_android, "versionCode", json_access::value_or(app, "buildNumber", 1));
+        const auto backup = json_access::value_or(app_android, "allowBackup", false);
+        const auto is_game = json_access::value_or(app_android, "isGame", true);
         if (version_code < 1)
             return failure("android-version-code", "Android versionCode must be positive.");
         const auto& resolution = options.at("display").at("reference_resolution");
-        const int width = resolution.at("width").get<int>();
-        const int height = resolution.at("height").get<int>();
+        const int width = resolution.at("width").as<int>();
+        const int height = resolution.at("height").as<int>();
         if (width <= 0 || height <= 0)
             return failure("platform-runtime-display", "Android reference resolution is invalid.");
         const std::string orientation = width >= height ? "landscape" : "portrait";
         const auto divisor = std::gcd(width, height);
-        const Json display{{"referenceResolution", resolution},
-                           {"worldRasterPolicy", options.at("display").at("world_raster_policy")},
-                           {"barColor", options.at("display").at("bar_color")}};
-        const Json accessibility{{"uiScale", options.at("accessibility").at("ui_scale")},
-                                 {"textScale", options.at("accessibility").at("text_scale")}};
+        const Json display =
+            Json::object({{"referenceResolution", resolution},
+                          {"worldRasterPolicy", options.at("display").at("world_raster_policy")},
+                          {"barColor", options.at("display").at("bar_color")}});
+        const Json accessibility =
+            Json::object({{"uiScale", options.at("accessibility").at("ui_scale")},
+                          {"textScale", options.at("accessibility").at("text_scale")}});
         const auto& memory = profile.at("assetMemory");
-        if (memory.value("kind", "") != "builtin")
+        if (json_access::value_or(memory, "kind", std::string("")) != "builtin")
             return failure("platform-asset-memory-policy",
                            "Native Android custom memory policies are not yet supported.", 70);
         const std::map<std::string, std::array<std::uint64_t, 7>> baselines{
@@ -3042,42 +3141,48 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
             {"balanced", {100663296, 738197504, 50331648, 50331648, 25165824, 536870912, 12582912}},
             {"high",
              {201326592, 1476395008, 100663296, 100663296, 70464307, 1073741824, 35232153}}};
-        const auto preset = memory.at("preset").get<std::string>();
+        const auto preset = memory.at("preset").as<std::string>();
         if (!baselines.contains(preset))
             return failure("platform-asset-memory-policy", "Unknown Android asset memory preset.");
         const auto& b = baselines.at(preset);
-        const Json asset_memory{{"preset", preset},       {"preparedCpuBytes", b[0]},
-                                {"gpuBytes", b[1]},       {"audioBytes", b[2]},
-                                {"temporaryBytes", b[3]}, {"warmPreparedCpuBytes", b[4]},
-                                {"warmGpuBytes", b[5]},   {"warmAudioBytes", b[6]}};
+        const Json asset_memory = Json::object({{"preset", preset},
+                                                {"preparedCpuBytes", b[0]},
+                                                {"gpuBytes", b[1]},
+                                                {"audioBytes", b[2]},
+                                                {"temporaryBytes", b[3]},
+                                                {"warmPreparedCpuBytes", b[4]},
+                                                {"warmGpuBytes", b[5]},
+                                                {"warmAudioBytes", b[6]}});
         const Json capabilities = Json::array({"external-url", "vibration"});
-        const Json metadata{{"androidPermissions", Json::array({"android.permission.VIBRATE"})},
-                            {"androidFeatures", Json::array()},
-                            {"webRequirements", Json::array({"external-navigation", "vibration"})},
-                            {"desktopFeatures", Json::array()}};
-        Json player{{"format", "noveltea.player-config"},
-                    {"formatVersion", 1},
-                    {"displayName", name},
-                    {"applicationId", app_id},
-                    {"saveNamespace", app.at("saveNamespace")},
-                    {"versionName", version},
-                    {"package", {{"path", "game.ntpkg"}, {"sha256", package_sha}}},
-                    {"capabilities", capabilities},
-                    {"display", display},
-                    {"accessibility", accessibility},
-                    {"assetMemory", asset_memory}};
+        const Json metadata =
+            Json::object({{"androidPermissions", Json::array({"android.permission.VIBRATE"})},
+                          {"androidFeatures", Json::array()},
+                          {"webRequirements", Json::array({"external-navigation", "vibration"})},
+                          {"desktopFeatures", Json::array()}});
+        Json player = Json::object(
+            {{"format", "noveltea.player-config"},
+             {"formatVersion", 1},
+             {"displayName", name},
+             {"applicationId", app_id},
+             {"saveNamespace", app.at("saveNamespace")},
+             {"versionName", version},
+             {"package", Json::object({{"path", "game.ntpkg"}, {"sha256", package_sha}})},
+             {"capabilities", capabilities},
+             {"display", display},
+             {"accessibility", accessibility},
+             {"assetMemory", asset_memory}});
         if (app.contains("defaultLocale"))
             player["defaultLocale"] = app.at("defaultLocale");
-        write_file(bootstrap / "player.json", player.dump(2) + '\n');
+        write_file(bootstrap / "player.json", json_access::dump_pretty(player, 2) + '\n');
         const auto& res = generated / "res";
         write_file(res / "values/strings.xml", "<resources><string name=\"noveltea_app_name\">" +
                                                    android_xml_escape(name) +
                                                    "</string></resources>\n");
-        write_file(
-            res / "values/colors.xml",
-            "<resources><color name=\"noveltea_launch_background\">" +
-                android_xml_escape(app.value("launchBackgroundColor", std::string("#000000"))) +
-                "</color></resources>\n");
+        write_file(res / "values/colors.xml",
+                   "<resources><color name=\"noveltea_launch_background\">" +
+                       android_xml_escape(json_access::value_or(app, "launchBackgroundColor",
+                                                                std::string("#000000"))) +
+                       "</color></resources>\n");
         write_file(res / "values/styles.xml",
                    "<resources><style name=\"NovelTeaGeneratedTheme\" "
                    "parent=\"android:Theme.NoTitleBar.Fullscreen\"><item "
@@ -3116,13 +3221,13 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
             (is_game ? " android:appCategory=\"game\"" : "") +
             ">\n"
             "<activity android:name=\"" +
-            android_xml_escape(android.at("activityClass").get<std::string>()) +
+            android_xml_escape(android.at("activityClass").as<std::string>()) +
             "\" android:configChanges=\"orientation|screenSize|screenLayout|keyboardHidden\" "
             "android:exported=\"true\" android:screenOrientation=\"sensor" +
             std::string(orientation == "portrait" ? "Portrait" : "Landscape") +
             "\" android:theme=\"@style/NovelTeaGeneratedTheme\"><meta-data "
             "android:name=\"android.app.lib_name\" android:value=\"" +
-            android_xml_escape(android.at("nativeLibraryName").get<std::string>()) +
+            android_xml_escape(android.at("nativeLibraryName").as<std::string>()) +
             "\"/><intent-filter><action android:name=\"android.intent.action.MAIN\"/><category "
             "android:name=\"android.intent.category.LAUNCHER\"/></intent-filter></activity></"
             "application></manifest>\n";
@@ -3134,12 +3239,15 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                 const auto filename = "mipmap-" + std::string(qualifier) + "/" + suffix + ".png";
                 const auto generated_icon = res / filename;
                 fs::create_directories(generated_icon.parent_path());
-                const auto resized = tools.resize_image({{"sourcePath", path_text(icon_source)},
-                                                         {"outputPath", path_text(generated_icon)},
-                                                         {"size", size}});
-                if (!resized.value("ok", false))
-                    return failure("platform-icon-generation",
-                                   resized.value("error", "Android icon generation failed."));
+                const auto resized =
+                    tools.resize_image(Json::object({{"sourcePath", path_text(icon_source)},
+                                                     {"outputPath", path_text(generated_icon)},
+                                                     {"size", size}}));
+                if (!json_access::value_or(resized, "ok", false))
+                    return failure(
+                        "platform-icon-generation",
+                        json_access::value_or(resized, "error",
+                                              std::string("Android icon generation failed.")));
             }
         }
         const auto adaptive =
@@ -3149,8 +3257,8 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
             "android:drawable=\"@mipmap/ic_launcher_foreground\"/></adaptive-icon>\n";
         for (const auto& suffix : {"ic_launcher", "ic_launcher_round"})
             write_file(res / (std::string("mipmap-anydpi-v26/") + suffix + ".xml"), adaptive);
-        for (const auto& file : descriptor.at("files")) {
-            const auto relative = file.at("path").get<std::string>();
+        for (const auto& file : descriptor.at("files").array_range()) {
+            const auto relative = file.at("path").as<std::string>();
             if (relative.starts_with("licenses/"))
                 copy_verified_file(safe_child(project, relative),
                                    safe_child(gradle_root / "prebuilt-system", relative));
@@ -3167,7 +3275,7 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
         if (settings.signing_requested) {
             const auto& signer = settings.signing.at("android");
             const auto keystore =
-                native_path_from_utf8(signer.at("keystorePath").get<std::string>());
+                native_path_from_utf8(signer.at("keystorePath").as<std::string>());
             if (!fs::is_regular_file(fs::symlink_status(keystore)))
                 return failure("android-signing-keystore-missing",
                                "Configured Android keystore is not a regular file.");
@@ -3177,7 +3285,7 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                 "storeFile=" + android_property(path_text(fs::absolute(keystore))) +
                     "\nstorePassword=" +
                     android_property(android_secret(signer, "storePasswordReference")) +
-                    "\nkeyAlias=" + android_property(signer.at("keyAlias").get<std::string>()) +
+                    "\nkeyAlias=" + android_property(signer.at("keyAlias").as<std::string>()) +
                     "\nkeyPassword=" +
                     android_property(android_secret(signer, "keyPasswordReference")) + "\n");
             fs::permissions(signing_file, static_cast<fs::perms>(0600), fs::perm_options::replace);
@@ -3227,8 +3335,8 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                 output.erase(output.begin());
             return output.empty() ? std::string("game") : output;
         };
-        const auto stem =
-            safe_name(app.value("shortName", name)) + "-" + safe_name(version) + "-android-" + abi;
+        const auto stem = safe_name(json_access::value_or(app, "shortName", name)) + "-" +
+                          safe_name(version) + "-android-" + abi;
         Json outputs = Json::array();
         const auto append = [&](const std::string& kind, const fs::path& from) {
             const auto target = entry.stage / (stem + "." + kind);
@@ -3236,10 +3344,10 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
             if (size > (kind == "apk" ? 200ull : 1024ull) * 1024ull * 1024ull)
                 throw std::runtime_error("Android artifact exceeds the certified size limit.");
             copy_verified_file(from, target);
-            outputs.push_back({{"kind", kind},
-                               {"file", path_text(target.filename())},
-                               {"size", fs::file_size(target)},
-                               {"sha256", digest(read_file(target))}});
+            outputs.push_back(Json::object({{"kind", kind},
+                                            {"file", path_text(target.filename())},
+                                            {"size", fs::file_size(target)},
+                                            {"sha256", digest(read_file(target))}}));
         };
         if (with_apk)
             append("apk",
@@ -3251,24 +3359,25 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
             append("aab", gradle_root / module / "build/outputs/bundle" / flavor /
                               (module + "-" + flavor + ".aab"));
         const auto verify = [&](const fs::path& root) {
-            for (const auto& output : outputs) {
-                const auto kind = output.at("kind").get<std::string>();
-                const auto path = root / output.at("file").get<std::string>();
-                if (digest(read_file(path)) != output.at("sha256").get<std::string>())
+            for (const auto& output : outputs.array_range()) {
+                const auto kind = output.at("kind").as<std::string>();
+                const auto path = root / output.at("file").as<std::string>();
+                if (digest(read_file(path)) != output.at("sha256").as<std::string>())
                     throw std::runtime_error("Android artifact bytes changed during publication.");
                 const std::string prefix = kind == "apk" ? "" : "base/";
                 const auto entries = android_zip_entries(path);
                 const auto game = prefix + "assets/noveltea/bootstrap/game.ntpkg";
                 const auto config = prefix + "assets/noveltea/bootstrap/player.json";
                 if (!entries.contains(game) || digest(entries.at(game)) != package_sha ||
-                    !entries.contains(config) || Json::parse(entries.at(config)) != player)
+                    !entries.contains(config) ||
+                    json_access::parse_ordered(entries.at(config)).value() != player)
                     throw std::runtime_error("Android bootstrap package or player config differs "
                                              "from prepared runtime.");
                 const auto library_prefix = prefix + "lib/";
                 std::set<std::string> expected, actual;
                 const auto template_prefix = "source/android/prebuilt-native/" + abi + "/";
-                for (const auto& file : descriptor.at("files")) {
-                    const auto name = file.at("path").get<std::string>();
+                for (const auto& file : descriptor.at("files").array_range()) {
+                    const auto name = file.at("path").as<std::string>();
                     if (name.starts_with(template_prefix) && name.ends_with(".so"))
                         expected.insert(name.substr(template_prefix.size()));
                 }
@@ -3285,25 +3394,25 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                     throw std::runtime_error(
                         "Android artifact native-library closure disagrees with template.");
                 constexpr std::string_view system_prefix = "source/android/prebuilt-system/";
-                for (const auto& file : descriptor.at("files")) {
-                    const auto name = file.at("path").get<std::string>();
+                for (const auto& file : descriptor.at("files").array_range()) {
+                    const auto name = file.at("path").as<std::string>();
                     if (!name.starts_with(system_prefix))
                         continue;
                     const auto mounted =
                         prefix + "assets/system/" + name.substr(system_prefix.size());
                     if (!entries.contains(mounted) ||
-                        digest(entries.at(mounted)) != file.at("sha256").get<std::string>())
+                        digest(entries.at(mounted)) != file.at("sha256").as<std::string>())
                         throw std::runtime_error(
                             "Android system font or shader bytes differ from the template.");
                 }
                 std::set<std::string> notices;
-                for (const auto& file : descriptor.at("files")) {
-                    const auto name = file.at("path").get<std::string>();
+                for (const auto& file : descriptor.at("files").array_range()) {
+                    const auto name = file.at("path").as<std::string>();
                     if (!name.starts_with("licenses/"))
                         continue;
                     const auto mounted = prefix + "assets/system/" + name;
                     if (!entries.contains(mounted) ||
-                        digest(entries.at(mounted)) != file.at("sha256").get<std::string>())
+                        digest(entries.at(mounted)) != file.at("sha256").as<std::string>())
                         throw std::runtime_error(
                             "Android artifact engine license bytes differ from template.");
                     notices.insert(mounted);
@@ -3326,10 +3435,10 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                                                   version + "'";
                     if (!badging || !badging->starts_with(declared_package) ||
                         badging->find("minSdkVersion:'" +
-                                      std::to_string(selection.at("minSdk").get<int>()) + "'") ==
+                                      std::to_string(selection.at("minSdk").as<int>()) + "'") ==
                             std::string::npos ||
                         badging->find("targetSdkVersion:'" +
-                                      std::to_string(android.at("targetSdk").get<int>()) + "'") ==
+                                      std::to_string(android.at("targetSdk").as<int>()) + "'") ==
                             std::string::npos ||
                         !xmltree ||
                         xmltree->find(":screenOrientation(0x0101001e)=" +
@@ -3338,9 +3447,9 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                         xmltree->find(":allowBackup(0x01010280)=" +
                                       std::string(backup ? "true" : "false")) ==
                             std::string::npos ||
-                        xmltree->find(android.at("activityClass").get<std::string>()) ==
+                        xmltree->find(android.at("activityClass").as<std::string>()) ==
                             std::string::npos ||
-                        xmltree->find(android.at("nativeLibraryName").get<std::string>()) ==
+                        xmltree->find(android.at("nativeLibraryName").as<std::string>()) ==
                             std::string::npos)
                         throw std::runtime_error(
                             "Android APK manifest identity, SDK, launcher, orientation or backup "
@@ -3425,7 +3534,9 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
             if (!derived_entries.contains("assets/noveltea/bootstrap/game.ntpkg") ||
                 digest(derived_entries.at("assets/noveltea/bootstrap/game.ntpkg")) != package_sha ||
                 !derived_entries.contains("assets/noveltea/bootstrap/player.json") ||
-                Json::parse(derived_entries.at("assets/noveltea/bootstrap/player.json")) != player)
+                json_access::parse_ordered(
+                    derived_entries.at("assets/noveltea/bootstrap/player.json"))
+                        .value() != player)
                 return failure("android-bundletool-verification-failed",
                                "Derived universal APK runtime package does not match the AAB.");
             const auto derived_badging =
@@ -3445,68 +3556,71 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                 return failure("android-bundletool-signature-invalid",
                                "Derived universal APK signature verification failed.");
         }
-        Json deployment{
-            {"target", "android"},
-            {"architecture", profile.at("architecture")},
-            {"buildFlavor", flavor},
-            {"applicationId", app_id},
-            {"displayName", name},
-            {"versionName", version},
-            {"saveNamespace", app.at("saveNamespace")},
-            {"capabilities", capabilities},
-            {"capabilityMetadata", metadata},
-            {"display",
-             {{"aspectRatio", {{"width", width / divisor}, {"height", height / divisor}}},
-              {"orientation", orientation},
-              {"barColor", display.at("barColor")}}},
-            {"packageAccess", profile.at("packageAccess")},
-            {"templateId", descriptor.at("templateId")},
-            {"buildId", descriptor.at("buildId")},
-            {"compiledProjectFormatVersion", 1},
-            {"playerRuntimeApiVersion", 1},
-            {"assetMemory", asset_memory},
-            {"android",
-             {{"applicationId", app_id},
-              {"versionCode", version_code},
-              {"versionName", version},
-              {"allowBackup", backup},
-              {"isGame", is_game},
-              {"minSdk", selection.at("minSdk")},
-              {"targetSdk", android.at("targetSdk")},
-              {"compileSdk", android.at("compileSdk")},
-              {"abi", abi},
-              {"artifacts", artifact_kind == "both" ? Json::array({"apk", "aab"})
-                                                    : Json::array({artifact_kind})},
-              {"packageAccess", profile.at("packageAccess")},
-              {"orientation", orientation}}}};
+        Json deployment = Json::object(
+            {{"target", "android"},
+             {"architecture", profile.at("architecture")},
+             {"buildFlavor", flavor},
+             {"applicationId", app_id},
+             {"displayName", name},
+             {"versionName", version},
+             {"saveNamespace", app.at("saveNamespace")},
+             {"capabilities", capabilities},
+             {"capabilityMetadata", metadata},
+             {"display",
+              Json::object({{"aspectRatio", Json::object({{"width", width / divisor},
+                                                          {"height", height / divisor}})},
+                            {"orientation", orientation},
+                            {"barColor", display.at("barColor")}})},
+             {"packageAccess", profile.at("packageAccess")},
+             {"templateId", descriptor.at("templateId")},
+             {"buildId", descriptor.at("buildId")},
+             {"compiledProjectFormatVersion", 1},
+             {"playerRuntimeApiVersion", 1},
+             {"assetMemory", asset_memory},
+             {"android",
+              Json::object({{"applicationId", app_id},
+                            {"versionCode", version_code},
+                            {"versionName", version},
+                            {"allowBackup", backup},
+                            {"isGame", is_game},
+                            {"minSdk", selection.at("minSdk")},
+                            {"targetSdk", android.at("targetSdk")},
+                            {"compileSdk", android.at("compileSdk")},
+                            {"abi", abi},
+                            {"artifacts", artifact_kind == "both" ? Json::array({"apk", "aab"})
+                                                                  : Json::array({artifact_kind})},
+                            {"packageAccess", profile.at("packageAccess")},
+                            {"orientation", orientation}})}});
         const auto report_name = stem + "-export-report.json";
-        write_file(
-            entry.stage / report_name,
-            Json{{"format", "noveltea.android-export-report"},
-                 {"deployment", deployment.at("android")},
-                 {"template",
-                  {{"id", descriptor.at("templateId")}, {"buildId", descriptor.at("buildId")}}},
-                 {"package", {{"sha256", package_sha}}},
-                 {"signing",
-                  {{"requested", settings.signing_requested},
-                   {"mode", settings.signing_requested ? "release-keystore"
-                            : flavor == "debug"        ? "debug"
-                                                       : "unsigned"}}},
-                 {"artifacts", outputs},
-                 {"verification",
-                  {{"apkReadback", with_apk}, {"aabReadback", with_aab}, {"bundletool", with_aab}}}}
-                    .dump(2) +
-                '\n');
+        write_file(entry.stage / report_name,
+                   json_access::dump_pretty(
+                       Json::object(
+                           {{"format", "noveltea.android-export-report"},
+                            {"deployment", deployment.at("android")},
+                            {"template", Json::object({{"id", descriptor.at("templateId")},
+                                                       {"buildId", descriptor.at("buildId")}})},
+                            {"package", Json::object({{"sha256", package_sha}})},
+                            {"signing",
+                             Json::object({{"requested", settings.signing_requested},
+                                           {"mode", settings.signing_requested ? "release-keystore"
+                                                    : flavor == "debug"        ? "debug"
+                                                                               : "unsigned"}})},
+                            {"artifacts", outputs},
+                            {"verification", Json::object({{"apkReadback", with_apk},
+                                                           {"aabReadback", with_aab},
+                                                           {"bundletool", with_aab}})}}),
+                       2) +
+                       '\n');
         const auto sources_fresh = [&]() {
             if (!source_current() || !tools.physical_sources_current(options) ||
                 digest(read_file(icon_source)) != icon_sha ||
                 digest(read_file(template_directory / "template.json")) != descriptor_sha ||
                 digest(read_file(template_directory / ".noveltea-template.json")) != registry_sha)
                 return false;
-            for (const auto& file : descriptor.at("files"))
+            for (const auto& file : descriptor.at("files").array_range())
                 if (digest(read_file(
-                        safe_child(template_directory, file.at("path").get<std::string>()))) !=
-                    file.at("sha256").get<std::string>())
+                        safe_child(template_directory, file.at("path").as<std::string>()))) !=
+                    file.at("sha256").as<std::string>())
                     return false;
             return true;
         };
@@ -3521,25 +3635,26 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                 throw SourceChanged("Android sources changed during publication.");
         });
         Json artifacts = Json::array();
-        for (const auto& item : outputs)
+        for (const auto& item : outputs.array_range())
             artifacts.push_back(
-                {{"kind", item.at("kind")},
-                 {"path", path_text(destination / item.at("file").get<std::string>())},
-                 {"size", item.at("size")}});
-        artifacts.push_back(
-            {{"kind", "export-report"}, {"path", path_text(destination / report_name)}});
-        return {{{"success", true},
-                 {"exitCode", 0},
-                 {"diagnostics", Json::array()},
-                 {"outputDirectory", path_text(destination)},
-                 {"templateToken", descriptor.at("templateId").get<std::string>() + "@" +
-                                       descriptor.at("buildId").get<std::string>()},
-                 {"signingRequested", settings.signing_requested},
-                 {"signingApplied", settings.signing_requested},
-                 {"cancelled", false},
-                 {"deployment", deployment},
-                 {"artifacts", artifacts}},
-                "Native Android APK/AAB export succeeded."};
+                Json::object({{"kind", item.at("kind")},
+                              {"path", path_text(destination / item.at("file").as<std::string>())},
+                              {"size", item.at("size")}}));
+        artifacts.push_back(Json::object(
+            {{"kind", "export-report"}, {"path", path_text(destination / report_name)}}));
+        return {
+            Json::object({{"success", true},
+                          {"exitCode", 0},
+                          {"diagnostics", Json::array()},
+                          {"outputDirectory", path_text(destination)},
+                          {"templateToken", descriptor.at("templateId").as<std::string>() + "@" +
+                                                descriptor.at("buildId").as<std::string>()},
+                          {"signingRequested", settings.signing_requested},
+                          {"signingApplied", settings.signing_requested},
+                          {"cancelled", false},
+                          {"deployment", deployment},
+                          {"artifacts", artifacts}}),
+            "Native Android APK/AAB export succeeded."};
     } catch (const ExportCancelled& error) {
         auto cancelled = failure("export-cancelled", error.what(), 130);
         cancelled.envelope["cancelled"] = true;
@@ -3564,7 +3679,7 @@ validate_native_platform_export_settings(const PlatformResolvedExportSettings& s
         return invalid;
     }
     if (settings.signing_requested) {
-        const auto target = profile.value("target", "");
+        const auto target = json_access::value_or(profile, "target", std::string(""));
         auto unavailable =
             !settings.signing.contains(target)
                 ? failure("platform.signing_profile_required",
@@ -3578,17 +3693,19 @@ validate_native_platform_export_settings(const PlatformResolvedExportSettings& s
             bool valid = signer.is_object();
             for (const char* name : {"command", "verifyCommand"})
                 valid = valid && signer.contains(name) && signer.at(name).is_string() &&
-                        !signer.at(name).get_ref<const std::string&>().empty();
+                        !signer.at(name).as_string_view().empty();
             for (const char* name : {"args", "verifyArgs"}) {
                 if (!valid || !signer.contains(name) || !signer.at(name).is_array()) {
                     valid = false;
                     break;
                 }
                 const auto& arguments = signer.at(name);
-                valid = std::any_of(arguments.begin(), arguments.end(), [](const Json& argument) {
-                    return argument.is_string() && argument.get_ref<const std::string&>().find(
-                                                       "{subject}") != std::string::npos;
-                });
+                valid = std::any_of(arguments.array_range().begin(), arguments.array_range().end(),
+                                    [](const Json& argument) {
+                                        return argument.is_string() &&
+                                               argument.as_string_view().find("{subject}") !=
+                                                   std::string::npos;
+                                    });
             }
             if (!valid) {
                 auto invalid = failure("platform.signing_configuration_invalid",
@@ -3603,7 +3720,7 @@ validate_native_platform_export_settings(const PlatformResolvedExportSettings& s
             const auto& signer = settings.signing.at("macos");
             if (!signer.is_object() || !signer.contains("identity") ||
                 !signer.at("identity").is_string() ||
-                signer.at("identity").get<std::string>().empty())
+                signer.at("identity").as<std::string>().empty())
                 return failure("platform.signing_configuration_invalid",
                                "macOS signing requires a non-empty signing identity.");
 #if !defined(__APPLE__)
@@ -3613,7 +3730,7 @@ validate_native_platform_export_settings(const PlatformResolvedExportSettings& s
 #endif
         }
         if (target == "android" && settings.signing.contains("android")) {
-            if (profile.value("buildFlavor", "") != "release")
+            if (json_access::value_or(profile, "buildFlavor", std::string("")) != "release")
                 return failure("android-signing-debug-profile",
                                "Android release signing requires a release profile.");
             const auto& signer = settings.signing.at("android");
@@ -3624,11 +3741,11 @@ validate_native_platform_export_settings(const PlatformResolvedExportSettings& s
             for (const auto& name :
                  {"keystorePath", "keyAlias", "storePasswordReference", "keyPasswordReference"})
                 if (!signer.contains(name) || !signer.at(name).is_string() ||
-                    signer.at(name).get<std::string>().empty())
+                    signer.at(name).as<std::string>().empty())
                     return failure("platform.signing_configuration_invalid",
                                    "Android signing field is missing or invalid.");
             for (const auto& name : {"storePasswordReference", "keyPasswordReference"})
-                if (!signer.at(name).get<std::string>().starts_with("env:"))
+                if (!signer.at(name).as<std::string>().starts_with("env:"))
                     return failure("platform.signing_configuration_invalid",
                                    "Android signing secrets must be env: references.");
             return std::nullopt;
@@ -3636,7 +3753,8 @@ validate_native_platform_export_settings(const PlatformResolvedExportSettings& s
         unavailable.envelope["diagnostics"][0]["path"] = "/signingProfile";
         return unavailable;
     }
-    if (settings.dmg_requested && profile.value("target", "") != "macos")
+    if (settings.dmg_requested &&
+        json_access::value_or(profile, "target", std::string("")) != "macos")
         return failure("platform-artifact-invalid", "DMG is only available for macOS.");
 #if !defined(__APPLE__)
     if (settings.dmg_requested)
@@ -3741,29 +3859,29 @@ PlatformCliResult stage_native_platform_export(
     // this guard is replaced for their respective targets.
     if (auto unavailable = validate_native_platform_export_settings(settings, profile))
         return *unavailable;
-    if (profile.value("target", "") == "web")
+    if (json_access::value_or(profile, "target", std::string("")) == "web")
         return stage_web_export(admission, profile, descriptor, template_directory, icon_source,
                                 destination, force, allow_localization_warnings,
                                 include_unused_assets, include_shader_sources, lock, tools,
                                 source_current);
-    if (profile.value("target", "") == "linux")
+    if (json_access::value_or(profile, "target", std::string("")) == "linux")
         return stage_linux_export(admission, profile, descriptor, template_directory, icon_source,
                                   destination, force, allow_localization_warnings,
                                   include_unused_assets, include_shader_sources, tools,
                                   source_current);
-    if (profile.value("target", "") == "macos")
+    if (json_access::value_or(profile, "target", std::string("")) == "macos")
         return stage_macos_export(admission, profile, descriptor, template_directory, icon_source,
                                   destination, force, allow_localization_warnings,
                                   include_unused_assets, include_shader_sources, settings, tools,
                                   source_current);
-    if (profile.value("target", "") == "android")
+    if (json_access::value_or(profile, "target", std::string("")) == "android")
         return stage_android_export(admission, profile, descriptor, template_directory, icon_source,
                                     destination, force, allow_localization_warnings,
                                     include_unused_assets, include_shader_sources, settings, tools,
                                     source_current);
     // Only enable a platform after its complete native assembly, signing,
     // readback and publication contracts are implemented.
-    if (profile.value("target", "") != "windows")
+    if (json_access::value_or(profile, "target", std::string("")) != "windows")
         return failure("CLI_NATIVE_CANDIDATE_UNCLAIMED",
                        "Native export staging for this target is not yet implemented.", 70);
     if (!tools.prepare_package || !tools.create_archive || !tools.resize_image ||
@@ -3777,7 +3895,7 @@ PlatformCliResult stage_native_platform_export(
             return failure("WORKSPACE_REVISION_CONFLICT", "Platform sources changed.", 5);
         const auto& app = admission.at("project").at("settings").at("app");
         const auto& desktop = profile.at("desktop");
-        auto exe_name = desktop.at("executableName").get<std::string>();
+        auto exe_name = desktop.at("executableName").as<std::string>();
         if (exe_name.size() >= 4 && exe_name.substr(exe_name.size() - 4) == ".exe")
             exe_name.resize(exe_name.size() - 4);
         if (exe_name.empty() || exe_name.starts_with('.') ||
@@ -3785,16 +3903,17 @@ PlatformCliResult stage_native_platform_export(
             return failure("platform-executable-name-invalid",
                            "Windows executable name is invalid.");
         const auto exe_target = exe_name + ".exe";
-        const auto app_id = app.at("applicationId").get<std::string>();
-        const auto app_name = app.at("displayName").get<std::string>();
-        const auto version = app.at("versionName").get<std::string>();
-        const auto save_namespace = app.at("saveNamespace").get<std::string>();
+        const auto app_id = app.at("applicationId").as<std::string>();
+        const auto app_name = app.at("displayName").as<std::string>();
+        const auto version = app.at("versionName").as<std::string>();
+        const auto save_namespace = app.at("saveNamespace").as<std::string>();
         const auto icon_source_sha = digest(read_file(icon_source));
         const auto template_descriptor_sha =
             digest(read_file(template_directory / "template.json"));
         const auto template_entry_sha =
             digest(read_file(template_directory / ".noveltea-template.json"));
-        if (Json::parse(read_file(template_directory / "template.json")) != descriptor)
+        if (json_access::parse_ordered(read_file(template_directory / "template.json")).value() !=
+            descriptor)
             return failure("platform-template-changed",
                            "Selected player template descriptor changed after preflight.", 5);
 
@@ -3808,7 +3927,7 @@ PlatformCliResult stage_native_platform_export(
              native_path_from_utf8(path_text(archive_path) + ".previous-" + nonce),
              fs::exists(fs::symlink_status(archive_path))},
         };
-        const auto with_symbols = profile.value("includeDebugSymbols", false);
+        const auto with_symbols = json_access::value_or(profile, "includeDebugSymbols", false);
         const auto symbols_output = native_path_from_utf8(path_text(destination) + "-symbols.zip");
         entries.push_back({symbols_output,
                            native_path_from_utf8(path_text(symbols_output) + ".stage-" + nonce),
@@ -3833,19 +3952,28 @@ PlatformCliResult stage_native_platform_export(
             tools.progress("writing-package", "Preparing and writing game.ntpkg");
         const auto packaged = tools.prepare_package(admission, native_profile, package_path);
         check_cancellation(tools);
-        if (!packaged.value("ok", false))
-            return failure(packaged.value("code", "native.platform.package"),
-                           packaged.value("error", "Platform runtime package creation failed."),
-                           packaged.value("code", "") == "WORKSPACE_REVISION_CONFLICT" ? 5 : 6);
+        if (!json_access::value_or(packaged, "ok", false))
+            return failure(
+                json_access::value_or(packaged, "code", std::string("native.platform.package")),
+                json_access::value_or(packaged, "error",
+                                      std::string("Platform runtime package creation failed.")),
+                json_access::value_or(packaged, "code", std::string("")) ==
+                        "WORKSPACE_REVISION_CONFLICT"
+                    ? 5
+                    : 6);
         const auto& artifact = packaged.at("artifact");
         const auto& package_options = artifact.at("packageOptions");
-        if (package_options.value("kind", "") != "runtime" || !artifact.contains("compiledProject"))
+        if (json_access::value_or(package_options, "kind", std::string("")) != "runtime" ||
+            !artifact.contains("compiledProject"))
             return failure("native.runtime.artifact",
                            "Native platform preparation produced invalid package evidence.", 6);
         std::vector<Json> localization_warnings;
-        for (const auto& finding : artifact.value("diagnostics", Json::array()))
-            if (finding.value("severity", "") == "warning" &&
-                finding.value("code", std::string{}).starts_with("localization.export."))
+        for (const auto values =
+                 json_access::value_or(artifact, "diagnostics", Json(Json::array()));
+             const auto& finding : values.array_range())
+            if (json_access::value_or(finding, "severity", std::string("")) == "warning" &&
+                json_access::value_or(finding, "code", std::string{})
+                    .starts_with("localization.export."))
                 localization_warnings.push_back(finding);
         if (!localization_warnings.empty() && !allow_localization_warnings)
             return failure("localization.export.warning_override_required",
@@ -3857,17 +3985,16 @@ PlatformCliResult stage_native_platform_export(
         std::vector<FileEntry> symbols;
         std::set<std::string> dependency_dlls;
         std::map<std::string, std::string> dependency_origins;
-        for (const auto& dependency : descriptor.at("runtimeDependencies")) {
-            const auto kind = dependency.value("kind", std::string{});
-            dependency_origins[dependency.at("path").get<std::string>()] =
+        for (const auto& dependency : descriptor.at("runtimeDependencies").array_range()) {
+            const auto kind = json_access::value_or(dependency, "kind", std::string{});
+            dependency_origins[dependency.at("path").as<std::string>()] =
                 kind == "notice"    ? "notice"
                 : kind == "library" ? "native-dependency"
                                     : "system-asset";
-            if (dependency.value("kind", "") == "library") {
-                const auto basename =
-                    native_path_from_utf8(dependency.at("path").get<std::string>())
-                        .filename()
-                        .string();
+            if (json_access::value_or(dependency, "kind", std::string("")) == "library") {
+                const auto basename = native_path_from_utf8(dependency.at("path").as<std::string>())
+                                          .filename()
+                                          .string();
                 std::string lower = basename;
                 std::transform(lower.begin(), lower.end(), lower.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -3882,8 +4009,8 @@ PlatformCliResult stage_native_platform_export(
             "userenv.dll",  "version.dll",  "winmm.dll",    "ws2_32.dll",   "winhttp.dll"};
         if (!descriptor.contains("windowsImports"))
             return failure("platform-template-imports", "Windows template has no import list.");
-        for (const auto& dll : descriptor.at("windowsImports")) {
-            auto name = dll.get<std::string>();
+        for (const auto& dll : descriptor.at("windowsImports").array_range()) {
+            auto name = dll.as<std::string>();
             std::transform(name.begin(), name.end(), name.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             if (!dependency_dlls.contains(name) && !system_dlls.contains(name) &&
@@ -3898,22 +4025,22 @@ PlatformCliResult stage_native_platform_export(
         std::set<std::string> names;
         if (tools.progress)
             tools.progress("staging", "Staging player, package, assets and dependencies");
-        for (const auto& declared : descriptor.at("files")) {
+        for (const auto& declared : descriptor.at("files").array_range()) {
             check_cancellation(tools);
-            const auto name = declared.at("path").get<std::string>();
-            const auto role = declared.value("role", std::string{});
+            const auto name = declared.at("path").as<std::string>();
+            const auto role = json_access::value_or(declared, "role", std::string{});
             if (!names.insert(name).second || generated_names.contains(name))
                 return failure("platform-template-collision",
                                "Player template collides with a generated output: " + name);
             const auto original = safe_child(template_directory, name);
             const auto target = safe_child(stage, name);
             if (!fs::is_regular_file(fs::symlink_status(original)) ||
-                fs::file_size(original) != declared.at("size").get<std::uint64_t>() ||
-                digest(read_file(original)) != declared.at("sha256").get<std::string>())
+                fs::file_size(original) != declared.at("size").as<std::uint64_t>() ||
+                digest(read_file(original)) != declared.at("sha256").as<std::string>())
                 return failure("invalid-installed-template",
                                "Template source changed during export: " + name);
             copy_verified_file(original, target);
-            const auto mode = declared.at("mode").get<std::uint32_t>();
+            const auto mode = declared.at("mode").as<std::uint32_t>();
             if (role == "symbol" || (name.size() >= 4 && name.substr(name.size() - 4) == ".pdb")) {
                 symbols.push_back(track_file(stage, name, "template", name, mode));
                 fs::remove(target);
@@ -3927,9 +4054,9 @@ PlatformCliResult stage_native_platform_export(
             const auto origin_it = dependency_origins.find(name);
             const auto origin =
                 origin_it == dependency_origins.end() ? std::string{"template"} : origin_it->second;
-            const auto template_id = descriptor.at("templateId").get<std::string>();
+            const auto template_id = descriptor.at("templateId").as<std::string>();
             files.push_back(track_file(stage, name, origin, "template:" + template_id, mode));
-            if (files.back().sha256 != declared.at("sha256").get<std::string>())
+            if (files.back().sha256 != declared.at("sha256").as<std::string>())
                 return failure("invalid-installed-template",
                                "Template content changed while being copied: " + name, 5);
             if (name.starts_with("licenses/")) {
@@ -3951,12 +4078,15 @@ PlatformCliResult stage_native_platform_export(
         for (const unsigned size : {16u, 24u, 32u, 48u, 64u, 128u, 256u}) {
             check_cancellation(tools);
             const auto temporary = stage / (".icon-" + std::to_string(size) + ".png");
-            const auto resized = tools.resize_image({{"sourcePath", path_text(icon_source)},
-                                                     {"outputPath", path_text(temporary)},
-                                                     {"size", size}});
-            if (!resized.value("ok", false))
-                return failure("platform-icon-generation",
-                               resized.value("error", "Native icon generation failed."));
+            const auto resized =
+                tools.resize_image(Json::object({{"sourcePath", path_text(icon_source)},
+                                                 {"outputPath", path_text(temporary)},
+                                                 {"size", size}}));
+            if (!json_access::value_or(resized, "ok", false))
+                return failure(
+                    "platform-icon-generation",
+                    json_access::value_or(resized, "error",
+                                          std::string("Native icon generation failed.")));
             icon_images.emplace_back(size, read_file(temporary));
             fs::remove(temporary);
         }
@@ -3988,19 +4118,21 @@ PlatformCliResult stage_native_platform_export(
             const auto& signer = settings.signing.at("windows");
             if (!signer.is_object() || !signer.contains("command") ||
                 !signer.at("command").is_string() ||
-                signer.at("command").get<std::string>().empty() ||
+                signer.at("command").as<std::string>().empty() ||
                 !signer.contains("verifyCommand") || !signer.at("verifyCommand").is_string() ||
-                signer.at("verifyCommand").get<std::string>().empty() || !signer.contains("args") ||
+                signer.at("verifyCommand").as<std::string>().empty() || !signer.contains("args") ||
                 !signer.at("args").is_array() || !signer.contains("verifyArgs") ||
                 !signer.at("verifyArgs").is_array())
                 return failure("platform.signing_configuration_invalid",
                                "Windows signing configuration is incomplete.");
             for (const char* field : {"args", "verifyArgs"}) {
                 const auto& arguments = signer.at(field);
-                if (!std::any_of(arguments.begin(), arguments.end(), [](const Json& argument) {
-                        return argument.is_string() && argument.get_ref<const std::string&>().find(
-                                                           "{subject}") != std::string::npos;
-                    }))
+                if (!std::any_of(arguments.array_range().begin(), arguments.array_range().end(),
+                                 [](const Json& argument) {
+                                     return argument.is_string() &&
+                                            argument.as_string_view().find("{subject}") !=
+                                                std::string::npos;
+                                 }))
                     return failure("platform.signing_configuration_invalid",
                                    "Windows signing and verification must each identify the "
                                    "specific {subject} binary.");
@@ -4028,7 +4160,7 @@ PlatformCliResult stage_native_platform_export(
             const auto executable = path_text(player_target);
             const auto stage_path = path_text(stage);
             const auto verifier_name =
-                native_path_from_utf8(signer.at("verifyCommand").get<std::string>())
+                native_path_from_utf8(signer.at("verifyCommand").as<std::string>())
                     .filename()
                     .string();
             const auto is_signtool = verifier_name == "signtool" ||
@@ -4036,20 +4168,21 @@ PlatformCliResult stage_native_platform_export(
                                      verifier_name == "SignTool.exe";
             const auto& verifier_args = signer.at("verifyArgs");
             signtool_timestamp_verified =
-                is_signtool &&
-                std::any_of(verifier_args.begin(), verifier_args.end(), [](const Json& arg) {
-                    return arg.is_string() &&
-                           (arg.get<std::string>() == "/tw" || arg.get<std::string>() == "/TW");
-                });
+                is_signtool && std::any_of(verifier_args.array_range().begin(),
+                                           verifier_args.array_range().end(), [](const Json& arg) {
+                                               return arg.is_string() &&
+                                                      (arg.as<std::string>() == "/tw" ||
+                                                       arg.as<std::string>() == "/TW");
+                                           });
             for (auto* file : signables) {
                 check_cancellation(tools);
                 const auto subject = path_text(safe_child(stage, file->path));
                 const auto expand = [&](const Json& configured) {
                     std::vector<std::string> arguments;
-                    for (const auto& argument : configured) {
+                    for (const auto& argument : configured.array_range()) {
                         if (!argument.is_string())
                             throw std::runtime_error("Invalid Windows signing argument.");
-                        auto value = argument.get<std::string>();
+                        auto value = argument.as<std::string>();
                         for (const auto& [token, replacement] :
                              std::array<std::pair<std::string_view, std::string_view>, 3>{
                                  {{"{subject}", subject},
@@ -4068,45 +4201,50 @@ PlatformCliResult stage_native_platform_export(
                 if (tools.progress)
                     tools.progress("signing",
                                    "Signing and verifying Windows distribution binaries");
-                if (!tools.run_signing_command(signer.at("command").get<std::string>(),
+                if (!tools.run_signing_command(signer.at("command").as<std::string>(),
                                                expand(signer.at("args")), stage))
                     return failure("platform.signing_failed",
                                    "The configured Windows signing command failed.");
                 check_cancellation(tools);
-                if (!tools.run_signing_command(signer.at("verifyCommand").get<std::string>(),
+                if (!tools.run_signing_command(signer.at("verifyCommand").as<std::string>(),
                                                expand(signer.at("verifyArgs")), stage))
                     return failure("platform.signature_verification_failed",
                                    "Independent verification of a signed Windows binary failed.");
                 *file = track_file(stage, file->path, file->origin, file->origin_id, file->mode);
-                signing_subjects.push_back({{"path", file->path}, {"sha256", file->sha256}});
+                signing_subjects.push_back(
+                    Json::object({{"path", file->path}, {"sha256", file->sha256}}));
             }
         }
-        write_file(stage / "WINDOWS_METADATA.json",
-                   Json{{"applicationId", app_id},
-                        {"executable", exe_target},
-                        {"buildId", descriptor.at("buildId")},
-                        {"resourceMutationComplete", true},
-                        {"signingBoundary",
-                         "No executable or DLL mutation is permitted after this point."},
-                        {"signingCommandHook",
-                         {{"supported", true}, {"configured", settings.signing_requested}}}}
-                           .dump(2) +
-                       '\n');
+        write_file(
+            stage / "WINDOWS_METADATA.json",
+            json_access::dump_pretty(
+                Json::object({{"applicationId", app_id},
+                              {"executable", exe_target},
+                              {"buildId", descriptor.at("buildId")},
+                              {"resourceMutationComplete", true},
+                              {"signingBoundary",
+                               "No executable or DLL mutation is permitted after this point."},
+                              {"signingCommandHook",
+                               Json::object({{"supported", true},
+                                             {"configured", settings.signing_requested}})}}),
+                2) +
+                '\n');
         files.push_back(track_file(stage, "WINDOWS_METADATA.json", "generated-metadata",
                                    "windows-metadata", 0644));
         if (settings.signing_requested) {
-            write_file(
-                stage / "SIGNING_REPORT.json",
-                Json{{"format", "noveltea.signing-report"},
-                     {"platform", "windows"},
-                     {"templateBuildId", descriptor.at("buildId")},
-                     {"gamePackageSha256", package_sha},
-                     {"signed", true},
-                     {"verified", true},
-                     {"timestamped", signtool_timestamp_verified ? Json(true) : Json(nullptr)},
-                     {"subjects", signing_subjects}}
-                        .dump(2) +
-                    '\n');
+            write_file(stage / "SIGNING_REPORT.json",
+                       json_access::dump_pretty(
+                           Json::object({{"format", "noveltea.signing-report"},
+                                         {"platform", "windows"},
+                                         {"templateBuildId", descriptor.at("buildId")},
+                                         {"gamePackageSha256", package_sha},
+                                         {"signed", true},
+                                         {"verified", true},
+                                         {"timestamped",
+                                          signtool_timestamp_verified ? Json(true) : Json(nullptr)},
+                                         {"subjects", signing_subjects}}),
+                           2) +
+                           '\n');
             files.push_back(track_file(stage, "SIGNING_REPORT.json", "signing-report",
                                        "windows-signing", 0644));
         }
@@ -4114,11 +4252,11 @@ PlatformCliResult stage_native_platform_export(
         // Asset-memory policy values must match the public platform contract.
         // A custom policy is blocked until native policy resolution is ported.
         const auto& memory = profile.at("assetMemory");
-        if (memory.value("kind", "") != "builtin")
+        if (json_access::value_or(memory, "kind", std::string("")) != "builtin")
             return failure("platform-asset-memory-policy",
                            "Native Windows export does not yet support custom memory policies.",
                            70);
-        const auto preset = memory.at("preset").get<std::string>();
+        const auto preset = memory.at("preset").as<std::string>();
         const std::map<std::string, std::array<std::uint64_t, 7>> baselines{
             {"low", {67108864, 671088640, 33554432, 33554432, 13421772, 536870912, 6710886}},
             {"balanced",
@@ -4128,94 +4266,100 @@ PlatformCliResult stage_native_platform_export(
         if (!baselines.contains(preset))
             return failure("platform-asset-memory-policy", "Unknown asset-memory preset.");
         const auto& values = baselines.at(preset);
-        const Json asset_memory{{"preset", preset},
-                                {"preparedCpuBytes", values[0]},
-                                {"gpuBytes", values[1]},
-                                {"audioBytes", values[2]},
-                                {"temporaryBytes", values[3]},
-                                {"warmPreparedCpuBytes", values[4]},
-                                {"warmGpuBytes", values[5]},
-                                {"warmAudioBytes", values[6]}};
+        const Json asset_memory = Json::object({{"preset", preset},
+                                                {"preparedCpuBytes", values[0]},
+                                                {"gpuBytes", values[1]},
+                                                {"audioBytes", values[2]},
+                                                {"temporaryBytes", values[3]},
+                                                {"warmPreparedCpuBytes", values[4]},
+                                                {"warmGpuBytes", values[5]},
+                                                {"warmAudioBytes", values[6]}});
         const auto raw_display = package_options.at("display");
         const auto raw_accessibility = package_options.at("accessibility");
-        Json display{{"referenceResolution", raw_display.at("reference_resolution")},
-                     {"worldRasterPolicy", raw_display.at("world_raster_policy")},
-                     {"barColor", raw_display.at("bar_color")}};
-        Json accessibility{{"uiScale", raw_accessibility.at("ui_scale")},
-                           {"textScale", raw_accessibility.at("text_scale")}};
-        Json player{{"format", "noveltea.player-config"},
-                    {"formatVersion", 1},
-                    {"displayName", app_name},
-                    {"applicationId", app_id},
-                    {"saveNamespace", save_namespace},
-                    {"versionName", version},
-                    {"package", {{"path", "game.ntpkg"}, {"sha256", package_sha}}},
-                    {"capabilities", Json::array({"external-url"})},
-                    {"display", display},
-                    {"accessibility", accessibility},
-                    {"assetMemory", asset_memory}};
+        Json display =
+            Json::object({{"referenceResolution", raw_display.at("reference_resolution")},
+                          {"worldRasterPolicy", raw_display.at("world_raster_policy")},
+                          {"barColor", raw_display.at("bar_color")}});
+        Json accessibility = Json::object({{"uiScale", raw_accessibility.at("ui_scale")},
+                                           {"textScale", raw_accessibility.at("text_scale")}});
+        Json player = Json::object(
+            {{"format", "noveltea.player-config"},
+             {"formatVersion", 1},
+             {"displayName", app_name},
+             {"applicationId", app_id},
+             {"saveNamespace", save_namespace},
+             {"versionName", version},
+             {"package", Json::object({{"path", "game.ntpkg"}, {"sha256", package_sha}})},
+             {"capabilities", Json::array({"external-url"})},
+             {"display", display},
+             {"accessibility", accessibility},
+             {"assetMemory", asset_memory}});
         if (app.contains("defaultLocale") && app.at("defaultLocale").is_string())
             player["defaultLocale"] = app.at("defaultLocale");
-        write_file(stage / "player.json", player.dump(2) + '\n');
+        write_file(stage / "player.json", json_access::dump_pretty(player, 2) + '\n');
         files.push_back(
             track_file(stage, "player.json", "generated-metadata", "player-config", 0644));
         const auto& resolution = display.at("referenceResolution");
-        const auto width = resolution.at("width").get<int>();
-        const auto height = resolution.at("height").get<int>();
+        const auto width = resolution.at("width").as<int>();
+        const auto height = resolution.at("height").as<int>();
         if (width <= 0 || height <= 0)
             return failure("platform-runtime-display", "Platform display resolution is invalid.");
         const auto divisor = std::gcd(width, height);
-        Json geometry{{"aspectRatio", {{"width", width / divisor}, {"height", height / divisor}}},
-                      {"orientation", width >= height ? "landscape" : "portrait"},
-                      {"barColor", display.at("barColor")}};
-        Json deployment{{"target", "windows"},
-                        {"architecture", profile.at("architecture")},
-                        {"buildFlavor", profile.at("buildFlavor")},
-                        {"applicationId", app_id},
-                        {"displayName", app_name},
-                        {"versionName", version},
-                        {"saveNamespace", save_namespace},
-                        {"capabilities", Json::array({"external-url"})},
-                        {"capabilityMetadata",
-                         {{"androidPermissions", Json::array()},
-                          {"androidFeatures", Json::array()},
-                          {"webRequirements", Json::array()},
-                          {"desktopFeatures", Json::array()}}},
-                        {"display", geometry},
-                        {"packageAccess", profile.at("packageAccess")},
-                        {"templateId", descriptor.at("templateId")},
-                        {"buildId", descriptor.at("buildId")},
-                        {"compiledProjectFormatVersion", 1},
-                        {"playerRuntimeApiVersion", 1},
-                        {"assetMemory", asset_memory}};
+        Json geometry = Json::object({{"aspectRatio", Json::object({{"width", width / divisor},
+                                                                    {"height", height / divisor}})},
+                                      {"orientation", width >= height ? "landscape" : "portrait"},
+                                      {"barColor", display.at("barColor")}});
+        Json deployment = Json::object(
+            {{"target", "windows"},
+             {"architecture", profile.at("architecture")},
+             {"buildFlavor", profile.at("buildFlavor")},
+             {"applicationId", app_id},
+             {"displayName", app_name},
+             {"versionName", version},
+             {"saveNamespace", save_namespace},
+             {"capabilities", Json::array({"external-url"})},
+             {"capabilityMetadata", Json::object({{"androidPermissions", Json::array()},
+                                                  {"androidFeatures", Json::array()},
+                                                  {"webRequirements", Json::array()},
+                                                  {"desktopFeatures", Json::array()}})},
+             {"display", geometry},
+             {"packageAccess", profile.at("packageAccess")},
+             {"templateId", descriptor.at("templateId")},
+             {"buildId", descriptor.at("buildId")},
+             {"compiledProjectFormatVersion", 1},
+             {"playerRuntimeApiVersion", 1},
+             {"assetMemory", asset_memory}});
         Json file_inventory = Json::array();
         std::sort(files.begin(), files.end(),
                   [](const FileEntry& a, const FileEntry& b) { return a.path < b.path; });
         for (const auto& file : files)
             file_inventory.push_back(file.json());
-        const Json manifest{{"format", "noveltea.platform-export-manifest"},
-                            {"deployment", deployment},
-                            {"files", file_inventory}};
-        write_file(stage / "export-manifest.json", manifest.dump(2) + '\n');
+        const Json manifest = Json::object({{"format", "noveltea.platform-export-manifest"},
+                                            {"deployment", deployment},
+                                            {"files", file_inventory}});
+        write_file(stage / "export-manifest.json", json_access::dump_pretty(manifest, 2) + '\n');
         files.push_back(track_file(stage, "export-manifest.json", "generated-metadata",
                                    "export-manifest", 0644));
         Json archive_entries = Json::array();
         for (const auto& file : files)
-            archive_entries.push_back({{"sourcePath", path_text(safe_child(stage, file.path))},
-                                       {"archivePath", file.path},
-                                       {"size", file.size},
-                                       {"mode", file.mode}});
+            archive_entries.push_back(
+                Json::object({{"sourcePath", path_text(safe_child(stage, file.path))},
+                              {"archivePath", file.path},
+                              {"size", file.size},
+                              {"mode", file.mode}}));
         if (tools.progress)
             tools.progress("finalizing", "Finalizing distribution archives");
-        const auto archived =
-            tools.create_archive({{"outputPath", path_text(entries[1].stage)},
-                                  {"format", "zip"},
-                                  {"compression", profile.value("compression", "default")},
-                                  {"entries", archive_entries}});
+        const auto archived = tools.create_archive(Json::object(
+            {{"outputPath", path_text(entries[1].stage)},
+             {"format", "zip"},
+             {"compression", json_access::value_or(profile, "compression", std::string("default"))},
+             {"entries", archive_entries}}));
         check_cancellation(tools);
-        if (!archived.value("ok", false))
-            return failure("platform-archive-failed",
-                           archived.value("error", "Windows distribution archive failed."));
+        if (!json_access::value_or(archived, "ok", false))
+            return failure(
+                "platform-archive-failed",
+                json_access::value_or(archived, "error",
+                                      std::string("Windows distribution archive failed.")));
         std::optional<std::string> symbols_archive_sha;
         if (with_symbols) {
             const auto symbol_stage = stage / ".symbol-build";
@@ -4228,28 +4372,32 @@ PlatformCliResult stage_native_platform_export(
                 const auto copy = symbol_stage / native_path_from_utf8(name);
                 copy_verified_file(safe_child(template_directory, file.path), copy);
                 symbol_files.push_back(track_file(symbol_stage, name, "symbol", name, file.mode));
-                symbol_entries.push_back({{"sourcePath", path_text(copy)},
-                                          {"archivePath", name},
-                                          {"size", file.size},
-                                          {"mode", file.mode}});
+                symbol_entries.push_back(Json::object({{"sourcePath", path_text(copy)},
+                                                       {"archivePath", name},
+                                                       {"size", file.size},
+                                                       {"mode", file.mode}}));
             }
             write_file(symbol_stage / "BUILD_ID",
-                       descriptor.at("buildId").get<std::string>() + '\n');
+                       descriptor.at("buildId").as<std::string>() + '\n');
             symbol_files.push_back(
                 track_file(symbol_stage, "BUILD_ID", "generated-metadata", "build-id", 0644));
-            symbol_entries.push_back({{"sourcePath", path_text(symbol_stage / "BUILD_ID")},
-                                      {"archivePath", "BUILD_ID"},
-                                      {"size", fs::file_size(symbol_stage / "BUILD_ID")},
-                                      {"mode", 0644}});
-            const auto packed_symbols =
-                tools.create_archive({{"outputPath", path_text(entries[2].stage)},
-                                      {"format", "zip"},
-                                      {"compression", profile.value("compression", "default")},
-                                      {"entries", symbol_entries}});
+            symbol_entries.push_back(
+                Json::object({{"sourcePath", path_text(symbol_stage / "BUILD_ID")},
+                              {"archivePath", "BUILD_ID"},
+                              {"size", fs::file_size(symbol_stage / "BUILD_ID")},
+                              {"mode", 0644}}));
+            const auto packed_symbols = tools.create_archive(
+                Json::object({{"outputPath", path_text(entries[2].stage)},
+                              {"format", "zip"},
+                              {"compression", json_access::value_or(profile, "compression",
+                                                                    std::string("default"))},
+                              {"entries", symbol_entries}}));
             check_cancellation(tools);
-            if (!packed_symbols.value("ok", false))
-                return failure("platform-archive-failed",
-                               packed_symbols.value("error", "Windows symbols archive failed."));
+            if (!json_access::value_or(packed_symbols, "ok", false))
+                return failure(
+                    "platform-archive-failed",
+                    json_access::value_or(packed_symbols, "error",
+                                          std::string("Windows symbols archive failed.")));
             verify_archive(entries[2].stage, symbol_stage, symbol_files);
             symbols_archive_sha = digest(read_file(entries[2].stage));
             fs::remove_all(symbol_stage);
@@ -4267,11 +4415,10 @@ PlatformCliResult stage_native_platform_export(
             digest(read_file(template_directory / ".noveltea-template.json")) != template_entry_sha)
             return failure("platform-template-changed",
                            "Player template registry metadata changed during export.", 5);
-        for (const auto& item : descriptor.at("files")) {
-            const auto original =
-                safe_child(template_directory, item.at("path").get<std::string>());
+        for (const auto& item : descriptor.at("files").array_range()) {
+            const auto original = safe_child(template_directory, item.at("path").as<std::string>());
             if (!fs::is_regular_file(fs::symlink_status(original)) ||
-                digest(read_file(original)) != item.at("sha256").get<std::string>())
+                digest(read_file(original)) != item.at("sha256").as<std::string>())
                 return failure("platform-template-changed",
                                "Player template changed before output activation.", 5);
         }
@@ -4290,31 +4437,33 @@ PlatformCliResult stage_native_platform_export(
                     template_entry_sha)
                 throw SourceChanged(
                     "Player template registry metadata changed during publication.");
-            for (const auto& item : descriptor.at("files")) {
+            for (const auto& item : descriptor.at("files").array_range()) {
                 const auto original =
-                    safe_child(template_directory, item.at("path").get<std::string>());
+                    safe_child(template_directory, item.at("path").as<std::string>());
                 if (!fs::is_regular_file(fs::symlink_status(original)) ||
-                    digest(read_file(original)) != item.at("sha256").get<std::string>())
+                    digest(read_file(original)) != item.at("sha256").as<std::string>())
                     throw SourceChanged("Player template changed during publication.");
             }
             check_cancellation(tools);
         });
-        Json artifacts = Json::array({{{"kind", "directory"}, {"path", path_text(destination)}},
-                                      {{"kind", "archive"},
+        Json artifacts =
+            Json::array({Json::object({{"kind", "directory"}, {"path", path_text(destination)}}),
+                         Json::object({{"kind", "archive"},
                                        {"path", path_text(archive_path)},
-                                       {"size", fs::file_size(archive_path)}}});
-        Json envelope{{"success", true},
-                      {"exitCode", 0},
-                      {"diagnostics", Json::array()},
-                      {"outputDirectory", path_text(destination)},
-                      {"archivePath", path_text(archive_path)},
-                      {"templateToken", descriptor.at("templateId").get<std::string>() + "@" +
-                                            descriptor.at("buildId").get<std::string>()},
-                      {"signingRequested", settings.signing_requested},
-                      {"signingApplied", settings.signing_requested},
-                      {"cancelled", false},
-                      {"artifacts", std::move(artifacts)},
-                      {"deployment", deployment}};
+                                       {"size", fs::file_size(archive_path)}})});
+        Json envelope =
+            Json::object({{"success", true},
+                          {"exitCode", 0},
+                          {"diagnostics", Json::array()},
+                          {"outputDirectory", path_text(destination)},
+                          {"archivePath", path_text(archive_path)},
+                          {"templateToken", descriptor.at("templateId").as<std::string>() + "@" +
+                                                descriptor.at("buildId").as<std::string>()},
+                          {"signingRequested", settings.signing_requested},
+                          {"signingApplied", settings.signing_requested},
+                          {"cancelled", false},
+                          {"artifacts", std::move(artifacts)},
+                          {"deployment", deployment}});
         if (with_symbols) {
             const auto symbols_path =
                 native_path_from_utf8(path_text(destination) + "-symbols.zip");

@@ -2,7 +2,7 @@
 #include "tooling_native_c.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -14,18 +14,20 @@
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 Json invoke_daemon(const Json& request)
 {
-    const auto text = request.dump();
+    const auto text = noveltea::core::json_access::dump(request);
     std::vector<std::uint8_t> response(128 * 1024);
     const auto required =
         noveltea_tooling_daemon_json(reinterpret_cast<const std::uint8_t*>(text.data()),
                                      text.size(), response.data(), response.size());
     REQUIRE(required <= response.size());
-    return Json::parse(std::string(reinterpret_cast<const char*>(response.data()),
-                                   static_cast<std::size_t>(required)));
+    return noveltea::core::json_access::parse(
+               std::string(reinterpret_cast<const char*>(response.data()),
+                           static_cast<std::size_t>(required)))
+        .value();
 }
 
 Json invoke_native_dispatch(std::string_view operation, std::string_view request_text)
@@ -45,12 +47,12 @@ Json invoke_native_dispatch(std::string_view operation, std::string_view request
                                std::istreambuf_iterator<char>());
     std::error_code error;
     std::filesystem::remove(response_path, error);
-    return Json::parse(response);
+    return noveltea::core::json_access::parse(response).value();
 }
 
 Json invoke_daemon_via_dispatch(const Json& request)
 {
-    return invoke_native_dispatch("daemon", request.dump());
+    return invoke_native_dispatch("daemon", noveltea::core::json_access::dump(request));
 }
 
 std::string unique_build(std::string_view suffix)
@@ -61,11 +63,11 @@ std::string unique_build(std::string_view suffix)
 
 Json context(std::string build)
 {
-    return {{"build", std::move(build)},
-            {"protocol", noveltea::tooling::daemon::protocol_version},
-            {"daemonIdleMs", 5000},
-            {"projectSessionIdleMs", 2500},
-            {"disableDisposableWorkerProcessesForTests", true}};
+    return jsoncons::json::object({{"build", std::move(build)},
+                                   {"protocol", noveltea::tooling::daemon::protocol_version},
+                                   {"daemonIdleMs", 5000},
+                                   {"projectSessionIdleMs", 2500},
+                                   {"disableDisposableWorkerProcessesForTests", true}});
 }
 
 } // namespace
@@ -90,7 +92,7 @@ TEST_CASE("Native tooling dispatch reports terminal dimensions when available")
     REQUIRE(terminal.contains("columns"));
     REQUIRE(terminal.contains("rows"));
     if (!terminal["columns"].is_null())
-        CHECK(terminal["columns"].get<std::uint64_t>() > 0);
+        CHECK(terminal["columns"].as<std::uint64_t>() > 0);
     if (!terminal["rows"].is_null())
-        CHECK(terminal["rows"].get<std::uint64_t>() > 0);
+        CHECK(terminal["rows"].as<std::uint64_t>() > 0);
 }

@@ -29,6 +29,15 @@ describe('native Project schema generation', () => {
       const generated = run();
       expect(generated.status, generated.stderr).toBe(0);
       expect(run('--check').status).toBe(0);
+      const retired = path.join(output, 'project_types.hpp');
+      writeFileSync(retired, '// Retired generated C++ authoring types\n');
+      const unexpected = run('--check');
+      expect(unexpected.status).toBe(1);
+      expect(unexpected.stderr).toContain('Unexpected generated artifact: project_types.hpp');
+      expect(statSync(retired).isFile()).toBe(true);
+      expect(run().status).toBe(0);
+      expect(() => statSync(retired)).toThrow();
+      expect(run('--check').status).toBe(0);
       const settingsSchema = JSON.parse(
         readFileSync(path.join(output, 'runtime-user-settings.schema.json'), 'utf8'),
       );
@@ -122,15 +131,15 @@ describe('native Project schema generation', () => {
     expect(generated.operations).toContainEqual({ id: 'string.utf16-length', kind: 'refinement' });
   });
 
-  it('preserves numeric and boolean literal alternatives as discrete native types', () => {
+  it('preserves numeric and boolean literals in the native validation contracts', () => {
     const generated = generateNativeContracts({
       Record: z.object({ enabled: z.literal(true), version: z.literal(2) }),
     });
-    expect(generated.types).toMatch(/std::array<bool, 1> literals\{true\}/);
-    expect(generated.types).toMatch(/std::array<double, 1> literals\{2\}/);
-    expect(generated.types).toMatch(/enum class Value \{ choice0 \}/);
-    expect(generated.types).not.toMatch(/\bbool field_enabled;/);
-    expect(generated.types).not.toMatch(/\bdouble field_version;/);
+    expect(generated.schemas.Record).toHaveProperty('properties.enabled.const', true);
+    expect(generated.schemas.Record).toHaveProperty('properties.version.const', 2);
+    const record = generated.nodes[generated.roots.Record]!;
+    expect(generated.nodes[record.children.enabled!]?.values).toEqual([true]);
+    expect(generated.nodes[record.children.version!]?.values).toEqual([2]);
   });
 
   it('associates plural/select semantic operation IDs with the correct branches', () => {
@@ -163,6 +172,6 @@ describe('native Project schema generation', () => {
         'lua.dependencies.empty',
       ]),
     );
-    expect(generated.types).toContain('struct MapRecord');
+    expect(generated.nodes[generated.roots.MapRecord]).toBeDefined();
   });
 });

@@ -3,7 +3,7 @@
 namespace noveltea::core::save_state_codec {
 namespace {
 
-std::optional<double> decode_finite_number(Decoder& d, const nlohmann::json& value,
+std::optional<double> decode_finite_number(Decoder& d, const jsoncons::json& value,
                                            std::string_view pointer)
 {
     auto result = json_access::get<double>(value);
@@ -27,7 +27,7 @@ std::string_view room_entry_cause_name(RoomEntryCause cause) noexcept
     return "directed-room-change";
 }
 
-std::optional<RoomEntryCause> decode_room_entry_cause(Decoder& d, const nlohmann::json& value,
+std::optional<RoomEntryCause> decode_room_entry_cause(Decoder& d, const jsoncons::json& value,
                                                       std::string_view pointer)
 {
     auto name = d.string(value, pointer);
@@ -44,7 +44,7 @@ std::optional<RoomEntryCause> decode_room_entry_cause(Decoder& d, const nlohmann
 }
 
 std::optional<RoomTransitionKind>
-decode_room_transition_kind(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_room_transition_kind(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     auto name = d.string(value, pointer);
     if (!name)
@@ -57,25 +57,26 @@ decode_room_transition_kind(Decoder& d, const nlohmann::json& value, std::string
     return std::nullopt;
 }
 
-nlohmann::json encode_room_context(const std::optional<RoomVisitContext>& context)
+jsoncons::json encode_room_context(const std::optional<RoomVisitContext>& context)
 {
     if (!context)
-        return nullptr;
-    nlohmann::json entry_exit = nullptr;
+        return jsoncons::json::null();
+    jsoncons::json entry_exit = jsoncons::json::null();
     if (context->entry_exit)
-        entry_exit = {{"room", context->entry_exit->room.text()},
-                      {"exit", context->entry_exit->exit_id.text()}};
-    return {{"room", context->room.text()},
-            {"sourceRoom", context->source_room ? nlohmann::json(context->source_room->text())
-                                                : nlohmann::json(nullptr)},
-            {"entryExit", std::move(entry_exit)},
-            {"entryCause", room_entry_cause_name(context->entry_cause)},
-            {"entrySequence", context->entry_sequence},
-            {"visitIndex", context->visit_index}};
+        entry_exit = jsoncons::json::object({{"room", context->entry_exit->room.text()},
+                                             {"exit", context->entry_exit->exit_id.text()}});
+    return jsoncons::json::object(
+        {{"room", context->room.text()},
+         {"sourceRoom", context->source_room ? jsoncons::json(context->source_room->text())
+                                             : jsoncons::json::null()},
+         {"entryExit", std::move(entry_exit)},
+         {"entryCause", room_entry_cause_name(context->entry_cause)},
+         {"entrySequence", context->entry_sequence},
+         {"visitIndex", context->visit_index}});
 }
 
 std::optional<std::optional<RoomVisitContext>>
-decode_room_context(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_room_context(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (value.is_null())
         return std::optional<RoomVisitContext>{};
@@ -128,22 +129,23 @@ decode_room_context(Decoder& d, const nlohmann::json& value, std::string_view po
 
 } // namespace
 
-nlohmann::json encode_destination(const ReturnDestination& destination)
+jsoncons::json encode_destination(const ReturnDestination& destination)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, CallerDestination>)
-                return {{"kind", "caller"}};
+                return jsoncons::json::object({{"kind", "caller"}});
             else if constexpr (std::is_same_v<T, ResumeRoomDestination>)
-                return {{"kind", "resume-room"}, {"room", value.room.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "resume-room"}, {"room", value.room.text()}});
             else
-                return {{"kind", "none"}};
+                return jsoncons::json::object({{"kind", "none"}});
         },
         destination);
 }
 
-std::optional<ReturnDestination> decode_destination(Decoder& d, const nlohmann::json& value,
+std::optional<ReturnDestination> decode_destination(Decoder& d, const jsoncons::json& value,
                                                     std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -175,51 +177,53 @@ std::optional<ReturnDestination> decode_destination(Decoder& d, const nlohmann::
 
 // Frame encoding keeps every live cursor variant explicit. This is intentionally not a generic
 // object serializer: all discriminants remain closed and all IDs retain their field type.
-nlohmann::json encode_scene_position(const SceneFramePosition& position)
+jsoncons::json encode_scene_position(const SceneFramePosition& position)
 {
-    nlohmann::json substate;
+    jsoncons::json substate;
     std::visit(
         [&substate](const auto& value) {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, SceneStepReady>)
-                substate = {{"kind", "ready"}};
+                substate = jsoncons::json::object({{"kind", "ready"}});
             else if constexpr (std::is_same_v<T, SceneInstructionCompletionPosition>) {
-                nlohmann::json semantic_wait = nullptr;
+                jsoncons::json semantic_wait = jsoncons::json::null();
                 if (value.semantic_wait) {
                     semantic_wait = std::visit(
-                        [](const auto& target) -> nlohmann::json {
+                        [](const auto& target) -> jsoncons::json {
                             using W = std::decay_t<decltype(target)>;
                             if constexpr (std::is_same_v<W, SceneConditionWaitTarget>)
-                                return {{"kind", "condition"}};
+                                return jsoncons::json::object({{"kind", "condition"}});
                             else if constexpr (std::is_same_v<W,
                                                               ScenePresentationOperationWaitTarget>)
-                                return {{"kind", "presentation-operation"},
-                                        {"event", target.event.text()}};
+                                return jsoncons::json::object({{"kind", "presentation-operation"},
+                                                               {"event", target.event.text()}});
                             else if constexpr (std::is_same_v<W, SceneAudioOperationWaitTarget>)
-                                return {{"kind", "audio-operation"},
-                                        {"event", target.event.text()}};
+                                return jsoncons::json::object(
+                                    {{"kind", "audio-operation"}, {"event", target.event.text()}});
                             else if constexpr (std::is_same_v<W,
                                                               SceneCompositionSignalWaitTarget>) {
-                                nlohmann::json selector;
+                                jsoncons::json selector;
                                 if (const auto* instance =
                                         std::get_if<compiled::CompositionSignalInstanceTarget>(
                                             &target.target))
-                                    selector = {{"kind", "instance"},
-                                                {"slotId", instance->slot.text()},
-                                                {"address",
-                                                 encode_durable_stage_address(instance->address)}};
+                                    selector = jsoncons::json::object(
+                                        {{"kind", "instance"},
+                                         {"slotId", instance->slot.text()},
+                                         {"address",
+                                          encode_durable_stage_address(instance->address)}});
                                 else
-                                    selector = {{"kind", "composition"},
-                                                {"composition",
-                                                 std::get<CompositionId>(target.target).text()}};
-                                return {
-                                    {"kind", "composition-signal"},
-                                    {"owner",
-                                     target.owner == compiled::ScenePresentationOwner::Invocation
-                                         ? "invocation"
-                                         : "active-room"},
-                                    {"target", std::move(selector)},
-                                    {"signal", target.signal}};
+                                    selector = jsoncons::json::object(
+                                        {{"kind", "composition"},
+                                         {"composition",
+                                          std::get<CompositionId>(target.target).text()}});
+                                return jsoncons::json::object(
+                                    {{"kind", "composition-signal"},
+                                     {"owner",
+                                      target.owner == compiled::ScenePresentationOwner::Invocation
+                                          ? "invocation"
+                                          : "active-room"},
+                                     {"target", std::move(selector)},
+                                     {"signal", target.signal}});
                             } else {
                                 const auto owner =
                                     target.owner == compiled::ScenePresentationOwner::Invocation
@@ -233,40 +237,43 @@ nlohmann::json encode_scene_position(const SceneFramePosition& position)
                                                   : target.slot == compiled::LayoutSlot::Overlay
                                                       ? "overlay"
                                                       : "custom";
-                                return {{"kind", "layout-signal"},
-                                        {"owner", owner},
-                                        {"slot", slot},
-                                        {"occurrence", target.occurrence},
-                                        {"signal", target.signal.text()}};
+                                return jsoncons::json::object({{"kind", "layout-signal"},
+                                                               {"owner", owner},
+                                                               {"slot", slot},
+                                                               {"occurrence", target.occurrence},
+                                                               {"signal", target.signal.text()}});
                             }
                         },
                         *value.semantic_wait);
                 }
-                substate = {{"kind", "instruction-complete"},
-                            {"nextStep", encode_optional_id(value.next_step)},
-                            {"autosaveSafePoint", value.autosave_safe_point},
-                            {"semanticWait", std::move(semantic_wait)}};
+                substate =
+                    jsoncons::json::object({{"kind", "instruction-complete"},
+                                            {"nextStep", encode_optional_id(value.next_step)},
+                                            {"autosaveSafePoint", value.autosave_safe_point},
+                                            {"semanticWait", std::move(semantic_wait)}});
             } else if constexpr (std::is_same_v<T, SceneAutosavePendingPosition>)
-                substate = {{"kind", "autosave-pending"},
-                            {"completedStep", value.completed_step.text()},
-                            {"nextStep", encode_optional_id(value.next_step)}};
+                substate =
+                    jsoncons::json::object({{"kind", "autosave-pending"},
+                                            {"completedStep", value.completed_step.text()},
+                                            {"nextStep", encode_optional_id(value.next_step)}});
             else if constexpr (std::is_same_v<T, SceneChoiceSelectionPosition>)
-                substate = {{"kind", "choice-selection"}};
+                substate = jsoncons::json::object({{"kind", "choice-selection"}});
             else if constexpr (std::is_same_v<T, SceneActivityPreEntryPosition>)
-                substate = {{"kind", "activity-pre-entry"}};
+                substate = jsoncons::json::object({{"kind", "activity-pre-entry"}});
             else
-                substate = {{"kind", "choice-effects"},
-                            {"option", value.option.text()},
-                            {"nextEffect", value.next_effect},
-                            {"awaitingCompletion", value.awaiting_completion}};
+                substate =
+                    jsoncons::json::object({{"kind", "choice-effects"},
+                                            {"option", value.option.text()},
+                                            {"nextEffect", value.next_effect},
+                                            {"awaitingCompletion", value.awaiting_completion}});
         },
         position.substate);
-    return {{"nextStep", encode_optional_id(position.next_step)},
-            {"stageInitialized", position.stage_initialized},
-            {"substate", std::move(substate)}};
+    return jsoncons::json::object({{"nextStep", encode_optional_id(position.next_step)},
+                                   {"stageInitialized", position.stage_initialized},
+                                   {"substate", std::move(substate)}});
 }
 
-std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const nlohmann::json& value,
+std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const jsoncons::json& value,
                                                         std::string_view pointer)
 {
     if (!d.object(value, pointer, {"nextStep", "stageInitialized", "substate"}))
@@ -342,12 +349,14 @@ std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const nlohma
                 std::optional<compiled::CompositionSignalSelector> target;
                 if (target_value && target_value->is_object()) {
                     const auto* kind = d.member(*target_value, "kind", p);
-                    if (kind && *kind == "composition" &&
+                    const auto target_kind =
+                        kind ? json_access::get<std::string_view>(*kind) : std::nullopt;
+                    if (target_kind && *target_kind == "composition" &&
                         d.object(*target_value, p, {"kind", "composition"})) {
                         if (const auto* value = d.member(*target_value, "composition", p))
                             if (auto id = d.id<CompositionId>(*value, child(p, "composition")))
                                 target = *id;
-                    } else if (kind && *kind == "instance" &&
+                    } else if (target_kind && *target_kind == "instance" &&
                                d.object(*target_value, p, {"kind", "slotId", "address"})) {
                         const auto* slot_value = d.member(*target_value, "slotId", p);
                         const auto* address_value = d.member(*target_value, "address", p);
@@ -462,26 +471,26 @@ std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const nlohma
     return SceneFramePosition{std::move(next_id.value), std::move(decoded), *stage_initialized};
 }
 
-nlohmann::json encode_dialogue_position(const DialogueFramePosition& value)
+jsoncons::json encode_dialogue_position(const DialogueFramePosition& value)
 {
     static constexpr std::string_view names[] = {
         "enter-block",     "present-segment",      "apply-segment-effects",
         "present-choices", "apply-choice-effects", "follow-edge",
         "complete"};
-    return {{"block", value.block.text()},
-            {"segment", encode_optional_id(value.segment)},
-            {"edge", encode_optional_id(value.edge)},
-            {"stage", names[static_cast<std::size_t>(value.stage)]},
-            {"nextEffect", value.next_effect},
-            {"awaitingCompletion", value.awaiting_completion},
-            {"nextCue", value.next_cue},
-            {"revealProgress", value.reveal_progress},
-            {"revealPage", value.reveal_page},
-            {"effectCommand", encode_optional_id(value.effect_command)}};
+    return jsoncons::json::object({{"block", value.block.text()},
+                                   {"segment", encode_optional_id(value.segment)},
+                                   {"edge", encode_optional_id(value.edge)},
+                                   {"stage", names[static_cast<std::size_t>(value.stage)]},
+                                   {"nextEffect", value.next_effect},
+                                   {"awaitingCompletion", value.awaiting_completion},
+                                   {"nextCue", value.next_cue},
+                                   {"revealProgress", value.reveal_progress},
+                                   {"revealPage", value.reveal_page},
+                                   {"effectCommand", encode_optional_id(value.effect_command)}});
 }
 
 std::optional<DialogueFramePosition>
-decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_position(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer,
                   {"block", "segment", "edge", "stage", "nextEffect", "awaitingCompletion",
@@ -546,25 +555,26 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
         *page};
 }
 
-nlohmann::json encode_interaction_program(const InteractionProgramRef& value)
+jsoncons::json encode_interaction_program(const InteractionProgramRef& value)
 {
     return std::visit(
-        [](const auto& item) -> nlohmann::json {
+        [](const auto& item) -> jsoncons::json {
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, InteractionRuleProgramRef>)
-                return {{"kind", "rule"},
-                        {"interaction", item.interaction.text()},
-                        {"rule", item.rule.text()}};
+                return jsoncons::json::object({{"kind", "rule"},
+                                               {"interaction", item.interaction.text()},
+                                               {"rule", item.rule.text()}});
             else if constexpr (std::is_same_v<T, VerbDefaultProgramRef>)
-                return {{"kind", "verb-default"}, {"verb", item.verb.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "verb-default"}, {"verb", item.verb.text()}});
             else
-                return {{"kind", "project-undefined"}};
+                return jsoncons::json::object({{"kind", "project-undefined"}});
         },
         value);
 }
 
 std::optional<InteractionProgramRef>
-decode_interaction_program(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_interaction_program(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         d.error(k_type, "Expected an interaction program object.", std::string(pointer));
@@ -603,19 +613,20 @@ decode_interaction_program(Decoder& d, const nlohmann::json& value, std::string_
     return std::nullopt;
 }
 
-nlohmann::json encode_interaction_position(const InteractionFramePosition& value)
+jsoncons::json encode_interaction_position(const InteractionFramePosition& value)
 {
     static constexpr std::string_view stages[] = {"selected-program", "verb-default",
                                                   "undefined-interaction", "complete"};
     static constexpr std::string_view outcomes[] = {"pending", "handled", "unhandled", "failed"};
-    return {{"nextInstruction", encode_optional_id(value.next_instruction)},
-            {"fallbackStage", stages[static_cast<std::size_t>(value.fallback_stage)]},
-            {"outcome", outcomes[static_cast<std::size_t>(value.outcome)]},
-            {"awaitingCompletion", value.awaiting_completion}};
+    return jsoncons::json::object(
+        {{"nextInstruction", encode_optional_id(value.next_instruction)},
+         {"fallbackStage", stages[static_cast<std::size_t>(value.fallback_stage)]},
+         {"outcome", outcomes[static_cast<std::size_t>(value.outcome)]},
+         {"awaitingCompletion", value.awaiting_completion}});
 }
 
 std::optional<InteractionFramePosition>
-decode_interaction_position(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_interaction_position(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer,
                   {"nextInstruction", "fallbackStage", "outcome", "awaitingCompletion"}))
@@ -649,19 +660,19 @@ decode_interaction_position(Decoder& d, const nlohmann::json& value, std::string
         *awaiting_value};
 }
 
-nlohmann::json encode_room_position(const RoomTransitionPosition& value)
+jsoncons::json encode_room_position(const RoomTransitionPosition& value)
 {
     static constexpr std::string_view stages[] = {"source-can-leave",  "exit-condition",
                                                   "target-can-enter",  "before-leave",
                                                   "before-enter",      "commit-room-switch",
                                                   "after-leave",       "after-enter",
                                                   "rejection-program", "complete"};
-    return {{"stage", stages[static_cast<std::size_t>(value.stage)]},
-            {"nextEffect", value.next_effect},
-            {"awaitingCompletion", value.awaiting_completion}};
+    return jsoncons::json::object({{"stage", stages[static_cast<std::size_t>(value.stage)]},
+                                   {"nextEffect", value.next_effect},
+                                   {"awaitingCompletion", value.awaiting_completion}});
 }
 
-std::optional<RoomTransitionPosition> decode_room_position(Decoder& d, const nlohmann::json& value,
+std::optional<RoomTransitionPosition> decode_room_position(Decoder& d, const jsoncons::json& value,
                                                            std::string_view pointer)
 {
     if (!d.object(value, pointer, {"stage", "nextEffect", "awaitingCompletion"}))
@@ -693,27 +704,30 @@ std::optional<RoomTransitionPosition> decode_room_position(Decoder& d, const nlo
         *awaiting_value};
 }
 
-nlohmann::json encode_dialogue_stage_state(const DialogueStageSlotRuntimeState& slot)
+jsoncons::json encode_dialogue_stage_state(const DialogueStageSlotRuntimeState& slot)
 {
     if (!slot.value)
-        return {{"slot", slot.slot.text()}, {"value", nullptr}};
+        return jsoncons::json::object(
+            {{"slot", slot.slot.text()}, {"value", jsoncons::json::null()}});
     const auto& value = *slot.value;
     const std::array<std::string_view, 4> positions = {"left", "center", "right", "custom"};
-    return {{"slot", slot.slot.text()},
-            {"value",
-             {{"character", value.character.text()},
-              {"profileId", value.profile_id.text()},
-              {"poseId", value.pose_id.text()},
-              {"expressionId", value.expression_id.text()},
-              {"appearanceId", encode_optional_id(value.appearance_id)},
-              {"position", positions[static_cast<std::size_t>(value.position)]},
-              {"offset", {{"x", value.offset.x}, {"y", value.offset.y}}},
-              {"scale", value.scale},
-              {"visible", value.visible}}}};
+    return jsoncons::json::object(
+        {{"slot", slot.slot.text()},
+         {"value",
+          jsoncons::json::object(
+              {{"character", value.character.text()},
+               {"profileId", value.profile_id.text()},
+               {"poseId", value.pose_id.text()},
+               {"expressionId", value.expression_id.text()},
+               {"appearanceId", encode_optional_id(value.appearance_id)},
+               {"position", positions[static_cast<std::size_t>(value.position)]},
+               {"offset", jsoncons::json::object({{"x", value.offset.x}, {"y", value.offset.y}})},
+               {"scale", value.scale},
+               {"visible", value.visible}})}});
 }
 
 std::optional<DialogueStageSlotRuntimeState>
-decode_dialogue_stage_state(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_stage_state(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer, {"slot", "value"}))
         return std::nullopt;
@@ -797,26 +811,27 @@ decode_dialogue_stage_state(Decoder& d, const nlohmann::json& value, std::string
             std::move(appearance.value), *position, *offset, *scale, *visible}};
 }
 
-nlohmann::json encode_dialogue_media_content(const compiled::DialogueMediaContent& content)
+jsoncons::json encode_dialogue_media_content(const compiled::DialogueMediaContent& content)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, compiled::DialogueImageMedia>)
-                return {{"kind", "image"}, {"asset", value.asset.text()}};
+                return jsoncons::json::object({{"kind", "image"}, {"asset", value.asset.text()}});
             else
-                return {{"kind", "character"},
-                        {"character", value.character.text()},
-                        {"profileId", value.profile_id.text()},
-                        {"poseId", value.pose_id.text()},
-                        {"expressionId", value.expression_id.text()},
-                        {"appearanceId", encode_optional_id(value.appearance_id)}};
+                return jsoncons::json::object(
+                    {{"kind", "character"},
+                     {"character", value.character.text()},
+                     {"profileId", value.profile_id.text()},
+                     {"poseId", value.pose_id.text()},
+                     {"expressionId", value.expression_id.text()},
+                     {"appearanceId", encode_optional_id(value.appearance_id)}});
         },
         content);
 }
 
 std::optional<compiled::DialogueMediaContent>
-decode_dialogue_media_content(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_media_content(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object())
         return std::nullopt;
@@ -869,16 +884,17 @@ decode_dialogue_media_content(Decoder& d, const nlohmann::json& value, std::stri
     return std::nullopt;
 }
 
-nlohmann::json encode_dialogue_media_state(const DialogueMediaSlotRuntimeState& slot)
+jsoncons::json encode_dialogue_media_state(const DialogueMediaSlotRuntimeState& slot)
 {
-    return {{"slot", slot.slot.text()},
-            {"content",
-             slot.content ? encode_dialogue_media_content(*slot.content) : nlohmann::json(nullptr)},
-            {"visible", slot.visible}};
+    return jsoncons::json::object(
+        {{"slot", slot.slot.text()},
+         {"content",
+          slot.content ? encode_dialogue_media_content(*slot.content) : jsoncons::json::null()},
+         {"visible", slot.visible}});
 }
 
 std::optional<DialogueMediaSlotRuntimeState>
-decode_dialogue_media_state(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_dialogue_media_state(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer, {"slot", "content", "visible"}))
         return std::nullopt;
@@ -901,25 +917,25 @@ decode_dialogue_media_state(Decoder& d, const nlohmann::json& value, std::string
                : std::nullopt;
 }
 
-nlohmann::json encode_command_result_value(const GameplayOperandValue& value)
+jsoncons::json encode_command_result_value(const GameplayOperandValue& value)
 {
     return std::visit(
-        [](const auto& typed) -> nlohmann::json {
+        [](const auto& typed) -> jsoncons::json {
             using T = std::decay_t<decltype(typed)>;
             if constexpr (std::is_same_v<T, RoomId>)
-                return {{"kind", "room-instance"}, {"id", typed.text()}};
+                return jsoncons::json::object({{"kind", "room-instance"}, {"id", typed.text()}});
             else if constexpr (std::is_same_v<T, CharacterId>)
-                return {{"kind", "character"}, {"id", typed.text()}};
+                return jsoncons::json::object({{"kind", "character"}, {"id", typed.text()}});
             else if constexpr (std::is_same_v<T, InteractableInstanceId>)
-                return {{"kind", "interactable"}, {"id", typed.text()}};
+                return jsoncons::json::object({{"kind", "interactable"}, {"id", typed.text()}});
             else
-                return {{"kind", "invalid"}};
+                return jsoncons::json::object({{"kind", "invalid"}});
         },
         value);
 }
 
 std::optional<GameplayOperandValue>
-decode_command_result_value(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_command_result_value(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         d.error(k_type, "Expected a Gameplay Command result value object.", std::string(pointer));
@@ -953,17 +969,18 @@ decode_command_result_value(Decoder& d, const nlohmann::json& value, std::string
     return std::nullopt;
 }
 
-nlohmann::json encode_command_results(const std::vector<CommandResultBinding>& bindings)
+jsoncons::json encode_command_results(const std::vector<CommandResultBinding>& bindings)
 {
-    auto result = nlohmann::json::array();
+    jsoncons::json result = jsoncons::json::array();
     for (const auto& binding : bindings)
-        result.push_back({{"bindingId", binding.binding_id.text()},
-                          {"value", encode_command_result_value(binding.value)}});
+        result.push_back(
+            jsoncons::json::object({{"bindingId", binding.binding_id.text()},
+                                    {"value", encode_command_result_value(binding.value)}}));
     return result;
 }
 
 std::optional<std::vector<CommandResultBinding>>
-decode_command_results(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_command_results(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_array()) {
         d.error(k_type, "Expected an array.", std::string(pointer));
@@ -991,28 +1008,30 @@ decode_command_results(Decoder& d, const nlohmann::json& value, std::string_view
     return decoded_bindings;
 }
 
-nlohmann::json encode_dialogue_window(const DialogueWindow& window)
+jsoncons::json encode_dialogue_window(const DialogueWindow& window)
 {
-    auto entries = nlohmann::json::array();
+    jsoncons::json entries = jsoncons::json::array();
     for (const auto& entry : window.entries) {
-        entries.push_back({
+        entries.push_back(jsoncons::json::object({
             {"sequence", entry.sequence},
             {"kind", entry.kind == DialogueWindowEntryKind::Line ? "line" : "choice"},
-            {"origin", {{"recordId", entry.record_id.text()}, {"itemId", entry.item_id}}},
+            {"origin", jsoncons::json::object(
+                           {{"recordId", entry.record_id.text()}, {"itemId", entry.item_id}})},
             {"seenTracking", entry.seen_tracking ? "normal" : "never"},
-            {"seenKey", entry.seen_key ? nlohmann::json(*entry.seen_key) : nlohmann::json(nullptr)},
+            {"seenKey", entry.seen_key ? jsoncons::json(*entry.seen_key) : jsoncons::json::null()},
             {"speaker", encode_optional_id(entry.speaker)},
             {"markup", entry.markup == TextMarkup::Plain ? "plain" : "active-text"},
             {"rawText", entry.raw_text},
             {"localizedMessage", encode_captured_message(entry.localized_message)},
             {"presentationMode", entry.presentation_mode},
             {"meta", encode_persistable_value(PersistableValue{entry.meta})},
-        });
+        }));
     }
-    return {{"nextSequence", window.next_sequence}, {"entries", std::move(entries)}};
+    return jsoncons::json::object(
+        {{"nextSequence", window.next_sequence}, {"entries", std::move(entries)}});
 }
 
-std::optional<DialogueWindow> decode_dialogue_window(Decoder& d, const nlohmann::json& value,
+std::optional<DialogueWindow> decode_dialogue_window(Decoder& d, const jsoncons::json& value,
                                                      std::string_view pointer)
 {
     if (!d.object(value, pointer, {"nextSequence", "entries"}))
@@ -1033,7 +1052,10 @@ std::optional<DialogueWindow> decode_dialogue_window(Decoder& d, const nlohmann:
     std::uint64_t last = 0;
     for (std::size_t i = 0; i < entries->size(); ++i) {
         const auto path = index(child(pointer, "entries"), i);
-        const auto& item = (*entries)[i];
+        const auto* item_ptr = json_access::element(*entries, i);
+        if (!item_ptr)
+            return std::nullopt;
+        const auto& item = *item_ptr;
         if (!d.object(item, path,
                       {"sequence", "kind", "origin", "seenTracking", "seenKey", "speaker", "markup",
                        "rawText", "localizedMessage", "presentationMode", "meta"}))
@@ -1106,129 +1128,137 @@ std::optional<DialogueWindow> decode_dialogue_window(Decoder& d, const nlohmann:
     return window;
 }
 
-nlohmann::json encode_frame(const SavedFlowFrame& frame)
+jsoncons::json encode_frame(const SavedFlowFrame& frame)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, SavedSceneFrame>) {
-                nlohmann::json inputs = nlohmann::json::array();
+                jsoncons::json inputs = jsoncons::json::array();
                 for (const auto& binding : value.inputs)
-                    inputs.push_back({{"inputId", binding.input_id.text()},
-                                      {"value", encode_value(binding.value)}});
-                nlohmann::json handoff = nullptr;
+                    inputs.push_back(
+                        jsoncons::json::object({{"inputId", binding.input_id.text()},
+                                                {"value", encode_value(binding.value)}}));
+                jsoncons::json handoff = jsoncons::json::null();
                 if (value.dialogue_handoff) {
-                    handoff = nlohmann::json{
-                        {"dialogueFrame", value.dialogue_handoff->dialogue_frame.value}};
+                    handoff = jsoncons::json::object(
+                        {{"dialogueFrame", value.dialogue_handoff->dialogue_frame.value}});
                     if (value.dialogue_handoff->payload)
-                        handoff["payload"] = encode_value(*value.dialogue_handoff->payload);
+                        handoff.insert_or_assign("payload",
+                                                 encode_value(*value.dialogue_handoff->payload));
                 }
-                return {{"kind", "scene"},
-                        {"id", value.snapshot_id.value},
-                        {"scene", value.scene.text()},
-                        {"position", encode_scene_position(value.position)},
-                        {"destination", encode_destination(value.destination)},
-                        {"inputs", std::move(inputs)},
-                        {"lastChildOutcome", encode_optional_id(value.last_child_outcome)},
-                        {"dialogueHandoff", std::move(handoff)},
-                        {"preservedDialogueCaller",
-                         value.preserved_dialogue_caller
-                             ? nlohmann::json(value.preserved_dialogue_caller->value)
-                             : nlohmann::json(nullptr)}};
+                return jsoncons::json::object(
+                    {{"kind", "scene"},
+                     {"id", value.snapshot_id.value},
+                     {"scene", value.scene.text()},
+                     {"position", encode_scene_position(value.position)},
+                     {"destination", encode_destination(value.destination)},
+                     {"inputs", std::move(inputs)},
+                     {"lastChildOutcome", encode_optional_id(value.last_child_outcome)},
+                     {"dialogueHandoff", std::move(handoff)},
+                     {"preservedDialogueCaller",
+                      value.preserved_dialogue_caller
+                          ? jsoncons::json(value.preserved_dialogue_caller->value)
+                          : jsoncons::json::null()}});
             } else if constexpr (std::is_same_v<T, SavedDialogueFrame>) {
-                nlohmann::json stage_slots = nlohmann::json::array();
+                jsoncons::json stage_slots = jsoncons::json::array();
                 for (const auto& slot : value.stage_slots)
                     stage_slots.push_back(encode_dialogue_stage_state(slot));
-                nlohmann::json media_slots = nlohmann::json::array();
+                jsoncons::json media_slots = jsoncons::json::array();
                 for (const auto& slot : value.media_slots)
                     media_slots.push_back(encode_dialogue_media_state(slot));
-                return {{"kind", "dialogue"},
-                        {"id", value.snapshot_id.value},
-                        {"dialogue", value.dialogue.text()},
-                        {"position", encode_dialogue_position(value.position)},
-                        {"stageSlots", std::move(stage_slots)},
-                        {"mediaSlots", std::move(media_slots)},
-                        {"window", encode_dialogue_window(value.window)},
-                        {"destination", encode_destination(value.destination)},
-                        {"commandResults", encode_command_results(value.command_results)}};
+                return jsoncons::json::object(
+                    {{"kind", "dialogue"},
+                     {"id", value.snapshot_id.value},
+                     {"dialogue", value.dialogue.text()},
+                     {"position", encode_dialogue_position(value.position)},
+                     {"stageSlots", std::move(stage_slots)},
+                     {"mediaSlots", std::move(media_slots)},
+                     {"window", encode_dialogue_window(value.window)},
+                     {"destination", encode_destination(value.destination)},
+                     {"commandResults", encode_command_results(value.command_results)}});
             } else if constexpr (std::is_same_v<T, SavedInteractionFrame>) {
-                nlohmann::json bindings = nlohmann::json::array();
+                jsoncons::json bindings = jsoncons::json::array();
                 for (const auto& binding : value.invocation.bindings) {
                     auto subject_json = std::visit(
-                        [](const auto& subject) {
+                        [](const auto& subject) -> jsoncons::json {
                             using S = std::decay_t<decltype(subject)>;
                             if constexpr (std::is_same_v<S, compiled::CharacterInteractionSubject>)
-                                return nlohmann::json{{"kind", "character"},
-                                                      {"id", subject.character.text()}};
+                                return jsoncons::json::object(
+                                    {{"kind", "character"}, {"id", subject.character.text()}});
                             else if constexpr (std::is_same_v<
                                                    S, compiled::InteractableInteractionSubject>)
-                                return nlohmann::json{{"kind", "interactable"},
-                                                      {"id", subject.interactable.text()}};
+                                return jsoncons::json::object(
+                                    {{"kind", "interactable"},
+                                     {"id", subject.interactable.text()}});
                             else
                                 return std::visit(
-                                    [](const auto& reference) {
+                                    [](const auto& reference) -> jsoncons::json {
                                         using F = std::decay_t<decltype(reference)>;
                                         if constexpr (std::is_same_v<F, RoomFeatureRef>)
-                                            return nlohmann::json{
-                                                {"kind", "feature"},
-                                                {"ownerKind", "room"},
-                                                {"ownerId", reference.room.text()},
-                                                {"featureId", reference.feature_id.text()}};
+                                            return jsoncons::json::object(
+                                                {{"kind", "feature"},
+                                                 {"ownerKind", "room"},
+                                                 {"ownerId", reference.room.text()},
+                                                 {"featureId", reference.feature_id.text()}});
                                         else
-                                            return nlohmann::json{
-                                                {"kind", "feature"},
-                                                {"ownerKind", "interactable"},
-                                                {"ownerId", reference.interactable.text()},
-                                                {"featureId", reference.feature_id.text()}};
+                                            return jsoncons::json::object(
+                                                {{"kind", "feature"},
+                                                 {"ownerKind", "interactable"},
+                                                 {"ownerId", reference.interactable.text()},
+                                                 {"featureId", reference.feature_id.text()}});
                                     },
                                     subject.feature);
                         },
                         binding.subject);
                     bindings.push_back(
-                        {{"slotId", binding.slot_id.text()}, {"subject", std::move(subject_json)}});
+                        jsoncons::json::object({{"slotId", binding.slot_id.text()},
+                                                {"subject", std::move(subject_json)}}));
                 }
-                return {{"kind", "interaction"},
-                        {"id", value.snapshot_id.value},
-                        {"invocation",
-                         {{"verb", value.invocation.verb.text()},
-                          {"room", encode_optional_id(value.invocation.room)},
-                          {"bindings", std::move(bindings)}}},
-                        {"program", encode_interaction_program(value.program)},
-                        {"position", encode_interaction_position(value.position)},
-                        {"destination", encode_destination(value.destination)},
-                        {"commandResults", encode_command_results(value.command_results)}};
+                return jsoncons::json::object(
+                    {{"kind", "interaction"},
+                     {"id", value.snapshot_id.value},
+                     {"invocation",
+                      jsoncons::json::object({{"verb", value.invocation.verb.text()},
+                                              {"room", encode_optional_id(value.invocation.room)},
+                                              {"bindings", std::move(bindings)}})},
+                     {"program", encode_interaction_program(value.program)},
+                     {"position", encode_interaction_position(value.position)},
+                     {"destination", encode_destination(value.destination)},
+                     {"commandResults", encode_command_results(value.command_results)}});
             } else
-                return {{"kind", "room-transition"},
-                        {"id", value.snapshot_id.value},
-                        {"sourceRoom", encode_optional_id(value.source_room)},
-                        {"targetRoom", value.target_room.text()},
-                        {"selectedExit",
-                         value.selected_exit
-                             ? nlohmann::json{{"room", value.selected_exit->room.text()},
-                                              {"exit", value.selected_exit->exit_id.text()}}
-                             : nlohmann::json(nullptr)},
-                        {"transitionKind", value.kind == RoomTransitionKind::NavigationAttempt
-                                               ? "navigation-attempt"
-                                               : "directed-room-change"},
-                        {"entryCause", room_entry_cause_name(value.entry_cause)},
-                        {"sourceContext", encode_room_context(value.source_context)},
-                        {"position", encode_room_position(value.position)},
-                        {"destination", encode_destination(value.destination)},
-                        {"rejectionStage",
-                         value.rejection_stage
-                             ? nlohmann::json(
-                                   value.rejection_stage == RoomRejectionStage::SourceCanLeave
-                                       ? "source-can-leave"
-                                   : value.rejection_stage == RoomRejectionStage::ExitEligibility
-                                       ? "exit-eligibility"
-                                       : "target-can-enter")
-                             : nlohmann::json(nullptr)},
-                        {"commandResults", encode_command_results(value.command_results)}};
+                return jsoncons::json::object(
+                    {{"kind", "room-transition"},
+                     {"id", value.snapshot_id.value},
+                     {"sourceRoom", encode_optional_id(value.source_room)},
+                     {"targetRoom", value.target_room.text()},
+                     {"selectedExit",
+                      value.selected_exit
+                          ? jsoncons::json::object({{"room", value.selected_exit->room.text()},
+                                                    {"exit", value.selected_exit->exit_id.text()}})
+                          : jsoncons::json::null()},
+                     {"transitionKind", value.kind == RoomTransitionKind::NavigationAttempt
+                                            ? "navigation-attempt"
+                                            : "directed-room-change"},
+                     {"entryCause", room_entry_cause_name(value.entry_cause)},
+                     {"sourceContext", encode_room_context(value.source_context)},
+                     {"position", encode_room_position(value.position)},
+                     {"destination", encode_destination(value.destination)},
+                     {"rejectionStage",
+                      value.rejection_stage
+                          ? jsoncons::json(
+                                value.rejection_stage == RoomRejectionStage::SourceCanLeave
+                                    ? "source-can-leave"
+                                : value.rejection_stage == RoomRejectionStage::ExitEligibility
+                                    ? "exit-eligibility"
+                                    : "target-can-enter")
+                          : jsoncons::json::null()},
+                     {"commandResults", encode_command_results(value.command_results)}});
         },
         frame);
 }
 
-std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& value,
+std::optional<SavedFlowFrame> decode_frame(Decoder& d, const jsoncons::json& value,
                                            std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -1299,8 +1329,8 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& val
                              : std::nullopt;
             std::optional<RuntimeValue> payload;
             bool payload_ok = true;
-            if (const auto it = handoff->find("payload"); it != handoff->end()) {
-                payload = decode_value(d, *it, child(handoff_path, "payload"));
+            if (const auto* payload_value = json_access::member(*handoff, "payload")) {
+                payload = decode_value(d, *payload_value, child(handoff_path, "payload"));
                 payload_ok = payload.has_value();
             }
             if (frame && payload_ok)
@@ -1616,25 +1646,26 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& val
     return std::nullopt;
 }
 
-nlohmann::json encode_blocker(const std::optional<SavedFlowBlocker>& blocker)
+jsoncons::json encode_blocker(const std::optional<SavedFlowBlocker>& blocker)
 {
     if (!blocker)
-        return nullptr;
+        return jsoncons::json::null();
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, SavedInputBlocker>)
-                return {{"kind", "input"}, {"owner", value.owner.value}};
+                return jsoncons::json::object({{"kind", "input"}, {"owner", value.owner.value}});
             else
-                return {{"kind", "duration"},
-                        {"owner", value.owner.value},
-                        {"remainingMs", value.remaining.count()}};
+                return jsoncons::json::object(
+                    {{"kind", "duration"},
+                     {"owner", value.owner.value},
+                     {"remainingMs", static_cast<std::int64_t>(value.remaining.count())}});
         },
         *blocker);
 }
 
 std::optional<std::optional<SavedFlowBlocker>>
-decode_blocker(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_blocker(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (value.is_null())
         return std::optional<SavedFlowBlocker>{};

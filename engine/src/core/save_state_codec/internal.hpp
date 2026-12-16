@@ -47,68 +47,68 @@ public:
     }
 };
 
-nlohmann::json encode_durable_stage_address(const StageNodeAddress& address);
+jsoncons::json encode_durable_stage_address(const StageNodeAddress& address);
 std::optional<StageNodeAddress>
-decode_durable_stage_address(Decoder& d, const nlohmann::json& value, std::string_view pointer);
+decode_durable_stage_address(Decoder& d, const jsoncons::json& value, std::string_view pointer);
 
-nlohmann::json encode_value(const RuntimeValue& value);
-std::optional<RuntimeValue> decode_value(Decoder& d, const nlohmann::json& value,
+jsoncons::json encode_value(const RuntimeValue& value);
+std::optional<RuntimeValue> decode_value(Decoder& d, const jsoncons::json& value,
                                          std::string_view pointer);
-nlohmann::json encode_persistable_value(const PersistableValue& value);
-std::optional<PersistableValue> decode_persistable_value(Decoder& d, const nlohmann::json& value,
+jsoncons::json encode_persistable_value(const PersistableValue& value);
+std::optional<PersistableValue> decode_persistable_value(Decoder& d, const jsoncons::json& value,
                                                          std::string_view pointer);
-template<class Id> nlohmann::json encode_optional_id(const std::optional<Id>& value)
+template<class Id> jsoncons::json encode_optional_id(const std::optional<Id>& value)
 {
-    return value ? nlohmann::json(value->text()) : nlohmann::json(nullptr);
+    return value ? jsoncons::json(value->text()) : jsoncons::json::null();
 }
-nlohmann::json encode_owner(const PropertyOwnerRef& owner);
-std::optional<PropertyOwnerRef> decode_owner(Decoder& d, const nlohmann::json& value,
+jsoncons::json encode_owner(const PropertyOwnerRef& owner);
+std::optional<PropertyOwnerRef> decode_owner(Decoder& d, const jsoncons::json& value,
                                              std::string_view pointer);
-nlohmann::json encode_property_target(const PropertyTargetRef& target);
-std::optional<PropertyTargetRef> decode_property_target(Decoder& d, const nlohmann::json& value,
+jsoncons::json encode_property_target(const PropertyTargetRef& target);
+std::optional<PropertyTargetRef> decode_property_target(Decoder& d, const jsoncons::json& value,
                                                         std::string_view pointer);
-nlohmann::json encode_location(const compiled::InteractableLocation& location);
+jsoncons::json encode_location(const compiled::InteractableLocation& location);
 std::optional<compiled::InteractableLocation>
-decode_location(Decoder& d, const nlohmann::json& value, std::string_view pointer);
-nlohmann::json encode_destination(const ReturnDestination& destination);
-std::optional<ReturnDestination> decode_destination(Decoder& d, const nlohmann::json& value,
+decode_location(Decoder& d, const jsoncons::json& value, std::string_view pointer);
+jsoncons::json encode_destination(const ReturnDestination& destination);
+std::optional<ReturnDestination> decode_destination(Decoder& d, const jsoncons::json& value,
                                                     std::string_view pointer);
-nlohmann::json encode_scene_position(const SceneFramePosition& position);
-std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const nlohmann::json& value,
+jsoncons::json encode_scene_position(const SceneFramePosition& position);
+std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const jsoncons::json& value,
                                                         std::string_view pointer);
-nlohmann::json encode_dialogue_position(const DialogueFramePosition& value);
+jsoncons::json encode_dialogue_position(const DialogueFramePosition& value);
 std::optional<DialogueFramePosition>
-decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_view pointer);
-nlohmann::json encode_interaction_program(const InteractionProgramRef& value);
+decode_dialogue_position(Decoder& d, const jsoncons::json& value, std::string_view pointer);
+jsoncons::json encode_interaction_program(const InteractionProgramRef& value);
 std::optional<InteractionProgramRef>
-decode_interaction_program(Decoder& d, const nlohmann::json& value, std::string_view pointer);
-nlohmann::json encode_interaction_position(const InteractionFramePosition& value);
+decode_interaction_program(Decoder& d, const jsoncons::json& value, std::string_view pointer);
+jsoncons::json encode_interaction_position(const InteractionFramePosition& value);
 std::optional<InteractionFramePosition>
-decode_interaction_position(Decoder& d, const nlohmann::json& value, std::string_view pointer);
-nlohmann::json encode_room_position(const RoomTransitionPosition& value);
-std::optional<RoomTransitionPosition> decode_room_position(Decoder& d, const nlohmann::json& value,
+decode_interaction_position(Decoder& d, const jsoncons::json& value, std::string_view pointer);
+jsoncons::json encode_room_position(const RoomTransitionPosition& value);
+std::optional<RoomTransitionPosition> decode_room_position(Decoder& d, const jsoncons::json& value,
                                                            std::string_view pointer);
-nlohmann::json encode_frame(const SavedFlowFrame& frame);
-std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& value,
+jsoncons::json encode_frame(const SavedFlowFrame& frame);
+std::optional<SavedFlowFrame> decode_frame(Decoder& d, const jsoncons::json& value,
                                            std::string_view pointer);
-nlohmann::json encode_captured_message(const std::optional<CapturedMessageOccurrence>& value);
+jsoncons::json encode_captured_message(const std::optional<CapturedMessageOccurrence>& value);
 std::optional<std::optional<CapturedMessageOccurrence>>
-decode_captured_message(Decoder& d, const nlohmann::json& value, std::string_view pointer);
-nlohmann::json encode_text_origin(const TextLogOrigin& origin);
-std::optional<TextLogOrigin> decode_text_origin(Decoder& d, const nlohmann::json& value,
+decode_captured_message(Decoder& d, const jsoncons::json& value, std::string_view pointer);
+jsoncons::json encode_text_origin(const TextLogOrigin& origin);
+std::optional<TextLogOrigin> decode_text_origin(Decoder& d, const jsoncons::json& value,
                                                 std::string_view pointer);
-nlohmann::json encode_text_log(const CompiledProject& project, const TextLogEntry& entry);
-std::optional<TextLogEntry> decode_text_log(Decoder& d, const nlohmann::json& value,
+jsoncons::json encode_text_log(const CompiledProject& project, const TextLogEntry& entry);
+std::optional<TextLogEntry> decode_text_log(Decoder& d, const jsoncons::json& value,
                                             std::string_view pointer);
-nlohmann::json encode_mode(const RuntimeMode& mode);
-std::optional<RuntimeMode> decode_mode(Decoder& d, const nlohmann::json& value,
+jsoncons::json encode_mode(const RuntimeMode& mode);
+std::optional<RuntimeMode> decode_mode(Decoder& d, const jsoncons::json& value,
                                        std::string_view pointer);
 template<class T, class Function>
-std::optional<std::vector<T>> decode_array(Decoder& d, const nlohmann::json* value,
+std::optional<std::vector<T>> decode_array(Decoder& d, const jsoncons::json* value,
                                            std::string_view pointer, Function&& decode);
-nlohmann::json encode_blocker(const std::optional<SavedFlowBlocker>& blocker);
+jsoncons::json encode_blocker(const std::optional<SavedFlowBlocker>& blocker);
 std::optional<std::optional<SavedFlowBlocker>>
-decode_blocker(Decoder& d, const nlohmann::json& value, std::string_view pointer);
+decode_blocker(Decoder& d, const jsoncons::json& value, std::string_view pointer);
 
 struct SavedPresentationRecords {
     SavedStageDesiredState stage_desired;
@@ -131,18 +131,18 @@ struct SavedPresentationRecords {
     SavedStageLightState stage_lights;
 };
 
-nlohmann::json encode_presentation_records(const CompiledProject& project, const SaveState& save);
+jsoncons::json encode_presentation_records(const CompiledProject& project, const SaveState& save);
 std::optional<SavedPresentationRecords>
-decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string_view pointer);
+decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string_view pointer);
 
-Result<nlohmann::json, Diagnostics> encode_save_state_impl(const CompiledProject& project,
+Result<jsoncons::json, Diagnostics> encode_save_state_impl(const CompiledProject& project,
                                                            const SaveState& save);
-Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json& document,
+Result<SaveState, Diagnostics> decode_save_state_wire_impl(const jsoncons::json& document,
                                                            std::string source_path);
 Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& project,
                                                    const SaveState& save, std::string source_path);
 Result<SaveState, Diagnostics> decode_save_state_impl(const CompiledProject& project,
-                                                      const nlohmann::json& document,
+                                                      const jsoncons::json& document,
                                                       std::string source_path);
 
 } // namespace save_state_codec

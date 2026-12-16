@@ -1806,7 +1806,7 @@ The benchmark report/configuration and comparison codecs, plus their JSON fixtur
 tests, are explicit boundaries in `cmake/CheckJsonBoundaryPolicy.cmake`.
 `benchmark_comparison.hpp` owns the imported report document; engine models do not
 acquire JSON types from it. JSON extraction uses the shared checked `json_access`
-helpers after schema/type validation. Each JSON consumer links nlohmann-json
+helpers after schema/type validation. Each JSON consumer links the shared jsoncons target
 privately rather than propagating the dependency through the runner's interface.
 Results and screenshots remain separately stored/exported, never tracked in
 the repository.

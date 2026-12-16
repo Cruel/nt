@@ -1,40 +1,38 @@
 #include "internal.hpp"
 
 namespace noveltea::core::save_state_codec {
-nlohmann::json encode_value(const RuntimeValue& value)
+jsoncons::json encode_value(const RuntimeValue& value)
 {
     return std::visit(
-        [](const auto& item) -> nlohmann::json {
+        [](const auto& item) -> jsoncons::json {
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, std::monostate>)
-                return nullptr;
+                return jsoncons::json::null();
             else if constexpr (std::is_same_v<T, MessageRef>)
-                return nlohmann::json{{"kind", "message"}, {"id", item.id}};
+                return jsoncons::json::object({{"kind", "message"}, {"id", item.id}});
             else
-                return item;
+                return jsoncons::json(item);
         },
         value);
 }
 
-std::optional<RuntimeValue> decode_value(Decoder& d, const nlohmann::json& value,
+std::optional<RuntimeValue> decode_value(Decoder& d, const jsoncons::json& value,
                                          std::string_view pointer)
 {
     if (value.is_null())
         return RuntimeValue{std::monostate{}};
     if (const auto result = json_access::get<bool>(value))
         return RuntimeValue{*result};
-    if (const auto* integer = value.get_ptr<const nlohmann::json::number_integer_t*>())
-        return RuntimeValue{static_cast<std::int64_t>(*integer)};
-    if (const auto* integer = value.get_ptr<const nlohmann::json::number_unsigned_t*>()) {
-        if (*integer <= static_cast<nlohmann::json::number_unsigned_t>(
-                            std::numeric_limits<std::int64_t>::max()))
-            return RuntimeValue{static_cast<std::int64_t>(*integer)};
-    }
-    if (const auto* number = value.get_ptr<const nlohmann::json::number_float_t*>()) {
-        if (std::isfinite(*number))
-            return RuntimeValue{static_cast<double>(*number)};
-        d.error(k_value, "Numbers must be finite.", std::string(pointer));
-        return std::nullopt;
+    if (value.is_int64() || value.is_uint64()) {
+        if (const auto integer = json_access::get<std::int64_t>(value))
+            return RuntimeValue{*integer};
+    } else if (value.is_double()) {
+        if (const auto number = json_access::get<double>(value)) {
+            if (std::isfinite(*number))
+                return RuntimeValue{*number};
+            d.error(k_value, "Numbers must be finite.", std::string(pointer));
+            return std::nullopt;
+        }
     }
     if (const auto result = json_access::get<std::string>(value))
         return RuntimeValue{*result};
@@ -59,61 +57,61 @@ std::optional<RuntimeValue> decode_value(Decoder& d, const nlohmann::json& value
     return std::nullopt;
 }
 
-nlohmann::json encode_persistable_value(const PersistableValue& value)
+jsoncons::json encode_persistable_value(const PersistableValue& value)
 {
     return std::visit(
-        [](const auto& item) -> nlohmann::json {
+        [](const auto& item) -> jsoncons::json {
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, std::monostate>) {
-                return nullptr;
+                return jsoncons::json::null();
             } else if constexpr (std::is_same_v<T, PersistableValue::Array>) {
-                auto result = nlohmann::json::array();
+                jsoncons::json result = jsoncons::json::array();
                 for (const auto& child_value : item)
                     result.push_back(encode_persistable_value(child_value));
                 return result;
             } else if constexpr (std::is_same_v<T, PersistableValue::Object>) {
-                auto result = nlohmann::json::object();
+                jsoncons::json result = jsoncons::json::object();
                 for (const auto& [key, child_value] : item)
                     result[key] = encode_persistable_value(child_value);
                 return result;
             } else {
-                return item;
+                return jsoncons::json(item);
             }
         },
         value.value);
 }
 
-std::optional<PersistableValue> decode_persistable_value(Decoder& d, const nlohmann::json& value,
+std::optional<PersistableValue> decode_persistable_value(Decoder& d, const jsoncons::json& value,
                                                          std::string_view pointer)
 {
     if (value.is_null())
         return PersistableValue{std::monostate{}};
     if (const auto result = json_access::get<bool>(value))
         return PersistableValue{*result};
-    if (const auto* integer = value.get_ptr<const nlohmann::json::number_integer_t*>())
-        return PersistableValue{static_cast<std::int64_t>(*integer)};
-    if (const auto* integer = value.get_ptr<const nlohmann::json::number_unsigned_t*>()) {
-        if (*integer <= static_cast<nlohmann::json::number_unsigned_t>(
-                            std::numeric_limits<std::int64_t>::max()))
-            return PersistableValue{static_cast<std::int64_t>(*integer)};
+    if (value.is_int64() || value.is_uint64()) {
+        if (const auto integer = json_access::get<std::int64_t>(value))
+            return PersistableValue{*integer};
         d.error(k_value, "Integer is outside the signed 64-bit persistable range.",
                 std::string(pointer));
         return std::nullopt;
     }
-    if (const auto* number = value.get_ptr<const nlohmann::json::number_float_t*>()) {
-        if (std::isfinite(*number))
-            return PersistableValue{static_cast<double>(*number)};
-        d.error(k_value, "Persistable numbers must be finite.", std::string(pointer));
-        return std::nullopt;
+    if (value.is_double()) {
+        if (const auto number = json_access::get<double>(value)) {
+            if (std::isfinite(*number))
+                return PersistableValue{*number};
+            d.error(k_value, "Persistable numbers must be finite.", std::string(pointer));
+            return std::nullopt;
+        }
     }
     if (const auto result = json_access::get<std::string>(value))
         return PersistableValue{*result};
     if (value.is_array()) {
         PersistableValue::Array result;
         result.reserve(value.size());
-        for (std::size_t index = 0; index < value.size(); ++index) {
+        std::size_t index = 0;
+        for (const auto& element : value.array_range()) {
             auto child_value =
-                decode_persistable_value(d, value[index], child(pointer, std::to_string(index)));
+                decode_persistable_value(d, element, child(pointer, std::to_string(index++)));
             if (!child_value)
                 return std::nullopt;
             result.push_back(std::move(*child_value));
@@ -123,13 +121,14 @@ std::optional<PersistableValue> decode_persistable_value(Decoder& d, const nlohm
     if (value.is_object()) {
         PersistableValue::Object result;
         result.reserve(value.size());
-        for (const auto& [key, member] : value.items()) {
+        for (const auto& entry : value.object_range()) {
+            const auto& key = entry.key();
             if (key.empty()) {
                 d.error(k_value, "Persistable object keys must not be empty.",
                         std::string(pointer));
                 return std::nullopt;
             }
-            auto child_value = decode_persistable_value(d, member, child(pointer, key));
+            auto child_value = decode_persistable_value(d, entry.value(), child(pointer, key));
             if (!child_value)
                 return std::nullopt;
             result.emplace_back(key, std::move(*child_value));
@@ -140,34 +139,34 @@ std::optional<PersistableValue> decode_persistable_value(Decoder& d, const nlohm
     return std::nullopt;
 }
 
-nlohmann::json encode_owner(const PropertyOwnerRef& owner)
+jsoncons::json encode_owner(const PropertyOwnerRef& owner)
 {
     return std::visit(
         [](const auto& value) {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, RoomId>)
-                return nlohmann::json{{"kind", "room"}, {"id", value.text()}};
+                return jsoncons::json::object({{"kind", "room"}, {"id", value.text()}});
             else if constexpr (std::is_same_v<T, CharacterId>)
-                return nlohmann::json{{"kind", "character"}, {"id", value.text()}};
+                return jsoncons::json::object({{"kind", "character"}, {"id", value.text()}});
             else if constexpr (std::is_same_v<T, InteractableInstanceId>)
-                return nlohmann::json{{"kind", "interactable"}, {"id", value.text()}};
+                return jsoncons::json::object({{"kind", "interactable"}, {"id", value.text()}});
             else if constexpr (std::is_same_v<T, RoomFeatureRef>)
-                return nlohmann::json{{"kind", "feature"},
-                                      {"ownerKind", "room"},
-                                      {"ownerId", value.room.text()},
-                                      {"featureId", value.feature_id.text()}};
+                return jsoncons::json::object({{"kind", "feature"},
+                                               {"ownerKind", "room"},
+                                               {"ownerId", value.room.text()},
+                                               {"featureId", value.feature_id.text()}});
             else if constexpr (std::is_same_v<T, InteractableFeatureRef>)
-                return nlohmann::json{{"kind", "feature"},
-                                      {"ownerKind", "interactable"},
-                                      {"ownerId", value.interactable.text()},
-                                      {"featureId", value.feature_id.text()}};
+                return jsoncons::json::object({{"kind", "feature"},
+                                               {"ownerKind", "interactable"},
+                                               {"ownerId", value.interactable.text()},
+                                               {"featureId", value.feature_id.text()}});
             else
                 static_assert(std::is_same_v<T, void>, "Unhandled Property owner kind");
         },
         owner);
 }
 
-std::optional<PropertyOwnerRef> decode_owner(Decoder& d, const nlohmann::json& value,
+std::optional<PropertyOwnerRef> decode_owner(Decoder& d, const jsoncons::json& value,
                                              std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -237,20 +236,20 @@ std::optional<PropertyOwnerRef> decode_owner(Decoder& d, const nlohmann::json& v
     return std::nullopt;
 }
 
-nlohmann::json encode_property_target(const PropertyTargetRef& target)
+jsoncons::json encode_property_target(const PropertyTargetRef& target)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, GlobalPropertyTarget>)
-                return {{"kind", "global"}};
+                return jsoncons::json::object({{"kind", "global"}});
             else
                 return encode_owner(PropertyOwnerRef{value});
         },
         target);
 }
 
-std::optional<PropertyTargetRef> decode_property_target(Decoder& d, const nlohmann::json& value,
+std::optional<PropertyTargetRef> decode_property_target(Decoder& d, const jsoncons::json& value,
                                                         std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -270,31 +269,33 @@ std::optional<PropertyTargetRef> decode_property_target(Decoder& d, const nlohma
     return owner ? std::optional<PropertyTargetRef>{property_target(*owner)} : std::nullopt;
 }
 
-nlohmann::json encode_inventory_owner(const compiled::InventoryOwnerRef& owner)
+jsoncons::json encode_inventory_owner(const compiled::InventoryOwnerRef& owner)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, compiled::ProjectInventoryOwner>)
-                return {{"kind", "project"}};
+                return jsoncons::json::object({{"kind", "project"}});
             else if constexpr (std::is_same_v<T, compiled::CharacterInventoryOwner>)
-                return {{"kind", "character"}, {"character", value.character.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "character"}, {"character", value.character.text()}});
             else if constexpr (std::is_same_v<T, compiled::InteractableInventoryOwner>)
-                return {{"kind", "interactable"}, {"interactable", value.interactable.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "interactable"}, {"interactable", value.interactable.text()}});
             else if constexpr (std::is_same_v<T, RoomFeatureRef>)
-                return {{"kind", "room-feature"},
-                        {"room", value.room.text()},
-                        {"feature", value.feature_id.text()}};
+                return jsoncons::json::object({{"kind", "room-feature"},
+                                               {"room", value.room.text()},
+                                               {"feature", value.feature_id.text()}});
             else
-                return {{"kind", "interactable-feature"},
-                        {"interactable", value.interactable.text()},
-                        {"feature", value.feature_id.text()}};
+                return jsoncons::json::object({{"kind", "interactable-feature"},
+                                               {"interactable", value.interactable.text()},
+                                               {"feature", value.feature_id.text()}});
         },
         owner);
 }
 
 std::optional<compiled::InventoryOwnerRef>
-decode_inventory_owner(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_inventory_owner(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         d.error(k_type, "Expected an Inventory owner object.", std::string(pointer));
@@ -355,13 +356,13 @@ decode_inventory_owner(Decoder& d, const nlohmann::json& value, std::string_view
     return std::nullopt;
 }
 
-nlohmann::json encode_inventory_ref(const compiled::InventoryRef& inventory)
+jsoncons::json encode_inventory_ref(const compiled::InventoryRef& inventory)
 {
-    return {{"owner", encode_inventory_owner(inventory.owner)},
-            {"inventory", inventory.inventory_id.text()}};
+    return jsoncons::json::object({{"owner", encode_inventory_owner(inventory.owner)},
+                                   {"inventory", inventory.inventory_id.text()}});
 }
 
-std::optional<compiled::InventoryRef> decode_inventory_ref(Decoder& d, const nlohmann::json& value,
+std::optional<compiled::InventoryRef> decode_inventory_ref(Decoder& d, const jsoncons::json& value,
                                                            std::string_view pointer)
 {
     if (!d.object(value, pointer, {"inventory", "owner"}))
@@ -378,23 +379,24 @@ std::optional<compiled::InventoryRef> decode_inventory_ref(Decoder& d, const nlo
                : std::nullopt;
 }
 
-nlohmann::json encode_location(const compiled::InteractableLocation& location)
+jsoncons::json encode_location(const compiled::InteractableLocation& location)
 {
     return std::visit(
-        [](const auto& item) -> nlohmann::json {
+        [](const auto& item) -> jsoncons::json {
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, compiled::InventoryLocation>)
-                return {{"kind", "inventory"}, {"inventory", encode_inventory_ref(item.inventory)}};
+                return jsoncons::json::object(
+                    {{"kind", "inventory"}, {"inventory", encode_inventory_ref(item.inventory)}});
             else if constexpr (std::is_same_v<T, compiled::UnplacedLocation>)
-                return {{"kind", "unplaced"}};
+                return jsoncons::json::object({{"kind", "unplaced"}});
             else
-                return {{"kind", "room"}, {"room", item.room.text()}};
+                return jsoncons::json::object({{"kind", "room"}, {"room", item.room.text()}});
         },
         location);
 }
 
 std::optional<compiled::InteractableLocation>
-decode_location(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_location(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         d.error(k_type, "Expected a location object.", std::string(pointer));
@@ -429,33 +431,34 @@ decode_location(Decoder& d, const nlohmann::json& value, std::string_view pointe
     return std::nullopt;
 }
 
-nlohmann::json encode_text_origin(const TextLogOrigin& origin)
+jsoncons::json encode_text_origin(const TextLogOrigin& origin)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, SceneTextLogOrigin>)
-                return {
-                    {"kind", "scene"}, {"scene", value.scene.text()}, {"step", value.step.text()}};
+                return jsoncons::json::object({{"kind", "scene"},
+                                               {"scene", value.scene.text()},
+                                               {"step", value.step.text()}});
             else if constexpr (std::is_same_v<T, DialogueLineTextLogOrigin>)
-                return {{"kind", "dialogue-line"},
-                        {"dialogue", value.dialogue.text()},
-                        {"segment", value.segment.text()}};
+                return jsoncons::json::object({{"kind", "dialogue-line"},
+                                               {"dialogue", value.dialogue.text()},
+                                               {"segment", value.segment.text()}});
             else if constexpr (std::is_same_v<T, DialogueChoiceTextLogOrigin>)
-                return {{"kind", "dialogue-choice"},
-                        {"dialogue", value.dialogue.text()},
-                        {"edge", value.edge.text()}};
+                return jsoncons::json::object({{"kind", "dialogue-choice"},
+                                               {"dialogue", value.dialogue.text()},
+                                               {"edge", value.edge.text()}});
             else if constexpr (std::is_same_v<T, InteractionTextLogOrigin>)
-                return {{"kind", "interaction"},
-                        {"interaction", value.interaction.text()},
-                        {"instruction", value.instruction.text()}};
+                return jsoncons::json::object({{"kind", "interaction"},
+                                               {"interaction", value.interaction.text()},
+                                               {"instruction", value.instruction.text()}});
             else
-                return {{"kind", "system"}};
+                return jsoncons::json::object({{"kind", "system"}});
         },
         origin);
 }
 
-std::optional<TextLogOrigin> decode_text_origin(Decoder& d, const nlohmann::json& value,
+std::optional<TextLogOrigin> decode_text_origin(Decoder& d, const jsoncons::json& value,
                                                 std::string_view pointer)
 {
     if (!value.is_object()) {
@@ -523,21 +526,23 @@ std::optional<TextLogOrigin> decode_text_origin(Decoder& d, const nlohmann::json
     return std::nullopt;
 }
 
-nlohmann::json encode_captured_message(const std::optional<CapturedMessageOccurrence>& value)
+jsoncons::json encode_captured_message(const std::optional<CapturedMessageOccurrence>& value)
 {
     if (!value)
-        return nullptr;
-    nlohmann::json arguments = nlohmann::json::array();
+        return jsoncons::json::null();
+    jsoncons::json arguments = jsoncons::json::array();
     for (const auto& argument : value->arguments) {
         const RuntimeValue runtime_value =
             std::visit([](const auto& item) -> RuntimeValue { return item; }, argument.value);
-        arguments.push_back({{"name", argument.name}, {"value", encode_value(runtime_value)}});
+        arguments.push_back(jsoncons::json::object(
+            {{"name", argument.name}, {"value", encode_value(runtime_value)}}));
     }
-    return {{"messageId", value->message_id}, {"arguments", std::move(arguments)}};
+    return jsoncons::json::object(
+        {{"messageId", value->message_id}, {"arguments", std::move(arguments)}});
 }
 
 std::optional<std::optional<CapturedMessageOccurrence>>
-decode_captured_message(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_captured_message(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (value.is_null())
         return std::optional<CapturedMessageOccurrence>{};
@@ -582,7 +587,7 @@ decode_captured_message(Decoder& d, const nlohmann::json& value, std::string_vie
         CapturedMessageOccurrence{*message_id, std::move(arguments)}};
 }
 
-nlohmann::json encode_text_log(const CompiledProject& project, const TextLogEntry& entry)
+jsoncons::json encode_text_log(const CompiledProject& project, const TextLogEntry& entry)
 {
     static constexpr std::string_view kinds[] = {"line", "choice", "notification"};
     std::string text = entry.text;
@@ -594,15 +599,16 @@ nlohmann::json encode_text_log(const CompiledProject& project, const TextLogEntr
             realized)
             text = realized->text;
     }
-    return {{"kind", kinds[static_cast<std::size_t>(entry.kind)]},
-            {"origin", encode_text_origin(entry.origin)},
-            {"speaker", encode_optional_id(entry.speaker)},
-            {"text", std::move(text)},
-            {"markup", entry.markup == TextMarkup::Plain ? "plain" : "active-text"},
-            {"localizedMessage", encode_captured_message(entry.localized_message)}};
+    return jsoncons::json::object(
+        {{"kind", kinds[static_cast<std::size_t>(entry.kind)]},
+         {"origin", encode_text_origin(entry.origin)},
+         {"speaker", encode_optional_id(entry.speaker)},
+         {"text", std::move(text)},
+         {"markup", entry.markup == TextMarkup::Plain ? "plain" : "active-text"},
+         {"localizedMessage", encode_captured_message(entry.localized_message)}});
 }
 
-std::optional<TextLogEntry> decode_text_log(Decoder& d, const nlohmann::json& value,
+std::optional<TextLogEntry> decode_text_log(Decoder& d, const jsoncons::json& value,
                                             std::string_view pointer)
 {
     if (!d.object(value, pointer,
@@ -650,22 +656,22 @@ std::optional<TextLogEntry> decode_text_log(Decoder& d, const nlohmann::json& va
                         std::move(*contents), decoded_markup,           std::move(*captured)};
 }
 
-nlohmann::json encode_mode(const RuntimeMode& mode)
+jsoncons::json encode_mode(const RuntimeMode& mode)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, RoomMode>)
-                return {{"kind", "room"}, {"room", value.room.text()}};
+                return jsoncons::json::object({{"kind", "room"}, {"room", value.room.text()}});
             else if constexpr (std::is_same_v<T, FlowMode>)
-                return {{"kind", "flow"}};
+                return jsoncons::json::object({{"kind", "flow"}});
             else
-                return {{"kind", "ended"}};
+                return jsoncons::json::object({{"kind", "ended"}});
         },
         mode);
 }
 
-std::optional<RuntimeMode> decode_mode(Decoder& d, const nlohmann::json& value,
+std::optional<RuntimeMode> decode_mode(Decoder& d, const jsoncons::json& value,
                                        std::string_view pointer)
 {
     if (!value.is_object()) {

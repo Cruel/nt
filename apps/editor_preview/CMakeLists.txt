@@ -11,7 +11,7 @@ target_link_libraries(noveltea-editor-preview PRIVATE
     noveltea_engine
     SDL3::SDL3
     bgfx::bgfx
-    nlohmann_json::nlohmann_json
+    noveltea_jsoncons
 )
 
 if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
@@ -32,7 +32,6 @@ else()
 endif()
 
 target_compile_definitions(noveltea-editor-preview PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
     NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER=${NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER_VALUE}
 )
 target_include_directories(noveltea-editor-preview PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")

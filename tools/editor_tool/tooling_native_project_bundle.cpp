@@ -1,4 +1,5 @@
 #include "tooling_native_project_bundle.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include "tooling_native_c.h"
 #include "../project_authoring/room_session.hpp"
@@ -25,8 +26,9 @@
 #include <vector>
 
 namespace {
-using Json = nlohmann::json;
-using Ordered = nlohmann::ordered_json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
+using Ordered = jsoncons::ojson;
 using namespace noveltea::authoring;
 
 std::string bundle_sha256(std::string_view bytes)
@@ -37,7 +39,7 @@ std::string bundle_sha256(std::string_view bytes)
 
 Json failure(std::string message, std::string_view kind = "mutation")
 {
-    return {{"ok", false}, {"error", std::move(message)}, {"kind", kind}};
+    return Json::object({{"ok", false}, {"error", std::move(message)}, {"kind", kind}});
 }
 
 std::filesystem::path utf8_path(std::string_view value)
@@ -184,7 +186,7 @@ void project_paths(const Json& effective, const ProjectSession* session,
         }
     } else if (pinned_revisions) {
         std::set<std::string> expected_canonical;
-        for (const auto& [path, revision] : pinned_revisions->items()) {
+        for (const auto& [path, revision] : pinned_revisions->object_range()) {
             if (path == "typography.yaml" && revision == "absent")
                 continue;
             if (pinned_canonical_path(path))
@@ -222,26 +224,27 @@ void project_paths(const Json& effective, const ProjectSession* session,
     const Json empty = Json::object();
     const auto& settings = effective.contains("settings") ? effective.at("settings") : empty;
     if (settings.contains("distributionNotices"))
-        for (const auto& notice : settings.at("distributionNotices"))
-            files.insert(notice.at("path").get<std::string>());
+        for (const auto& notice : settings.at("distributionNotices").array_range())
+            files.insert(notice.at("path").as<std::string>());
     const auto& assets = effective.contains("assets") ? effective.at("assets") : empty;
-    for (const auto& [_, record] : assets.items()) {
+    for (const auto& [_, record] : assets.object_range()) {
         const auto& data = record.at("data");
-        files.insert(data.at("source").at("path").get<std::string>());
+        files.insert(data.at("source").at("path").as<std::string>());
         if (data.contains("attachments"))
-            for (const auto& attachment : data.at("attachments"))
-                files.insert(attachment.at("path").get<std::string>());
+            for (const auto& attachment : data.at("attachments").array_range())
+                files.insert(attachment.at("path").as<std::string>());
         if (data.contains("modelDependencies"))
-            for (const auto& dependency : data.at("modelDependencies"))
-                files.insert(dependency.get<std::string>());
+            for (const auto& dependency : data.at("modelDependencies").array_range())
+                files.insert(dependency.as<std::string>());
     }
     const auto& layouts = effective.contains("layouts") ? effective.at("layouts") : empty;
-    for (const auto& [_, record] : layouts.items())
+    for (const auto& [_, record] : layouts.object_range())
         if (record.at("data").contains("dependencies"))
-            for (const auto& script : record.at("data").at("dependencies").at("scripts"))
-                files.insert(script.get<std::string>());
+            for (const auto& script :
+                 record.at("data").at("dependencies").at("scripts").array_range())
+                files.insert(script.as<std::string>());
     const auto& materials = effective.contains("materials") ? effective.at("materials") : empty;
-    for (const auto& [_, record] : materials.items()) {
+    for (const auto& [_, record] : materials.object_range()) {
         const auto& data = record.at("data");
         if (!data.contains("shader") || !data.at("shader").is_object())
             continue;
@@ -249,8 +252,9 @@ void project_paths(const Json& effective, const ProjectSession* session,
             if (!data.at("shader").contains(stage))
                 continue;
             const auto& source = data.at("shader").at(stage);
-            if (source.is_object() && source.value("kind", std::string{}) == "project")
-                files.insert(source.at("path").get<std::string>());
+            if (source.is_object() &&
+                json_access::value_or(source, "kind", std::string{}) == "project")
+                files.insert(source.at("path").as<std::string>());
         }
     }
     const auto* observed_revisions =
@@ -305,12 +309,12 @@ Json complete_project(ProjectSession& session)
     const auto prepared = session.prepare_working(session.snapshot().working_revision);
     if (!prepared.accepted)
         throw std::runtime_error(prepared.error);
-    Json effective = Json::parse(prepared.project_json);
+    Json effective = json_access::parse(prepared.project_json).value();
     for (const auto& [owner, snapshot] : session.validated_disk_record_snapshots()) {
         if (!snapshot.valid || snapshot.normalized_json.empty())
             throw std::runtime_error("A validated Project contains an invalid native owner.");
         if (owner == "traits" || owner == "editor" || owner == "typography") {
-            effective[owner] = Json::parse(snapshot.normalized_json);
+            effective[owner] = json_access::parse(snapshot.normalized_json).value();
             continue;
         }
         const auto slash = owner.find('/');
@@ -320,7 +324,7 @@ Json complete_project(ProjectSession& session)
         const auto id = owner.substr(slash + 1);
         if (!effective.contains(family))
             effective[family] = Json::object();
-        effective[family][id] = Json::parse(snapshot.normalized_json);
+        effective[family][id] = json_access::parse(snapshot.normalized_json).value();
     }
     return effective;
 }
@@ -353,21 +357,23 @@ struct TempDirectory {
 
 Json create_archive(const Json& request)
 {
-    const auto text = request.dump();
+    const auto text = json_access::dump(request);
     std::vector<std::uint8_t> response(16 * 1024);
     const auto size =
         noveltea_tooling_create_archive_json(reinterpret_cast<const std::uint8_t*>(text.data()),
                                              text.size(), response.data(), response.size());
     if (size > response.size())
         return failure("Native portable archive result exceeds the response limit.");
-    return Json::parse(response.begin(), response.begin() + static_cast<std::ptrdiff_t>(size));
+    return json_access::parse(std::string_view(reinterpret_cast<const char*>(response.data()),
+                                               static_cast<std::size_t>(size)))
+        .value();
 }
 
 Json export_bundle(const Json& request, ProjectSession* session, const std::filesystem::path& root)
 {
     if (!request.contains("outputPath") || !request.at("outputPath").is_string())
         return failure("Portable Project export requires an outputPath.");
-    const auto output = utf8_path(request.at("outputPath").get<std::string>());
+    const auto output = utf8_path(request.at("outputPath").as<std::string>());
     if (!output.is_absolute() || !ntproject_extension(output))
         return failure("Portable Project export requires an absolute .ntproject destination.");
     if (std::filesystem::exists(output) || std::filesystem::is_symlink(output))
@@ -389,13 +395,14 @@ Json export_bundle(const Json& request, ProjectSession* session, const std::file
     } catch (const std::exception& error) {
         return failure(error.what(), pinned ? "source-changed" : "mutation");
     }
-    Ordered manifest{
-        {"schema", "noveltea.project.bundle"},
-        {"version", 1},
-        {"workspace", Ordered{{"schema", "noveltea.project.workspace"}, {"version", 1}}},
-        {"project", Ordered{{"id", effective.at("project").at("id")},
-                            {"name", effective.at("project").at("name")}}},
-        {"files", Ordered::array()}};
+    Ordered manifest = Ordered::object(
+        {{"schema", "noveltea.project.bundle"},
+         {"version", 1},
+         {"workspace", Ordered::object({{"schema", "noveltea.project.workspace"}, {"version", 1}})},
+         {"project",
+          Ordered::object({{"id", json_access::to_ordered(effective.at("project").at("id"))},
+                           {"name", json_access::to_ordered(effective.at("project").at("name"))}})},
+         {"files", Ordered::array()}});
     std::map<std::string, std::string> revisions;
     for (const auto& relative : paths) {
         const auto source = checked_source(root, relative);
@@ -405,30 +412,31 @@ Json export_bundle(const Json& request, ProjectSession* session, const std::file
             return failure("Portable Project source changed after generation admission: " +
                                relative,
                            "source-changed");
-        manifest["files"].push_back(
-            Ordered{{"path", relative}, {"size", bytes.size()}, {"sha256", bundle_sha256(bytes)}});
+        manifest["files"].push_back(Ordered::object(
+            {{"path", relative}, {"size", bytes.size()}, {"sha256", bundle_sha256(bytes)}}));
         revisions.emplace(relative, revision);
     }
     TempDirectory stage(output, "bundle");
     const auto manifest_path = stage.root / "ntproject.json";
-    write_bytes(manifest_path, manifest.dump(2) + "\n");
+    write_bytes(manifest_path, json_access::dump_pretty(manifest, 2) + "\n");
     Json entries = Json::array();
-    entries.push_back({{"sourcePath", utf8_string(manifest_path)},
-                       {"archivePath", "ntproject.json"},
-                       {"size", std::filesystem::file_size(manifest_path)},
-                       {"mode", 0644}});
+    entries.push_back(Json::object({{"sourcePath", utf8_string(manifest_path)},
+                                    {"archivePath", "ntproject.json"},
+                                    {"size", std::filesystem::file_size(manifest_path)},
+                                    {"mode", 0644}}));
     for (const auto& relative : paths)
-        entries.push_back({{"sourcePath", utf8_string(checked_source(root, relative))},
-                           {"archivePath", relative},
-                           {"size", std::filesystem::file_size(root / relative)},
-                           {"mode", 0644}});
+        entries.push_back(Json::object({{"sourcePath", utf8_string(checked_source(root, relative))},
+                                        {"archivePath", relative},
+                                        {"size", std::filesystem::file_size(root / relative)},
+                                        {"mode", 0644}}));
     const auto staged = stage.root / "bundle.ntproject";
-    const auto archive = create_archive({{"outputPath", utf8_string(staged)},
-                                         {"format", "zip"},
-                                         {"compression", "store"},
-                                         {"entries", entries}});
-    if (!archive.value("ok", false))
-        return failure(archive.value("error", "Native ZIP export failed."));
+    const auto archive = create_archive(Json::object({{"outputPath", utf8_string(staged)},
+                                                      {"format", "zip"},
+                                                      {"compression", "store"},
+                                                      {"entries", entries}}));
+    if (!json_access::value_or(archive, "ok", false))
+        return failure(
+            json_access::value_or(archive, "error", std::string("Native ZIP export failed.")));
     for (const auto& [relative, expected] : revisions)
         if (exact_source_revision(bytes_at(checked_source(root, relative))) != expected)
             return failure("Portable Project source changed during export: " + relative,
@@ -447,7 +455,9 @@ Json export_bundle(const Json& request, ProjectSession* session, const std::file
     if (std::filesystem::exists(output) || std::filesystem::is_symlink(output))
         return failure("Portable Project destination changed during export.", "conflict");
     std::filesystem::rename(staged, output);
-    return {{"ok", true}, {"outputPath", utf8_string(output)}, {"manifest", Json(manifest)}};
+    return Json::object({{"ok", true},
+                         {"outputPath", utf8_string(output)},
+                         {"manifest", json_access::to_sorted(manifest)}});
 }
 
 std::uint16_t u16(std::string_view bytes, std::size_t index)
@@ -576,8 +586,8 @@ Json import_bundle(const Json& request)
     if (!request.contains("bundlePath") || !request.at("bundlePath").is_string() ||
         !request.contains("destination") || !request.at("destination").is_string())
         return failure("Native Project import requires bundlePath and destination.");
-    const auto input = utf8_path(request.at("bundlePath").get<std::string>());
-    const auto destination = utf8_path(request.at("destination").get<std::string>());
+    const auto input = utf8_path(request.at("bundlePath").as<std::string>());
+    const auto destination = utf8_path(request.at("destination").as<std::string>());
     if (!input.is_absolute() || !destination.is_absolute() || !ntproject_extension(input) ||
         !std::filesystem::is_regular_file(input))
         return failure("Native Project import requires an existing absolute .ntproject source.",
@@ -598,13 +608,13 @@ Json import_bundle(const Json& request)
                                     [](const auto& file) { return file.path == "ntproject.json"; });
     if (found == files.end())
         return failure("Portable Project archive is missing its manifest.", "invalid-bundle");
-    const auto manifest = Json::parse(found->data, nullptr, false);
+    const auto manifest = json_access::parse(found->data).value_or(Json::null());
     const auto string_field = [](const Json& data, std::string_view key) {
         return data.is_object() && data.contains(key) && data.at(key).is_string();
     };
     const auto version_one = [](const Json& data) {
-        return data.is_object() && data.contains("version") &&
-               data.at("version").is_number_integer() && data.at("version") == 1;
+        return data.is_object() && data.contains("version") && data.at("version").is_int64() &&
+               data.at("version") == 1;
     };
     if (!manifest.is_object() || manifest.size() != 5 || !string_field(manifest, "schema") ||
         manifest.at("schema") != "noveltea.project.bundle" || !version_one(manifest) ||
@@ -614,10 +624,10 @@ Json import_bundle(const Json& request)
         !version_one(manifest.at("workspace")) || !manifest.contains("project") ||
         !manifest.at("project").is_object() || manifest.at("project").size() != 2 ||
         !manifest.at("project").contains("id") || !manifest.at("project").at("id").is_string() ||
-        manifest.at("project").at("id").get<std::string>().empty() ||
+        manifest.at("project").at("id").as<std::string>().empty() ||
         !manifest.at("project").contains("name") ||
         !manifest.at("project").at("name").is_string() ||
-        manifest.at("project").at("name").get<std::string>().empty() ||
+        manifest.at("project").at("name").as<std::string>().empty() ||
         !manifest.contains("files") || !manifest.at("files").is_array() ||
         manifest.at("files").size() + 1 != files.size())
         return failure("Portable Project bundle identity or shape is unsupported.",
@@ -628,18 +638,18 @@ Json import_bundle(const Json& request)
         if (entry.path != "ntproject.json")
             data.emplace(entry.path, entry.data);
     std::string previous;
-    for (const auto& entry : declared) {
+    for (const auto& entry : declared.array_range()) {
         if (!entry.is_object() || entry.size() != 3 || !entry.contains("path") ||
             !entry.at("path").is_string() || !entry.contains("size") ||
-            !entry.at("size").is_number_unsigned() || !entry.contains("sha256") ||
+            !entry.at("size").is_uint64() || !entry.contains("sha256") ||
             !entry.at("sha256").is_string())
             return failure("Portable Project bundle has malformed manifest file entries.",
                            "invalid-bundle");
-        const auto relative = entry.at("path").get<std::string>();
+        const auto relative = entry.at("path").as<std::string>();
         if (excluded(relative) || relative == "ntproject.json" ||
             (!previous.empty() && previous >= relative) || !data.contains(relative) ||
-            entry.at("size").get<std::size_t>() != data.at(relative).size() ||
-            entry.at("sha256").get<std::string>() != bundle_sha256(data.at(relative)))
+            entry.at("size").as<std::size_t>() != data.at(relative).size() ||
+            entry.at("sha256").as<std::string>() != bundle_sha256(data.at(relative)))
             return failure("Portable Project bundle manifest inventory is corrupt or unsafe.",
                            "invalid-bundle");
         previous = relative;
@@ -673,16 +683,16 @@ Json import_bundle(const Json& request)
     if (request.contains("projectName")) {
         if (!request.at("projectName").is_string())
             return failure("Imported Project name must be text.", "invalid-project");
-        auto name = request.at("projectName").get<std::string>();
+        auto name = request.at("projectName").as<std::string>();
         const auto first = name.find_first_not_of(" \t\r\n");
         if (first == std::string::npos)
             return failure("Imported Project name is required.", "invalid-project");
         name = name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
-        if (name != project.at("project").at("name").get<std::string>()) {
+        if (name != project.at("project").at("name").as<std::string>()) {
             const auto source_path = stage.root / "project.yaml";
             const auto edited = noveltea::authoring::edit_yaml_source(
                 bytes_at(source_path), {{.path = "/project/name",
-                                         .value_json = Json(name).dump(),
+                                         .value_json = json_access::dump(Json(name)),
                                          .omission_default_json = std::nullopt}});
             if (!edited.accepted)
                 return failure("Imported Project name could not be updated: " + edited.error,
@@ -708,10 +718,10 @@ Json import_bundle(const Json& request)
         return failure("Portable Project import destination changed during validation.",
                        "conflict");
     std::filesystem::rename(stage.root, destination);
-    return {{"ok", true},
-            {"projectRoot", utf8_string(destination)},
-            {"projectFilePath", utf8_string(destination / "project.yaml")},
-            {"manifest", manifest}};
+    return Json::object({{"ok", true},
+                         {"projectRoot", utf8_string(destination)},
+                         {"projectFilePath", utf8_string(destination / "project.yaml")},
+                         {"manifest", manifest}});
 }
 
 } // namespace
@@ -719,7 +729,7 @@ Json import_bundle(const Json& request)
 Json native_project_bundle(const Json& request, ProjectSession* session,
                            const std::filesystem::path& root)
 {
-    const auto action = request.value("action", std::string{});
+    const auto action = json_access::value_or(request, "action", std::string{});
     if (action == "project-import")
         return import_bundle(request);
     if (action == "validation-source-recheck") {
@@ -730,10 +740,10 @@ Json native_project_bundle(const Json& request, ProjectSession* session,
         if (!session || !request.contains("sourcePaths") || !request.at("sourcePaths").is_array())
             return failure("Portable incremental source check requires an admitted Project.");
         try {
-            for (const auto& entry : request.at("sourcePaths")) {
+            for (const auto& entry : request.at("sourcePaths").array_range()) {
                 if (!entry.is_string())
                     return failure("Portable incremental source path is malformed.");
-                const auto source = entry.get<std::string>();
+                const auto source = entry.as<std::string>();
                 std::filesystem::path checked;
                 if (const auto error = source_path_error(root, source, &checked))
                     return failure(*error, "invalid-project");
@@ -747,7 +757,7 @@ Json native_project_bundle(const Json& request, ProjectSession* session,
         } catch (const std::exception& error) {
             return failure(error.what(), "invalid-project");
         }
-        return {{"ok", true}};
+        return Json::object({{"ok", true}});
     }
     if (action == "export-preparation" || action == "runtime-package-preparation" ||
         action == "test-source-preparation" || action == "validation-source-check") {
@@ -767,7 +777,8 @@ Json native_project_bundle(const Json& request, ProjectSession* session,
             (!effective.contains("export") || !effective.at("export").is_object() ||
              !effective.at("export").contains("runtime") ||
              !effective.at("export").at("runtime").is_object() ||
-             effective.at("export").at("runtime").value("kind", std::string{}) != "runtime"))
+             json_access::value_or(effective.at("export").at("runtime"), "kind", std::string{}) !=
+                 "runtime"))
             return failure(
                 "Cannot prepare Runtime Package without a valid native runtime profile.");
         std::set<std::string> paths;
@@ -798,7 +809,7 @@ Json native_project_bundle(const Json& request, ProjectSession* session,
                 if (input.bad())
                     return failure("Portable Project source read failed: " + source);
             }
-            return {{"ok", true}, {"sourcePaths", paths}};
+            return Json::object({{"ok", true}, {"sourcePaths", paths}});
         }
         Json records = Json::array();
         Json revisions = Json::object();
@@ -806,10 +817,10 @@ Json native_project_bundle(const Json& request, ProjectSession* session,
             records.push_back(source);
             revisions[source] = exact_source_revision(bytes_at(checked_source(root, source)));
         }
-        Json result{{"ok", true},
-                    {"project", effective},
-                    {"sourcePaths", std::move(records)},
-                    {"sourceRevisions", std::move(revisions)}};
+        Json result = Json::object({{"ok", true},
+                                    {"project", effective},
+                                    {"sourcePaths", std::move(records)},
+                                    {"sourceRevisions", std::move(revisions)}});
         if (action == "runtime-package-preparation") {
             const auto profile = effective.at("export").at("runtime");
             if (request.contains("profileId") && (!request.at("profileId").is_string() ||
@@ -866,7 +877,7 @@ Json native_working_portable_sources(const Json& project, const std::filesystem:
                 return failure("Portable Project source read failed: " + relative,
                                "invalid-project");
         }
-        return {{"ok", true}, {"sourcePaths", paths}};
+        return Json::object({{"ok", true}, {"sourcePaths", paths}});
     } catch (const std::exception& error) {
         return failure(error.what(), "invalid-project");
     }

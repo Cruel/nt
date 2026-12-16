@@ -22,6 +22,7 @@ set(approved_header_paths
     "engine/include/noveltea/core/rich_text_codec.hpp"
     "engine/include/noveltea/core/runtime_user_settings_codec.hpp"
     "engine/include/noveltea/core/save_state_codec.hpp"
+    "engine/include/noveltea/core/shader_binary_integrity.hpp"
     "engine/include/noveltea/render/material_codec.hpp")
 list(APPEND approved_header_paths
     "engine/src/core/compiled_project_codec/internal.hpp"
@@ -47,6 +48,7 @@ list(APPEND approved_header_paths
     "tools/editor_tool/native_cli_platform_stage.hpp"
     # Private same-build render request/response IPC; host CLI only.
     "tools/editor_tool/native_cli_render_protocol.hpp"
+    "tools/editor_tool/native_cli_render_json.hpp"
     "tools/editor_tool/engine_worker_render.hpp"
     "tools/editor_tool/native_cli_test_catalog.hpp"
     # Host-only retained runtime artifact and authored Test transport.
@@ -133,6 +135,7 @@ set(approved_source_paths
     "tools/editor_tool/tooling_image.cpp"
     "tools/editor_tool/tooling_native.cpp"
     "tools/editor_tool/native_working_runtime_artifacts.cpp"
+    "tools/editor_tool/native_working_validation_worker.cpp"
     "tools/editor_tool/tooling_native_dispatch.cpp"
     "tools/editor_tool/tooling_runtime_cache.cpp"
     "tools/editor_tool/tooling_engine_worker.cpp"
@@ -158,19 +161,12 @@ function(is_native_authoring_json_boundary relative output)
 endfunction()
 
 set(json_markers
+    "core/json_access.hpp"
     "#include <jsoncons/"
     "#include <jsoncons_ext/"
     "#include \"jsoncons/"
     "#include \"jsoncons_ext/"
-    "jsoncons::"
-    "#include <nlohmann/"
-    "#include \"nlohmann/"
-    "nlohmann::json"
-    "nlohmann::ordered_json"
-    "nlohmann::basic_json"
-    "nlohmann::adl_serializer"
-    "ordered_json"
-    "json_fwd.hpp")
+    "jsoncons::")
 set(forbidden_wrapper_patterns
     "(^|[^A-Za-z0-9_])(JsonValue|JsonObject|SerializedPayload|JsonPayload|JsonWrapper)([^A-Za-z0-9_]|$)")
 
@@ -253,6 +249,16 @@ file(GLOB_RECURSE cpp_sources
     "${SOURCE_ROOT}/tools/*.cpp" "${SOURCE_ROOT}/tools/*.h" "${SOURCE_ROOT}/tools/*.hpp")
 
 set(failures "")
+file(GLOB_RECURSE test_sources
+    "${SOURCE_ROOT}/tests/*.cpp" "${SOURCE_ROOT}/tests/*.hpp"
+    "${SOURCE_ROOT}/tests/*.h" "${SOURCE_ROOT}/tests/*.cc")
+foreach(source IN LISTS cpp_sources test_sources)
+    file(READ "${source}" content)
+    if(content MATCHES "nlohmann(/|::)|NLOHMANN_DEFINE_")
+        file(RELATIVE_PATH relative "${SOURCE_ROOT}" "${source}")
+        string(APPEND failures "\n  ${relative}: retired nlohmann dependency is forbidden")
+    endif()
+endforeach()
 foreach(header IN LISTS headers)
     file(RELATIVE_PATH relative "${SOURCE_ROOT}" "${header}")
     file(READ "${header}" content)
@@ -334,14 +340,24 @@ foreach(cmake_file IN LISTS cmake_files)
         string(REGEX REPLACE "^target_link_libraries[ \t\r\n]*\\(" "" link_arguments
             "${link_command}")
         string(REGEX REPLACE "\\)$" "" link_arguments "${link_arguments}")
+        string(STRIP "${link_arguments}" link_arguments)
         string(REGEX REPLACE "[ \t\r\n]+" ";" link_arguments "${link_arguments}")
+        list(GET link_arguments 0 link_target)
         set(link_visibility "")
         foreach(link_argument IN LISTS link_arguments)
             if(link_argument MATCHES "^(PRIVATE|PUBLIC|INTERFACE)$")
                 set(link_visibility "${link_argument}")
-            elseif(link_argument STREQUAL "nlohmann_json::nlohmann_json" AND
-                   link_visibility MATCHES "^(PUBLIC|INTERFACE)$")
-                string(APPEND failures "\n  ${relative}: nlohmann-json must not propagate through PUBLIC or INTERFACE linkage")
+            elseif(link_argument STREQUAL "nlohmann_json::nlohmann_json")
+                string(APPEND failures "\n  ${relative}: retired nlohmann link dependency is forbidden")
+            elseif(link_argument STREQUAL "noveltea_jsoncons" AND
+                   NOT link_visibility STREQUAL "PRIVATE")
+                string(APPEND failures "\n  ${relative}: noveltea_jsoncons must be a PRIVATE dependency")
+            elseif(link_argument STREQUAL "noveltea_authoring_jsoncons")
+                if(NOT link_visibility STREQUAL "PRIVATE" OR
+                   NOT relative STREQUAL "tools/project_authoring/CMakeLists.txt" OR
+                   NOT link_target MATCHES "^noveltea_project_authoring_(contracts|yaml|session)$|^noveltea-authoring-node$|^noveltea-(schema|flow|flow-session|dialogue-scene|yaml|room-session|room-map|project-session|semantic-graph|character-archetype|asset-animation|material|interactable-inventory|verb-interaction|test|localization|layout|jsoncons-mode)-certify$")
+                    string(APPEND failures "\n  ${relative}: exception-enabled jsoncons is private to the host authoring boundary")
+                endif()
             endif()
         endforeach()
     endforeach()

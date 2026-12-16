@@ -1,4 +1,5 @@
 #include "native_cli_narrative_coverage.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "native_cli_paths.hpp"
 
 #include "../narrative/catalog.hpp"
@@ -17,7 +18,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::ordered_json;
+using Json = jsoncons::ojson;
+namespace json_access = core::json_access;
 
 std::string source_path(const std::string& owner)
 {
@@ -30,10 +32,10 @@ std::string source_path(const std::string& owner)
 
 Json issue(std::string code, std::string path, std::string message)
 {
-    return {{"code", std::move(code)},
-            {"severity", "error"},
-            {"path", std::move(path)},
-            {"message", std::move(message)}};
+    return Json::object({{"code", std::move(code)},
+                         {"severity", "error"},
+                         {"path", std::move(path)},
+                         {"message", std::move(message)}});
 }
 
 std::string read_source(const std::filesystem::path& path)
@@ -70,22 +72,22 @@ void collect_links(const Json& value, const std::string& path, const std::string
                     continue; // Native authoring admission reports malformed field shapes.
                 const auto pointer = path + "/narrativeRefs/" + std::to_string(i);
                 const auto found = positions.find(pointer);
-                Json source{{"collection", family},
-                            {"recordId", record_id},
-                            {"sourcePath", file},
-                            {"pointer", pointer},
-                            {"subrecord", subrecord}};
+                Json source = Json::object({{"collection", family},
+                                            {"recordId", record_id},
+                                            {"sourcePath", file},
+                                            {"pointer", pointer},
+                                            {"subrecord", subrecord}});
                 if (found != positions.end()) {
                     source["line"] = found->second.line;
                     source["column"] = found->second.column;
                 }
-                const auto target = refs[i].get<std::string>();
+                const auto target = refs[i].as<std::string>();
                 links.push_back({target, owner + pointer, std::move(source)});
             }
     }
     if (path.empty()) {
-        const auto data = value.find("data");
-        if (data == value.end() || !data->is_object())
+        const auto* data = json_access::member(value, "data");
+        if (!data || !data->is_object())
             return;
         const char* key = family == "scenes"         ? "events"
                           : family == "dialogues"    ? "blocks"
@@ -99,12 +101,13 @@ void collect_links(const Json& value, const std::string& path, const std::string
             if (!element.is_object())
                 continue;
             const auto pointer = "/data/" + std::string(key) + "/" + std::to_string(i);
-            const Json sub = {
-                {"kind", family == "scenes"      ? "scene-operation"
-                         : family == "dialogues" ? "dialogue-block"
-                                                 : "interaction-rule"},
-                {"id", element.value("id", std::string{})},
-                {"operation", element.value(family == "scenes" ? "type" : "kind", std::string{})}};
+            const Json sub = Json::object(
+                {{"kind", family == "scenes"      ? "scene-operation"
+                          : family == "dialogues" ? "dialogue-block"
+                                                  : "interaction-rule"},
+                 {"id", json_access::value_or(element, "id", std::string{})},
+                 {"operation", json_access::value_or(element, family == "scenes" ? "type" : "kind",
+                                                     std::string{})}});
             collect_links(element, pointer, owner, family, record_id, file, positions, sub, links);
             if (family == "dialogues" && element.contains("segments") &&
                 element.at("segments").is_array()) {
@@ -112,9 +115,10 @@ void collect_links(const Json& value, const std::string& path, const std::string
                 for (std::size_t j = 0; j < segments.size(); ++j) {
                     if (!segments[j].is_object())
                         continue;
-                    Json child{{"kind", "dialogue-segment"},
-                               {"id", segments[j].value("id", std::string{})},
-                               {"parentId", element.value("id", std::string{})}};
+                    Json child = Json::object(
+                        {{"kind", "dialogue-segment"},
+                         {"id", json_access::value_or(segments[j], "id", std::string{})},
+                         {"parentId", json_access::value_or(element, "id", std::string{})}});
                     collect_links(segments[j], pointer + "/segments/" + std::to_string(j), owner,
                                   family, record_id, file, positions, child, links);
                 }
@@ -125,16 +129,19 @@ void collect_links(const Json& value, const std::string& path, const std::string
             for (std::size_t i = 0; i < edges.size(); ++i) {
                 if (!edges[i].is_object())
                     continue;
-                Json sub{{"kind", "dialogue-edge"},
-                         {"id", edges[i].value("id", std::string{})},
-                         {"operation", edges[i].value("kind", std::string{})}};
-                if (edges[i].value("kind", std::string{}) == "choice") {
-                    sub["fromBlockId"] = edges[i].value("fromBlockId", std::string{});
-                    sub["toBlockId"] = edges[i].value("toBlockId", std::string{});
+                Json sub = Json::object(
+                    {{"kind", "dialogue-edge"},
+                     {"id", json_access::value_or(edges[i], "id", std::string{})},
+                     {"operation", json_access::value_or(edges[i], "kind", std::string{})}});
+                if (json_access::value_or(edges[i], "kind", std::string{}) == "choice") {
+                    sub["fromBlockId"] =
+                        json_access::value_or(edges[i], "fromBlockId", std::string{});
+                    sub["toBlockId"] = json_access::value_or(edges[i], "toBlockId", std::string{});
                     if (data->contains("completion") && data->at("completion").is_object() &&
-                        data->at("completion").value("kind", std::string{}) == "scene")
+                        json_access::value_or(data->at("completion"), "kind", std::string{}) ==
+                            "scene")
                         sub["completionSceneId"] =
-                            data->at("completion").value("id", std::string{});
+                            json_access::value_or(data->at("completion"), "id", std::string{});
                 }
                 collect_links(edges[i], "/data/edges/" + std::to_string(i), owner, family,
                               record_id, file, positions, sub, links);
@@ -180,8 +187,8 @@ std::vector<Link> project_links(const std::filesystem::path& root, Json& errors)
         const auto record_id = owner.substr(slash + 1);
         try {
             const auto decoded = authoring::open_yaml_source(read_source(root / file));
-            if (!decoded.accepted ||
-                Json::parse(decoded.source_json) != Json::parse(snapshot.source_json)) {
+            if (!decoded.accepted || json_access::parse_ordered(decoded.source_json).value() !=
+                                         json_access::parse_ordered(snapshot.source_json).value()) {
                 errors.push_back(issue("coverage.source-changed", file,
                                        "Project source changed or could not be decoded."));
                 continue;
@@ -189,7 +196,7 @@ std::vector<Link> project_links(const std::filesystem::path& root, Json& errors)
             std::map<std::string, authoring::YamlSourceLocation> positions;
             for (const auto& location : decoded.locations)
                 positions.emplace(location.path, location);
-            const auto record = Json::parse(snapshot.source_json);
+            const auto record = json_access::parse_ordered(snapshot.source_json).value();
             collect_links(record, "", owner, family, record_id, file, positions, nullptr, links);
         } catch (const std::exception& e) {
             errors.push_back(issue("coverage.source-read", file, e.what()));
@@ -240,7 +247,10 @@ Json reported_tests(const std::vector<std::filesystem::path>& paths, Json& error
             }
             if (size > 8 * 1024 * 1024)
                 throw std::runtime_error("Test report exceeds the 8 MiB input limit.");
-            const auto run = Json::parse(read_source(path));
+            const auto parsed = json_access::parse_ordered(read_source(path));
+            if (!parsed)
+                throw std::runtime_error("Malformed Test report JSON.");
+            const auto& run = *parsed;
             if (!run.is_object() || !run.contains("native") || !run["native"].is_object() ||
                 !run["native"].contains("report") || !run["native"]["report"].is_object() ||
                 !run["native"]["report"].contains("entries") ||
@@ -248,15 +258,15 @@ Json reported_tests(const std::vector<std::filesystem::path>& paths, Json& error
                 !run["projectRoot"].is_string())
                 throw std::runtime_error(
                     "Expected a native 'noveltea test run' suite JSON report.");
-            for (const auto& entry : run["native"]["report"]["entries"]) {
+            for (const auto& entry : run["native"]["report"]["entries"].array_range()) {
                 if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_string() ||
                     !entry.contains("status") || !entry["status"].is_string())
                     throw std::runtime_error("Malformed Test suite entry.");
-                entries.push_back({{"testId", entry["id"]},
-                                   {"status", entry["status"]},
-                                   {"reportPath", path.generic_string()},
-                                   {"projectRoot", run["projectRoot"]},
-                                   {"provenanceVerified", false}});
+                entries.push_back(Json::object({{"testId", entry["id"]},
+                                                {"status", entry["status"]},
+                                                {"reportPath", path.generic_string()},
+                                                {"projectRoot", run["projectRoot"]},
+                                                {"provenanceVerified", false}}));
             }
         } catch (const std::exception& e) {
             errors.push_back(
@@ -277,20 +287,20 @@ Json narrative_coverage(const std::filesystem::path& story_root,
     const auto reports = reported_tests(test_reports, errors);
     std::map<std::string, Json> requirements;
     std::map<std::string, unsigned> identities;
-    for (const auto& record : catalog.at("records")) {
+    for (const auto& record : catalog.at("records").array_range()) {
         const auto& metadata = record.at("metadata");
-        const auto id = metadata.at("id").get<std::string>();
+        const auto id = metadata.at("id").as<std::string>();
         ++identities[id];
         if (!requirements.contains(id))
-            requirements.emplace(id, Json{{"id", id},
-                                          {"type", metadata.at("type")},
-                                          {"status", metadata.at("status")},
-                                          {"sourcePath", record.at("path")},
-                                          {"association", "unmapped"},
-                                          {"claims", Json::array()},
-                                          {"tests", Json::array()},
-                                          {"behaviorVerified", false},
-                                          {"presentationAssessment", "not-assessed"}});
+            requirements.emplace(id, Json::object({{"id", id},
+                                                   {"type", metadata.at("type")},
+                                                   {"status", metadata.at("status")},
+                                                   {"sourcePath", record.at("path")},
+                                                   {"association", "unmapped"},
+                                                   {"claims", Json::array()},
+                                                   {"tests", Json::array()},
+                                                   {"behaviorVerified", false},
+                                                   {"presentationAssessment", "not-assessed"}}));
     }
     Json dangling = Json::array(), duplicates = Json::array(), ambiguous = Json::array();
     std::set<std::pair<std::string, std::string>> seen;
@@ -316,9 +326,9 @@ Json narrative_coverage(const std::filesystem::path& story_root,
             Json evidence = association;
             evidence["kind"] = "declared-test";
             evidence["execution"] = "not-observed";
-            for (const auto& run : reports)
+            for (const auto& run : reports.array_range())
                 if (run["testId"] == association["recordId"] &&
-                    same_project_root(run["projectRoot"].get<std::string>(), project_root)) {
+                    same_project_root(run["projectRoot"].as<std::string>(), project_root)) {
                     evidence["execution"] = "externally-reported";
                     evidence["reportedStatus"] = run["status"];
                     evidence["reportPath"] = run["reportPath"];
@@ -338,32 +348,37 @@ Json narrative_coverage(const std::filesystem::path& story_root,
     for (const auto& [choice_id, choice] : requirements) {
         if (choice["type"] != "choice-point")
             continue;
-        for (const auto& edge : choice["claims"]) {
+        for (const auto& edge : choice["claims"].array_range()) {
             const auto& sub = edge["subrecord"];
-            if (!sub.is_object() || sub.value("kind", "") != "dialogue-edge" ||
-                sub.value("operation", "") != "choice" || !sub.contains("completionSceneId"))
+            if (!sub.is_object() ||
+                json_access::value_or(sub, "kind", std::string{}) != "dialogue-edge" ||
+                json_access::value_or(sub, "operation", std::string{}) != "choice" ||
+                !sub.contains("completionSceneId"))
                 continue;
-            const auto pointer = edge["pointer"].get<std::string>();
+            const auto pointer = edge["pointer"].as<std::string>();
             const auto edge_key = pointer.substr(0, pointer.rfind("/narrativeRefs/"));
             for (const auto& [event_id, event] : requirements) {
                 if (event["type"] != "event")
                     continue;
-                const bool same_edge = std::any_of(
-                    event["claims"].begin(), event["claims"].end(), [&](const Json& candidate) {
-                        const auto found_pointer = candidate["pointer"].get<std::string>();
-                        return candidate["collection"] == "dialogues" &&
-                               candidate["recordId"] == edge["recordId"] &&
-                               found_pointer.starts_with(edge_key + "/narrativeRefs/");
-                    });
+                const bool same_edge =
+                    std::any_of(event["claims"].array_range().begin(),
+                                event["claims"].array_range().end(), [&](const Json& candidate) {
+                                    const auto found_pointer =
+                                        candidate["pointer"].as<std::string>();
+                                    return candidate["collection"] == "dialogues" &&
+                                           candidate["recordId"] == edge["recordId"] &&
+                                           found_pointer.starts_with(edge_key + "/narrativeRefs/");
+                                });
                 if (!same_edge)
                     continue;
-                for (const auto& effect : event["claims"]) {
+                for (const auto& effect : event["claims"].array_range()) {
                     const auto& operation = effect["subrecord"];
                     if (effect["collection"] != "scenes" ||
                         effect["recordId"] != sub["completionSceneId"] || !operation.is_object() ||
-                        operation.value("kind", "") != "scene-operation")
+                        json_access::value_or(operation, "kind", std::string{}) !=
+                            "scene-operation")
                         continue;
-                    const auto type = operation.value("operation", std::string{});
+                    const auto type = json_access::value_or(operation, "operation", std::string{});
                     if (type != "gameplay-effect-batch" && type != "set-variable" &&
                         type != "runtime-world-transaction")
                         continue;
@@ -371,13 +386,13 @@ Json narrative_coverage(const std::filesystem::path& story_root,
                         routes_truncated = true;
                         break;
                     }
-                    routes.push_back({{"choicePointId", choice_id},
-                                      {"eventId", event_id},
-                                      {"choiceEdge", edge},
-                                      {"sceneEffect", effect},
-                                      {"status", "declared-unverified"},
-                                      {"reachabilityVerified", false},
-                                      {"stateEffectVerified", false}});
+                    routes.push_back(Json::object({{"choicePointId", choice_id},
+                                                   {"eventId", event_id},
+                                                   {"choiceEdge", edge},
+                                                   {"sceneEffect", effect},
+                                                   {"status", "declared-unverified"},
+                                                   {"reachabilityVerified", false},
+                                                   {"stateEffectVerified", false}}));
                 }
             }
         }
@@ -391,22 +406,23 @@ Json narrative_coverage(const std::filesystem::path& story_root,
                 item["status"] == "approved" ? "claimed-unverified" : "draft-only";
         records.push_back(std::move(item));
     }
-    return {
-        {"contractRevision", catalog.at("contractRevision")},
-        {"storyRoot", story_root.generic_string()},
-        {"projectRoot", project_root.generic_string()},
-        {"requirements", std::move(records)},
-        {"dangling", std::move(dangling)},
-        {"duplicate", std::move(duplicates)},
-        {"ambiguous", std::move(ambiguous)},
-        {"routeCandidates", std::move(routes)},
-        {"routeCandidatesTruncated", routes_truncated},
-        {"testReports", reports},
-        {"diagnostics", std::move(errors)},
-        {"qualitative",
-         {{"status", "not-assessed"},
-          {"unverified",
-           Json::array({"behavioral-implementation", "test-provenance", "state-transition-coverage",
-                        "player-perceivable-presentation", "authorial-intent"})}}}};
+    return Json::object(
+        {{"contractRevision", catalog.at("contractRevision")},
+         {"storyRoot", story_root.generic_string()},
+         {"projectRoot", project_root.generic_string()},
+         {"requirements", std::move(records)},
+         {"dangling", std::move(dangling)},
+         {"duplicate", std::move(duplicates)},
+         {"ambiguous", std::move(ambiguous)},
+         {"routeCandidates", std::move(routes)},
+         {"routeCandidatesTruncated", routes_truncated},
+         {"testReports", reports},
+         {"diagnostics", std::move(errors)},
+         {"qualitative",
+          Json::object({{"status", "not-assessed"},
+                        {"unverified",
+                         Json::array({"behavioral-implementation", "test-provenance",
+                                      "state-transition-coverage",
+                                      "player-perceivable-presentation", "authorial-intent"})}})}});
 }
 } // namespace noveltea::cli

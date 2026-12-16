@@ -210,7 +210,7 @@ resolved properties, and internal commands/events contain no JSON and expose no 
 base or mutable JSON root.
 
 All recoverable decoding, construction, linking, lookup, execution, and save failures use
-`core::Result` with typed errors or canonical `core::Diagnostics`. Untrusted nlohmann-json input uses
+`core::Result` with typed errors or canonical `core::Diagnostics`. Untrusted JSON input uses
 the audited nonthrowing helpers. Shared JSON mechanics are concentrated in the content-owned
 `JsonDecoder`; artifact codecs retain schema/version semantics rather than exposing that helper as a
 generic serialization interface. `decode_compiled_project_json` is the serialized gameplay entry

@@ -28,7 +28,7 @@
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/shader_binary_integrity.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <array>
@@ -66,7 +66,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::ordered_json;
+using Json = jsoncons::ojson;
+namespace json_access = noveltea::core::json_access;
 
 volatile std::sig_atomic_t platform_interrupt_requested = 0;
 
@@ -184,7 +185,8 @@ Arguments parse(const std::vector<std::string>& args)
 
 Json diagnostic(std::string code, std::string path, std::string message)
 {
-    return {{"code", code}, {"severity", "error"}, {"path", path}, {"message", message}};
+    return Json::object(
+        {{"code", code}, {"severity", "error"}, {"path", path}, {"message", message}});
 }
 
 int emit(Json envelope, bool json, const std::string& message = {},
@@ -193,27 +195,28 @@ int emit(Json envelope, bool json, const std::string& message = {},
     envelope["protocolVersion"] = 1;
     auto& diagnostics = envelope["diagnostics"];
     const auto field = [](const Json& item, const char* key) -> std::string_view {
-        const auto found = item.find(key);
-        return found == item.end() ? std::string_view{}
-                                   : std::string_view(found->get_ref<const std::string&>());
+        const auto* found = json_access::member(item, key);
+        return found && found->is_string() ? found->as_string_view() : std::string_view{};
     };
-    std::sort(diagnostics.begin(), diagnostics.end(), [&](const Json& a, const Json& b) {
-        for (const auto* key : {"code", "path", "sourceUrl"}) {
-            const auto left = field(a, key), right = field(b, key);
-            if (left != right)
-                return left < right;
-        }
-        for (const auto* key : {"line", "column"}) {
-            const auto left = a.value(key, 0), right = b.value(key, 0);
-            if (left != right)
-                return left < right;
-        }
-        return field(a, "message") < field(b, "message");
-    });
+    std::sort(diagnostics.array_range().begin(), diagnostics.array_range().end(),
+              [&](const Json& a, const Json& b) {
+                  for (const auto* key : {"code", "path", "sourceUrl"}) {
+                      const auto left = field(a, key), right = field(b, key);
+                      if (left != right)
+                          return left < right;
+                  }
+                  for (const auto* key : {"line", "column"}) {
+                      const auto left = json_access::value_or(a, key, 0),
+                                 right = json_access::value_or(b, key, 0);
+                      if (left != right)
+                          return left < right;
+                  }
+                  return field(a, "message") < field(b, "message");
+              });
     if (completed_validation)
         capture_completed_validation(envelope, message);
     if (json) {
-        std::cout << envelope.dump() << '\n';
+        std::cout << json_access::dump(envelope) << '\n';
     } else {
         auto [output, errors] = human_diagnostic_output(envelope, message);
         if (!errors.empty())
@@ -221,7 +224,7 @@ int emit(Json envelope, bool json, const std::string& message = {},
         if (!output.empty())
             std::cout << output;
     }
-    return envelope.at("exitCode").get<int>();
+    return envelope.at("exitCode").as<int>();
 }
 
 int emit_narrative(Json result, bool json, bool summary, Json positions = nullptr)
@@ -235,9 +238,9 @@ int emit_narrative(Json result, bool json, bool summary, Json positions = nullpt
 int failure(bool json, int code, const std::string& category, const std::string& path,
             const std::string& message, const std::string& human)
 {
-    return emit({{"success", false},
-                 {"exitCode", code},
-                 {"diagnostics", Json::array({diagnostic(category, path, message)})}},
+    return emit(Json::object({{"success", false},
+                              {"exitCode", code},
+                              {"diagnostics", Json::array({diagnostic(category, path, message)})}}),
                 json, human);
 }
 
@@ -362,15 +365,17 @@ std::optional<std::string> scoped_help(const std::vector<std::string>& command)
 
 Json normalize_project_diagnostics(Json diagnostics)
 {
-    for (auto& item : diagnostics)
-        if (item.value("code", "") == "schema.const" && item.value("path", "") == "/schemaVersion")
+    for (auto& item : diagnostics.array_range())
+        if (json_access::value_or(item, "code", std::string("")) == "schema.const" &&
+            json_access::value_or(item, "path", std::string("")) == "/schemaVersion")
             item["code"] = "WORKSPACE_VERSION_UNSUPPORTED";
     return diagnostics;
 }
 
 Json project_diagnostics(const Json& response)
 {
-    return normalize_project_diagnostics(response.value("cliDiagnostics", Json::array()));
+    return normalize_project_diagnostics(
+        json_access::value_or(response, "cliDiagnostics", Json(Json::array())));
 }
 
 Json native_request(const Json& request)
@@ -380,12 +385,13 @@ Json native_request(const Json& request)
     // Saved validation uses the same linked native owner. Avoid an entire
     // intermediate serialization, 16 MiB buffer and JSON parse on that path.
     // Keep the external ABI and all other command paths unchanged.
-    if (const auto action = request.value("action", std::string{});
+    if (const auto action = json_access::value_or(request, "action", std::string{});
         action == "project-validate" || action == "validation-source-generation-proof" ||
         action == "project-diagnostic-locations" || action == "entity-inspect" ||
         action == "entity-usages")
-        return Json(noveltea::tooling::execute_native_project_command(nlohmann::json(request)));
-    const auto serialized = request.dump();
+        return json_access::to_ordered(
+            noveltea::tooling::execute_native_project_command(json_access::to_sorted(request)));
+    const auto serialized = json_access::dump(request);
     // No length probe or retry: an operation may have committed before its response is read.
     thread_local std::vector<std::uint8_t> buffer(16 * 1024 * 1024);
     const auto size = noveltea_tooling_native_project_commands_json(
@@ -393,7 +399,9 @@ Json native_request(const Json& request)
         buffer.size());
     if (size > buffer.size())
         throw std::runtime_error("Native Project response exceeds the CLI response limit.");
-    return Json::parse(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size));
+    return json_access::parse_ordered(
+               std::string_view(reinterpret_cast<const char*>(buffer.data()), size))
+        .value();
 }
 
 using NativeJsonOperation = std::uint64_t (*)(const std::uint8_t*, std::uint64_t, std::uint8_t*,
@@ -401,20 +409,22 @@ using NativeJsonOperation = std::uint64_t (*)(const std::uint8_t*, std::uint64_t
 
 Json invoke_native_json(NativeJsonOperation operation, const Json& request)
 {
-    const auto serialized = request.dump();
+    const auto serialized = json_access::dump(request);
     std::vector<std::uint8_t> buffer(16 * 1024 * 1024);
     const auto size = operation(reinterpret_cast<const std::uint8_t*>(serialized.data()),
                                 serialized.size(), buffer.data(), buffer.size());
     if (size > buffer.size())
         throw std::runtime_error("Native runtime response exceeds CLI limit.");
-    return Json::parse(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size));
+    return json_access::parse_ordered(
+               std::string_view(reinterpret_cast<const char*>(buffer.data()), size))
+        .value();
 }
 
 std::string shader_program_id(const Json& program, const std::string& requested_id, bool custom)
 {
     if (!custom)
         return requested_id;
-    const auto serialized = program.dump();
+    const auto serialized = json_access::dump(program);
     const auto hash =
         core::sha256_hex(std::as_bytes(std::span(serialized.data(), serialized.size())));
     return "program-" + hash.substr(0, 24);
@@ -475,11 +485,12 @@ Json native_material_compile(const std::string& root, const Json& programs,
     Json combined = Json::object();
     std::map<std::string, std::string> canonical_programs;
     std::map<std::string, std::string> material_program_aliases;
-    for (const auto& [material_id, collection] : programs.items()) {
-        for (const auto& [id, program] : collection.items()) {
-            const auto identity = program.dump();
-            const bool custom = effective_materials.contains(material_id) &&
-                                effective_materials.at(material_id).value("custom", false);
+    for (const auto& [material_id, collection] : programs.object_range()) {
+        for (const auto& [id, program] : collection.object_range()) {
+            const auto identity = json_access::dump(program);
+            const bool custom =
+                effective_materials.contains(material_id) &&
+                json_access::value_or(effective_materials.at(material_id), "custom", false);
             const auto program_id = shader_program_id(program, id, custom);
             const auto [found, unique] = canonical_programs.emplace(identity, program_id);
             if (unique)
@@ -487,16 +498,15 @@ Json native_material_compile(const std::string& root, const Json& programs,
             material_program_aliases[material_id] = found->second;
         }
     }
-    const auto serialized = Json{
-        {"shaderProject", {{"schema", "noveltea.shader-source-programs"}, {"programs", combined}}},
-        {"options",
-         {{"projectRoot", root},
-          {"outputRoot", root + "/.noveltea/build"},
-          {"cacheRoot", root + "/.noveltea/cache"},
-          {"shaderVariants", variants},
-          {"forceRebuild", force_rebuild},
-          {"sourceOverlays",
-           source_overlays}}}}.dump();
+    const auto serialized = json_access::dump(Json::object(
+        {{"shaderProject",
+          Json::object({{"schema", "noveltea.shader-source-programs"}, {"programs", combined}})},
+         {"options", Json::object({{"projectRoot", root},
+                                   {"outputRoot", root + "/.noveltea/build"},
+                                   {"cacheRoot", root + "/.noveltea/cache"},
+                                   {"shaderVariants", variants},
+                                   {"forceRebuild", force_rebuild},
+                                   {"sourceOverlays", source_overlays}})}}));
     std::vector<std::uint8_t> buffer(16 * 1024 * 1024);
     std::uint64_t size;
     {
@@ -507,11 +517,13 @@ Json native_material_compile(const std::string& root, const Json& programs,
     }
     if (size > buffer.size())
         throw std::runtime_error("Native shader compiler response exceeds CLI limit.");
-    auto result = Json::parse(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size));
+    auto result = json_access::parse_ordered(
+                      std::string_view(reinterpret_cast<const char*>(buffer.data()), size))
+                      .value();
     if (result.contains("outputs") && result.at("outputs").is_array()) {
         Json aliases = Json::array();
-        for (const auto& output : result.at("outputs")) {
-            const auto program = output.value("program", std::string{});
+        for (const auto& output : result.at("outputs").array_range()) {
+            const auto program = json_access::value_or(output, "program", std::string{});
             for (const auto& [material_id, representative] : material_program_aliases) {
                 if (representative != program || material_id == representative)
                     continue;
@@ -520,7 +532,7 @@ Json native_material_compile(const std::string& root, const Json& programs,
                 aliases.push_back(std::move(output_alias));
             }
         }
-        for (auto& output_alias : aliases)
+        for (auto& output_alias : aliases.array_range())
             result["outputs"].push_back(std::move(output_alias));
     }
     return result;
@@ -530,14 +542,19 @@ Json native_failure_diagnostics(const Json& response, std::string code, std::str
                                 const std::string& message)
 {
     Json errors = Json::array();
-    for (const auto& item : response.value("diagnostics", Json::array())) {
-        if (item.is_object() && item.value("severity", "") == "error" && item.contains("code") &&
-            item.contains("path") && item.contains("message"))
-            errors.push_back(diagnostic(item.at("code"), item.at("path"), item.at("message")));
+    for (const auto values = json_access::value_or(response, "diagnostics", Json(Json::array()));
+         const auto& item : values.array_range()) {
+        if (item.is_object() &&
+            json_access::value_or(item, "severity", std::string("")) == "error" &&
+            item.contains("code") && item.contains("path") && item.contains("message"))
+            errors.push_back(diagnostic(item.at("code").as<std::string>(),
+                                        item.at("path").as<std::string>(),
+                                        item.at("message").as<std::string>()));
     }
     if (errors.empty())
         errors.push_back(diagnostic(std::move(code), std::move(path), message));
-    for (const auto& item : project_diagnostics(response))
+    for (const auto findings = project_diagnostics(response);
+         const auto& item : findings.array_range())
         errors.push_back(item);
     return errors;
 }
@@ -546,15 +563,15 @@ int native_failure(const Arguments& args, const Json& response, std::string code
                    int exit_code, const std::string& fallback, const std::string& root = {},
                    Json fields = Json::object())
 {
-    const auto message = response.value("error", fallback);
+    const auto message = json_access::value_or(response, "error", fallback);
     auto diagnostics =
         native_failure_diagnostics(response, std::move(code), std::move(path), message);
-    int status = response.value("exitCode", 0);
+    int status = json_access::value_or(response, "exitCode", 0);
     if (status != 2 && status != 3 && status != 4 && status != 5 && status != 6 && status != 70 &&
         status != 130) {
         status = exit_code;
-        for (const auto& item : diagnostics) {
-            const auto category = item.at("code").get<std::string>();
+        for (const auto& item : diagnostics.array_range()) {
+            const auto category = item.at("code").as<std::string>();
             if (category == "WORKSPACE_BUSY" || category == "WORKSPACE_REVISION_CONFLICT" ||
                 category == "WORKSPACE_TRANSACTION_RECOVERY_CONFLICT")
                 status = 5;
@@ -562,20 +579,22 @@ int native_failure(const Arguments& args, const Json& response, std::string code
                 status = 3;
         }
     }
-    Json envelope{{"success", false}, {"exitCode", status}, {"diagnostics", diagnostics}};
+    Json envelope =
+        Json::object({{"success", false}, {"exitCode", status}, {"diagnostics", diagnostics}});
     if (!root.empty())
         envelope["projectRoot"] = root;
-    envelope.update(fields);
+    envelope.merge_or_update(fields);
     return emit(std::move(envelope), args.json, message);
 }
 
 int native_success(const Arguments& args, Json fields, const std::string& human,
                    const std::string& root = {}, Json diagnostics = Json::array())
 {
-    Json envelope{{"success", true}, {"exitCode", 0}, {"diagnostics", std::move(diagnostics)}};
+    Json envelope =
+        Json::object({{"success", true}, {"exitCode", 0}, {"diagnostics", std::move(diagnostics)}});
     if (!root.empty())
         envelope["projectRoot"] = root;
-    envelope.update(fields);
+    envelope.merge_or_update(fields);
     return emit(std::move(envelope), args.json, human);
 }
 
@@ -611,10 +630,12 @@ bool runtime_source_current(const std::string& root, const std::string& generati
     // and declines stale generations; package/platform writes never opt in.
     if (allow_pinned_snapshot && native_disposable_active())
         return native_disposable_has_source_generation(generation);
-    return !generation.empty() && native_request({{"action", "source-generation-proof"},
-                                                  {"projectRoot", root},
-                                                  {"expectedSourceGeneration", generation}})
-                                      .value("ok", false);
+    return !generation.empty() &&
+           json_access::value_or(
+               native_request(Json::object({{"action", "source-generation-proof"},
+                                            {"projectRoot", root},
+                                            {"expectedSourceGeneration", generation}})),
+               "ok", false);
 }
 
 // The cache producer's discovery contract excludes editor state, shader
@@ -626,9 +647,8 @@ Json cache_input_paths(const std::filesystem::path& root, bool tests,
     std::set<std::string> paths;
     if (!tests) {
         paths.insert("project.yaml");
-        for (const auto& path : physical_paths) {
-            const auto relative =
-                relative_path_text(native_path_from_utf8(path.get<std::string>()));
+        for (const auto& path : physical_paths.array_range()) {
+            const auto relative = relative_path_text(native_path_from_utf8(path.as<std::string>()));
             if (relative == "editor.yaml" || relative == "editor.json" ||
                 relative.starts_with("records/tests/"))
                 continue;
@@ -680,18 +700,19 @@ Json cache_input_paths(const std::filesystem::path& root, bool tests,
 Json cache_input_metadata(const std::filesystem::path& root, const Json& paths)
 {
     Json entries = Json::array();
-    for (const auto& path : paths) {
+    for (const auto& path : paths.array_range()) {
         const auto metadata =
             invoke_native_json(noveltea_tooling_path_metadata_json,
-                               {{"path", path_text(root / path.get<std::string>())}});
-        if (!metadata.value("ok", false) || metadata.value("kind", "") != "file" ||
-            !metadata.contains("byteSize") || !metadata.at("byteSize").is_number_unsigned() ||
+                               Json::object({{"path", path_text(root / path.as<std::string>())}}));
+        if (!json_access::value_or(metadata, "ok", false) ||
+            json_access::value_or(metadata, "kind", std::string("")) != "file" ||
+            !metadata.contains("byteSize") || !metadata.at("byteSize").is_uint64() ||
             !metadata.contains("mtimeNanoseconds") || !metadata.at("mtimeNanoseconds").is_string())
             throw std::runtime_error("Runtime source metadata changed during preparation: " +
-                                     path.get<std::string>());
-        entries.push_back({{"path", path},
-                           {"byteSize", metadata.at("byteSize")},
-                           {"mtimeNanoseconds", metadata.at("mtimeNanoseconds")}});
+                                     path.as<std::string>());
+        entries.push_back(Json::object({{"path", path},
+                                        {"byteSize", metadata.at("byteSize")},
+                                        {"mtimeNanoseconds", metadata.at("mtimeNanoseconds")}}));
     }
     return entries;
 }
@@ -700,11 +721,11 @@ bool package_physical_pins_current(const Json& options)
 {
     if (!options.contains("fileEntries") || !options.at("fileEntries").is_array())
         return false;
-    for (const auto& entry : options.at("fileEntries")) {
+    for (const auto& entry : options.at("fileEntries").array_range()) {
         if (!entry.is_object() || !entry.contains("source") || !entry.at("source").is_string() ||
             !entry.contains("expectedSha256") || !entry.at("expectedSha256").is_string())
             return false;
-        const auto path = native_path_from_utf8(entry.at("source").get<std::string>());
+        const auto path = native_path_from_utf8(entry.at("source").as<std::string>());
         std::error_code error;
         if (std::filesystem::is_symlink(std::filesystem::symlink_status(path, error)) || error ||
             !std::filesystem::is_regular_file(path, error) || error ||
@@ -717,32 +738,32 @@ bool package_physical_pins_current(const Json& options)
                                 std::istreambuf_iterator<char>()};
         const auto actual = "sha256:" + noveltea::core::sha256_hex(
                                             std::as_bytes(std::span(bytes.data(), bytes.size())));
-        if (stream.bad() || actual != entry.at("expectedSha256").get<std::string>())
+        if (stream.bad() || actual != entry.at("expectedSha256").as<std::string>())
             return false;
     }
     std::set<std::string> required;
     if (!options.contains("requiredShaderBinaryPaths") ||
         !options.at("requiredShaderBinaryPaths").is_array())
         return false;
-    for (const auto& path : options.at("requiredShaderBinaryPaths")) {
+    for (const auto& path : options.at("requiredShaderBinaryPaths").array_range()) {
         if (!path.is_string())
             return false;
-        required.insert(path.get<std::string>());
+        required.insert(path.as<std::string>());
     }
     if (required.empty())
         return noveltea::core::shader_binary_revisions(
-                   options.value("shaderMaterialMetadata", Json(nullptr)), required)
+                   json_access::value_or(options, "shaderMaterialMetadata", Json::null()), required)
             .has_value();
     if (!options.contains("shaderAssetRoot") || !options.at("shaderAssetRoot").is_string())
         return false;
     return noveltea::core::shader_binary_files_current(
-        options.value("shaderMaterialMetadata", Json(nullptr)), required,
-        native_path_from_utf8(options.at("shaderAssetRoot").get<std::string>()));
+        json_access::value_or(options, "shaderMaterialMetadata", Json::null()), required,
+        native_path_from_utf8(options.at("shaderAssetRoot").as<std::string>()));
 }
 
 bool same_runtime_profile(const Json& a, const Json& b)
 {
-    return nlohmann::json(a) == nlohmann::json(b);
+    return json_access::to_sorted(a) == json_access::to_sorted(b);
 }
 
 Json probe_saved_platform_artifact(const std::filesystem::path& root, const Json& admitted,
@@ -752,13 +773,15 @@ Json probe_saved_platform_artifact(const std::filesystem::path& root, const Json
         return nullptr;
     const auto cached = invoke_native_json(
         noveltea_tooling_probe_runtime_cache_json,
-        {{"projectRoot", path_text(root)},
-         {"compilerIdentity", compiler_identity},
-         {"expectedSourceGeneration", admitted.at("sourceGeneration")},
-         {"editorPlatform", !same_runtime_profile(profile, admitted.at("profile"))}});
-    if (cached.value("ok", false) && cached.value("status", "") == "hit" &&
+        Json::object({{"projectRoot", path_text(root)},
+                      {"compilerIdentity", compiler_identity},
+                      {"expectedSourceGeneration", admitted.at("sourceGeneration")},
+                      {"editorPlatform", !same_runtime_profile(profile, admitted.at("profile"))}}));
+    if (json_access::value_or(cached, "ok", false) &&
+        json_access::value_or(cached, "status", std::string("")) == "hit" &&
         cached.contains("artifact") && cached.at("artifact").is_object() &&
-        same_runtime_profile(cached.at("artifact").value("profile", Json()), profile))
+        same_runtime_profile(json_access::value_or(cached.at("artifact"), "profile", Json::null()),
+                             profile))
         return cached.at("artifact");
     return nullptr;
 }
@@ -776,25 +799,27 @@ std::string retain_saved_platform_artifact(const std::filesystem::path& root, co
         const auto runtime_paths = cache_input_paths(root, false, admitted.at("sourcePaths"));
         const auto test_paths = cache_input_paths(root, true);
         const auto diagnostics = project_diagnostics(admitted);
-        const auto catalog = lower_test_catalog(admitted.at("project"), diagnostics);
+        const auto catalog = json_access::to_ordered(lower_test_catalog(
+            json_access::to_sorted(admitted.at("project")), json_access::to_sorted(diagnostics)));
         const auto result = invoke_native_json(
             noveltea_tooling_publish_runtime_cache_json,
-            {{"projectRoot", path_text(root)},
-             {"compilerIdentity", compiler_identity},
-             {"artifact", artifact},
-             {"catalog", catalog},
-             {"runtimeInputPaths", runtime_paths},
-             {"expectedRuntimeInputs", cache_input_metadata(root, runtime_paths)},
-             {"testInputPaths", test_paths},
-             {"expectedTestInputs", cache_input_metadata(root, test_paths)},
-             {"expectedSourceGeneration", admitted.at("sourceGeneration")},
-             {"artifactSourceGeneration", admitted.at("sourceGeneration")},
-             {"authoringDiagnostics", diagnostics},
-             {"editorPlatform",
-              !same_runtime_profile(artifact.at("profile"), admitted.at("profile"))},
-             {"cancelled", cancelled && cancelled()}});
-        if (!result.value("published", false))
-            return result.value("reason", "native-publication-failed");
+            Json::object({{"projectRoot", path_text(root)},
+                          {"compilerIdentity", compiler_identity},
+                          {"artifact", artifact},
+                          {"catalog", catalog},
+                          {"runtimeInputPaths", runtime_paths},
+                          {"expectedRuntimeInputs", cache_input_metadata(root, runtime_paths)},
+                          {"testInputPaths", test_paths},
+                          {"expectedTestInputs", cache_input_metadata(root, test_paths)},
+                          {"expectedSourceGeneration", admitted.at("sourceGeneration")},
+                          {"artifactSourceGeneration", admitted.at("sourceGeneration")},
+                          {"authoringDiagnostics", diagnostics},
+                          {"editorPlatform",
+                           !same_runtime_profile(artifact.at("profile"), admitted.at("profile"))},
+                          {"cancelled", cancelled && cancelled()}}));
+        if (!json_access::value_or(result, "published", false))
+            return json_access::value_or(result, "reason",
+                                         std::string("native-publication-failed"));
     } catch (const std::exception& error) {
         // The normal publication proof is still mandatory.
         return error.what();
@@ -810,31 +835,37 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
     const auto root_text = path_text(root);
     Json admitted;
     const auto probe = [&]() {
-        Json request{{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}};
+        Json request =
+            Json::object({{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}});
         if (exact_saved_export)
             request["expectedSourceGeneration"] = admitted.at("sourceGeneration");
         return invoke_native_json(noveltea_tooling_probe_runtime_cache_json, request);
     };
     if (exact_saved_export)
-        admitted =
-            native_request({{"action", "runtime-package-preparation"}, {"projectRoot", root_text}});
+        admitted = native_request(
+            Json::object({{"action", "runtime-package-preparation"}, {"projectRoot", root_text}}));
     result.cache =
         native_disposable_active()
-            ? Json{{"ok", true}, {"status", "miss"}, {"reason", "pinned-native-generation"}}
-        : exact_saved_export && !admitted.value("ok", false)
-            ? Json{{"ok", true}, {"status", "miss"}, {"reason", "native-admission-failed"}}
+            ? Json(Json::object(
+                  {{"ok", true}, {"status", "miss"}, {"reason", "pinned-native-generation"}}))
+        : exact_saved_export && !json_access::value_or(admitted, "ok", false)
+            ? Json(Json::object(
+                  {{"ok", true}, {"status", "miss"}, {"reason", "native-admission-failed"}}))
             : probe();
-    if (!force && !include_unused && !include_shader_sources && result.cache.value("ok", false) &&
-        result.cache.value("status", "") == "hit" && result.cache.contains("artifact") &&
-        result.cache.at("artifact").is_object() &&
+    if (!force && !include_unused && !include_shader_sources &&
+        json_access::value_or(result.cache, "ok", false) &&
+        json_access::value_or(result.cache, "status", std::string("")) == "hit" &&
+        result.cache.contains("artifact") && result.cache.at("artifact").is_object() &&
         (!exact_saved_export ||
-         same_runtime_profile(result.cache.at("artifact").value("profile", Json()),
-                              admitted.at("profile")))) {
+         same_runtime_profile(
+             json_access::value_or(result.cache.at("artifact"), "profile", Json::null()),
+             admitted.at("profile")))) {
         result.artifact = result.cache.at("artifact");
         result.cached = true;
-        result.diagnostics = result.cache.value("diagnostics", Json::array());
+        result.diagnostics =
+            json_access::value_or(result.cache, "diagnostics", Json(Json::array()));
         if (exact_saved_export)
-            result.source_generation = admitted.at("sourceGeneration").get<std::string>();
+            result.source_generation = admitted.at("sourceGeneration").as<std::string>();
         return result;
     }
     const auto fail = [&](std::string code, std::string message, int exit_code) {
@@ -845,19 +876,24 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
     };
     try {
         if (!exact_saved_export)
-            admitted = native_request(
-                {{"action", "runtime-package-preparation"}, {"projectRoot", root_text}});
-        if (!admitted.value("ok", false)) {
+            admitted = native_request(Json::object(
+                {{"action", "runtime-package-preparation"}, {"projectRoot", root_text}}));
+        if (!json_access::value_or(admitted, "ok", false)) {
             result.diagnostics = project_diagnostics(admitted);
-            for (const auto& finding : admitted.value("projectDiagnostics", Json::array()))
+            for (const auto values =
+                     json_access::value_or(admitted, "projectDiagnostics", Json(Json::array()));
+                 const auto& finding : values.array_range())
                 result.diagnostics.push_back(finding);
-            return fail(admitted.value("kind", "") == "conflict" ? "WORKSPACE_REVISION_CONFLICT"
-                                                                 : "WORKSPACE_SOURCE_READ",
-                        admitted.value("error", "Native runtime admission failed."),
-                        admitted.value("kind", "") == "conflict" ? 5 : 4);
+            return fail(json_access::value_or(admitted, "kind", std::string("")) == "conflict"
+                            ? "WORKSPACE_REVISION_CONFLICT"
+                            : "WORKSPACE_SOURCE_READ",
+                        json_access::value_or(admitted, "error",
+                                              std::string("Native runtime admission failed.")),
+                        json_access::value_or(admitted, "kind", std::string("")) == "conflict" ? 5
+                                                                                               : 4);
         }
         result.diagnostics = project_diagnostics(admitted);
-        result.source_generation = admitted.at("sourceGeneration").get<std::string>();
+        result.source_generation = admitted.at("sourceGeneration").as<std::string>();
         if (!runtime_source_current(root_text, result.source_generation, allow_pinned_snapshot))
             return fail("WORKSPACE_REVISION_CONFLICT", "Runtime sources changed after admission.",
                         5);
@@ -869,28 +905,35 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
             profile["includeShaderSources"] = true;
             profile["stripShaderSources"] = false;
         }
-        const nlohmann::json source_revisions = admitted.at("sourceRevisions");
+        const auto source_revisions = json_access::to_sorted(admitted.at("sourceRevisions"));
+        const auto project = json_access::to_sorted(admitted.at("project"));
+        const auto materials = json_access::to_sorted(admitted.at("materialEffectiveInputs"));
+        const auto runtime_profile = json_access::to_sorted(profile);
         const auto compiled = tooling::compile_pinned_runtime_semantics(
-            admitted.at("project"), source_revisions, admitted.at("materialEffectiveInputs"),
-            profile, root);
-        auto prepared = prepare_native_runtime_artifact(
-            admitted.at("project"), compiled, admitted.at("referencedAssetIds"), profile,
-            admitted.at("materialEffectiveInputs"), root_text);
-        if (prepared.value("status", "") != "prepared") {
-            result.diagnostics = prepared.value("diagnostics", Json::array());
+            project, source_revisions, materials, runtime_profile, root);
+        auto prepared = json_access::to_ordered(prepare_native_runtime_artifact(
+            project, compiled, json_access::to_sorted(admitted.at("referencedAssetIds")),
+            runtime_profile, materials, root_text));
+        if (json_access::value_or(prepared, "status", std::string("")) != "prepared") {
+            result.diagnostics =
+                json_access::value_or(prepared, "diagnostics", Json(Json::array()));
             return fail("native.runtime.artifact", "Native runtime artifact assembly failed.", 4);
         }
         if (!runtime_source_current(root_text, result.source_generation, allow_pinned_snapshot))
             return fail("WORKSPACE_REVISION_CONFLICT",
                         "Runtime sources changed during compilation.", 5);
-        prepared = prepare_native_runtime_physical(prepared.at("artifact"), admitted, root_text);
-        if (prepared.value("status", "") != "prepared") {
-            result.diagnostics = prepared.value("diagnostics", Json::array());
+        prepared = json_access::to_ordered(
+            prepare_native_runtime_physical(json_access::to_sorted(prepared.at("artifact")),
+                                            json_access::to_sorted(admitted), root_text));
+        if (json_access::value_or(prepared, "status", std::string("")) != "prepared") {
+            result.diagnostics =
+                json_access::value_or(prepared, "diagnostics", Json(Json::array()));
             return fail("native.runtime.physical", "Native runtime physical preparation failed.",
                         4);
         }
         result.artifact = prepared.at("artifact");
-        result.catalog = lower_test_catalog(admitted.at("project"), result.diagnostics);
+        result.catalog = json_access::to_ordered(
+            lower_test_catalog(project, json_access::to_sorted(result.diagnostics)));
         const auto runtime_paths = cache_input_paths(root, false, admitted.at("sourcePaths"));
         const auto test_paths = cache_input_paths(root, true);
         const auto runtime_inputs = cache_input_metadata(root, runtime_paths);
@@ -901,30 +944,30 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
         // Overrides are specific to one export and must never replace the
         // canonical default-profile runtime generation.
         if (!include_unused && !include_shader_sources) {
-            const auto published =
-                invoke_native_json(noveltea_tooling_publish_runtime_cache_json,
-                                   {{"projectRoot", root_text},
-                                    {"compilerIdentity", compiler_identity},
-                                    {"artifact", result.artifact},
-                                    {"catalog", result.catalog},
-                                    {"runtimeInputPaths", runtime_paths},
-                                    {"expectedRuntimeInputs", runtime_inputs},
-                                    {"testInputPaths", test_paths},
-                                    {"expectedTestInputs", test_inputs},
-                                    {"expectedSourceGeneration", result.source_generation},
-                                    {"artifactSourceGeneration", result.source_generation},
-                                    {"authoringDiagnostics", result.diagnostics}});
-            result.published = published.value("published", false);
+            const auto published = invoke_native_json(
+                noveltea_tooling_publish_runtime_cache_json,
+                Json::object({{"projectRoot", root_text},
+                              {"compilerIdentity", compiler_identity},
+                              {"artifact", result.artifact},
+                              {"catalog", result.catalog},
+                              {"runtimeInputPaths", runtime_paths},
+                              {"expectedRuntimeInputs", runtime_inputs},
+                              {"testInputPaths", test_paths},
+                              {"expectedTestInputs", test_inputs},
+                              {"expectedSourceGeneration", result.source_generation},
+                              {"artifactSourceGeneration", result.source_generation},
+                              {"authoringDiagnostics", result.diagnostics}}));
+            result.published = json_access::value_or(published, "published", false);
             result.cache["published"] = result.published;
             if (!result.published)
-                result.cache["publicationReason"] =
-                    published.value("reason", "native-publication-failed");
+                result.cache["publicationReason"] = json_access::value_or(
+                    published, "reason", std::string("native-publication-failed"));
         }
         if (!runtime_source_current(root_text, result.source_generation, allow_pinned_snapshot))
             return fail("WORKSPACE_REVISION_CONFLICT", "Runtime sources changed after publication.",
                         5);
     } catch (const tooling::RuntimeSemanticShaderFailure& error) {
-        result.diagnostics = error.diagnostics();
+        result.diagnostics = json_access::to_ordered(error.diagnostics());
         return fail("native.runtime.physical", "Native runtime physical preparation failed.", 4);
     } catch (const std::exception& error) {
         return fail("native.runtime.preparation", error.what(), 4);
@@ -963,8 +1006,8 @@ int tests_from_native_runtime(const Arguments& incoming)
         }
         if (source.find_first_not_of(" \r\n\t") == std::string::npos)
             return usage(args.json, "Command requires one UTF-8 JSON value on stdin.");
-        spec = Json::parse(source, nullptr, false);
-        if (spec.is_discarded())
+        spec = json_access::parse_ordered(source).value_or(Json::null());
+        if (spec.is_null())
             return usage(args.json, "Test spec stdin is not valid JSON.");
     }
     const auto root = project_root(args.project);
@@ -974,11 +1017,12 @@ int tests_from_native_runtime(const Arguments& incoming)
     const auto command_error = [&](int code, const std::string& diagnostic_code,
                                    const std::string& path, const std::string& message,
                                    const Json& fields = Json::object()) {
-        Json envelope{{"success", false},
-                      {"exitCode", code},
-                      {"diagnostics", Json::array({diagnostic(diagnostic_code, path, message)})},
-                      {"projectRoot", root_text}};
-        envelope.update(fields);
+        Json envelope = Json::object(
+            {{"success", false},
+             {"exitCode", code},
+             {"diagnostics", Json::array({diagnostic(diagnostic_code, path, message)})},
+             {"projectRoot", root_text}});
+        envelope.merge_or_update(fields);
         return emit(std::move(envelope), args.json, message);
     };
     if (compiler_identity.empty())
@@ -988,17 +1032,19 @@ int tests_from_native_runtime(const Arguments& incoming)
     const auto probe = [&]() {
         return invoke_native_json(
             noveltea_tooling_probe_runtime_cache_json,
-            {{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}});
+            Json::object({{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}}));
     };
     const auto runtime = load_runtime(root, false, false, false, true);
     const auto& cached = runtime.cache;
     const auto cache_observation = [&](const Json& value) {
-        Json observation{{"status", value.value("status", "unusable")},
-                         {"reason", value.value("reason", "native-probe-failed")}};
+        Json observation = Json::object(
+            {{"status", json_access::value_or(value, "status", std::string("unusable"))},
+             {"reason",
+              json_access::value_or(value, "reason", std::string("native-probe-failed"))}});
         for (const auto* key : {"testCatalogStatus", "testCatalogReason"})
             if (value.contains(key) && value.at(key).is_string())
                 observation[key] = value.at(key);
-        return Json{{"runtimeCache", std::move(observation)}};
+        return Json(Json::object({{"runtimeCache", std::move(observation)}}));
     };
     auto fields = cache_observation(cached);
     if (!runtime.cached) {
@@ -1007,22 +1053,23 @@ int tests_from_native_runtime(const Arguments& incoming)
             fields["runtimeCache"]["publicationReason"] = cached.at("publicationReason");
     }
     if (!runtime.error.empty()) {
-        auto envelope = Json{{"success", false},
-                             {"exitCode", runtime.exit_code},
-                             {"diagnostics", runtime.diagnostics},
-                             {"projectRoot", root_text}};
+        auto envelope = Json(Json::object({{"success", false},
+                                           {"exitCode", runtime.exit_code},
+                                           {"diagnostics", runtime.diagnostics},
+                                           {"projectRoot", root_text}}));
         envelope["diagnostics"].push_back(diagnostic(runtime.error_code, "/tests", runtime.error));
-        envelope.update(fields);
+        envelope.merge_or_update(fields);
         return emit(std::move(envelope), args.json, runtime.error);
     }
     if (!runtime.artifact.is_object() || !runtime.artifact.contains("compiledProject"))
         return command_error(70, "CLI_NATIVE_RUNTIME_CACHE_INVALID", "/tests",
                              "Verified runtime cache omitted compiled Project data.", fields);
     const bool needs_catalog = authored;
-    const bool cached_catalog = needs_catalog && cached.value("testCatalogStatus", "") == "hit" &&
-                                cached.contains("catalog") && cached.at("catalog").is_object() &&
-                                cached.at("catalog").contains("entries") &&
-                                cached.at("catalog").at("entries").is_array();
+    const bool cached_catalog =
+        needs_catalog &&
+        json_access::value_or(cached, "testCatalogStatus", std::string("")) == "hit" &&
+        cached.contains("catalog") && cached.at("catalog").is_object() &&
+        cached.at("catalog").contains("entries") && cached.at("catalog").at("entries").is_array();
     Json catalog = cached_catalog ? cached.at("catalog") : runtime.catalog;
     std::string catalog_source_generation;
     Json prepared_test_inputs = Json::array();
@@ -1030,57 +1077,70 @@ int tests_from_native_runtime(const Arguments& incoming)
         // Tests do not enter the compiled gameplay fingerprint. Rebuild their
         // authored playback catalog from the current native-admitted generation
         // without reusing a damaged or stale published Test catalog.
-        const auto source =
-            native_request({{"action", "shader-preparation"}, {"projectRoot", root_text}});
-        if (!source.value("ok", false) || !source.contains("project") ||
+        const auto source = native_request(
+            Json::object({{"action", "shader-preparation"}, {"projectRoot", root_text}}));
+        if (!json_access::value_or(source, "ok", false) || !source.contains("project") ||
             !source.at("project").is_object() || !source.contains("sourceGeneration") ||
             !source.at("sourceGeneration").is_string())
             return command_error(70, "CLI_NATIVE_TEST_CATALOG_PREPARATION_REQUIRED", "/tests",
                                  "Native Test catalog source admission failed.", fields);
-        catalog_source_generation = source.at("sourceGeneration").get<std::string>();
-        catalog = lower_test_catalog(source.at("project"), project_diagnostics(source));
+        catalog_source_generation = source.at("sourceGeneration").as<std::string>();
+        catalog = json_access::to_ordered(
+            lower_test_catalog(json_access::to_sorted(source.at("project")),
+                               json_access::to_sorted(project_diagnostics(source))));
         // Snapshot test-file revisions against this admitted source generation.
         // A later cache publisher must never invent a new revision baseline.
-        for (const auto& relative : cached.value("testInputPaths", Json::array())) {
+        for (const auto values =
+                 json_access::value_or(cached, "testInputPaths", Json(Json::array()));
+             const auto& relative : values.array_range()) {
             if (!relative.is_string())
                 return command_error(5, "WORKSPACE_REVISION_CONFLICT", "/tests",
                                      "Test source inventory was not available.", fields);
             const auto metadata = invoke_native_json(
                 noveltea_tooling_path_metadata_json,
-                {{"path", path_text(root / std::filesystem::path(relative.get<std::string>()))}});
-            if (!metadata.value("ok", false) || metadata.value("kind", "") != "file" ||
-                !metadata.contains("byteSize") || !metadata.at("byteSize").is_number_unsigned() ||
+                Json::object({{"path", path_text(root / std::filesystem::path(
+                                                            relative.as<std::string>()))}}));
+            if (!json_access::value_or(metadata, "ok", false) ||
+                json_access::value_or(metadata, "kind", std::string("")) != "file" ||
+                !metadata.contains("byteSize") || !metadata.at("byteSize").is_uint64() ||
                 !metadata.contains("mtimeNanoseconds") ||
                 !metadata.at("mtimeNanoseconds").is_string())
                 return command_error(5, "WORKSPACE_REVISION_CONFLICT", "/tests",
                                      "Test source changed during catalog preparation.", fields);
-            prepared_test_inputs.push_back({{"path", relative},
-                                            {"byteSize", metadata.at("byteSize")},
-                                            {"mtimeNanoseconds", metadata.at("mtimeNanoseconds")}});
+            prepared_test_inputs.push_back(
+                Json::object({{"path", relative},
+                              {"byteSize", metadata.at("byteSize")},
+                              {"mtimeNanoseconds", metadata.at("mtimeNanoseconds")}}));
         }
         const auto proof =
-            native_request({{"action", "source-generation-proof"},
-                            {"projectRoot", root_text},
-                            {"expectedSourceGeneration", catalog_source_generation}});
-        if (!proof.value("ok", false))
+            native_request(Json::object({{"action", "source-generation-proof"},
+                                         {"projectRoot", root_text},
+                                         {"expectedSourceGeneration", catalog_source_generation}}));
+        if (!json_access::value_or(proof, "ok", false))
             return command_error(5, "WORKSPACE_REVISION_CONFLICT", "/tests",
                                  "Project changed during Test catalog preparation.", fields);
     }
     const auto& artifact = runtime.artifact;
     const auto& options = artifact.at("packageOptions");
-    Json request{{"project", artifact.at("compiledProject")},
-                 {"projectRoot", root_text},
-                 {"shaderMaterialMetadata", artifact.value("shaderMaterialMetadata", Json())},
-                 {"shaderVariants", options.value("shaderVariants", Json::array())}};
+    Json request =
+        Json::object({{"project", artifact.at("compiledProject")},
+                      {"projectRoot", root_text},
+                      {"shaderMaterialMetadata",
+                       json_access::value_or(artifact, "shaderMaterialMetadata", Json::null())},
+                      {"shaderVariants",
+                       json_access::value_or(options, "shaderVariants", Json(Json::array()))}});
     if (flags)
         request["verifySpatial"] = true;
-    for (const auto& item : options.value("fileEntries", Json::array())) {
-        const auto path = item.value("packagePath", std::string{});
+    for (const auto values = json_access::value_or(options, "fileEntries", Json(Json::array()));
+         const auto& item : values.array_range()) {
+        const auto path = json_access::value_or(item, "packagePath", std::string{});
         if (path.starts_with("assets/.prepared-models/") && path.ends_with("/model.ntpm"))
             request["preparedModelEntries"].push_back(item);
     }
-    for (const auto& item : options.value("textEntries", Json::array())) {
-        if (item.value("packagePath", "") == "assets/.prepared-media/manifest.json") {
+    for (const auto values = json_access::value_or(options, "textEntries", Json(Json::array()));
+         const auto& item : values.array_range()) {
+        if (json_access::value_or(item, "packagePath", std::string("")) ==
+            "assets/.prepared-media/manifest.json") {
             request["preparedMediaManifest"] = item.at("text");
             break;
         }
@@ -1099,31 +1159,33 @@ int tests_from_native_runtime(const Arguments& incoming)
     } else if (args.command.size() == 3) {
         const auto& id = args.command[2];
         const auto& entries = catalog.at("entries");
-        const auto found = std::find_if(entries.begin(), entries.end(), [&](const Json& item) {
-            return item.value("id", "") == id;
-        });
-        if (found == entries.end())
+        const auto found = std::find_if(
+            entries.array_range().begin(), entries.array_range().end(), [&](const Json& item) {
+                return json_access::value_or(item, "id", std::string("")) == id;
+            });
+        if (found == entries.array_range().end())
             return command_error(6, "native.test.spec", "/tests/" + id,
                                  "Test record does not exist.", fields);
-        if (found->value("status", "") == "blocked") {
-            for (const auto& item : found->at("diagnostics")) {
-                auto result = diagnostic("native.test.spec", item.value("path", "/tests/" + id),
-                                         item.value("message", "Test is blocked."));
-                result["severity"] = item.value("severity", "error");
+        if (json_access::value_or(*found, "status", std::string{}) == "blocked") {
+            for (const auto& item : found->at("diagnostics").array_range()) {
+                auto result = diagnostic(
+                    "native.test.spec", json_access::value_or(item, "path", "/tests/" + id),
+                    json_access::value_or(item, "message", std::string("Test is blocked.")));
+                result["severity"] = json_access::value_or(item, "severity", std::string("error"));
                 diagnostics.push_back(std::move(result));
             }
-            Json response{{"success", false},
-                          {"exitCode", 6},
-                          {"diagnostics", diagnostics},
-                          {"projectRoot", root_text}};
-            response.update(fields);
+            Json response = Json::object({{"success", false},
+                                          {"exitCode", 6},
+                                          {"diagnostics", diagnostics},
+                                          {"projectRoot", root_text}});
+            response.merge_or_update(fields);
             return emit(std::move(response), args.json);
         }
-        if (found->value("status", "") != "runnable")
+        if (json_access::value_or(*found, "status", std::string{}) != "runnable")
             return command_error(70, "CLI_NATIVE_TEST_CATALOG_INVALID", "/tests/" + id,
                                  "Native Test catalog entry is not runnable.", fields);
         request["spec"] = found->at("spec");
-        if (found->value("runner", "") == "runtime-ui")
+        if (json_access::value_or(*found, "runner", std::string{}) == "runtime-ui")
             native_operation = noveltea_tooling_run_ui_test_json;
         success_message = "NovelTea test run " + id + " succeeded.";
     } else {
@@ -1137,19 +1199,20 @@ int tests_from_native_runtime(const Arguments& incoming)
         if (!runtime.source_generation.empty())
             return runtime_source_current(root_text, runtime.source_generation, true);
         const auto verified = probe();
-        if (!verified.value("ok", false) || verified.value("status", "") != "hit" ||
-            verified.value("artifact", Json()) != artifact)
+        if (!json_access::value_or(verified, "ok", false) ||
+            json_access::value_or(verified, "status", std::string("")) != "hit" ||
+            json_access::value_or(verified, "artifact", Json::null()) != artifact)
             return false;
         if (!needs_catalog)
             return true;
         if (cached_catalog)
-            return verified.value("testCatalogStatus", "") == "hit" &&
-                   verified.value("catalog", Json()) == catalog;
+            return json_access::value_or(verified, "testCatalogStatus", std::string("")) == "hit" &&
+                   json_access::value_or(verified, "catalog", Json::null()) == catalog;
         const auto proof =
-            native_request({{"action", "source-generation-proof"},
-                            {"projectRoot", root_text},
-                            {"expectedSourceGeneration", catalog_source_generation}});
-        return proof.value("ok", false);
+            native_request(Json::object({{"action", "source-generation-proof"},
+                                         {"projectRoot", root_text},
+                                         {"expectedSourceGeneration", catalog_source_generation}}));
+        return json_access::value_or(proof, "ok", false);
     };
     if (!current())
         return command_error(5, "WORKSPACE_REVISION_CONFLICT", "/tests",
@@ -1165,32 +1228,38 @@ int tests_from_native_runtime(const Arguments& incoming)
                                     native.at("report").contains("counts") &&
                                     native.at("report").at("counts").is_object())
                                  : (native.at("report").contains("passed") &&
-                                    native.at("report").at("passed").is_boolean()));
-    bool passed = native.value("ok", false) && native.value("success", true) && has_report;
-    if (!native.value("ok", false)) {
+                                    native.at("report").at("passed").is_bool()));
+    bool passed = json_access::value_or(native, "ok", false) &&
+                  json_access::value_or(native, "success", true) && has_report;
+    if (!json_access::value_or(native, "ok", false)) {
         const auto prior_count = diagnostics.size();
         if (native.contains("diagnostics") && native.at("diagnostics").is_array()) {
-            for (const auto& item : native.at("diagnostics")) {
-                auto finding =
-                    diagnostic("native." + item.value("code", std::string("test")),
-                               item.value("path", std::string("/tests")),
-                               item.value("message", native.value("error", "Test failed.")));
-                finding["severity"] = item.value("severity", "error");
+            for (const auto& item : native.at("diagnostics").array_range()) {
+                auto finding = diagnostic(
+                    "native." + json_access::value_or(item, "code", std::string("test")),
+                    json_access::value_or(item, "path", std::string("/tests")),
+                    json_access::value_or(
+                        item, "message",
+                        json_access::value_or(native, "error", std::string("Test failed."))));
+                finding["severity"] = json_access::value_or(item, "severity", std::string("error"));
                 diagnostics.push_back(std::move(finding));
             }
         }
         if (diagnostics.size() == prior_count)
-            diagnostics.push_back(diagnostic("native.test", "/tests",
-                                             native.value("error", "Test execution failed.")));
+            diagnostics.push_back(diagnostic(
+                "native.test", "/tests",
+                json_access::value_or(native, "error", std::string("Test execution failed."))));
     } else if (has_report) {
         const auto& report = native.at("report");
         const auto collect_spatial = [&](const Json& playback, const std::string& path) {
             const auto collect = [&](const Json& spatial, const std::string& location) {
-                const auto verdict = spatial.value("verdict", "");
+                const auto verdict = json_access::value_or(spatial, "verdict", std::string(""));
                 if (spatial.contains("warning")) {
                     const auto& warning = spatial.at("warning");
-                    auto finding = diagnostic(warning.value("code", "test.spatial.inconclusive"),
-                                              location, warning.value("message", ""));
+                    auto finding = diagnostic(
+                        json_access::value_or(warning, "code",
+                                              std::string("test.spatial.inconclusive")),
+                        location, json_access::value_or(warning, "message", std::string("")));
                     finding["severity"] = "warning";
                     diagnostics.push_back(std::move(finding));
                 } else if (verdict == "proven-unreachable") {
@@ -1199,37 +1268,46 @@ int tests_from_native_runtime(const Arguments& incoming)
                 }
             };
             const auto expectations = [&](const Json& values, const std::string& location) {
-                for (const auto& expectation : values)
+                for (const auto& expectation : values.array_range())
                     if (expectation.contains("spatial"))
                         collect(expectation.at("spatial"),
-                                location + "/" + expectation.value("id", ""));
+                                location + "/" +
+                                    json_access::value_or(expectation, "id", std::string("")));
             };
-            for (const auto& step : playback.value("steps", Json::array())) {
-                const auto location = path + "/steps/" + std::to_string(step.value("index", 0));
+            for (const auto values = json_access::value_or(playback, "steps", Json(Json::array()));
+                 const auto& step : values.array_range()) {
+                const auto location =
+                    path + "/steps/" + std::to_string(json_access::value_or(step, "index", 0));
                 if (step.contains("preActionSpatial"))
                     collect(step.at("preActionSpatial"), location + "/verifyClickable");
-                expectations(step.value("expectations", Json::array()), location + "/expectations");
+                expectations(json_access::value_or(step, "expectations", Json(Json::array())),
+                             location + "/expectations");
             }
-            expectations(playback.value("finalExpectations", Json::array()),
+            expectations(json_access::value_or(playback, "finalExpectations", Json(Json::array())),
                          path + "/finalExpectations");
         };
         if (authored && args.command.size() == 2 && report.contains("entries")) {
-            for (const auto& entry : report.at("entries"))
+            for (const auto& entry : report.at("entries").array_range())
                 if (entry.contains("report"))
-                    collect_spatial(entry.at("report"), "/tests/" + entry.value("id", ""));
+                    collect_spatial(entry.at("report"),
+                                    "/tests/" +
+                                        json_access::value_or(entry, "id", std::string("")));
         } else {
-            collect_spatial(report, "/tests/" + report.value("id", ""));
+            collect_spatial(report,
+                            "/tests/" + json_access::value_or(report, "id", std::string("")));
         }
-        passed = passed && report.value("passed", true);
+        passed = passed && json_access::value_or(report, "passed", true);
         if (authored && args.command.size() == 2 && report.contains("entries")) {
-            const auto& counts = report.value("counts", Json::object());
-            success_message = "Test suite: " + std::to_string(counts.value("passed", 0)) +
-                              " passed, " + std::to_string(counts.value("failed", 0)) +
-                              " failed, " + std::to_string(counts.value("blocked", 0)) +
-                              " blocked, " + std::to_string(counts.value("error", 0)) + " errors.";
-            for (const auto& item : report.at("entries")) {
-                const auto id = item.value("id", "");
-                const auto status = item.value("status", "");
+            const auto& counts = json_access::value_or(report, "counts", Json(Json::object()));
+            success_message =
+                "Test suite: " + std::to_string(json_access::value_or(counts, "passed", 0)) +
+                " passed, " + std::to_string(json_access::value_or(counts, "failed", 0)) +
+                " failed, " + std::to_string(json_access::value_or(counts, "blocked", 0)) +
+                " blocked, " + std::to_string(json_access::value_or(counts, "error", 0)) +
+                " errors.";
+            for (const auto& item : report.at("entries").array_range()) {
+                const auto id = json_access::value_or(item, "id", std::string(""));
+                const auto status = json_access::value_or(item, "status", std::string(""));
                 if (status == "passed")
                     continue;
                 if (status == "failed") {
@@ -1238,20 +1316,28 @@ int tests_from_native_runtime(const Arguments& incoming)
                     passed = false;
                 } else if (status == "error") {
                     const auto before = diagnostics.size();
-                    for (const auto& finding : item.value("diagnostics", Json::array()))
-                        diagnostics.push_back(
-                            diagnostic("native.test.error", finding.value("path", "/tests/" + id),
-                                       finding.value("message", "Native Test execution failed.")));
+                    for (const auto values =
+                             json_access::value_or(item, "diagnostics", Json(Json::array()));
+                         const auto& finding : values.array_range())
+                        diagnostics.push_back(diagnostic(
+                            "native.test.error",
+                            json_access::value_or(finding, "path", "/tests/" + id),
+                            json_access::value_or(finding, "message",
+                                                  std::string("Native Test execution failed."))));
                     if (diagnostics.size() == before)
                         diagnostics.push_back(diagnostic("native.test.error", "/tests/" + id,
                                                          "Test '" + id + "' could not execute."));
                     passed = false;
                 } else if (status == "blocked") {
                     const auto before = diagnostics.size();
-                    for (const auto& item_diagnostic : item.value("diagnostics", Json::array())) {
+                    for (const auto values =
+                             json_access::value_or(item, "diagnostics", Json(Json::array()));
+                         const auto& item_diagnostic : values.array_range()) {
                         Json warning = diagnostic(
-                            "native.test.blocked", item_diagnostic.value("path", "/tests/" + id),
-                            item_diagnostic.value("message", "Test is blocked."));
+                            "native.test.blocked",
+                            json_access::value_or(item_diagnostic, "path", "/tests/" + id),
+                            json_access::value_or(item_diagnostic, "message",
+                                                  std::string("Test is blocked.")));
                         warning["severity"] = "warning";
                         diagnostics.push_back(std::move(warning));
                     }
@@ -1269,13 +1355,17 @@ int tests_from_native_runtime(const Arguments& incoming)
                     diagnostic("native.test.suite.summary", "/tests", success_message));
         } else if (!passed) {
             const auto before = diagnostics.size();
-            for (const auto& finding : report.value("diagnostics", Json::array())) {
+            for (const auto values =
+                     json_access::value_or(report, "diagnostics", Json(Json::array()));
+                 const auto& finding : values.array_range()) {
                 if (!finding.is_object() || !finding.contains("message") ||
                     !finding.at("message").is_string())
                     continue;
-                auto item = diagnostic("native.test.failed", finding.value("path", "/tests"),
-                                       finding.at("message"));
-                item["severity"] = finding.value("severity", "error");
+                auto item =
+                    diagnostic("native.test.failed",
+                               json_access::value_or(finding, "path", std::string("/tests")),
+                               finding.at("message").as<std::string>());
+                item["severity"] = json_access::value_or(finding, "severity", std::string("error"));
                 diagnostics.push_back(std::move(item));
             }
             if (diagnostics.size() == before)
@@ -1293,27 +1383,31 @@ int tests_from_native_runtime(const Arguments& incoming)
         // maintenance: a failed cache write must not falsify the Test verdict.
         const auto published = invoke_native_json(
             noveltea_tooling_publish_runtime_cache_json,
-            {{"projectRoot", root_text},
-             {"compilerIdentity", compiler_identity},
-             {"artifact", artifact},
-             {"catalog", catalog},
-             {"runtimeInputPaths", cached.value("runtimeInputPaths", Json::array())},
-             {"expectedRuntimeInputs", cached.value("runtimeInputs", Json::array())},
-             {"testInputPaths", cached.value("testInputPaths", Json::array())},
-             {"expectedTestInputs", prepared_test_inputs},
-             {"expectedSourceGeneration", catalog_source_generation},
-             {"authoringDiagnostics", cached.value("diagnostics", Json::array())}});
-        fields["runtimeCache"]["published"] = published.value("published", false);
-        if (!published.value("published", false))
-            fields["runtimeCache"]["publicationReason"] =
-                published.value("reason", "native-publication-failed");
+            Json::object({{"projectRoot", root_text},
+                          {"compilerIdentity", compiler_identity},
+                          {"artifact", artifact},
+                          {"catalog", catalog},
+                          {"runtimeInputPaths",
+                           json_access::value_or(cached, "runtimeInputPaths", Json(Json::array()))},
+                          {"expectedRuntimeInputs",
+                           json_access::value_or(cached, "runtimeInputs", Json(Json::array()))},
+                          {"testInputPaths",
+                           json_access::value_or(cached, "testInputPaths", Json(Json::array()))},
+                          {"expectedTestInputs", prepared_test_inputs},
+                          {"expectedSourceGeneration", catalog_source_generation},
+                          {"authoringDiagnostics",
+                           json_access::value_or(cached, "diagnostics", Json(Json::array()))}}));
+        fields["runtimeCache"]["published"] = json_access::value_or(published, "published", false);
+        if (!json_access::value_or(published, "published", false))
+            fields["runtimeCache"]["publicationReason"] = json_access::value_or(
+                published, "reason", std::string("native-publication-failed"));
     }
-    Json response{{"success", passed},
-                  {"exitCode", passed ? 0 : 6},
-                  {"diagnostics", diagnostics},
-                  {"projectRoot", root_text},
-                  {"native", native}};
-    response.update(fields);
+    Json response = Json::object({{"success", passed},
+                                  {"exitCode", passed ? 0 : 6},
+                                  {"diagnostics", diagnostics},
+                                  {"projectRoot", root_text},
+                                  {"native", native}});
+    response.merge_or_update(fields);
     return emit(std::move(response), args.json,
                 passed ? success_message : "Native Test execution failed.");
 }
@@ -1359,11 +1453,12 @@ int package_from_native_runtime(const Arguments& args)
                                   category == "WORKSPACE_REVISION_CONFLICT"
                               ? "/output"
                               : "/export/runtime";
-        Json response{{"success", false},
-                      {"exitCode", code},
-                      {"diagnostics", Json::array({diagnostic(category, path, message)})},
-                      {"projectRoot", root_text}};
-        response.update(fields);
+        Json response =
+            Json::object({{"success", false},
+                          {"exitCode", code},
+                          {"diagnostics", Json::array({diagnostic(category, path, message)})},
+                          {"projectRoot", root_text}});
+        response.merge_or_update(fields);
         return emit(std::move(response), args.json, message);
     };
     if (compiler_identity.empty())
@@ -1372,14 +1467,17 @@ int package_from_native_runtime(const Arguments& args)
     const auto probe = [&]() {
         return invoke_native_json(
             noveltea_tooling_probe_runtime_cache_json,
-            {{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}});
+            Json::object({{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}}));
     };
     const auto runtime =
         load_runtime(root, force_rebuild, unused_assets, shader_sources, false, args.editor_export);
     const auto& cached = runtime.cache;
-    Json cache_fields{{"runtimeCache",
-                       {{"status", cached.value("status", "unusable")},
-                        {"reason", cached.value("reason", "native-probe-failed")}}}};
+    Json cache_fields = Json::object(
+        {{"runtimeCache",
+          Json::object(
+              {{"status", json_access::value_or(cached, "status", std::string("unusable"))},
+               {"reason",
+                json_access::value_or(cached, "reason", std::string("native-probe-failed"))}})}});
     if (!runtime.cached) {
         cache_fields["runtimeCache"]["published"] = runtime.published;
         if (cached.contains("publicationReason"))
@@ -1388,11 +1486,11 @@ int package_from_native_runtime(const Arguments& args)
     if (!runtime.error.empty()) {
         auto diagnostics = runtime.diagnostics;
         diagnostics.push_back(diagnostic(runtime.error_code, "/export/runtime", runtime.error));
-        Json response{{"success", false},
-                      {"exitCode", runtime.exit_code},
-                      {"diagnostics", diagnostics},
-                      {"projectRoot", root_text}};
-        response.update(cache_fields);
+        Json response = Json::object({{"success", false},
+                                      {"exitCode", runtime.exit_code},
+                                      {"diagnostics", diagnostics},
+                                      {"projectRoot", root_text}});
+        response.merge_or_update(cache_fields);
         return emit(std::move(response), args.json, runtime.error);
     }
     const auto& artifact = runtime.artifact;
@@ -1402,17 +1500,21 @@ int package_from_native_runtime(const Arguments& args)
         return fail(70, "CLI_NATIVE_RUNTIME_CACHE_INVALID",
                     "Verified runtime cache omitted export authority.", cache_fields);
     const auto& profile = artifact.at("profile");
-    if (!requested_profile.empty() && requested_profile != profile.value("id", ""))
+    if (!requested_profile.empty() &&
+        requested_profile != json_access::value_or(profile, "id", std::string("")))
         return fail(4, "export.profile_missing",
                     "Export profile '" + requested_profile + "' does not exist.", cache_fields);
 
     Json localization_warnings = Json::array();
-    for (const auto& item : artifact.value("diagnostics", Json::array())) {
-        if (item.value("severity", "") == "warning" &&
-            item.value("code", std::string{}).starts_with("localization.export.")) {
-            Json warning = diagnostic(item.value("code", "localization.export.warning"),
-                                      item.value("path", "/export/runtime/localization"),
-                                      item.value("message", ""));
+    for (const auto values = json_access::value_or(artifact, "diagnostics", Json(Json::array()));
+         const auto& item : values.array_range()) {
+        if (json_access::value_or(item, "severity", std::string("")) == "warning" &&
+            json_access::value_or(item, "code", std::string{})
+                .starts_with("localization.export.")) {
+            Json warning = diagnostic(
+                json_access::value_or(item, "code", std::string("localization.export.warning")),
+                json_access::value_or(item, "path", std::string("/export/runtime/localization")),
+                json_access::value_or(item, "message", std::string("")));
             warning["severity"] = "warning";
             localization_warnings.push_back(std::move(warning));
         }
@@ -1422,11 +1524,11 @@ int package_from_native_runtime(const Arguments& args)
             "localization.export.warning_override_required", "/export/runtime/localization",
             "Localization quality warnings require explicit acknowledgement; pass "
             "--allow-localization-warnings to continue."));
-        Json response{{"success", false},
-                      {"exitCode", 4},
-                      {"diagnostics", std::move(localization_warnings)},
-                      {"projectRoot", root_text}};
-        response.update(cache_fields);
+        Json response = Json::object({{"success", false},
+                                      {"exitCode", 4},
+                                      {"diagnostics", std::move(localization_warnings)},
+                                      {"projectRoot", root_text}});
+        response.merge_or_update(cache_fields);
         return emit(std::move(response), args.json, "Runtime Package export was blocked.");
     }
 
@@ -1434,8 +1536,8 @@ int package_from_native_runtime(const Arguments& args)
     // File entries in the prepared package must still belong to THIS Project,
     // not an old checkout copied together with an otherwise valid cache.
     const auto& options = artifact.at("packageOptions");
-    if (options.value("kind", "") != "runtime" || !options.contains("fileEntries") ||
-        !options.at("fileEntries").is_array())
+    if (json_access::value_or(options, "kind", std::string("")) != "runtime" ||
+        !options.contains("fileEntries") || !options.at("fileEntries").is_array())
         return fail(70, "CLI_NATIVE_RUNTIME_CACHE_INVALID",
                     "Runtime Package options omitted physical source entries.", cache_fields);
     const auto canonical_root = std::filesystem::canonical(root);
@@ -1456,9 +1558,9 @@ int package_from_native_runtime(const Arguments& args)
                 return false;
         return true;
     };
-    for (const auto& entry : options.at("fileEntries")) {
+    for (const auto& entry : options.at("fileEntries").array_range()) {
         if (!entry.is_object() || !entry.contains("source") || !entry.at("source").is_string() ||
-            !confined(entry.at("source").get<std::string>()))
+            !confined(entry.at("source").as<std::string>()))
             return fail(70, "CLI_NATIVE_RUNTIME_CACHE_INVALID",
                         "Runtime Package contains a missing, external, or unsafe source path.",
                         cache_fields);
@@ -1481,14 +1583,15 @@ int package_from_native_runtime(const Arguments& args)
     };
     if (options.contains("shaderAssetRoot") &&
         (!options.at("shaderAssetRoot").is_string() ||
-         !confined_root(options.at("shaderAssetRoot").get<std::string>())))
+         !confined_root(options.at("shaderAssetRoot").as<std::string>())))
         return fail(70, "CLI_NATIVE_RUNTIME_CACHE_INVALID",
                     "Runtime Package shader sources are outside the current Project.",
                     cache_fields);
-    for (const auto& asset_root : options.value("assetRoots", Json::array())) {
+    for (const auto values = json_access::value_or(options, "assetRoots", Json(Json::array()));
+         const auto& asset_root : values.array_range()) {
         if (!asset_root.is_object() || !asset_root.contains("root") ||
             !asset_root.at("root").is_string() ||
-            !confined_root(asset_root.at("root").get<std::string>()))
+            !confined_root(asset_root.at("root").as<std::string>()))
             return fail(70, "CLI_NATIVE_RUNTIME_CACHE_INVALID",
                         "Runtime Package asset roots are outside the current Project.",
                         cache_fields);
@@ -1525,12 +1628,12 @@ int package_from_native_runtime(const Arguments& args)
 
     // Fail cheap path checks before native Project admission. Publication
     // still requires physical source authority from the current owner.
-    const auto owner =
-        native_request({{"action", "runtime-package-preparation"}, {"projectRoot", root_text}});
-    if (!owner.value("ok", false))
+    const auto owner = native_request(
+        Json::object({{"action", "runtime-package-preparation"}, {"projectRoot", root_text}}));
+    if (!json_access::value_or(owner, "ok", false))
         return native_failure(args, owner, "WORKSPACE_SOURCE_READ", "/export/runtime", 3,
                               "Native Runtime Package Project admission failed.", root_text);
-    const auto generation = owner.value("sourceGeneration", std::string{});
+    const auto generation = json_access::value_or(owner, "sourceGeneration", std::string{});
     if (generation.empty())
         return fail(70, "CLI_NATIVE_RUNTIME_CACHE_INVALID",
                     "Native package admission omitted its physical source generation.",
@@ -1597,40 +1700,46 @@ int package_from_native_runtime(const Arguments& args)
     const auto unchanged = [&]() {
         if (!package_physical_pins_current(options))
             return false;
-        const auto proof = native_request({{"action", "source-generation-proof"},
-                                           {"projectRoot", root_text},
-                                           {"expectedSourceGeneration", generation}});
-        if (!proof.value("ok", false))
+        const auto proof = native_request(Json::object({{"action", "source-generation-proof"},
+                                                        {"projectRoot", root_text},
+                                                        {"expectedSourceGeneration", generation}}));
+        if (!json_access::value_or(proof, "ok", false))
             return false;
         if (!runtime.source_generation.empty())
             return runtime_source_current(root_text, runtime.source_generation);
         const auto verified = probe();
-        return verified.value("ok", false) && verified.value("status", "") == "hit" &&
-               verified.value("artifact", Json()) == artifact;
+        return json_access::value_or(verified, "ok", false) &&
+               json_access::value_or(verified, "status", std::string("")) == "hit" &&
+               json_access::value_or(verified, "artifact", Json::null()) == artifact;
     };
     if (!unchanged())
         return fail(5, "WORKSPACE_REVISION_CONFLICT",
                     "Runtime inputs changed before package export.", cache_fields);
-    const auto written = invoke_native_json(noveltea_tooling_export_package_json,
-                                            {{"project", artifact.at("compiledProject")},
-                                             {"outputPath", path_text(staged.path)},
-                                             {"options", options}});
-    if (!written.value("ok", false) || !written.value("success", false)) {
+    const auto written =
+        invoke_native_json(noveltea_tooling_export_package_json,
+                           Json::object({{"project", artifact.at("compiledProject")},
+                                         {"outputPath", path_text(staged.path)},
+                                         {"options", options}}));
+    if (!json_access::value_or(written, "ok", false) ||
+        !json_access::value_or(written, "success", false)) {
         Json errors = Json::array();
-        for (const auto& item : written.value("diagnostics", Json::array()))
+        for (const auto values = json_access::value_or(written, "diagnostics", Json(Json::array()));
+             const auto& item : values.array_range())
             errors.push_back(diagnostic(
-                "native." + item.value("code", std::string("operation")),
-                item.value("path", std::string("/export/runtime")),
-                item.value("message", std::string("Native Runtime Package writer failed."))));
+                "native." + json_access::value_or(item, "code", std::string("operation")),
+                json_access::value_or(item, "path", std::string("/export/runtime")),
+                json_access::value_or(item, "message",
+                                      std::string("Native Runtime Package writer failed."))));
         if (errors.empty())
             errors.push_back(diagnostic(
                 "native.operation", "/",
-                written.value("error", std::string("Native Runtime Package writer failed."))));
-        Json response{{"success", false},
-                      {"exitCode", 6},
-                      {"diagnostics", std::move(errors)},
-                      {"projectRoot", root_text}};
-        response.update(cache_fields);
+                json_access::value_or(written, "error",
+                                      std::string("Native Runtime Package writer failed."))));
+        Json response = Json::object({{"success", false},
+                                      {"exitCode", 6},
+                                      {"diagnostics", std::move(errors)},
+                                      {"projectRoot", root_text}});
+        response.merge_or_update(cache_fields);
         return emit(std::move(response), args.json, "Runtime Package export failed.");
     }
     // Acceptance-only crash window: staged ZIP exists, but publication has
@@ -1666,23 +1775,26 @@ int package_from_native_runtime(const Arguments& args)
                     "Runtime Package publication failed: " + error.message(), cache_fields);
     staged.path.clear();
     Json result_diagnostics = project_diagnostics(owner);
-    for (const auto& item : artifact.value("diagnostics", Json::array()))
-        if (item.value("code", "") == "model.vrm_attribution")
+    for (const auto values = json_access::value_or(artifact, "diagnostics", Json(Json::array()));
+         const auto& item : values.array_range())
+        if (json_access::value_or(item, "code", std::string("")) == "model.vrm_attribution")
             result_diagnostics.push_back(item);
-    for (const auto& item : written.value("diagnostics", Json::array())) {
-        auto finding = diagnostic("native." + item.value("code", std::string("operation")),
-                                  item.value("path", std::string("/export/runtime")),
-                                  item.value("message", std::string{}));
-        finding["severity"] = item.value("severity", std::string("warning"));
+    for (const auto values = json_access::value_or(written, "diagnostics", Json(Json::array()));
+         const auto& item : values.array_range()) {
+        auto finding =
+            diagnostic("native." + json_access::value_or(item, "code", std::string("operation")),
+                       json_access::value_or(item, "path", std::string("/export/runtime")),
+                       json_access::value_or(item, "message", std::string{}));
+        finding["severity"] = json_access::value_or(item, "severity", std::string("warning"));
         result_diagnostics.push_back(std::move(finding));
     }
-    Json response{{"success", true},
-                  {"exitCode", 0},
-                  {"diagnostics", std::move(result_diagnostics)},
-                  {"projectRoot", root_text},
-                  {"native", written}};
+    Json response = Json::object({{"success", true},
+                                  {"exitCode", 0},
+                                  {"diagnostics", std::move(result_diagnostics)},
+                                  {"projectRoot", root_text},
+                                  {"native", written}});
     if (!runtime.cached)
-        response.update(cache_fields);
+        response.merge_or_update(cache_fields);
     return emit(std::move(response), args.json, "NovelTea package export succeeded.");
 }
 
@@ -1691,9 +1803,10 @@ int package_from_native_runtime(const Arguments& args)
 void append_material_reflection_diagnostics(Json& diagnostics, const Json& compiled,
                                             const Json& materials)
 {
-    for (const auto& finding :
-         noveltea::tooling::material_reflection_diagnostics(compiled, materials))
-        diagnostics.push_back(Json::parse(finding.dump()));
+    const auto findings = noveltea::tooling::material_reflection_diagnostics(
+        json_access::to_sorted(compiled), json_access::to_sorted(materials));
+    for (const auto& finding : findings.array_range())
+        diagnostics.push_back(json_access::to_ordered(finding));
 }
 
 int shaders_compile(const Arguments& args)
@@ -1712,7 +1825,8 @@ int shaders_compile(const Arguments& args)
             const auto& variant = args.command[i];
             if (variant != "glsl-330" && variant != "essl-300" && variant != "metal")
                 throw std::invalid_argument("Unknown shader variant '" + variant + "'.");
-            if (std::find(variants.begin(), variants.end(), variant) == variants.end())
+            if (std::find(variants.array_range().begin(), variants.array_range().end(), variant) ==
+                variants.array_range().end())
                 variants.push_back(variant);
         } else {
             throw std::invalid_argument("Unknown command option '" + option + "'.");
@@ -1725,23 +1839,23 @@ int shaders_compile(const Arguments& args)
         return missing_project(args);
     const auto root_text = path_text(root);
     const auto fail = [&](const std::string& code, const std::string& message, int exit_code) {
-        return emit({{"success", false},
-                     {"exitCode", exit_code},
-                     {"diagnostics", Json::array({diagnostic(code, "/", message)})},
-                     {"projectRoot", root_text}},
+        return emit(Json::object({{"success", false},
+                                  {"exitCode", exit_code},
+                                  {"diagnostics", Json::array({diagnostic(code, "/", message)})},
+                                  {"projectRoot", root_text}}),
                     args.json, message);
     };
-    const auto admitted = native_request({{"action", "project-validate"},
-                                          {"projectRoot", root_text},
-                                          {"includeFontCoverageInputs", true}});
-    if (!admitted.value("ok", false))
+    const auto admitted = native_request(Json::object({{"action", "project-validate"},
+                                                       {"projectRoot", root_text},
+                                                       {"includeFontCoverageInputs", true}}));
+    if (!json_access::value_or(admitted, "ok", false))
         return native_failure(args, admitted, "WORKSPACE_SOURCE_READ", "/", 3,
                               "Native shader Project admission failed.", root_text);
-    if (!admitted.value("valid", false))
-        return emit({{"success", false},
-                     {"exitCode", 4},
-                     {"diagnostics", project_diagnostics(admitted)},
-                     {"projectRoot", root_text}},
+    if (!json_access::value_or(admitted, "valid", false))
+        return emit(Json::object({{"success", false},
+                                  {"exitCode", 4},
+                                  {"diagnostics", project_diagnostics(admitted)},
+                                  {"projectRoot", root_text}}),
                     args.json, "Native shader Project admission failed.");
     if (!admitted.contains("materialCompilerPrograms") ||
         !admitted.at("materialCompilerPrograms").is_object() ||
@@ -1750,77 +1864,87 @@ int shaders_compile(const Arguments& args)
         !admitted.contains("sourceGeneration") || !admitted.at("sourceGeneration").is_string())
         return fail("CLI_INTERNAL", "Native shader preparation omitted Material authority.", 70);
     const auto generation = admitted.at("sourceGeneration");
-    const auto prepared =
-        native_request({{"action", "shader-preparation"}, {"projectRoot", root_text}});
-    if (!prepared.value("ok", false))
+    const auto prepared = native_request(
+        Json::object({{"action", "shader-preparation"}, {"projectRoot", root_text}}));
+    if (!json_access::value_or(prepared, "ok", false))
         return native_failure(args, prepared, "WORKSPACE_SOURCE_READ", "/", 3,
                               "Native shader source preparation failed.", root_text);
-    if (prepared.value("sourceGeneration", std::string{}) != generation.get<std::string>() ||
+    if (json_access::value_or(prepared, "sourceGeneration", std::string{}) !=
+            generation.as<std::string>() ||
         !prepared.contains("sourceOverlays") || !prepared.at("sourceOverlays").is_object())
         return fail("WORKSPACE_REVISION_CONFLICT",
                     "Project sources changed during shader admission.", 3);
     const auto prove = [&]() {
-        return native_request({{"action", "source-generation-proof"},
-                               {"projectRoot", root_text},
-                               {"expectedSourceGeneration", generation}})
-            .value("ok", false);
+        return json_access::value_or(
+            native_request(Json::object({{"action", "source-generation-proof"},
+                                         {"projectRoot", root_text},
+                                         {"expectedSourceGeneration", generation}})),
+            "ok", false);
     };
     if (!prove())
         return fail("WORKSPACE_REVISION_CONFLICT", "Project sources changed before compilation.",
                     3);
 
     const auto& programs = admitted.at("materialCompilerPrograms");
-    Json compiled = Json{{"ok", true},
-                         {"success", true},
-                         {"diagnostics", Json::array()},
-                         {"outputs", Json::array()}};
+    Json compiled = Json(Json::object({{"ok", true},
+                                       {"success", true},
+                                       {"diagnostics", Json::array()},
+                                       {"outputs", Json::array()}}));
     if (!programs.empty())
         compiled = native_material_compile(root_text, programs, variants, force_rebuild,
                                            prepared.at("sourceOverlays"),
                                            admitted.at("materialEffectiveInputs"));
     Json diagnostics = project_diagnostics(admitted);
-    for (const auto& item : compiled.value("diagnostics", Json::array())) {
-        auto finding = diagnostic("native." + item.value("code", std::string("operation")),
-                                  item.value("path", item.value("sourcePath", std::string("/"))),
-                                  item.value("message", std::string{}));
-        finding["severity"] = item.value("severity", std::string("error"));
+    for (const auto values = json_access::value_or(compiled, "diagnostics", Json(Json::array()));
+         const auto& item : values.array_range()) {
+        auto finding = diagnostic(
+            "native." + json_access::value_or(item, "code", std::string("operation")),
+            json_access::value_or(item, "path",
+                                  json_access::value_or(item, "sourcePath", std::string("/"))),
+            json_access::value_or(item, "message", std::string{}));
+        finding["severity"] = json_access::value_or(item, "severity", std::string("error"));
         diagnostics.push_back(std::move(finding));
     }
-    if (!compiled.value("ok", false) || !compiled.value("success", false)) {
-        if (compiled.value("diagnostics", Json::array()).empty())
+    if (!json_access::value_or(compiled, "ok", false) ||
+        !json_access::value_or(compiled, "success", false)) {
+        if (json_access::value_or(compiled, "diagnostics", Json(Json::array())).empty())
             diagnostics.push_back(diagnostic(
                 "native.operation", "/",
-                compiled.value("error", std::string("Native shader compilation failed."))));
+                json_access::value_or(compiled, "error",
+                                      std::string("Native shader compilation failed."))));
     } else
         append_material_reflection_diagnostics(diagnostics, compiled,
                                                admitted.at("materialEffectiveInputs"));
     if (!prove())
         return fail("WORKSPACE_REVISION_CONFLICT", "Project sources changed during compilation.",
                     3);
-    const bool failed = std::any_of(diagnostics.begin(), diagnostics.end(), [](const Json& item) {
-        return item.value("severity", "error") == "error";
-    });
-    const bool native_error =
-        std::any_of(diagnostics.begin(), diagnostics.end(), [](const Json& item) {
-            return item.value("severity", "error") == "error" &&
-                   item.value("code", std::string{}).starts_with("native.");
+    const bool failed = std::any_of(
+        diagnostics.array_range().begin(), diagnostics.array_range().end(), [](const Json& item) {
+            return json_access::value_or(item, "severity", std::string("error")) == "error";
         });
-    Json response{{"success", !failed},
-                  {"exitCode", failed ? (native_error ? 6 : 4) : 0},
-                  {"diagnostics", diagnostics},
-                  {"projectRoot", root_text}};
+    const bool native_error = std::any_of(
+        diagnostics.array_range().begin(), diagnostics.array_range().end(), [](const Json& item) {
+            return json_access::value_or(item, "severity", std::string("error")) == "error" &&
+                   json_access::value_or(item, "code", std::string{}).starts_with("native.");
+        });
+    Json response = Json::object({{"success", !failed},
+                                  {"exitCode", failed ? (native_error ? 6 : 4) : 0},
+                                  {"diagnostics", diagnostics},
+                                  {"projectRoot", root_text}});
     if (!failed) {
         // Aliases are needed for per-Material reflection, but are not
         // independent shader programs in the public compiler response.
         std::set<std::string> requested_programs;
-        for (const auto& [material_id, collection] : programs.items())
-            for (const auto& [program_id, program] : collection.items())
+        for (const auto& [material_id, collection] : programs.object_range())
+            for (const auto& [program_id, program] : collection.object_range())
                 requested_programs.insert(shader_program_id(
                     program, program_id,
-                    admitted.at("materialEffectiveInputs").at(material_id).value("custom", false)));
+                    json_access::value_or(admitted.at("materialEffectiveInputs").at(material_id),
+                                          "custom", false)));
         Json unique_outputs = Json::array();
-        for (const auto& output : compiled.at("outputs"))
-            if (requested_programs.contains(output.value("program", std::string{})))
+        for (const auto& output : compiled.at("outputs").array_range())
+            if (requested_programs.contains(
+                    json_access::value_or(output, "program", std::string{})))
                 unique_outputs.push_back(output);
         compiled["outputs"] = std::move(unique_outputs);
         response["native"] = std::move(compiled);
@@ -1832,10 +1956,11 @@ int shaders_compile(const Arguments& args)
 int validation_source_failure(const Arguments& args, const std::string& root,
                               const std::string& message)
 {
-    return emit({{"success", false},
-                 {"exitCode", 4},
-                 {"diagnostics", Json::array({diagnostic("WORKSPACE_SOURCE_READ", "/", message)})},
-                 {"projectRoot", root}},
+    return emit(Json::object({{"success", false},
+                              {"exitCode", 4},
+                              {"diagnostics",
+                               Json::array({diagnostic("WORKSPACE_SOURCE_READ", "/", message)})},
+                              {"projectRoot", root}}),
                 args.json, message);
 }
 
@@ -1904,13 +2029,11 @@ int inspect(const Arguments& args)
         return failure(args.json, 3, "WORKSPACE_NOT_FOUND", "/project.yaml", message, message);
     }
     const auto root_text = path_text(root);
-    const auto request = Json{
-        {"action", "entity-inspect"},
-        {"projectRoot", root_text},
-        {"collection", collection},
-        {"id", id},
-        {"provenance",
-         provenance}}.dump();
+    const auto request = json_access::dump(Json::object({{"action", "entity-inspect"},
+                                                         {"projectRoot", root_text},
+                                                         {"collection", collection},
+                                                         {"id", id},
+                                                         {"provenance", provenance}}));
     // Execute once: response-size retries must not observe a different source generation.
     std::vector<std::uint8_t> buffer(16 * 1024 * 1024);
     const auto size = noveltea_tooling_native_project_commands_json(
@@ -1918,17 +2041,23 @@ int inspect(const Arguments& args)
         buffer.size());
     if (size > buffer.size())
         throw std::runtime_error("Native Project response exceeds the CLI response limit.");
-    const auto response =
-        Json::parse(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size));
+    const auto response = json_access::parse_ordered(
+                              std::string_view(reinterpret_cast<const char*>(buffer.data()), size))
+                              .value();
     auto diagnostics = project_diagnostics(response);
-    if (!response.value("ok", false)) {
+    if (!json_access::value_or(response, "ok", false)) {
         Json errors = Json::array();
-        for (const auto& item : response.value("diagnostics", Json::array()))
-            if (item.value("severity", "") == "error")
-                errors.push_back(diagnostic(item.at("code"), item.at("path"), item.at("message")));
+        for (const auto values =
+                 json_access::value_or(response, "diagnostics", Json(Json::array()));
+             const auto& item : values.array_range())
+            if (json_access::value_or(item, "severity", std::string("")) == "error")
+                errors.push_back(diagnostic(item.at("code").as<std::string>(),
+                                            item.at("path").as<std::string>(),
+                                            item.at("message").as<std::string>()));
         const auto message =
-            response.value("error", errors.empty() ? std::string("Native Project read failed.")
-                                                   : errors[0].at("message").get<std::string>());
+            json_access::value_or(response, "error",
+                                  errors.empty() ? std::string("Native Project read failed.")
+                                                 : errors[0].at("message").as<std::string>());
         const bool missing = std::regex_search(
             message,
             std::regex("does not exist|cannot read .* source|unknown record", std::regex::icase));
@@ -1942,53 +2071,54 @@ int inspect(const Arguments& args)
             errors.push_back(
                 diagnostic(missing ? "authoring.entity.not_found" : "WORKSPACE_SOURCE_READ",
                            diagnostic_path, message));
-        for (const auto& item : diagnostics)
+        for (const auto& item : diagnostics.array_range())
             errors.push_back(item);
-        int code = response.value("exitCode", 0);
+        int code = json_access::value_or(response, "exitCode", 0);
         if (code < 3 || code > 6) {
             code = 4;
-            for (const auto& item : errors)
-                if (item.at("code").get<std::string>().starts_with("WORKSPACE_"))
+            for (const auto& item : errors.array_range())
+                if (item.at("code").as<std::string>().starts_with("WORKSPACE_"))
                     code = 3;
-            for (const auto& item : errors)
+            for (const auto& item : errors.array_range())
                 if (item.at("code") == "WORKSPACE_TRANSACTION_RECOVERY_CONFLICT")
                     code = 5;
         }
-        Json failed{{"success", false},
-                    {"exitCode", code},
-                    {"diagnostics", errors},
-                    {"projectRoot", root_text}};
+        Json failed = Json::object({{"success", false},
+                                    {"exitCode", code},
+                                    {"diagnostics", errors},
+                                    {"projectRoot", root_text}});
         // A stale authored binding is a validation failure, not a failure to
         // inspect the underlying model. Retain the new revision and selectors
         // so the author can explicitly repair the binding.
         if (response.contains("fields") && response.at("fields").contains("model")) {
-            failed.update(response.at("fields"));
-            return emit(std::move(failed), args.json, response.at("fields").dump(2));
+            failed.merge_or_update(response.at("fields"));
+            return emit(std::move(failed), args.json,
+                        json_access::dump_pretty(response.at("fields"), 2));
         }
         return emit(std::move(failed), args.json, message);
     }
     const auto& fields = response.at("fields");
-    Json result{{"success", true},
-                {"exitCode", 0},
-                {"diagnostics", diagnostics},
-                {"projectRoot", root_text}};
-    result.update(fields);
-    auto human =
-        provenance ? Json{{"record", fields.at("record")}, {"provenance", fields.at("provenance")}}
-                   : fields.at("record");
+    Json result = Json::object({{"success", true},
+                                {"exitCode", 0},
+                                {"diagnostics", diagnostics},
+                                {"projectRoot", root_text}});
+    result.merge_or_update(fields);
+    auto human = provenance ? Json(Json::object({{"record", fields.at("record")},
+                                                 {"provenance", fields.at("provenance")}}))
+                            : fields.at("record");
     if (fields.contains("model"))
-        human = {{"record", fields.at("record")}, {"model", fields.at("model")}};
+        human = Json::object({{"record", fields.at("record")}, {"model", fields.at("model")}});
     if (fields.contains("model") && !diagnostics.empty())
         human["diagnostics"] = diagnostics;
     if (provenance && fields.contains("model"))
         human["provenance"] = fields.at("provenance");
-    return emit(std::move(result), args.json, human.dump(2));
+    return emit(std::move(result), args.json, json_access::dump_pretty(human, 2));
 }
 
 int project_read(const Arguments& args, std::string action,
                  const WorkingValidationView* working_view = nullptr)
 {
-    Json request{{"action", action}};
+    Json request = Json::object({{"action", action}});
     if (action == "project-validate") {
         request["includeFontCoverageInputs"] = true;
         request["compactValidationResponse"] = true;
@@ -2047,10 +2177,11 @@ int project_read(const Arguments& args, std::string action,
 #endif
     auto response = native_request(request);
     if (action == "project-validate") {
-        if (!response.value("ok", false) && response.value("kind", std::string{}) == "conflict" &&
-            (response.value("error", std::string{}) ==
+        if (!json_access::value_or(response, "ok", false) &&
+            json_access::value_or(response, "kind", std::string{}) == "conflict" &&
+            (json_access::value_or(response, "error", std::string{}) ==
                  "Project sources changed during validation preparation." ||
-             response.value("error", std::string{}) ==
+             json_access::value_or(response, "error", std::string{}) ==
                  "Project source generation cannot be pinned.")) {
             // A lost host journal can revoke the source-generation proof
             // either before or during native validation. The first valid
@@ -2060,9 +2191,9 @@ int project_read(const Arguments& args, std::string action,
             // authority. A second conflict remains visible to the caller.
             response = native_request(request);
         }
-        Json work_profile = response.value("work", Json::object());
+        Json work_profile = json_access::value_or(response, "work", Json(Json::object()));
         if (profile_work)
-            work_profile["residentWarm"] = response.value("warm", false);
+            work_profile["residentWarm"] = json_access::value_or(response, "warm", false);
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
         if (profile_work)
             work_profile["nativeRequestMicros"] =
@@ -2070,37 +2201,43 @@ int project_read(const Arguments& args, std::string action,
                     std::chrono::steady_clock::now() - native_started)
                     .count();
 #endif
-        if (!response.value("ok", false) && response.value("kind", std::string{}) == "conflict") {
-            const auto message =
-                response.value("error", std::string("Project sources changed during validation."));
+        if (!json_access::value_or(response, "ok", false) &&
+            json_access::value_or(response, "kind", std::string{}) == "conflict") {
+            const auto message = json_access::value_or(
+                response, "error", std::string("Project sources changed during validation."));
             return failure(args.json, 5, "WORKSPACE_REVISION_CONFLICT", "/", message, message);
         }
-        if (!response.value("ok", false) &&
-            (response.value("error", std::string{})
+        if (!json_access::value_or(response, "ok", false) &&
+            (json_access::value_or(response, "error", std::string{})
                  .starts_with("Portable Project source is missing:") ||
-             response.value("error", std::string{}).starts_with("Project source escapes root:"))) {
+             json_access::value_or(response, "error", std::string{})
+                 .starts_with("Project source escapes root:"))) {
             // A safely rejected filesystem escape is an authored source
             // error, not an unavailable CLI runtime. In particular, an
             // invalid symlink must never abort the macOS broker process.
-            const auto message = response.at("error").get<std::string>();
+            const auto message = response.at("error").as<std::string>();
             return validation_source_failure(args, root_text, message);
         }
-        if (!response.value("ok", false) || !response.contains("semanticValid") ||
-            !response.at("semanticValid").is_boolean() || !response.contains("cliDiagnostics") ||
+        if (!json_access::value_or(response, "ok", false) || !response.contains("semanticValid") ||
+            !response.at("semanticValid").is_bool() || !response.contains("cliDiagnostics") ||
             !response.at("cliDiagnostics").is_array()) {
-            const auto message = response.value(
-                "error", std::string("Native Project validation returned an invalid response."));
+            const auto message = json_access::value_or(
+                response, "error",
+                std::string("Native Project validation returned an invalid response."));
             return failure(args.json, 70, "NATIVE_PROJECT_VALIDATION_UNAVAILABLE", "/", message,
                            message);
         }
         auto diagnostics = normalize_project_diagnostics(std::move(response["cliDiagnostics"]));
-        const bool semantic_valid = response.at("semanticValid").get<bool>();
+        const bool semantic_valid = response.at("semanticValid").as<bool>();
         const bool workspace =
             !semantic_valid &&
-            std::any_of(diagnostics.begin(), diagnostics.end(), [](const Json& item) {
-                return item.value("severity", "error") == "error" &&
-                       item.value("code", std::string{}).starts_with("WORKSPACE_");
-            });
+            std::any_of(diagnostics.array_range().begin(), diagnostics.array_range().end(),
+                        [](const Json& item) {
+                            return json_access::value_or(item, "severity", std::string("error")) ==
+                                       "error" &&
+                                   json_access::value_or(item, "code", std::string{})
+                                       .starts_with("WORKSPACE_");
+                        });
         if (semantic_valid) {
             if (!response.contains("sourceGeneration") ||
                 !response.at("sourceGeneration").is_string() ||
@@ -2109,14 +2246,14 @@ int project_read(const Arguments& args, std::string action,
                 return failure(args.json, 70, "NATIVE_PROJECT_VALIDATION_UNAVAILABLE", "/",
                                "Native validation omitted downstream or generation authority.",
                                "Native validation omitted downstream or generation authority.");
-            for (auto& item : response.at("downstreamDiagnostics")) {
-                if (item.value("code", std::string{}) == "source.portable")
+            for (auto& item : response.at("downstreamDiagnostics").array_range()) {
+                if (json_access::value_or(item, "code", std::string{}) == "source.portable")
                     item["code"] = "WORKSPACE_SOURCE_READ";
                 // A downstream compiler can already know the physical source
                 // location (e.g. a missing include in a shader). Preserve that
                 // authority instead of resolving its path as a YAML pointer.
                 if (item.contains("sourcePath")) {
-                    item["sourceUrl"] = item.at("sourcePath");
+                    item["sourceUrl"] = Json(item.at("sourcePath"));
                     item.erase("sourcePath");
                 }
                 diagnostics.push_back(std::move(item));
@@ -2124,24 +2261,27 @@ int project_read(const Arguments& args, std::string action,
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
             const auto proof_started = std::chrono::steady_clock::now();
 #endif
-            if (!response.value("finalSourceGenerationProven", false)) {
-                const auto proof =
-                    native_request({{"action", "validation-source-generation-proof"},
-                                    {"projectRoot", root_text},
-                                    {"expectedSourceGeneration", response.at("sourceGeneration")}});
-                if (!proof.value("ok", false))
-                    return failure(
-                        args.json, 5, "WORKSPACE_REVISION_CONFLICT", "/",
-                        proof.value("error",
-                                    std::string("Project sources changed during validation.")),
-                        "Project sources changed during validation.");
+            if (!json_access::value_or(response, "finalSourceGenerationProven", false)) {
+                const auto proof = native_request(
+                    Json::object({{"action", "validation-source-generation-proof"},
+                                  {"projectRoot", root_text},
+                                  {"expectedSourceGeneration", response.at("sourceGeneration")}}));
+                if (!json_access::value_or(proof, "ok", false))
+                    return failure(args.json, 5, "WORKSPACE_REVISION_CONFLICT", "/",
+                                   json_access::value_or(
+                                       proof, "error",
+                                       std::string("Project sources changed during validation.")),
+                                   "Project sources changed during validation.");
                 if (profile_work && work_profile.contains("endToEnd") && proof.contains("work") &&
                     proof.at("work").is_object()) {
-                    for (auto& [key, value] : work_profile["endToEnd"].items())
-                        if (value.is_number_unsigned() && proof.at("work").contains(key) &&
-                            proof.at("work").at(key).is_number_unsigned())
-                            value = value.get<std::size_t>() +
-                                    proof.at("work").at(key).get<std::size_t>();
+                    for (auto& member : work_profile["endToEnd"].object_range()) {
+                        const auto& key = member.key();
+                        auto& value = member.value();
+                        if (value.is_uint64() && proof.at("work").contains(key) &&
+                            proof.at("work").at(key).is_uint64())
+                            value = value.as<std::size_t>() +
+                                    proof.at("work").at(key).as<std::size_t>();
+                    }
                 }
             }
             if (profile_work)
@@ -2149,8 +2289,10 @@ int project_read(const Arguments& args, std::string action,
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
             if (profile_work)
                 work_profile["finalProofRequestMicros"] =
-                    response.value("finalSourceGenerationProven", false)
-                        ? response.value("work", Json::object()).value("finalProofRequestMicros", 0)
+                    json_access::value_or(response, "finalSourceGenerationProven", false)
+                        ? json_access::value_or(
+                              json_access::value_or(response, "work", Json(Json::object())),
+                              "finalProofRequestMicros", 0)
                         : static_cast<int>(std::chrono::duration_cast<std::chrono::microseconds>(
                                                std::chrono::steady_clock::now() - proof_started)
                                                .count());
@@ -2159,10 +2301,11 @@ int project_read(const Arguments& args, std::string action,
             std::map<std::string, std::size_t, std::less<>> path_indices;
             std::vector<std::pair<std::size_t, std::size_t>> indices;
             for (std::size_t i = 0; i < diagnostics.size(); ++i) {
-                const auto source_url = diagnostics[i].value("sourceUrl", std::string{});
+                const auto source_url =
+                    json_access::value_or(diagnostics[i], "sourceUrl", std::string{});
                 if (source_url.empty() ||
                     (!diagnostics[i].contains("line") && source_url.ends_with(".yaml"))) {
-                    const auto& pointer = diagnostics[i].at("path").get_ref<const std::string&>();
+                    const auto pointer = diagnostics[i].at("path").as<std::string>();
                     const auto [entry, inserted] = path_indices.try_emplace(pointer, paths.size());
                     if (inserted)
                         paths.push_back(pointer);
@@ -2173,13 +2316,14 @@ int project_read(const Arguments& args, std::string action,
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
                 const auto locations_started = std::chrono::steady_clock::now();
 #endif
-                const auto locations =
-                    native_request({{"action", "project-diagnostic-locations"},
-                                    {"projectRoot", root_text},
-                                    {"expectedSourceGeneration", response.at("sourceGeneration")},
-                                    {"paths", paths},
-                                    {"profileWork", profile_work}});
-                if (!locations.value("ok", false) || !locations.contains("locations") ||
+                const auto locations = native_request(
+                    Json::object({{"action", "project-diagnostic-locations"},
+                                  {"projectRoot", root_text},
+                                  {"expectedSourceGeneration", response.at("sourceGeneration")},
+                                  {"paths", paths},
+                                  {"profileWork", profile_work}}));
+                if (!json_access::value_or(locations, "ok", false) ||
+                    !locations.contains("locations") ||
                     locations.at("locations").size() != paths.size())
                     return failure(args.json, 5, "WORKSPACE_REVISION_CONFLICT", "/",
                                    "Project sources changed during diagnostic source lookup.",
@@ -2191,7 +2335,7 @@ int project_read(const Arguments& args, std::string action,
                                 locations.at("locations")[location_index].at(field);
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
                 if (profile_work) {
-                    auto work = locations.value("work", Json::object());
+                    auto work = json_access::value_or(locations, "work", Json(Json::object()));
                     work["findings"] = indices.size();
                     work["uniquePaths"] = paths.size();
                     work["micros"] = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -2202,14 +2346,16 @@ int project_read(const Arguments& args, std::string action,
 #endif
             }
         }
-        const bool errors =
-            std::any_of(diagnostics.begin(), diagnostics.end(), [](const Json& item) {
-                return item.value("severity", "error") == "error";
+        const bool errors = std::any_of(
+            diagnostics.array_range().begin(), diagnostics.array_range().end(),
+            [](const Json& item) {
+                return json_access::value_or(item, "severity", std::string("error")) == "error";
             });
-        const bool native_error =
-            std::any_of(diagnostics.begin(), diagnostics.end(), [](const Json& item) {
-                const auto code = item.value("code", std::string{});
-                return item.value("severity", "error") == "error" &&
+        const bool native_error = std::any_of(
+            diagnostics.array_range().begin(), diagnostics.array_range().end(),
+            [](const Json& item) {
+                const auto code = json_access::value_or(item, "code", std::string{});
+                return json_access::value_or(item, "severity", std::string("error")) == "error" &&
                        (code.starts_with("native.") || code == "localization.font_coverage");
             });
         const bool valid = semantic_valid && !errors;
@@ -2217,10 +2363,10 @@ int project_read(const Arguments& args, std::string action,
             if (const auto stale = working_view->stale_reason())
                 return failure(args.json, 5, "WORKING_SOURCE_CHANGED", "/.noveltea/editor/working",
                                *stale, *stale);
-            for (auto& item : diagnostics) {
+            for (auto& item : diagnostics.array_range()) {
                 if (!item.contains("sourceUrl") || !item.at("sourceUrl").is_string())
                     continue;
-                const auto source = item.at("sourceUrl").get<std::string>();
+                const auto source = item.at("sourceUrl").as<std::string>();
                 if (!source.starts_with("project:/"))
                     continue;
                 const auto relative = source.substr(9);
@@ -2231,14 +2377,14 @@ int project_read(const Arguments& args, std::string action,
                         "project:/.noveltea/editor/working/deletions/" + relative + ".delete.json";
             }
         }
-        Json output{
-            {"success", valid},
-            {"exitCode", valid          ? 0
-                         : workspace    ? 3
-                         : native_error ? 6
-                                        : 4},
-            {"diagnostics", std::move(diagnostics)},
-            {"projectRoot", working_view ? path_text(working_view->original_root) : root_text}};
+        Json output = Json::object(
+            {{"success", valid},
+             {"exitCode", valid          ? 0
+                          : workspace    ? 3
+                          : native_error ? 6
+                                         : 4},
+             {"diagnostics", std::move(diagnostics)},
+             {"projectRoot", working_view ? path_text(working_view->original_root) : root_text}});
         if (working_view)
             output["working"] = true;
         if (profile_work && work_profile.is_object())
@@ -2246,8 +2392,9 @@ int project_read(const Arguments& args, std::string action,
         return emit(std::move(output), args.json,
                     valid ? "NovelTea validate succeeded." : "NovelTea validate failed.", true);
     }
-    if (!response.value("ok", false)) {
-        const auto message = response.value("error", std::string("Native Project read failed."));
+    if (!json_access::value_or(response, "ok", false)) {
+        const auto message =
+            json_access::value_or(response, "error", std::string("Native Project read failed."));
         const bool missing =
             (action == "entity-usages") &&
             std::regex_search(message,
@@ -2259,19 +2406,20 @@ int project_read(const Arguments& args, std::string action,
     }
     Json fields = Json::object();
     if (action == "entity-usages") {
-        fields = {{"collection", response.at("collection")},
-                  {"id", response.at("id")},
-                  {"usages", response.at("usages")}};
+        fields = Json::object({{"collection", response.at("collection")},
+                               {"id", response.at("id")},
+                               {"usages", response.at("usages")}});
     } else if (action == "localization-view") {
-        fields = {{"locale", response.at("locale")}, {"messages", response.at("messages")}};
+        fields = Json::object(
+            {{"locale", response.at("locale")}, {"messages", response.at("messages")}});
         if (response.contains("statusFilter") && !response.at("statusFilter").is_null() &&
             response.at("statusFilter") != "")
             fields["statusFilter"] = response.at("statusFilter");
-        human = "Localization view for " + response.at("locale").get<std::string>() + ": " +
+        human = "Localization view for " + response.at("locale").as<std::string>() + ": " +
                 std::to_string(response.at("messages").size()) + " Message(s).";
     } else {
         fields = response.at("fields");
-        human = response.value("humanSuccess", std::string{});
+        human = json_access::value_or(response, "humanSuccess", std::string{});
     }
     return native_success(args, fields, human, root_text, project_diagnostics(response));
 }
@@ -2301,7 +2449,8 @@ int project_lifecycle(const Arguments& args)
         if (name.empty())
             throw std::invalid_argument("Required option '--name' was not supplied.");
         path = absolute_path(c[2]);
-        request = {{"action", "project-create"}, {"projectRoot", path}, {"name", name}};
+        request =
+            Json::object({{"action", "project-create"}, {"projectRoot", path}, {"name", name}});
     } else if (operation == "import") {
         if (!args.project.empty())
             throw std::invalid_argument(
@@ -2314,9 +2463,9 @@ int project_lifecycle(const Arguments& args)
         if (c[3].starts_with("--"))
             throw std::invalid_argument("Project destination directory is required.");
         path = absolute_path(c[2]);
-        request = {{"action", "project-import"},
-                   {"bundlePath", path},
-                   {"destination", absolute_path(c[3])}};
+        request = Json::object({{"action", "project-import"},
+                                {"bundlePath", path},
+                                {"destination", absolute_path(c[3])}});
     } else {
         std::string output;
         for (std::size_t i = 2; i < c.size(); ++i) {
@@ -2334,12 +2483,12 @@ int project_lifecycle(const Arguments& args)
         const auto root = project_root(args.project);
         if (root.empty())
             return missing_project(args);
-        request = {
-            {"action", "project-export"}, {"projectRoot", path_text(root)}, {"outputPath", path}};
+        request = Json::object(
+            {{"action", "project-export"}, {"projectRoot", path_text(root)}, {"outputPath", path}});
     }
     const auto response = native_request(request);
-    if (!response.value("ok", false)) {
-        const auto kind = response.value("kind", std::string{});
+    if (!json_access::value_or(response, "ok", false)) {
+        const auto kind = json_access::value_or(response, "kind", std::string{});
         std::string code;
         int status = 5;
         if (operation == "create") {
@@ -2362,26 +2511,26 @@ int project_lifecycle(const Arguments& args)
     }
     if (operation == "create")
         return native_success(args,
-                              {{"projectRoot", response.at("projectRoot")},
-                               {"projectFilePath", response.at("projectFilePath")},
-                               {"projectId", response.at("projectId")}},
+                              Json::object({{"projectRoot", response.at("projectRoot")},
+                                            {"projectFilePath", response.at("projectFilePath")},
+                                            {"projectId", response.at("projectId")}}),
                               "Created NovelTea project at " +
-                                  response.at("projectRoot").get<std::string>() + ".");
+                                  response.at("projectRoot").as<std::string>() + ".");
     if (operation == "import")
-        return native_success(args,
-                              {{"projectRoot", response.at("projectRoot")},
-                               {"projectFilePath", response.at("projectFilePath")},
-                               {"bundleSchema", response.at("manifest").at("schema")},
-                               {"bundleVersion", response.at("manifest").at("version")}},
-                              "Imported NovelTea project to " +
-                                  response.at("projectRoot").get<std::string>() + ".");
-    const auto output = response.at("outputPath").get<std::string>();
+        return native_success(
+            args,
+            Json::object({{"projectRoot", response.at("projectRoot")},
+                          {"projectFilePath", response.at("projectFilePath")},
+                          {"bundleSchema", response.at("manifest").at("schema")},
+                          {"bundleVersion", response.at("manifest").at("version")}}),
+            "Imported NovelTea project to " + response.at("projectRoot").as<std::string>() + ".");
+    const auto output = response.at("outputPath").as<std::string>();
     return native_success(args,
-                          {{"projectRoot", request.at("projectRoot")},
-                           {"outputPath", output},
-                           {"bundleSchema", response.at("manifest").at("schema")},
-                           {"bundleVersion", response.at("manifest").at("version")},
-                           {"fileCount", response.at("manifest").at("files").size()}},
+                          Json::object({{"projectRoot", request.at("projectRoot")},
+                                        {"outputPath", output},
+                                        {"bundleSchema", response.at("manifest").at("schema")},
+                                        {"bundleVersion", response.at("manifest").at("version")},
+                                        {"fileCount", response.at("manifest").at("files").size()}}),
                           "Exported portable NovelTea project to " + output + ".");
 }
 
@@ -2403,12 +2552,13 @@ int project_fmt(const Arguments& args)
     if (root.empty())
         return missing_project(args, true);
     const auto root_text = path_text(root);
-    Json request{
-        {"action", "fmt"}, {"projectRoot", root_text}, {"check", true}, {"stripDefaults", strip}};
+    Json request = Json::object(
+        {{"action", "fmt"}, {"projectRoot", root_text}, {"check", true}, {"stripDefaults", strip}});
     if (!paths.empty())
         request["path"] = paths[0];
     auto response = native_request(request);
-    if (response.value("ok", false) && !check && response.value("changed", false)) {
+    if (json_access::value_or(response, "ok", false) && !check &&
+        json_access::value_or(response, "changed", false)) {
         if (!response.contains("diskPreconditions") ||
             !response.at("diskPreconditions").is_object())
             throw std::runtime_error("Native fmt planning omitted exact disk revisions.");
@@ -2416,8 +2566,9 @@ int project_fmt(const Arguments& args)
         request["diskPreconditions"] = response.at("diskPreconditions");
         response = native_request(request);
     }
-    if (!response.value("ok", false)) {
-        const auto message = response.value("error", std::string("Native YAML formatter failed."));
+    if (!json_access::value_or(response, "ok", false)) {
+        const auto message =
+            json_access::value_or(response, "error", std::string("Native YAML formatter failed."));
         const bool wrong_path =
             message.find("not an existing tracked YAML source") != std::string::npos;
         const bool conflict = message.find("revision") != std::string::npos ||
@@ -2436,20 +2587,20 @@ int project_fmt(const Arguments& args)
     const auto count = files.size();
     const bool needs = check && count != 0;
     Json diagnostics = Json::array();
-    for (const auto& file : files)
-        diagnostics.push_back(
+    for (const auto& file : files.array_range())
+        diagnostics.push_back(Json::object(
             {{"code", "FMT_CHANGE"},
              {"severity", "warning"},
-             {"path", "/" + file.get<std::string>()},
-             {"message", check ? "Source requires formatting." : "Source formatted."}});
-    return emit({{"success", !needs},
-                 {"exitCode", needs ? 4 : 0},
-                 {"diagnostics", diagnostics},
-                 {"projectRoot", root_text},
-                 {"checked", response.at("checked")},
-                 {"changed", count},
-                 {"files", files},
-                 {"check", check}},
+             {"path", "/" + file.as<std::string>()},
+             {"message", check ? "Source requires formatting." : "Source formatted."}}));
+    return emit(Json::object({{"success", !needs},
+                              {"exitCode", needs ? 4 : 0},
+                              {"diagnostics", diagnostics},
+                              {"projectRoot", root_text},
+                              {"checked", response.at("checked")},
+                              {"changed", count},
+                              {"files", files},
+                              {"check", check}}),
                 args.json,
                 needs   ? std::to_string(count) + " YAML Project source(s) require formatting."
                 : check ? "All YAML Project sources are formatted."
@@ -2478,10 +2629,10 @@ int project_mutation(const Arguments& args)
         Json sources = Json::array();
         for (const auto& source : flags.positionals)
             sources.push_back(absolute_path(source));
-        request = {{"action", "asset-import"},
-                   {"paths", sources},
-                   {"dryRun", dry},
-                   {"extractTextures", flags.flags.contains("--extract-textures")}};
+        request = Json::object({{"action", "asset-import"},
+                                {"paths", sources},
+                                {"dryRun", dry},
+                                {"extractTextures", flags.flags.contains("--extract-textures")}});
         error_path = "/assets";
     } else {
         const auto expected = operation == "rename" ? 3u : 2u;
@@ -2500,10 +2651,10 @@ int project_mutation(const Arguments& args)
             throw std::invalid_argument(
                 "Generic Asset creation is not supported; use 'noveltea asset import <path>'.");
         error_path = "/" + collection + "/" + id;
-        request = {{"action", "entity-" + operation},
-                   {"collection", collection},
-                   {"id", id},
-                   {"dryRun", dry}};
+        request = Json::object({{"action", "entity-" + operation},
+                                {"collection", collection},
+                                {"id", id},
+                                {"dryRun", dry}});
         if (operation == "rename")
             request["toId"] = flags.positionals[2];
         if (flags.flags.contains("--force"))
@@ -2521,20 +2672,20 @@ int project_mutation(const Arguments& args)
         Json planned_request = request;
         planned_request["dryRun"] = true;
         const auto planned = native_request(planned_request);
-        if (!planned.value("ok", false) || dry)
+        if (!json_access::value_or(planned, "ok", false) || dry)
             response = planned;
         else if (!planned.contains("sourceRevision") || !planned.at("sourceRevision").is_string())
-            response = {{"ok", false},
-                        {"error", "Native mutation plan lacks an exact source revision."}};
+            response = Json::object(
+                {{"ok", false}, {"error", "Native mutation plan lacks an exact source revision."}});
         else {
             request["sourceRevision"] = planned.at("sourceRevision");
             response = native_request(request);
         }
     } else
         response = native_request(request);
-    if (!response.value("ok", false)) {
-        const auto message =
-            response.value("error", std::string("Native Project mutation failed."));
+    if (!json_access::value_or(response, "ok", false)) {
+        const auto message = json_access::value_or(response, "error",
+                                                   std::string("Native Project mutation failed."));
         const bool busy = message.starts_with("WORKSPACE_BUSY:");
         const bool conflict = std::regex_search(
             message,
@@ -2555,24 +2706,27 @@ int project_mutation(const Arguments& args)
     if (asset)
         return native_success(
             args, response.at("fields"),
-            response.value("humanSuccess", std::string("Asset import completed.")), root_text,
-            project_diagnostics(response));
+            json_access::value_or(response, "humanSuccess", std::string("Asset import completed.")),
+            root_text, project_diagnostics(response));
     if (!response.contains("plan") || !response.at("plan").is_object())
         throw std::runtime_error(
             "Native entity mutation did not supply its authoritative physical plan.");
-    Json fields{
-        {"collection", collection}, {"id", id}, {"dryRun", dry}, {"plan", response.at("plan")}};
+    Json fields = Json::object(
+        {{"collection", collection}, {"id", id}, {"dryRun", dry}, {"plan", response.at("plan")}});
     if (operation == "rename") {
         fields.erase("id");
         fields["fromId"] = id;
         fields["toId"] = request.at("toId");
-        fields["commentImpacts"] = response.value("commentImpacts", Json::array());
-        fields["commentNotices"] = response.value("commentNotices", Json::array());
-        fields["usages"] = response.value("usages", Json::array());
+        fields["commentImpacts"] =
+            json_access::value_or(response, "commentImpacts", Json(Json::array()));
+        fields["commentNotices"] =
+            json_access::value_or(response, "commentNotices", Json(Json::array()));
+        fields["usages"] = json_access::value_or(response, "usages", Json(Json::array()));
     } else if (operation == "delete") {
-        fields["force"] = request.value("force", false);
-        fields["commentImpacts"] = response.value("commentImpacts", Json::array());
-        fields["usages"] = response.value("usages", Json::array());
+        fields["force"] = json_access::value_or(request, "force", false);
+        fields["commentImpacts"] =
+            json_access::value_or(response, "commentImpacts", Json(Json::array()));
+        fields["usages"] = json_access::value_or(response, "usages", Json(Json::array()));
     }
     return native_success(args, fields,
                           std::string(dry ? "Planned" : "Completed") + " entity-" + operation +
@@ -2586,12 +2740,12 @@ int gltf_stage_import(const Arguments& args)
     if (c.size() < 4 || c[2].starts_with("--") || c[3].starts_with("--"))
         throw std::invalid_argument(
             "Usage: noveltea stage import-gltf <asset-id> <stage-id> [options]");
-    Json request{{"action", "gltf-stage-import"},
-                 {"assetId", c[2]},
-                 {"stageId", c[3]},
-                 {"dryRun", false},
-                 {"selectedNodes", Json::array()},
-                 {"excludedClips", Json::array()}};
+    Json request = Json::object({{"action", "gltf-stage-import"},
+                                 {"assetId", c[2]},
+                                 {"stageId", c[3]},
+                                 {"dryRun", false},
+                                 {"selectedNodes", Json::array()},
+                                 {"excludedClips", Json::array()}});
     std::set<std::string> seen;
     for (std::size_t i = 4; i < c.size(); ++i) {
         const auto& flag = c[i];
@@ -2636,7 +2790,7 @@ int gltf_stage_import(const Arguments& args)
     const auto root_text = path_text(root);
     request["projectRoot"] = root_text;
     const auto response = native_request(request);
-    if (!response.value("ok", false))
+    if (!json_access::value_or(response, "ok", false))
         return native_failure(args, response, "model.stage_import", "/stages/" + c[3], 4,
                               "Model Stage import failed.", root_text);
     return native_success(args, response.at("fields"),
@@ -2657,7 +2811,7 @@ int localization(const Arguments& args)
         if (c.size() > 3 || (c.size() == 3 && c[2] != "--dry-run"))
             return usage(args.json, "localization sync does not accept positional arguments.");
         dry = c.size() == 3;
-        request = {{"action", "localization-sync"}, {"dryRun", true}};
+        request = Json::object({{"action", "localization-sync"}, {"dryRun", true}});
     } else if (op == "accept" || op == "review") {
         const auto flags = parse_flags(c, 2, {"--dry-run"});
         dry = flags.flags.contains("--dry-run");
@@ -2667,15 +2821,15 @@ int localization(const Arguments& args)
         locale = flags.positionals[0];
         for (std::size_t i = 1; i < flags.positionals.size(); ++i)
             message_ids.push_back(flags.positionals[i]);
-        request = {{"action", "localization-targets"},
-                   {"operation", op},
-                   {"locale", locale},
-                   {"messageIds", message_ids},
-                   {"dryRun", true}};
+        request = Json::object({{"action", "localization-targets"},
+                                {"operation", op},
+                                {"locale", locale},
+                                {"messageIds", message_ids},
+                                {"dryRun", true}});
     } else {
         if (c.size() > 3 || (c.size() == 3 && c[2] != "--apply"))
             return usage(args.json, "localization reconcile does not accept positional arguments.");
-        request = {{"action", "localization-reconcile"}, {"dryRun", true}};
+        request = Json::object({{"action", "localization-reconcile"}, {"dryRun", true}});
     }
     Json input;
     const bool apply = op == "reconcile" && c.size() == 3;
@@ -2683,8 +2837,8 @@ int localization(const Arguments& args)
         const std::string text(std::istreambuf_iterator<char>{std::cin}, {});
         if (text.find_first_not_of(" \r\n\t") == std::string::npos)
             return usage(args.json, "Command requires one UTF-8 JSON value on stdin.");
-        input = Json::parse(text, nullptr, false);
-        if (input.is_discarded())
+        input = json_access::parse_ordered(text).value_or(Json::null());
+        if (input.is_null())
             return usage(args.json, "Unexpected end of JSON input");
     }
     const auto root = project_root(args.project);
@@ -2696,9 +2850,9 @@ int localization(const Arguments& args)
     const std::string path = op == "sync" || op == "reconcile"
                                  ? "/localization"
                                  : "/localization/translations/" + locale;
-    if (!planned.value("ok", false)) {
-        const auto message =
-            planned.value("error", std::string("Native localization operation failed."));
+    if (!json_access::value_or(planned, "ok", false)) {
+        const auto message = json_access::value_or(
+            planned, "error", std::string("Native localization operation failed."));
         if (op == "sync")
             return native_failure(args, planned, "localization.sync.native", path, 5, message,
                                   root_text);
@@ -2713,11 +2867,11 @@ int localization(const Arguments& args)
                                      ? "localization.review.outdated"
                                      : "localization.workflow.native";
         return native_failure(args, planned, code, path, 4, message, root_text,
-                              {{"locale", locale}, {"messageIds", message_ids}});
+                              Json::object({{"locale", locale}, {"messageIds", message_ids}}));
     }
     if (op == "sync") {
         auto response = planned;
-        if (!dry && planned.value("changed", false)) {
+        if (!dry && json_access::value_or(planned, "changed", false)) {
             if (!planned.contains("sourceRevision") || !planned.at("sourceRevision").is_string() ||
                 !planned.contains("sourceGeneration") ||
                 !planned.at("sourceGeneration").is_string())
@@ -2727,29 +2881,31 @@ int localization(const Arguments& args)
             request["expectedSourceGeneration"] = planned.at("sourceGeneration");
             response = native_request(request);
         }
-        if (!response.value("ok", false))
+        if (!json_access::value_or(response, "ok", false))
             return native_failure(args, response, "localization.sync.native", path, 5,
                                   "Native localization sync failed.", root_text);
         Json diagnostics = project_diagnostics(response);
-        for (const auto& item : response.at("unresolved")) {
-            auto family = item.at("family").get<std::string>();
+        for (const auto& item : response.at("unresolved").array_range()) {
+            auto family = item.at("family").as<std::string>();
             std::transform(family.begin(), family.end(), family.begin(),
                            [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
-            diagnostics.push_back({{"code", "localization.sync.reconciliation-required"},
-                                   {"severity", "warning"},
-                                   {"path", item.at("sourcePath")},
-                                   {"message", "Managed " + family + " Message occurrence " +
-                                                   item.at("ordinal").dump() +
-                                                   " is ambiguous and was left untracked."}});
+            diagnostics.push_back(
+                Json::object({{"code", "localization.sync.reconciliation-required"},
+                              {"severity", "warning"},
+                              {"path", item.at("sourcePath")},
+                              {"message", "Managed " + family + " Message occurrence " +
+                                              json_access::dump(item.at("ordinal")) +
+                                              " is ambiguous and was left untracked."}}));
         }
-        Json fields{{"dryRun", dry},
-                    {"changed", response.at("changed")},
-                    {"materializedMessageIds", response.at("materializedMessageIds")},
-                    {"preservedMessageIds", response.at("preservedMessageIds")},
-                    {"unresolved", response.at("unresolved")},
-                    {"structuredMessageCount", response.at("structuredMessageCount")},
-                    {"writes", response.at("writes")}};
-        const bool changed = response.value("changed", false);
+        Json fields =
+            Json::object({{"dryRun", dry},
+                          {"changed", response.at("changed")},
+                          {"materializedMessageIds", response.at("materializedMessageIds")},
+                          {"preservedMessageIds", response.at("preservedMessageIds")},
+                          {"unresolved", response.at("unresolved")},
+                          {"structuredMessageCount", response.at("structuredMessageCount")},
+                          {"writes", response.at("writes")}});
+        const bool changed = json_access::value_or(response, "changed", false);
         const auto human = changed
                                ? (dry ? "Localization sync found deterministic tracking updates."
                                       : "Localization tracking synchronized.")
@@ -2769,9 +2925,9 @@ int localization(const Arguments& args)
             request["expectedSourceGeneration"] = planned.at("sourceGeneration");
             response = native_request(request);
         }
-        if (!response.value("ok", false)) {
-            const auto message =
-                response.value("error", std::string("Native localization workflow failed."));
+        if (!json_access::value_or(response, "ok", false)) {
+            const auto message = json_access::value_or(
+                response, "error", std::string("Native localization workflow failed."));
             const std::string code =
                 message.find("no target translation") != std::string::npos ||
                         message.find("missing") != std::string::npos
@@ -2781,13 +2937,13 @@ int localization(const Arguments& args)
                     ? "localization.review.outdated"
                     : "localization.workflow.native";
             return native_failure(args, response, code, path, 4, message, root_text,
-                                  {{"locale", locale}, {"messageIds", message_ids}});
+                                  Json::object({{"locale", locale}, {"messageIds", message_ids}}));
         }
         return native_success(args,
-                              {{"locale", locale},
-                               {"messageIds", message_ids},
-                               {"dryRun", dry},
-                               {"writes", response.at("writes")}},
+                              Json::object({{"locale", locale},
+                                            {"messageIds", message_ids},
+                                            {"dryRun", dry},
+                                            {"writes", response.at("writes")}}),
                               "Localization " + op + " updated " +
                                   std::to_string(message_ids.size()) + " Message(s).",
                               root_text, project_diagnostics(response));
@@ -2801,18 +2957,19 @@ int localization(const Arguments& args)
                            : "Localization reconciliation found " +
                                  std::to_string(plan.at("groups").size()) + " pending group(s).";
     if (!apply)
-        return native_success(args, {{"plan", plan}, {"writes", Json::array()}}, human, root_text,
-                              project_diagnostics(planned));
+        return native_success(args, Json::object({{"plan", plan}, {"writes", Json::array()}}),
+                              human, root_text, project_diagnostics(planned));
     auto semantic_error = [&](const std::string& code, const std::string& message) {
         Json diagnostics = Json::array({diagnostic(
             code, code == "localization.reconcile.invalid-input" ? "/stdin" : path, message)});
-        for (const auto& item : project_diagnostics(planned))
+        for (const auto findings = project_diagnostics(planned);
+             const auto& item : findings.array_range())
             diagnostics.push_back(item);
-        return emit({{"success", false},
-                     {"exitCode", 4},
-                     {"diagnostics", diagnostics},
-                     {"projectRoot", root_text},
-                     {"plan", plan}},
+        return emit(Json::object({{"success", false},
+                                  {"exitCode", 4},
+                                  {"diagnostics", diagnostics},
+                                  {"projectRoot", root_text},
+                                  {"plan", plan}}),
                     args.json, message);
     };
     if (!input.is_object() || !input.contains("expectedWorkspaceRevision") ||
@@ -2823,8 +2980,8 @@ int localization(const Arguments& args)
             "localization.reconcile.invalid-input",
             "localization reconcile --apply requires one JSON object on stdin with "
             "expectedWorkspaceRevision, expectedFingerprint, and resolutions.");
-    for (const auto& [key, value] : input.at("resolutions").items()) {
-        if (!value.is_string() || value.get<std::string>().empty())
+    for (const auto& [key, value] : input.at("resolutions").object_range()) {
+        if (!value.is_string() || value.as<std::string>().empty())
             return semantic_error(
                 "localization.reconcile.invalid-input",
                 "localization reconcile --apply requires one JSON object on stdin with "
@@ -2846,21 +3003,21 @@ int localization(const Arguments& args)
     request["expectedSourceGeneration"] = planned.at("sourceGeneration");
     request["diskPreconditions"] = planned.at("diskPreconditions");
     const auto applied = native_request(request);
-    if (!applied.value("ok", false)) {
-        if (applied.value("status", std::string{}) == "needs-decision" &&
+    if (!json_access::value_or(applied, "ok", false)) {
+        if (json_access::value_or(applied, "status", std::string{}) == "needs-decision" &&
             applied.contains("occurrenceIds") && applied.at("occurrenceIds").is_array()) {
             Json diagnostics = Json::array();
-            for (const auto& id : applied.at("occurrenceIds"))
+            for (const auto& id : applied.at("occurrenceIds").array_range())
                 diagnostics.push_back(diagnostic(
                     "localization.reconcile.decision-required", "/localization",
-                    "Reconciliation occurrence '" + id.get<std::string>() +
+                    "Reconciliation occurrence '" + id.as<std::string>() +
                         "' contains valuable prior work and requires an explicit resolution."));
-            return emit({{"success", false},
-                         {"exitCode", 4},
-                         {"diagnostics", diagnostics},
-                         {"projectRoot", root_text},
-                         {"plan", applied.value("plan", plan)},
-                         {"occurrenceIds", applied.at("occurrenceIds")}},
+            return emit(Json::object({{"success", false},
+                                      {"exitCode", 4},
+                                      {"diagnostics", diagnostics},
+                                      {"projectRoot", root_text},
+                                      {"plan", json_access::value_or(applied, "plan", plan)},
+                                      {"occurrenceIds", applied.at("occurrenceIds")}}),
                         args.json);
         }
         return native_failure(args, applied, "localization.reconcile.stale-plan", path, 4,
@@ -2868,15 +3025,16 @@ int localization(const Arguments& args)
                               root_text);
     }
     const auto& writes = applied.at("writes");
-    return native_success(args,
-                          {{"relinkedMessageIds", applied.at("relinkedMessageIds")},
-                           {"materializedMessageIds", applied.at("materializedMessageIds")},
-                           {"orphanedMessageIds", applied.at("orphanedMessageIds")},
-                           {"garbageCollectedMessageIds", applied.at("garbageCollectedMessageIds")},
-                           {"writes", writes}},
-                          writes.empty() ? "Localization reconciliation is already resolved."
-                                         : "Localization reconciliation applied.",
-                          root_text, project_diagnostics(applied));
+    return native_success(
+        args,
+        Json::object({{"relinkedMessageIds", applied.at("relinkedMessageIds")},
+                      {"materializedMessageIds", applied.at("materializedMessageIds")},
+                      {"orphanedMessageIds", applied.at("orphanedMessageIds")},
+                      {"garbageCollectedMessageIds", applied.at("garbageCollectedMessageIds")},
+                      {"writes", writes}}),
+        writes.empty() ? "Localization reconciliation is already resolved."
+                       : "Localization reconciliation applied.",
+        root_text, project_diagnostics(applied));
 }
 
 int run(const std::vector<std::string>& argv, const std::filesystem::path& editor_cancel_path = {})
@@ -2901,18 +3059,21 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
             std::cout << *text;
             return 0;
         }
-        return emit(
-            {{"success", true}, {"exitCode", 0}, {"diagnostics", Json::array()}, {"help", *text}},
-            true);
+        return emit(Json::object({{"success", true},
+                                  {"exitCode", 0},
+                                  {"diagnostics", Json::array()},
+                                  {"help", *text}}),
+                    true);
     }
     if (args.version)
-        return emit({{"success", true},
-                     {"exitCode", 0},
-                     {"diagnostics", Json::array()},
-                     {"version", version},
-                     {"buildIdentity",
-                      build_identity.empty() ? "native-cli-dev" : std::string(build_identity)}},
-                    args.json, std::string(version));
+        return emit(
+            Json::object({{"success", true},
+                          {"exitCode", 0},
+                          {"diagnostics", Json::array()},
+                          {"version", version},
+                          {"buildIdentity", build_identity.empty() ? "native-cli-dev"
+                                                                   : std::string(build_identity)}}),
+            args.json, std::string(version));
     if (args.command.empty())
         return usage(args.json, "A command is required.");
     if (!known_command(args.command)) {
@@ -2926,7 +3087,7 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                                               args.command.size() > 1 && args.command[1] != "status"
                                                   ? project_root(args.project)
                                                   : std::filesystem::path{});
-        return emit(Json::parse(result.envelope), args.json, result.message);
+        return emit(json_access::parse_ordered(result.envelope).value(), args.json, result.message);
     }
     const char* disabled_daemon = std::getenv("NOVELTEA_NO_DAEMON");
     if (!args.no_daemon && !(disabled_daemon && std::string_view(disabled_daemon) == "1")) {
@@ -2972,11 +3133,13 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                 if (family == "test" && disposable_kind == "runtime") {
                     const auto cache =
                         invoke_native_json(noveltea_tooling_probe_runtime_cache_json,
-                                           {{"projectRoot", path_text(root)},
-                                            {"compilerIdentity", compiler_identity}});
+                                           Json::object({{"projectRoot", path_text(root)},
+                                                         {"compilerIdentity", compiler_identity}}));
                     warm_runtime =
-                        cache.value("ok", false) && cache.value("status", "") == "hit" &&
-                        (operation != "run" || cache.value("testCatalogStatus", "") == "hit");
+                        json_access::value_or(cache, "ok", false) &&
+                        json_access::value_or(cache, "status", std::string("")) == "hit" &&
+                        (operation != "run" || json_access::value_or(cache, "testCatalogStatus",
+                                                                     std::string("")) == "hit");
                 }
                 if (!warm_runtime) {
                     std::optional<std::string> stdin_text;
@@ -3050,36 +3213,36 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                     "No NovelTea project.yaml was found from the current directory upward.",
                     "No NovelTea project.yaml was found from the current directory upward.");
             const auto root_text = path_text(root);
-            const auto admitted =
-                native_request({{"action", "workspace-preflight"}, {"projectRoot", root_text}});
-            if (!admitted.value("ok", false))
+            const auto admitted = native_request(
+                Json::object({{"action", "workspace-preflight"}, {"projectRoot", root_text}}));
+            if (!json_access::value_or(admitted, "ok", false))
                 return native_failure(args, admitted, "WORKSPACE_MANIFEST_READ", "/project.yaml", 3,
                                       "Native workspace preflight failed.", root_text);
             const bool fix = args.command.size() == 3;
             try {
                 const auto synced = sync_native_agent_kit(root, fix);
                 if (!synced.failure.empty())
-                    return emit(
-                        {{"success", false},
-                         {"exitCode", 5},
-                         {"diagnostics", Json::array({diagnostic("AGENT_SYNC_MUTATION_FAILED", "/",
-                                                                 synced.failure)})},
-                         {"projectRoot", root_text},
-                         {"agentKitChanged", false},
-                         {"agentBootstrapChanged", false}},
-                        args.json, synced.failure);
+                    return emit(Json::object({{"success", false},
+                                              {"exitCode", 5},
+                                              {"diagnostics",
+                                               Json::array({diagnostic("AGENT_SYNC_MUTATION_FAILED",
+                                                                       "/", synced.failure)})},
+                                              {"projectRoot", root_text},
+                                              {"agentKitChanged", false},
+                                              {"agentBootstrapChanged", false}}),
+                                args.json, synced.failure);
                 if (fix && synced.bootstrap_status == "malformed") {
                     auto warning =
                         diagnostic("AGENT_BOOTSTRAP_MANUAL_REPAIR_REQUIRED", "/AGENTS.md",
                                    "NovelTea managed AGENTS.md markers are malformed and require "
                                    "manual repair.");
                     warning["severity"] = "warning";
-                    return emit({{"success", false},
-                                 {"exitCode", 5},
-                                 {"diagnostics", Json::array({warning})},
-                                 {"projectRoot", root_text},
-                                 {"agentBootstrapStatus", "malformed"},
-                                 {"agentBootstrapChanged", false}},
+                    return emit(Json::object({{"success", false},
+                                              {"exitCode", 5},
+                                              {"diagnostics", Json::array({warning})},
+                                              {"projectRoot", root_text},
+                                              {"agentBootstrapStatus", "malformed"},
+                                              {"agentBootstrapChanged", false}}),
                                 args.json,
                                 "NovelTea managed AGENTS.md markers require manual repair. "
                                 "Remove or repair the markers, then retry.");
@@ -3111,29 +3274,32 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                     warning["severity"] = "warning";
                     diagnostics.push_back(warning);
                 }
-                return emit({{"success", true},
-                             {"exitCode", 0},
-                             {"diagnostics", diagnostics},
-                             {"projectRoot", root_text},
-                             {"agentKitChanged", synced.changed},
-                             {"agentBootstrapStatus", fix ? "current" : synced.bootstrap_status},
-                             {"agentBootstrapChanged", synced.bootstrap_changed},
-                             {"agentGitignoreStatus", synced.gitignore_status},
-                             {"agentGitignoreCreated", synced.gitignore_status == "created"},
-                             {"agentGuidePath", path_text(synced.guide)},
-                             {"agentManifestPath", path_text(synced.manifest)}},
-                            args.json,
-                            synced.bootstrap_changed
-                                ? "NovelTea agent sync succeeded and repaired AGENTS.md."
-                                : "NovelTea agent sync succeeded.");
+                return emit(
+                    Json::object(
+                        {{"success", true},
+                         {"exitCode", 0},
+                         {"diagnostics", diagnostics},
+                         {"projectRoot", root_text},
+                         {"agentKitChanged", synced.changed},
+                         {"agentBootstrapStatus", fix ? "current" : synced.bootstrap_status},
+                         {"agentBootstrapChanged", synced.bootstrap_changed},
+                         {"agentGitignoreStatus", synced.gitignore_status},
+                         {"agentGitignoreCreated", synced.gitignore_status == "created"},
+                         {"agentGuidePath", path_text(synced.guide)},
+                         {"agentManifestPath", path_text(synced.manifest)}}),
+                    args.json,
+                    synced.bootstrap_changed
+                        ? "NovelTea agent sync succeeded and repaired AGENTS.md."
+                        : "NovelTea agent sync succeeded.");
             } catch (const std::exception& error) {
-                return emit({{"success", false},
-                             {"exitCode", 5},
-                             {"diagnostics", Json::array({diagnostic("AGENT_SYNC_MUTATION_FAILED",
-                                                                     "/", error.what())})},
-                             {"projectRoot", root_text},
-                             {"agentKitChanged", false},
-                             {"agentBootstrapChanged", false}},
+                return emit(Json::object({{"success", false},
+                                          {"exitCode", 5},
+                                          {"diagnostics",
+                                           Json::array({diagnostic("AGENT_SYNC_MUTATION_FAILED",
+                                                                   "/", error.what())})},
+                                          {"projectRoot", root_text},
+                                          {"agentKitChanged", false},
+                                          {"agentBootstrapChanged", false}}),
                             args.json, error.what());
             }
         }
@@ -3198,45 +3364,47 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                                "No recognizable NovelTea Project Candidate was found.");
             const auto root_text = path_text(root);
             if (evidence.recognition == "weak" && (!explicit_root || !confirm_weak))
-                return emit({{"success", false},
-                             {"exitCode", 4},
-                             {"diagnostics",
-                              Json::array({diagnostic(
-                                  "REPAIR_CANDIDATE_CONFIRMATION_REQUIRED", "/project.yaml",
-                                  "Only an unrecognized project.yaml identifies this candidate. "
-                                  "Inspect it first, then explicitly authorize preparation using "
-                                  "--project <directory> repair project --confirm-weak.")})},
-                             {"projectRoot", root_text},
-                             {"candidateRecognition", evidence.recognition},
-                             {"candidateEvidence", evidence.sources},
-                             {"requiresConfirmation", true}},
-                            args.json,
-                            "Explicit authorization is required for this weak candidate.");
+                return emit(
+                    Json::object(
+                        {{"success", false},
+                         {"exitCode", 4},
+                         {"diagnostics",
+                          Json::array({diagnostic(
+                              "REPAIR_CANDIDATE_CONFIRMATION_REQUIRED", "/project.yaml",
+                              "Only an unrecognized project.yaml identifies this candidate. "
+                              "Inspect it first, then explicitly authorize preparation using "
+                              "--project <directory> repair project --confirm-weak.")})},
+                         {"projectRoot", root_text},
+                         {"candidateRecognition", evidence.recognition},
+                         {"candidateEvidence", evidence.sources},
+                         {"requiresConfirmation", true}}),
+                    args.json, "Explicit authorization is required for this weak candidate.");
             try {
                 const auto synced = sync_native_agent_kit(root, true);
                 if (!synced.failure.empty())
-                    return emit(
-                        {{"success", false},
-                         {"exitCode", 5},
-                         {"diagnostics", Json::array({diagnostic("REPAIR_PREPARATION_FAILED", "/",
-                                                                 synced.failure)})},
-                         {"projectRoot", root_text},
-                         {"candidateRecognition", evidence.recognition},
-                         {"candidateEvidence", evidence.sources},
-                         {"agentBootstrapChanged", false}},
-                        args.json, synced.failure);
+                    return emit(Json::object({{"success", false},
+                                              {"exitCode", 5},
+                                              {"diagnostics",
+                                               Json::array({diagnostic("REPAIR_PREPARATION_FAILED",
+                                                                       "/", synced.failure)})},
+                                              {"projectRoot", root_text},
+                                              {"candidateRecognition", evidence.recognition},
+                                              {"candidateEvidence", evidence.sources},
+                                              {"agentBootstrapChanged", false}}),
+                                args.json, synced.failure);
                 if (synced.bootstrap_status == "malformed")
                     return emit(
-                        {{"success", false},
-                         {"exitCode", 5},
-                         {"diagnostics", Json::array({diagnostic(
-                                             "AGENT_BOOTSTRAP_MANUAL_REPAIR_REQUIRED", "/AGENTS.md",
-                                             "NovelTea managed AGENTS.md markers are malformed and "
-                                             "require manual repair.")})},
-                         {"projectRoot", root_text},
-                         {"candidateRecognition", evidence.recognition},
-                         {"candidateEvidence", evidence.sources},
-                         {"agentBootstrapChanged", false}},
+                        Json::object({{"success", false},
+                                      {"exitCode", 5},
+                                      {"diagnostics",
+                                       Json::array({diagnostic(
+                                           "AGENT_BOOTSTRAP_MANUAL_REPAIR_REQUIRED", "/AGENTS.md",
+                                           "NovelTea managed AGENTS.md markers are malformed and "
+                                           "require manual repair.")})},
+                                      {"projectRoot", root_text},
+                                      {"candidateRecognition", evidence.recognition},
+                                      {"candidateEvidence", evidence.sources},
+                                      {"agentBootstrapChanged", false}}),
                         args.json,
                         "NovelTea managed AGENTS.md markers are malformed and require manual "
                         "repair.");
@@ -3257,30 +3425,32 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                     warning["severity"] = "warning";
                     diagnostics.push_back(std::move(warning));
                 }
-                return emit({{"success", true},
-                             {"exitCode", 0},
-                             {"diagnostics", diagnostics},
-                             {"projectRoot", root_text},
-                             {"candidateRecognition", evidence.recognition},
-                             {"candidateEvidence", evidence.sources},
-                             {"requiresConfirmation", false},
-                             {"agentKitChanged", synced.changed},
-                             {"agentBootstrapStatus", "current"},
-                             {"agentBootstrapChanged", synced.bootstrap_changed},
-                             {"agentGitignoreStatus", synced.gitignore_status},
-                             {"agentGitignoreCreated", synced.gitignore_status == "created"},
-                             {"agentGuidePath", path_text(synced.guide)},
-                             {"agentManifestPath", path_text(synced.manifest)}},
-                            args.json, "NovelTea Project Candidate prepared for manual/AI repair.");
+                return emit(
+                    Json::object({{"success", true},
+                                  {"exitCode", 0},
+                                  {"diagnostics", diagnostics},
+                                  {"projectRoot", root_text},
+                                  {"candidateRecognition", evidence.recognition},
+                                  {"candidateEvidence", evidence.sources},
+                                  {"requiresConfirmation", false},
+                                  {"agentKitChanged", synced.changed},
+                                  {"agentBootstrapStatus", "current"},
+                                  {"agentBootstrapChanged", synced.bootstrap_changed},
+                                  {"agentGitignoreStatus", synced.gitignore_status},
+                                  {"agentGitignoreCreated", synced.gitignore_status == "created"},
+                                  {"agentGuidePath", path_text(synced.guide)},
+                                  {"agentManifestPath", path_text(synced.manifest)}}),
+                    args.json, "NovelTea Project Candidate prepared for manual/AI repair.");
             } catch (const std::exception& error) {
-                return emit({{"success", false},
-                             {"exitCode", 5},
-                             {"diagnostics", Json::array({diagnostic("REPAIR_PREPARATION_FAILED",
-                                                                     "/", error.what())})},
-                             {"projectRoot", root_text},
-                             {"candidateRecognition", evidence.recognition},
-                             {"candidateEvidence", evidence.sources},
-                             {"agentBootstrapChanged", false}},
+                return emit(Json::object({{"success", false},
+                                          {"exitCode", 5},
+                                          {"diagnostics",
+                                           Json::array({diagnostic("REPAIR_PREPARATION_FAILED", "/",
+                                                                   error.what())})},
+                                          {"projectRoot", root_text},
+                                          {"candidateRecognition", evidence.recognition},
+                                          {"candidateEvidence", evidence.sources},
+                                          {"agentBootstrapChanged", false}}),
                             args.json, error.what());
             }
         }
@@ -3291,20 +3461,25 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                 return usage(args.json, "Usage: noveltea daemon <status|stop>");
             const auto build =
                 build_identity.empty() ? "native-cli-dev" : std::string(build_identity);
-            Json daemon_request{{"action", operation}, {"build", build}, {"protocol", 1}};
+            Json daemon_request =
+                Json::object({{"action", operation}, {"build", build}, {"protocol", 1}});
             if (const auto root = native_daemon_certification_runtime_root())
                 daemon_request["runtimeRoot"] = *root;
             const auto response = invoke_native_json(noveltea_tooling_daemon_json, daemon_request);
-            Json daemon{{"running", response.value("running", false)},
-                        {"state", response.value("state", std::string("stopped"))},
-                        {"build", response.value("build", build)},
-                        {"protocol", response.value("protocol", 1)},
-                        {"pid", response.value("pid", Json(nullptr))},
-                        {"projectSessions", response.value("projectSessions", 0)},
-                        {"disposableWorkers", response.value("disposableWorkers", 0)},
-                        {"disposableQueuedJobs", response.value("disposableQueuedJobs", 0)},
-                        {"disposableStandbyWorkers", response.value("disposableStandbyWorkers", 0)},
-                        {"disposableBusyWorkers", response.value("disposableBusyWorkers", 0)}};
+            Json daemon = Json::object(
+                {{"running", json_access::value_or(response, "running", false)},
+                 {"state", json_access::value_or(response, "state", std::string("stopped"))},
+                 {"build", json_access::value_or(response, "build", build)},
+                 {"protocol", json_access::value_or(response, "protocol", 1)},
+                 {"pid", json_access::value_or(response, "pid", Json::null())},
+                 {"projectSessions", json_access::value_or(response, "projectSessions", 0)},
+                 {"disposableWorkers", json_access::value_or(response, "disposableWorkers", 0)},
+                 {"disposableQueuedJobs",
+                  json_access::value_or(response, "disposableQueuedJobs", 0)},
+                 {"disposableStandbyWorkers",
+                  json_access::value_or(response, "disposableStandbyWorkers", 0)},
+                 {"disposableBusyWorkers",
+                  json_access::value_or(response, "disposableBusyWorkers", 0)}});
             if (const char* certification = std::getenv("NOVELTEA_CLI_CERTIFICATION");
                 certification && std::string_view(certification) == "1") {
                 for (const char* field :
@@ -3312,32 +3487,34 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                     if (response.contains(field))
                         daemon[field] = response.at(field);
             }
-            if (!response.value("ok", false))
+            if (!json_access::value_or(response, "ok", false))
                 return emit(
-                    {{"success", false},
-                     {"exitCode", 70},
-                     {"diagnostics",
-                      Json::array({diagnostic(
-                          "DAEMON_BROKER", "/",
-                          response.value(
-                              "error", std::string("NovelTea daemon broker operation failed.")))})},
-                     {"daemon", daemon}},
+                    Json::object(
+                        {{"success", false},
+                         {"exitCode", 70},
+                         {"diagnostics",
+                          Json::array({diagnostic(
+                              "DAEMON_BROKER", "/",
+                              json_access::value_or(
+                                  response, "error",
+                                  std::string("NovelTea daemon broker operation failed.")))})},
+                         {"daemon", daemon}}),
                     args.json);
             const std::string human =
-                operation == "stop" ? response.value("stopped", false)
+                operation == "stop" ? json_access::value_or(response, "stopped", false)
                                           ? "NovelTea daemon stopped."
                                           : "NovelTea daemon is not running."
-                : daemon.at("running").get<bool>()
-                    ? "NovelTea daemon: " + daemon.at("state").get<std::string>() + " (pid " +
-                          daemon.at("pid").dump() + ", build " +
-                          daemon.at("build").get<std::string>() + ", protocol " +
-                          daemon.at("protocol").dump() + ")."
-                    : "NovelTea daemon: stopped (build " + daemon.at("build").get<std::string>() +
-                          ", protocol " + daemon.at("protocol").dump() + ").";
-            return emit({{"success", true},
-                         {"exitCode", 0},
-                         {"diagnostics", Json::array()},
-                         {"daemon", daemon}},
+                : daemon.at("running").as<bool>()
+                    ? "NovelTea daemon: " + daemon.at("state").as<std::string>() + " (pid " +
+                          json_access::dump(daemon.at("pid")) + ", build " +
+                          daemon.at("build").as<std::string>() + ", protocol " +
+                          json_access::dump(daemon.at("protocol")) + ")."
+                    : "NovelTea daemon: stopped (build " + daemon.at("build").as<std::string>() +
+                          ", protocol " + json_access::dump(daemon.at("protocol")) + ").";
+            return emit(Json::object({{"success", true},
+                                      {"exitCode", 0},
+                                      {"diagnostics", Json::array()},
+                                      {"daemon", daemon}}),
                         args.json, human);
         }
         if (family == "narrative" && operation == "coverage") {
@@ -3364,15 +3541,15 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                                    .lexically_normal();
             auto report = narrative_coverage(story, project, test_reports);
             auto diagnostics = report.at("diagnostics");
-            for (auto& item : diagnostics)
+            for (auto& item : diagnostics.array_range())
                 if (item.contains("path"))
-                    item["sourceUrl"] = item["path"];
+                    item["sourceUrl"] = Json(item.at("path"));
             report.erase("diagnostics");
             const bool valid = diagnostics.empty();
-            return emit({{"success", valid},
-                         {"exitCode", valid ? 0 : 1},
-                         {"diagnostics", diagnostics},
-                         {"coverage", report}},
+            return emit(Json::object({{"success", valid},
+                                      {"exitCode", valid ? 0 : 1},
+                                      {"diagnostics", diagnostics},
+                                      {"coverage", report}}),
                         args.json,
                         valid ? "Narrative implementation claims inspected; gameplay and "
                                 "presentation remain unverified."
@@ -3403,16 +3580,16 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                     "Invalid narrative metrics detail selection; see narrative metrics --help.");
             auto metrics = narrative::metrics_report(native_path_from_utf8(args.command[2]));
             auto diagnostics = metrics.at("diagnostics");
-            for (auto& item : diagnostics)
-                item["sourceUrl"] = item.at("path");
+            for (auto& item : diagnostics.array_range())
+                item["sourceUrl"] = Json(item.at("path"));
             metrics.erase("diagnostics");
             if (summary && detail.kind.empty())
                 compact_narrative_metrics(metrics);
             const bool valid = diagnostics.empty();
-            Json result = {{"success", valid},
-                           {"exitCode", valid ? 0 : 1},
-                           {"diagnostics", diagnostics},
-                           {"metrics", std::move(metrics)}};
+            Json result = Json::object({{"success", valid},
+                                        {"exitCode", valid ? 0 : 1},
+                                        {"diagnostics", diagnostics},
+                                        {"metrics", std::move(metrics)}});
             if (!detail.kind.empty())
                 select_narrative_detail(result, detail);
             return emit(std::move(result), args.json,
@@ -3466,20 +3643,21 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
             auto report = narrative::readiness_report(native_path_from_utf8(args.command[2]), stage,
                                                       view, milestones);
             auto diagnostics = report.at("diagnostics");
-            for (const auto& cluster : report["clusters"])
-                if (cluster.value("diagnostic", "") == "invalid-milestone-id")
+            for (const auto& cluster : report["clusters"].array_range())
+                if (json_access::value_or(cluster, "diagnostic", std::string("")) ==
+                    "invalid-milestone-id")
                     diagnostics.push_back(diagnostic("invalid-milestone-id", "/",
                                                      "Expected an existing unique Milestone ID: " +
-                                                         cluster["id"].get<std::string>()));
-            for (auto& item : diagnostics)
+                                                         cluster["id"].as<std::string>()));
+            for (auto& item : diagnostics.array_range())
                 if (item.contains("path"))
-                    item["sourceUrl"] = item.at("path");
+                    item["sourceUrl"] = Json(item.at("path"));
             report.erase("diagnostics");
             const bool valid = diagnostics.empty();
-            Json result = {{"success", valid},
-                           {"exitCode", valid ? 0 : 1},
-                           {"diagnostics", diagnostics},
-                           {"readiness", std::move(report)}};
+            Json result = Json::object({{"success", valid},
+                                        {"exitCode", valid ? 0 : 1},
+                                        {"diagnostics", diagnostics},
+                                        {"readiness", std::move(report)}});
             if (!detail.kind.empty()) {
                 select_narrative_detail(result, detail);
                 return emit(std::move(result), args.json);
@@ -3530,24 +3708,24 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
             auto manifest = narrative::context_manifest(native_path_from_utf8(args.command[2]),
                                                         kind, ids, position, scope);
             auto diagnostics = manifest.at("catalogDiagnostics");
-            for (const auto& unresolved : manifest["unresolved"]) {
+            for (const auto& unresolved : manifest["unresolved"].array_range()) {
                 if (unresolved["code"] != "invalid-target-id" &&
                     unresolved["code"] != "invalid-position-id")
                     continue;
                 diagnostics.push_back(diagnostic(
-                    unresolved["code"].get<std::string>(), "/",
+                    unresolved["code"].as<std::string>(), "/",
                     "Context target does not resolve uniquely to a canonical typed Story record: " +
-                        unresolved["id"].get<std::string>()));
+                        unresolved["id"].as<std::string>()));
             }
-            for (auto& item : diagnostics)
+            for (auto& item : diagnostics.array_range())
                 if (item.contains("path"))
-                    item["sourceUrl"] = item.at("path");
+                    item["sourceUrl"] = Json(item.at("path"));
             const bool valid = diagnostics.empty();
             manifest.erase("catalogDiagnostics");
-            return emit({{"success", valid},
-                         {"exitCode", valid ? 0 : 1},
-                         {"diagnostics", diagnostics},
-                         {"manifest", manifest}},
+            return emit(Json::object({{"success", valid},
+                                      {"exitCode", valid ? 0 : 1},
+                                      {"diagnostics", diagnostics},
+                                      {"manifest", manifest}}),
                         args.json,
                         valid ? "Narrative Context Manifest generated."
                               : "Narrative context has invalid targets or catalog errors.");
@@ -3622,8 +3800,8 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
             auto catalog = narrative::validate(native_path_from_utf8(args.command[2]), base,
                                                with_readiness ? &options : nullptr);
             auto diagnostics = catalog.at("diagnostics");
-            for (auto& item : diagnostics)
-                item["sourceUrl"] = item.at("path");
+            for (auto& item : diagnostics.array_range())
+                item["sourceUrl"] = Json(item.at("path"));
             Json positions = nullptr;
             if (!position_ids.empty()) {
                 positions = Json::array();
@@ -3642,29 +3820,32 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
             if (with_readiness) {
                 combined_readiness = catalog.at("readiness");
                 catalog.erase("readiness");
-                for (auto item : combined_readiness.at("diagnostics")) {
+                for (auto item : combined_readiness.at("diagnostics").array_range()) {
                     if (item.contains("path"))
-                        item["sourceUrl"] = item.at("path");
-                    if (std::find(diagnostics.begin(), diagnostics.end(), item) ==
-                        diagnostics.end())
+                        item["sourceUrl"] = Json(item.at("path"));
+                    if (std::find(diagnostics.array_range().begin(),
+                                  diagnostics.array_range().end(),
+                                  item) == diagnostics.array_range().end())
                         diagnostics.push_back(std::move(item));
                 }
-                for (const auto& cluster : combined_readiness["clusters"])
-                    if (cluster.value("diagnostic", "") == "invalid-milestone-id")
+                for (const auto& cluster : combined_readiness["clusters"].array_range())
+                    if (json_access::value_or(cluster, "diagnostic", std::string("")) ==
+                        "invalid-milestone-id")
                         diagnostics.push_back(
                             diagnostic("invalid-milestone-id", "/",
                                        "Expected an existing unique Milestone ID: " +
-                                           cluster["id"].get<std::string>()));
+                                           cluster["id"].as<std::string>()));
                 combined_readiness.erase("diagnostics");
             }
             const bool valid =
                 diagnostics.empty() &&
-                catalog.value("authorization", Json::object()).value("status", "not-assessed") !=
-                    "approval-required";
-            Json result = {{"success", valid},
-                           {"exitCode", valid ? 0 : 1},
-                           {"diagnostics", diagnostics},
-                           {"catalog", std::move(catalog)}};
+                json_access::value_or(
+                    json_access::value_or(catalog, "authorization", Json(Json::object())), "status",
+                    std::string("not-assessed")) != "approval-required";
+            Json result = Json::object({{"success", valid},
+                                        {"exitCode", valid ? 0 : 1},
+                                        {"diagnostics", diagnostics},
+                                        {"catalog", std::move(catalog)}});
             if (with_readiness)
                 result["readiness"] = std::move(combined_readiness);
             if (!detail.kind.empty()) {
@@ -3678,13 +3859,13 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                 return usage(args.json, "Expected media-tool check with no arguments.");
             try {
                 const auto tool = inspect_native_media_tool();
-                return emit({{"success", true},
-                             {"exitCode", 0},
-                             {"diagnostics", Json::array()},
-                             {"tool", tool}},
+                return emit(Json::object({{"success", true},
+                                          {"exitCode", 0},
+                                          {"diagnostics", Json::array()},
+                                          {"tool", json_access::to_ordered(tool)}}),
                             args.json,
-                            "FFmpeg " + tool.at("version").get<std::string>() + ": " +
-                                tool.at("executable").get<std::string>());
+                            "FFmpeg " + tool.at("version").as<std::string>() + ": " +
+                                tool.at("executable").as<std::string>());
             } catch (const std::exception& error) {
                 return failure(args.json, 6, "media.tool", "/", error.what(), error.what());
             }
@@ -3711,9 +3892,9 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                         return failure(args.json, 5, "WORKSPACE_TRANSACTION_RECOVERY_CONFLICT",
                                        "/.noveltea/asset-import-staging", *recovery, *recovery);
                 }
-                const auto admitted = native_request(
-                    {{"action", "workspace-preflight"}, {"projectRoot", path_text(root)}});
-                if (!admitted.value("ok", false))
+                const auto admitted = native_request(Json::object(
+                    {{"action", "workspace-preflight"}, {"projectRoot", path_text(root)}}));
+                if (!json_access::value_or(admitted, "ok", false))
                     return native_failure(args, admitted, "WORKSPACE_MANIFEST_INVALID",
                                           "/project.yaml", 3, "Native Project admission failed.",
                                           path_text(root));
@@ -3767,10 +3948,9 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                     return editor_export_source_current(args.editor_cancel_path);
                 };
                 platform_tools.progress = [](const std::string& stage, const std::string& message) {
-                    std::cout << Json{{"editorExport", "progress"},
-                                      {"stage", stage},
-                                      {"message", message}}
-                                     .dump()
+                    std::cout << json_access::dump(Json::object({{"editorExport", "progress"},
+                                                                 {"stage", stage},
+                                                                 {"message", message}}))
                               << '\n'
                               << std::flush;
                 };
@@ -3783,8 +3963,8 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
             // admitted generation and projected profile. Template feature
             // resolution, read-only assessment and package preparation must
             // not each compile or probe that same generation independently.
-            Json editor_retained_artifact;
-            Json editor_compiled;
+            Json editor_retained_artifact = Json::null();
+            Json editor_compiled = Json::null();
             bool editor_probed = false;
             const auto editor_probe = [&](const Json& admitted,
                                           const Json& profile) -> const Json& {
@@ -3802,20 +3982,23 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                     if (platform_tools.progress)
                         platform_tools.progress(check_only ? "validating" : "writing-package",
                                                 "Compiling admitted saved runtime semantics");
-                    const nlohmann::json revisions = admitted.at("sourceRevisions");
+                    const auto revisions = json_access::to_sorted(admitted.at("sourceRevisions"));
                     if (check_only) {
                         // Preflight must remain read-only: shader and media
                         // preparation belong to the publishing invocation.
-                        editor_compiled = compile_native_compiled_project(
-                            admitted.at("project"), &revisions,
+                        editor_compiled = json_access::to_ordered(compile_native_compiled_project(
+                            json_access::to_sorted(admitted.at("project")), &revisions,
                             pinned_controller_source_reader(selected, revisions),
-                            pinned_model_attachment_lowerer(admitted.at("project"), selected,
-                                                            revisions),
-                            nullptr, nullptr, nullptr, checkpoint);
+                            pinned_model_attachment_lowerer(
+                                json_access::to_sorted(admitted.at("project")), selected,
+                                revisions),
+                            nullptr, nullptr, nullptr, checkpoint));
                     } else {
-                        editor_compiled = tooling::compile_pinned_runtime_semantics(
-                            admitted.at("project"), revisions,
-                            admitted.at("materialEffectiveInputs"), profile, selected, checkpoint);
+                        editor_compiled =
+                            json_access::to_ordered(tooling::compile_pinned_runtime_semantics(
+                                json_access::to_sorted(admitted.at("project")), revisions,
+                                json_access::to_sorted(admitted.at("materialEffectiveInputs")),
+                                json_access::to_sorted(profile), selected, checkpoint));
                     }
                 }
                 return editor_compiled;
@@ -3838,33 +4021,43 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                             if (platform_tools.progress)
                                 platform_tools.progress("validating",
                                                         "Reusing verified saved runtime artifact");
-                            return {{"ok", true},
-                                    {"diagnostics", artifact.value("diagnostics", Json::array())}};
+                            return Json::object(
+                                {{"ok", true},
+                                 {"diagnostics", json_access::value_or(artifact, "diagnostics",
+                                                                       Json(Json::array()))}});
                         }
                     }
-                    const nlohmann::json source_revisions = admitted.at("sourceRevisions");
+                    const auto source_revisions =
+                        json_access::to_sorted(admitted.at("sourceRevisions"));
                     const auto compiled =
                         args.editor_export
-                            ? nlohmann::json(editor_compile(admitted, native_profile, true))
+                            ? json_access::to_sorted(editor_compile(admitted, native_profile, true))
                             : compile_native_compiled_project(
-                                  admitted.at("project"), &source_revisions,
+                                  json_access::to_sorted(admitted.at("project")), &source_revisions,
                                   pinned_controller_source_reader(selected, source_revisions),
-                                  pinned_model_attachment_lowerer(admitted.at("project"), selected,
-                                                                  source_revisions),
+                                  pinned_model_attachment_lowerer(
+                                      json_access::to_sorted(admitted.at("project")), selected,
+                                      source_revisions),
                                   nullptr, nullptr, nullptr, checkpoint);
-                    const auto checked = prepare_native_runtime_artifact(
-                        admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
-                        native_profile, admitted.at("materialEffectiveInputs"),
-                        path_text(selected));
-                    Json findings = checked.value("diagnostics", Json::array());
+                    const auto checked = json_access::to_ordered(prepare_native_runtime_artifact(
+                        json_access::to_sorted(admitted.at("project")), compiled,
+                        json_access::to_sorted(admitted.at("referencedAssetIds")),
+                        json_access::to_sorted(native_profile),
+                        json_access::to_sorted(admitted.at("materialEffectiveInputs")),
+                        path_text(selected)));
+                    Json findings =
+                        json_access::value_or(checked, "diagnostics", Json(Json::array()));
                     if (checked.contains("artifact"))
-                        for (const auto& diagnostic :
-                             checked.at("artifact").value("diagnostics", Json::array()))
+                        for (const auto values = json_access::value_or(
+                                 checked.at("artifact"), "diagnostics", Json(Json::array()));
+                             const auto& diagnostic : values.array_range())
                             findings.push_back(diagnostic);
-                    return {{"ok", checked.value("status", "") == "prepared"},
-                            {"diagnostics", std::move(findings)}};
+                    return Json::object(
+                        {{"ok",
+                          json_access::value_or(checked, "status", std::string("")) == "prepared"},
+                         {"diagnostics", std::move(findings)}});
                 } catch (const std::exception& error) {
-                    return {{"ok", false}, {"error", error.what()}};
+                    return Json::object({{"ok", false}, {"error", error.what()}});
                 }
             };
             if (!args.json) {
@@ -3876,83 +4069,104 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                                                  const std::filesystem::path& output) -> Json {
                 try {
                     const auto root_text = path_text(selected);
-                    const auto generation = admitted.at("sourceGeneration").get<std::string>();
+                    const auto generation = admitted.at("sourceGeneration").as<std::string>();
                     if (!runtime_source_current(root_text, generation))
-                        return {
-                            {"ok", false},
-                            {"code", "WORKSPACE_REVISION_CONFLICT"},
-                            {"error", "Platform source generation changed before compilation."}};
+                        return Json::object(
+                            {{"ok", false},
+                             {"code", "WORKSPACE_REVISION_CONFLICT"},
+                             {"error", "Platform source generation changed before compilation."}});
                     checkpoint();
                     Json retained =
-                        args.editor_export ? editor_probe(admitted, runtime_profile) : Json();
+                        args.editor_export ? editor_probe(admitted, runtime_profile) : Json::null();
                     const bool reused = !retained.is_null();
                     Json prepared;
                     if (reused) {
                         if (platform_tools.progress)
                             platform_tools.progress("writing-package",
                                                     "Reusing verified saved runtime artifact");
-                        prepared = {{"status", "prepared"}, {"artifact", std::move(retained)}};
+                        prepared = Json::object(
+                            {{"status", "prepared"}, {"artifact", std::move(retained)}});
                     } else {
-                        const nlohmann::json source_revisions = admitted.at("sourceRevisions");
+                        const auto source_revisions =
+                            json_access::to_sorted(admitted.at("sourceRevisions"));
                         const auto compiled =
-                            args.editor_export
-                                ? nlohmann::json(editor_compile(admitted, runtime_profile, false))
-                                : tooling::compile_pinned_runtime_semantics(
-                                      admitted.at("project"), source_revisions,
-                                      admitted.at("materialEffectiveInputs"), runtime_profile,
-                                      selected, checkpoint);
-                        prepared = prepare_native_runtime_artifact(
-                            admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
-                            runtime_profile, admitted.at("materialEffectiveInputs"), root_text);
+                            args.editor_export ? json_access::to_sorted(editor_compile(
+                                                     admitted, runtime_profile, false))
+                                               : tooling::compile_pinned_runtime_semantics(
+                                                     json_access::to_sorted(admitted.at("project")),
+                                                     source_revisions,
+                                                     json_access::to_sorted(
+                                                         admitted.at("materialEffectiveInputs")),
+                                                     json_access::to_sorted(runtime_profile),
+                                                     selected, checkpoint);
+                        prepared = json_access::to_ordered(prepare_native_runtime_artifact(
+                            json_access::to_sorted(admitted.at("project")), compiled,
+                            json_access::to_sorted(admitted.at("referencedAssetIds")),
+                            json_access::to_sorted(runtime_profile),
+                            json_access::to_sorted(admitted.at("materialEffectiveInputs")),
+                            root_text));
                     }
-                    if (prepared.value("status", "") != "prepared")
-                        return {{"ok", false},
-                                {"code", "native.runtime.artifact"},
-                                {"error", "Platform runtime preparation failed."},
-                                {"diagnostics", prepared.value("diagnostics", Json::array())}};
+                    if (json_access::value_or(prepared, "status", std::string("")) != "prepared")
+                        return Json::object(
+                            {{"ok", false},
+                             {"code", "native.runtime.artifact"},
+                             {"error", "Platform runtime preparation failed."},
+                             {"diagnostics", json_access::value_or(prepared, "diagnostics",
+                                                                   Json(Json::array()))}});
                     if (!runtime_source_current(root_text, generation))
-                        return {{"ok", false},
-                                {"code", "WORKSPACE_REVISION_CONFLICT"},
-                                {"error", "Platform sources changed during compilation."}};
+                        return Json::object(
+                            {{"ok", false},
+                             {"code", "WORKSPACE_REVISION_CONFLICT"},
+                             {"error", "Platform sources changed during compilation."}});
                     if (!reused)
-                        prepared = prepare_native_runtime_physical(
-                            prepared.at("artifact"), admitted, root_text, platform_tools.cancelled);
+                        prepared = json_access::to_ordered(prepare_native_runtime_physical(
+                            json_access::to_sorted(prepared.at("artifact")),
+                            json_access::to_sorted(admitted), root_text, platform_tools.cancelled));
                     checkpoint();
-                    if (prepared.value("status", "") != "prepared") {
+                    if (json_access::value_or(prepared, "status", std::string("")) != "prepared") {
                         std::string message = "Platform physical runtime preparation failed.";
-                        const auto diagnostics = prepared.value("diagnostics", Json::array());
-                        if (!diagnostics.empty() && diagnostics.front().is_object()) {
-                            const auto detail = diagnostics.front().value("message", std::string{});
+                        const auto diagnostics =
+                            json_access::value_or(prepared, "diagnostics", Json(Json::array()));
+                        if (!diagnostics.empty() && diagnostics.at(0).is_object()) {
+                            const auto detail =
+                                json_access::value_or(diagnostics.at(0), "message", std::string{});
                             if (!detail.empty())
                                 message += " " + detail;
                         }
-                        return {{"ok", false},
-                                {"code", "native.runtime.physical"},
-                                {"error", std::move(message)},
-                                {"diagnostics", prepared.value("diagnostics", Json::array())}};
+                        return Json::object(
+                            {{"ok", false},
+                             {"code", "native.runtime.physical"},
+                             {"error", std::move(message)},
+                             {"diagnostics", json_access::value_or(prepared, "diagnostics",
+                                                                   Json(Json::array()))}});
                     }
                     const auto& artifact = prepared.at("artifact");
                     const auto& options = artifact.at("packageOptions");
                     if (!package_physical_pins_current(options) ||
                         !runtime_source_current(root_text, generation))
-                        return {{"ok", false},
-                                {"code", "WORKSPACE_REVISION_CONFLICT"},
-                                {"error", "Platform physical inputs changed before packaging."}};
-                    const auto written =
-                        invoke_native_json(noveltea_tooling_export_package_json,
-                                           {{"project", artifact.at("compiledProject")},
-                                            {"outputPath", path_text(output)},
-                                            {"options", options}});
-                    if (!written.value("ok", false) || !written.value("success", false))
-                        return {{"ok", false},
-                                {"code", "native.platform.package"},
-                                {"error", "Native platform package writer failed."},
-                                {"diagnostics", written.value("diagnostics", Json::array())}};
+                        return Json::object(
+                            {{"ok", false},
+                             {"code", "WORKSPACE_REVISION_CONFLICT"},
+                             {"error", "Platform physical inputs changed before packaging."}});
+                    const auto written = invoke_native_json(
+                        noveltea_tooling_export_package_json,
+                        Json::object({{"project", artifact.at("compiledProject")},
+                                      {"outputPath", path_text(output)},
+                                      {"options", options}}));
+                    if (!json_access::value_or(written, "ok", false) ||
+                        !json_access::value_or(written, "success", false))
+                        return Json::object(
+                            {{"ok", false},
+                             {"code", "native.platform.package"},
+                             {"error", "Native platform package writer failed."},
+                             {"diagnostics",
+                              json_access::value_or(written, "diagnostics", Json(Json::array()))}});
                     if (!package_physical_pins_current(options) ||
                         !runtime_source_current(root_text, generation))
-                        return {{"ok", false},
-                                {"code", "WORKSPACE_REVISION_CONFLICT"},
-                                {"error", "Platform physical inputs changed after packaging."}};
+                        return Json::object(
+                            {{"ok", false},
+                             {"code", "WORKSPACE_REVISION_CONFLICT"},
+                             {"error", "Platform physical inputs changed after packaging."}});
                     if (args.editor_export && !reused) {
                         const auto reason = retain_saved_platform_artifact(
                             selected, admitted, artifact, platform_tools.cancelled);
@@ -3961,20 +4175,22 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                                                     "Saved runtime cache publication skipped: " +
                                                         reason);
                     }
-                    return {{"ok", true},
-                            {"artifact", artifact},
-                            {"diagnostics", written.value("diagnostics", Json::array())}};
+                    return Json::object(
+                        {{"ok", true},
+                         {"artifact", artifact},
+                         {"diagnostics",
+                          json_access::value_or(written, "diagnostics", Json(Json::array()))}});
                 } catch (const tooling::RuntimeSemanticShaderFailure& error) {
-                    return {
-                        {"ok", false},
-                        {"code", "native.runtime.physical"},
-                        {"error", std::string("Platform physical runtime preparation failed. ") +
-                                      error.what()},
-                        {"diagnostics", error.diagnostics()}};
+                    return Json::object(
+                        {{"ok", false},
+                         {"code", "native.runtime.physical"},
+                         {"error", std::string("Platform physical runtime preparation failed. ") +
+                                       error.what()},
+                         {"diagnostics", json_access::to_ordered(error.diagnostics())}});
                 } catch (const std::exception& error) {
-                    return {{"ok", false},
-                            {"code", "native.platform.preparation"},
-                            {"error", error.what()}};
+                    return Json::object({{"ok", false},
+                                         {"code", "native.platform.preparation"},
+                                         {"error", error.what()}});
                 }
             };
             platform_tools.create_archive = [](const Json& request) {
@@ -4060,27 +4276,25 @@ int run_editor_native_operation(std::string_view operation)
     // The host compiler links the shared focused preparation target, not the
     // graphics worker. Do not reopen the saved Project for this operation.
     if (operation == "extract-model-texture") {
-        const auto input = nlohmann::json::parse(request);
+        const auto input = noveltea::core::json_access::parse(request).value();
         const auto root =
-            noveltea::cli::native_path_from_utf8(input.at("projectRoot").get<std::string>());
+            noveltea::cli::native_path_from_utf8(input.at("projectRoot").as<std::string>());
         const auto output =
-            noveltea::cli::native_path_from_utf8(input.at("output").get<std::string>());
-        std::cout << native_project_extract_model_texture(
-                         root, input.at("record"), input.at("sourceRevision").get<std::string>(),
-                         input.at("material").get<std::size_t>(), output)
-                         .dump();
+            noveltea::cli::native_path_from_utf8(input.at("output").as<std::string>());
+        std::cout << noveltea::core::json_access::dump(native_project_extract_model_texture(
+            root, input.at("record"), input.at("sourceRevision").as<std::string>(),
+            input.at("material").as<std::size_t>(), output));
         return std::cout ? 0 : 1;
     }
     if (operation == "inspect-model-asset" || operation == "plan-model-stage-import") {
-        const auto input = nlohmann::json::parse(request);
+        const auto input = noveltea::core::json_access::parse(request).value();
         const auto root =
-            noveltea::cli::native_path_from_utf8(input.at("projectRoot").get<std::string>());
-        const auto response =
-            (operation == "inspect-model-asset"
-                 ? native_project_model_inspection(root, input.at("record"))
-                 : native_project_plan_gltf_stage_import(input.at("request"), input.at("record"),
-                                                         input.at("resolution"), root))
-                .dump();
+            noveltea::cli::native_path_from_utf8(input.at("projectRoot").as<std::string>());
+        const auto response = noveltea::core::json_access::dump(
+            operation == "inspect-model-asset"
+                ? native_project_model_inspection(root, input.at("record"))
+                : native_project_plan_gltf_stage_import(input.at("request"), input.at("record"),
+                                                        input.at("resolution"), root));
         if (response.size() > 16 * 1024 * 1024)
             throw std::runtime_error("Model inspection response exceeds 16 MiB.");
         std::cout << response;
@@ -4088,7 +4302,8 @@ int run_editor_native_operation(std::string_view operation)
     }
     if (operation == "prepare-models") {
         const auto response =
-            noveltea::cli::prepare_editor_models(nlohmann::json::parse(request)).dump();
+            noveltea::core::json_access::dump(noveltea::cli::prepare_editor_models(
+                noveltea::core::json_access::parse(request).value()));
         if (response.size() > 16 * 1024 * 1024)
             throw std::runtime_error("Prepared Model response exceeds 16 MiB.");
         std::cout << response;
@@ -4156,7 +4371,8 @@ int run_editor_native_operation(std::string_view operation)
         return std::cout ? 0 : 1;
     }
     if (operation == "prepare-focused-working") {
-        const auto response = noveltea::cli::prepare_editor_focused_working(request).dump();
+        const auto response = noveltea::core::json_access::dump(
+            noveltea::cli::prepare_editor_focused_working(request));
         if (response.size() > 16 * 1024 * 1024)
             throw std::runtime_error("Focused editor preparation response exceeds 16 MiB.");
         std::cout << response;

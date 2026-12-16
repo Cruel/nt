@@ -9,7 +9,7 @@
 #include "noveltea/render/shader_manifest.hpp"
 #include "noveltea/render/material_codec.hpp"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -49,7 +49,7 @@ public:
                            std::move(pointer));
     }
 
-    std::optional<double> finite_number(const nlohmann::json& value, std::string_view pointer)
+    std::optional<double> finite_number(const jsoncons::json& value, std::string_view pointer)
     {
         auto result = json_access::get<double>(value);
         if (!result || !std::isfinite(*result)) {
@@ -60,7 +60,7 @@ public:
     }
 
     template<class T>
-    std::optional<T> integer(const nlohmann::json& value, std::string_view pointer, bool positive)
+    std::optional<T> integer(const jsoncons::json& value, std::string_view pointer, bool positive)
     {
         auto result = json_access::get<T>(value);
         if (!result || (positive && *result == 0)) {
@@ -84,7 +84,7 @@ bool is_lower_hex(std::string_view value)
 }
 
 std::optional<compiled::DisplayOrientation>
-decode_orientation(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_orientation(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     auto text = decoder.string(value, pointer);
     if (!text)
@@ -97,7 +97,7 @@ decode_orientation(Decoder& decoder, const nlohmann::json& value, std::string_vi
     return std::nullopt;
 }
 
-std::optional<RuntimePackageDisplay> decode_display(Decoder& decoder, const nlohmann::json& value,
+std::optional<RuntimePackageDisplay> decode_display(Decoder& decoder, const jsoncons::json& value,
                                                     std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
@@ -150,7 +150,7 @@ std::optional<RuntimePackageDisplay> decode_display(Decoder& decoder, const nloh
 }
 
 std::optional<RuntimePackageAccessibility>
-decode_accessibility(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_accessibility(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"ui_scale", "text_scale"}))
         return std::nullopt;
@@ -194,7 +194,7 @@ decode_accessibility(Decoder& decoder, const nlohmann::json& value, std::string_
 }
 
 std::optional<std::vector<std::string>>
-decode_strings(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_strings(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_array()) {
         decoder.error("type", "Expected an array.", std::string(pointer));
@@ -218,7 +218,7 @@ decode_strings(Decoder& decoder, const nlohmann::json& value, std::string_view p
 }
 
 std::optional<RuntimePackagePlatformLaunch>
-decode_platform(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+decode_platform(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
     if (!decoder.object(value, pointer, {"orientation", "desktop", "web", "android"}))
         return std::nullopt;
@@ -316,7 +316,7 @@ decode_platform(Decoder& decoder, const nlohmann::json& value, std::string_view 
                                         std::move(web_result), std::move(android_result)};
 }
 
-void validate_shader_manifest_shape(Decoder& decoder, const nlohmann::json& root)
+void validate_shader_manifest_shape(Decoder& decoder, const jsoncons::json& root)
 {
     if (!decoder.object(root, "", {"schema", "shaders", "materials"}))
         return;
@@ -324,60 +324,91 @@ void validate_shader_manifest_shape(Decoder& decoder, const nlohmann::json& root
     const auto* shaders = decoder.required(root, "shaders", "");
     const auto* materials = decoder.required(root, "materials", "");
     if (shaders && shaders->is_object()) {
-        for (auto shader = shaders->begin(); shader != shaders->end(); ++shader) {
+        for (const auto& shader : shaders->object_range()) {
             const auto base = Decoder::child("/shaders", shader.key());
-            if (!decoder.object(*shader, base,
+            if (!decoder.object(shader.value(), base,
                                 {"display_name", "interface_contract", "interface_fingerprint",
                                  "stages", "uniforms", "samplers", "roles", "role_bindings"}))
                 continue;
-            if (const auto* stages = json_access::member(*shader, "stages");
+            if (const auto* stages = json_access::member(shader.value(), "stages");
                 stages && stages->is_object()) {
-                for (auto stage = stages->begin(); stage != stages->end(); ++stage)
-                    decoder.object(*stage, Decoder::child(base + "/stages", stage.key()),
+                for (const auto& stage : stages->object_range())
+                    decoder.object(stage.value(), Decoder::child(base + "/stages", stage.key()),
                                    {"source", "source_text", "compiled"});
             }
-            if (const auto* uniforms = json_access::member(*shader, "uniforms");
+            if (const auto* uniforms = json_access::member(shader.value(), "uniforms");
                 uniforms && uniforms->is_object()) {
-                for (auto uniform = uniforms->begin(); uniform != uniforms->end(); ++uniform) {
+                for (const auto& uniform : uniforms->object_range()) {
                     const auto path = Decoder::child(base + "/uniforms", uniform.key());
-                    if (decoder.object(*uniform, path,
+                    if (decoder.object(uniform.value(), path,
                                        {"type", "default", "range", "binding", "editor"})) {
-                        if (const auto* editor = json_access::member(*uniform, "editor"))
+                        if (const auto* editor = json_access::member(uniform.value(), "editor"))
                             decoder.object(*editor, path + "/editor", {"label"});
                     }
                 }
             }
-            if (const auto* samplers = json_access::member(*shader, "samplers");
+            if (const auto* samplers = json_access::member(shader.value(), "samplers");
                 samplers && samplers->is_object()) {
-                for (auto sampler = samplers->begin(); sampler != samplers->end(); ++sampler)
-                    decoder.object(*sampler, Decoder::child(base + "/samplers", sampler.key()),
+                for (const auto& sampler : samplers->object_range())
+                    decoder.object(sampler.value(),
+                                   Decoder::child(base + "/samplers", sampler.key()),
                                    {"type", "stage", "binding"});
             }
-            if (const auto* bindings = json_access::member(*shader, "role_bindings");
+            if (const auto* bindings = json_access::member(shader.value(), "role_bindings");
                 bindings && bindings->is_object()) {
-                for (auto role = bindings->begin(); role != bindings->end(); ++role)
-                    decoder.object(*role, Decoder::child(base + "/role_bindings", role.key()),
+                for (const auto& role : bindings->object_range())
+                    decoder.object(role.value(),
+                                   Decoder::child(base + "/role_bindings", role.key()),
                                    {"vertex", "fragment"});
             }
         }
     }
     if (materials && materials->is_object()) {
-        for (auto material = materials->begin(); material != materials->end(); ++material) {
+        for (const auto& material : materials->object_range()) {
             const auto base = Decoder::child("/materials", material.key());
-            if (!decoder.object(*material, base,
+            if (!decoder.object(material.value(), base,
                                 {"display_name", "role", "shader", "uniforms", "textures",
                                  "alphaMode", "alphaCutoff", "doubleSided"}))
                 continue;
-            if (const auto* textures = json_access::member(*material, "textures");
+            if (const auto* textures = json_access::member(material.value(), "textures");
                 textures && textures->is_object()) {
-                for (auto texture = textures->begin(); texture != textures->end(); ++texture) {
-                    if (texture->is_object())
-                        decoder.object(*texture, Decoder::child(base + "/textures", texture.key()),
+                for (const auto& texture : textures->object_range()) {
+                    if (texture.value().is_object())
+                        decoder.object(texture.value(),
+                                       Decoder::child(base + "/textures", texture.key()),
                                        {"source", "address", "filter"});
                 }
             }
         }
     }
+}
+
+bool valid_notice_sha256(std::string_view value)
+{
+    return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char ch) {
+               return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+           });
+}
+
+bool safe_notice_path(std::string_view path)
+{
+    if (!path.starts_with("licenses/") || path.size() <= 9 || path.find('\\') != path.npos ||
+        path.find(':') != path.npos)
+        return false;
+    auto rest = path.substr(9);
+    while (!rest.empty()) {
+        const auto separator = rest.find('/');
+        const auto part = rest.substr(0, separator);
+        if (part.empty() || part == "." || part == ".." ||
+            std::any_of(part.begin(), part.end(), [](unsigned char ch) { return ch < 32; }))
+            return false;
+        if (separator == rest.npos)
+            break;
+        rest.remove_prefix(separator + 1);
+        if (rest.empty())
+            return false;
+    }
+    return true;
 }
 
 void append_material_diagnostics(Diagnostics& output, const std::vector<MaterialDiagnostic>& input,
@@ -395,7 +426,7 @@ void append_material_diagnostics(Diagnostics& output, const std::vector<Material
 } // namespace
 
 Result<RuntimePackageManifest, Diagnostics>
-decode_runtime_package_manifest(const nlohmann::json& value, std::string source_path)
+decode_runtime_package_manifest(const jsoncons::json& value, std::string source_path)
 {
     Decoder decoder(std::move(source_path), "runtime_package");
     RuntimePackageManifest output;
@@ -456,7 +487,7 @@ decode_runtime_package_manifest(const nlohmann::json& value, std::string source_
         if (decoded)
             output.shader_variants = std::move(*decoded);
     }
-    if (const auto features = value.find("required_features"); features != value.end()) {
+    if (const auto* features = json_access::member(value, "required_features")) {
         if (auto decoded = decode_strings(decoder, *features, "/required_features")) {
             output.required_features.insert(decoded->begin(), decoded->end());
             if (decoded->empty() || output.required_features.size() != decoded->size() ||
@@ -504,17 +535,16 @@ decode_runtime_package_manifest(const nlohmann::json& value, std::string source_
         if (!checksum_object->is_object())
             decoder.error("type", "Expected an object.", "/checksums");
         else {
-            for (auto checksum = checksum_object->begin(); checksum != checksum_object->end();
-                 ++checksum) {
+            for (const auto& checksum : checksum_object->object_range()) {
                 const auto path = Decoder::child("/checksums", checksum.key());
-                auto text = decoder.string(*checksum, path);
+                auto text = decoder.string(checksum.value(), path);
                 if (!ProjectPackageWriter::is_safe_package_path(checksum.key()))
                     decoder.error("unsafe_path", "Checksum path is unsafe.", path);
                 if (text && !is_lower_hex(*text))
                     decoder.error("invalid_checksum", "Checksum must be lowercase CRC32 hex.",
                                   path);
                 if (text)
-                    checksums.emplace(checksum.key(), std::move(*text));
+                    checksums.emplace(std::string(checksum.key()), std::move(*text));
             }
         }
     }
@@ -571,12 +601,13 @@ decode_runtime_package_manifest(const nlohmann::json& value, std::string source_
 Result<RuntimePackageManifest, Diagnostics>
 decode_runtime_package_manifest_json(std::string_view text, std::string source_path)
 {
-    auto document = nlohmann::json::parse(text, nullptr, false);
-    return decode_runtime_package_manifest(document, std::move(source_path));
+    auto document = json_access::parse(text);
+    return decode_runtime_package_manifest(document ? *document : jsoncons::json::null(),
+                                           std::move(source_path));
 }
 
 Result<ShaderMaterialProject, Diagnostics>
-decode_shader_material_manifest(const nlohmann::json& value, std::string source_path)
+decode_shader_material_manifest(const jsoncons::json& value, std::string source_path)
 {
     Decoder strict(source_path, "shader_material");
     validate_shader_manifest_shape(strict, value);
@@ -594,14 +625,16 @@ decode_shader_material_manifest(const nlohmann::json& value, std::string source_
 Result<ShaderMaterialProject, Diagnostics>
 decode_shader_material_manifest_json(std::string_view text, std::string source_path)
 {
-    auto document = nlohmann::json::parse(text, nullptr, false);
-    return decode_shader_material_manifest(document, std::move(source_path));
+    auto document = json_access::parse(text);
+    return decode_shader_material_manifest(document ? *document : jsoncons::json::null(),
+                                           std::move(source_path));
 }
 
 Result<PreparedMediaCatalog, Diagnostics>
 decode_prepared_media_catalog_json(std::string_view text, std::string source_path)
 {
-    auto document = nlohmann::json::parse(text, nullptr, false);
+    const auto parsed = json_access::parse(text);
+    const jsoncons::json document = parsed ? *parsed : jsoncons::json::null();
     Decoder decoder(std::move(source_path), "prepared_media");
     PreparedMediaCatalog output;
     if (!decoder.object(document, "", {"schema", "version", "motions"}))
@@ -733,6 +766,97 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
     if (decoder.failed())
         return Result<PreparedMediaCatalog, Diagnostics>::failure(decoder.take());
     return Result<PreparedMediaCatalog, Diagnostics>::success(std::move(output));
+}
+
+std::optional<std::vector<EngineLicenseNoticeEntry>>
+decode_engine_license_index_json(std::string_view text, std::size_t max_notice_bytes,
+                                 std::size_t max_notices)
+{
+    const auto parsed = json_access::parse(text);
+    if (!parsed || !parsed->is_object() || parsed->size() != 2)
+        return std::nullopt;
+    const auto format = json_access::member_as<std::string>(*parsed, "format");
+    const auto* components = json_access::member(*parsed, "components");
+    if (!format || *format != "noveltea.engine-licenses" || !components || !components->is_array())
+        return std::nullopt;
+
+    std::vector<EngineLicenseNoticeEntry> out;
+    std::string previous;
+    std::unordered_set<std::string> paths;
+    for (const auto& component : components->array_range()) {
+        if (!component.is_object() || component.size() != 4)
+            return std::nullopt;
+        const auto name = json_access::member_as<std::string>(component, "component");
+        const auto label = json_access::member_as<std::string>(component, "displayName");
+        const auto version = json_access::member_as<std::string>(component, "version");
+        const auto* files = json_access::member(component, "files");
+        if (!name || !label || !version || !files || !files->is_array() || name->empty() ||
+            label->empty() || version->empty() || (!previous.empty() && *name <= previous) ||
+            files->empty())
+            return std::nullopt;
+        previous = *name;
+        for (const auto& file : files->array_range()) {
+            if (!file.is_object() || file.size() != 3)
+                return std::nullopt;
+            const auto path = json_access::member_as<std::string>(file, "path");
+            const auto size = json_access::member_as<std::size_t>(file, "size");
+            const auto hash = json_access::member_as<std::string>(file, "sha256");
+            if (!path || !size || !hash || !safe_notice_path(*path) || !path->ends_with(".txt") ||
+                !valid_notice_sha256(*hash) || *size == 0 || *size > max_notice_bytes ||
+                !paths.insert(*path).second || out.size() >= max_notices)
+                return std::nullopt;
+            out.push_back({.label = *label + " (" + *version + ")",
+                           .path = *path,
+                           .sha256 = *hash,
+                           .byte_size = *size});
+        }
+    }
+    if (out.empty())
+        return std::nullopt;
+    return out;
+}
+
+std::optional<std::vector<ProjectNoticeEntry>>
+decode_project_notice_index_json(std::string_view text, std::size_t max_notices)
+{
+    const auto parsed = json_access::parse(text);
+    if (!parsed || !parsed->is_object() || parsed->size() != 2)
+        return std::nullopt;
+    const auto schema = json_access::member_as<std::string>(*parsed, "schema");
+    const auto* notices = json_access::member(*parsed, "notices");
+    if (!schema || *schema != "noveltea.project-notices" || !notices || !notices->is_array() ||
+        notices->size() > max_notices)
+        return std::nullopt;
+
+    std::vector<ProjectNoticeEntry> out;
+    out.reserve(notices->size());
+    std::string previous;
+    for (const auto& notice : notices->array_range()) {
+        if (!notice.is_object() || notice.size() != 4)
+            return std::nullopt;
+        const auto path = json_access::member_as<std::string>(notice, "path");
+        const auto source = json_access::member_as<std::string>(notice, "source");
+        const auto label = json_access::member_as<std::string>(notice, "displayName");
+        const auto hash = json_access::member_as<std::string>(notice, "contentHash");
+        if (!path || !source || !label || !hash)
+            return std::nullopt;
+        const auto dot = path->find_last_of('.');
+        if (dot == std::string::npos)
+            return std::nullopt;
+        auto extension = path->substr(dot);
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (!safe_notice_path(*path) || *path != "licenses/" + *source ||
+            (extension != ".txt" && extension != ".md") ||
+            (!previous.empty() && *source <= previous) || label->empty() ||
+            !hash->starts_with("sha256:") ||
+            !valid_notice_sha256(std::string_view(*hash).substr(7)) || out.size() >= max_notices)
+            return std::nullopt;
+        previous = *source;
+        out.push_back(
+            {.path = *path, .source = *source, .display_name = *label, .sha256 = hash->substr(7)});
+    }
+    return out;
 }
 
 } // namespace noveltea::core

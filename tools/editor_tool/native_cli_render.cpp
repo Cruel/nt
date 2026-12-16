@@ -5,7 +5,7 @@
 #include "native_runtime_media.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <miniz/miniz.h>
 
 #include <algorithm>
@@ -29,7 +29,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
@@ -164,15 +165,16 @@ std::string digest(std::string_view bytes)
 
 void collect_input_owners(Options& options)
 {
-    for (const auto& [name, value] : options.stage.inputs.items()) {
+    for (const auto& [name, value] : options.stage.inputs.object_range()) {
         if (!value.is_object())
             continue;
         // Text Styles are a closed registry domain, not an independent
         // record collection. The pinned Typography owner already covers
         // every permitted alternative; the typed contract checks membership.
-        if (value.size() == 2 && value.value("kind", Json{}) == "text-style" &&
+        if (value.size() == 2 &&
+            (value.contains("kind") ? value.at("kind") : Json::null()) == "text-style" &&
             value.contains("id") && value.at("id").is_string() &&
-            core::TextStyleId::create(value.at("id").get<std::string>()))
+            core::TextStyleId::create(value.at("id").as<std::string>()))
             continue;
         if (value.size() != 1 || !value.contains("$ref"))
             fail(4, "render.invalid_inputs", "Invalid typed Composition input: " + name);
@@ -180,8 +182,8 @@ void collect_input_owners(Options& options)
         if (!ref.is_object() || ref.size() != 2 || !ref.contains("collection") ||
             !ref.at("collection").is_string() || !ref.contains("id") || !ref.at("id").is_string())
             fail(4, "render.invalid_inputs", "Invalid Composition resource reference: " + name);
-        const auto family = ref.at("collection").get<std::string>();
-        const auto id = ref.at("id").get<std::string>();
+        const auto family = ref.at("collection").as<std::string>();
+        const auto id = ref.at("id").as<std::string>();
         if ((family != "assets" && family != "animations" && family != "materials" &&
              family != "motion-tracks") ||
             id.empty())
@@ -239,7 +241,7 @@ void reject_sources(const Destination& destination, const fs::path& root, const 
             revisions.contains(std::string(generic.begin(), generic.end())))
             fail(5, "render.destination", "Output aliases an authored source or Project cache.");
     }
-    for (const auto& [source, revision] : revisions.items()) {
+    for (const auto& [source, revision] : revisions.object_range()) {
         (void)revision;
         if (destination.aliases(root / native_path_from_utf8(source)))
             fail(5, "render.destination", "Output aliases an admitted source.");
@@ -329,9 +331,9 @@ void verify_png(std::string_view bytes, std::uint32_t width, std::uint32_t heigh
 
 Json source_proof(const authoring::ProjectSession::FocusedWorkingPreparation& snapshot)
 {
-    return {{"projectDigest", digest(snapshot.project_json)},
-            {"owners", snapshot.owners},
-            {"sourceRevisions", snapshot.source_revisions}};
+    return Json::object({{"projectDigest", digest(snapshot.project_json)},
+                         {"owners", snapshot.owners},
+                         {"sourceRevisions", snapshot.source_revisions}});
 }
 
 bool ignored_project_root_entry(std::string_view name)
@@ -451,11 +453,11 @@ bool scan_directory_entries(const fs::path& dir, bool is_project_root,
 Json capture_reproof_fence(const fs::path& root,
                            const std::map<std::string, std::string>& source_revisions)
 {
-    Json fence{{"fastReproofEligible", false},
-               {"capturedAtNs", 0},
-               {"extraRevisions", Json::object()},
-               {"directories", Json::object()},
-               {"ambientFiles", Json::object()}};
+    Json fence = Json::object({{"fastReproofEligible", false},
+                               {"capturedAtNs", 0},
+                               {"extraRevisions", Json::object()},
+                               {"directories", Json::object()},
+                               {"ambientFiles", Json::object()}});
 #if defined(__linux__) || defined(__APPLE__)
     static constexpr const char* required_paths[] = {
         "project.yaml",          "traits.yaml",        "editor.yaml",
@@ -524,21 +526,21 @@ bool verify_fast_reproof_fence(const fs::path& root, const Json& fence, const De
         if (deadline)
             deadline->check();
     };
-    if (!fence.is_object() || !fence.value("fastReproofEligible", false) ||
-        !fence.contains("capturedAtNs") || !fence.at("capturedAtNs").is_number_integer() ||
+    if (!fence.is_object() || !json_access::value_or(fence, "fastReproofEligible", false) ||
+        !fence.contains("capturedAtNs") || !fence.at("capturedAtNs").is_int64() ||
         !fence.contains("extraRevisions") || !fence.at("extraRevisions").is_object() ||
         !fence.contains("directories") || !fence.at("directories").is_object() ||
         !fence.contains("ambientFiles") || !fence.at("ambientFiles").is_object())
         return false;
-    if (wall_clock_ns() < fence.at("capturedAtNs").get<std::int64_t>())
+    if (wall_clock_ns() < fence.at("capturedAtNs").as<std::int64_t>())
         return false;
     if (!noveltea_dir_has_only_regular_entries(root, deadline))
         return false;
     std::map<std::string, std::string> extra_revisions;
-    for (const auto& [path, rev] : fence.at("extraRevisions").items()) {
+    for (const auto& [path, rev] : fence.at("extraRevisions").object_range()) {
         if (!rev.is_string())
             return false;
-        extra_revisions.emplace(path, rev.get<std::string>());
+        extra_revisions.emplace(path, rev.as<std::string>());
     }
     const auto cancelled = [&] { return deadline && deadline->cancelled(); };
     if (!verify_focused_source_revision_map(extra_revisions, root, cancelled)) {
@@ -546,7 +548,7 @@ bool verify_fast_reproof_fence(const fs::path& root, const Json& fence, const De
         return false;
     }
     std::vector<ScannedEntry> actual;
-    for (const auto& [rel_dir, expected] : fence.at("directories").items()) {
+    for (const auto& [rel_dir, expected] : fence.at("directories").object_range()) {
         check_deadline();
         if (!expected.is_array())
             return false;
@@ -561,7 +563,7 @@ bool verify_fast_reproof_fence(const fs::path& root, const Json& fence, const De
                 return false;
         }
     }
-    for (const auto& [rel_path, expected_meta] : fence.at("ambientFiles").items()) {
+    for (const auto& [rel_path, expected_meta] : fence.at("ambientFiles").object_range()) {
         check_deadline();
         struct stat info {};
         const auto file = root / native_path_from_utf8(rel_path);
@@ -599,11 +601,11 @@ std::string focused_admission_build_identity()
 
 Json focused_admission_cache_key(const Options& options)
 {
-    return {{"subject", options.stage.subject},
-            {"id", options.stage.id},
-            {"locale", options.stage.locale},
-            {"inputOwners", options.input_owners},
-            {"sampleText", options.stage.sample_text.value_or("")}};
+    return Json::object({{"subject", options.stage.subject},
+                         {"id", options.stage.id},
+                         {"locale", options.stage.locale},
+                         {"inputOwners", options.input_owners},
+                         {"sampleText", options.stage.sample_text.value_or("")}});
 }
 
 fs::path focused_admission_cache_path(const fs::path& root, const std::string& identity,
@@ -611,7 +613,7 @@ fs::path focused_admission_cache_path(const fs::path& root, const std::string& i
 {
     std::string seed = identity;
     seed.push_back('\0');
-    seed.append(key.dump());
+    seed.append(json_access::dump(key));
     const auto id = core::sha256_hex(std::as_bytes(std::span(seed.data(), seed.size())));
     return root / ".noveltea" / "cache" / "focused-render" / (id + ".json");
 }
@@ -655,8 +657,8 @@ bool try_load_focused_admission_cache(
             !doc["payloadDigest"].is_string() || !doc["snapshot"].is_object() ||
             !doc["fence"].is_object())
             return false;
-        const Json payload{{"snapshot", doc["snapshot"]}, {"fence", doc["fence"]}};
-        if (doc["payloadDigest"] != digest(payload.dump()))
+        const Json payload = Json::object({{"snapshot", doc["snapshot"]}, {"fence", doc["fence"]}});
+        if (doc["payloadDigest"] != digest(json_access::dump(payload)))
             return false;
         const auto& snap = doc["snapshot"];
         if (!exact_keys(snap, {"locale", "projectJson", "owners", "sourceRevisions",
@@ -671,22 +673,22 @@ bool try_load_focused_admission_cache(
         candidate.accepted = true;
         candidate.graph_generation = 1;
         candidate.working_revision = 0;
-        candidate.locale = snap["locale"].get<std::string>();
-        candidate.project_json = snap["projectJson"].get<std::string>();
-        for (const auto& owner : snap["owners"]) {
+        candidate.locale = snap["locale"].as<std::string>();
+        candidate.project_json = snap["projectJson"].as<std::string>();
+        for (const auto& owner : snap["owners"].array_range()) {
             if (!owner.is_string())
                 return false;
-            candidate.owners.insert(owner.get<std::string>());
+            candidate.owners.insert(owner.as<std::string>());
         }
-        for (const auto& [src, rev] : snap["sourceRevisions"].items()) {
+        for (const auto& [src, rev] : snap["sourceRevisions"].object_range()) {
             if (!rev.is_string())
                 return false;
-            candidate.source_revisions.emplace(src, rev.get<std::string>());
+            candidate.source_revisions.emplace(src, rev.as<std::string>());
         }
-        for (const auto& [logical_id, physical_id] : snap["localizedAssets"].items()) {
+        for (const auto& [logical_id, physical_id] : snap["localizedAssets"].object_range()) {
             if (!physical_id.is_string())
                 return false;
-            candidate.localized_assets.emplace(logical_id, physical_id.get<std::string>());
+            candidate.localized_assets.emplace(logical_id, physical_id.as<std::string>());
         }
         if (snap["inlineStageOrigin"].is_object()) {
             const auto& origin = snap["inlineStageOrigin"];
@@ -695,17 +697,17 @@ bool try_load_focused_admission_cache(
                 return false;
             candidate.inline_stage_origin =
                 authoring::ProjectSession::FocusedWorkingPreparation::InlineStageOrigin{
-                    origin["room"].get<std::string>(), origin["local"].get<std::string>()};
+                    origin["room"].as<std::string>(), origin["local"].as<std::string>()};
         }
-        for (const auto& item : snap["diagnostics"]) {
+        for (const auto& item : snap["diagnostics"].array_range()) {
             if (!exact_keys(item, {"path", "code", "message", "severity"}) ||
                 !item["path"].is_string() || !item["code"].is_string() ||
                 !item["message"].is_string() || !item["severity"].is_string() ||
                 item["severity"] == "error")
                 return false;
             candidate.diagnostics.push_back(
-                {item["path"].get<std::string>(), item["code"].get<std::string>(),
-                 item["message"].get<std::string>(), item["severity"].get<std::string>()});
+                {item["path"].as<std::string>(), item["code"].as<std::string>(),
+                 item["message"].as<std::string>(), item["severity"].as<std::string>()});
         }
         if (!verify_focused_source_revision_map(candidate.source_revisions, root))
             return false;
@@ -725,7 +727,7 @@ void save_focused_admission_cache(
 {
     const auto identity = focused_admission_build_identity();
     if (identity.empty() || !snapshot.accepted || !fence.is_object() ||
-        !fence.value("fastReproofEligible", false))
+        !json_access::value_or(fence, "fastReproofEligible", false))
         return;
     try {
         fs::path dir = root;
@@ -747,28 +749,30 @@ void save_focused_admission_cache(
         const auto target = focused_admission_cache_path(root, identity, key);
         Json diagnostics = Json::array();
         for (const auto& item : snapshot.diagnostics)
-            diagnostics.push_back({{"path", item.path},
-                                   {"code", item.code},
-                                   {"message", item.message},
-                                   {"severity", item.severity}});
-        Json snap{{"locale", snapshot.locale},
-                  {"projectJson", snapshot.project_json},
-                  {"owners", snapshot.owners},
-                  {"sourceRevisions", snapshot.source_revisions},
-                  {"localizedAssets", snapshot.localized_assets},
-                  {"inlineStageOrigin", snapshot.inline_stage_origin
-                                            ? Json{{"room", snapshot.inline_stage_origin->room},
-                                                   {"local", snapshot.inline_stage_origin->local}}
-                                            : Json(nullptr)},
-                  {"diagnostics", std::move(diagnostics)}};
-        const Json payload{{"snapshot", snap}, {"fence", fence}};
-        Json doc{{"schema", "noveltea.focused-render-admission-cache"},
-                 {"compilerIdentity", identity},
-                 {"key", key},
-                 {"payloadDigest", digest(payload.dump())},
-                 {"snapshot", std::move(snap)},
-                 {"fence", fence}};
-        const auto bytes = doc.dump();
+            diagnostics.push_back(Json::object({{"path", item.path},
+                                                {"code", item.code},
+                                                {"message", item.message},
+                                                {"severity", item.severity}}));
+        Json snap = Json::object(
+            {{"locale", snapshot.locale},
+             {"projectJson", snapshot.project_json},
+             {"owners", snapshot.owners},
+             {"sourceRevisions", snapshot.source_revisions},
+             {"localizedAssets", snapshot.localized_assets},
+             {"inlineStageOrigin",
+              snapshot.inline_stage_origin
+                  ? Json(Json::object({{"room", snapshot.inline_stage_origin->room},
+                                       {"local", snapshot.inline_stage_origin->local}}))
+                  : Json(nullptr)},
+             {"diagnostics", std::move(diagnostics)}});
+        const Json payload = Json::object({{"snapshot", snap}, {"fence", fence}});
+        Json doc = Json::object({{"schema", "noveltea.focused-render-admission-cache"},
+                                 {"compilerIdentity", identity},
+                                 {"key", key},
+                                 {"payloadDigest", digest(json_access::dump(payload))},
+                                 {"snapshot", std::move(snap)},
+                                 {"fence", fence}});
+        const auto bytes = json_access::dump(doc);
         if (bytes.size() > wire_limit)
             return;
         const auto tmp =
@@ -805,9 +809,9 @@ void save_focused_admission_cache(
 
 int prepare_body(const Options& options, const fs::path& root, const fs::path& staging)
 {
-    Json result{{"exitCode", 4}, {"diagnostics", Json::array()}};
+    Json result = Json::object({{"exitCode", 4}, {"diagnostics", Json::array()}});
     authoring::ProjectSession::FocusedWorkingPreparation snapshot;
-    Json fence;
+    Json fence = Json::null();
     bool cache_hit = false;
 #if defined(__linux__) || defined(__APPLE__)
     cache_hit = try_load_focused_admission_cache(options, root, snapshot, fence);
@@ -853,26 +857,24 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                 const auto& value = *prepared.prepared;
                 result["proof"] = source_proof(snapshot);
                 result["fence"] = std::move(fence);
-                result["request"] = {
-                    {"schema", "noveltea.engine-render-request"},
-                    {"version", 1},
-                    {"operation", "render-frame"},
-                    {"requestId", options.stage.request_id},
-                    {"backend", options.backend},
-                    {"timeoutMs", options.timeout_ms},
-                    {"sourceRevision", value.source_revision},
-                    {"subject", options.stage.subject == "stage" &&
-                                        value.request_wire.at("kind") == "room-preview"
-                                    ? "room"
-                                : options.stage.subject == "model" ? "stage"
-                                                                   : options.stage.subject},
-                    {"id", value.request_wire.at("recordId")},
-                    {"locale", value.locale},
-                    {"timeMs", options.stage.time_ms},
-                    {"width", value.width},
-                    {"height", value.height},
-                    {"document", value.request_wire},
-                    {"resourceRoot", path_text(value.resource_root)}};
+                result["request"] = Json::object(
+                    {{"schema", "noveltea.engine-render-request"},
+                     {"version", 1},
+                     {"operation", "render-frame"},
+                     {"requestId", options.stage.request_id},
+                     {"backend", options.backend},
+                     {"timeoutMs", options.timeout_ms},
+                     {"sourceRevision", value.source_revision},
+                     {"subject",
+                      options.stage.subject == "stage" && value.request_wire.at("kind") == "room-preview"
+                           ? "room" : options.stage.subject == "model" ? "stage" : options.stage.subject},
+                     {"id", value.request_wire.at("recordId")},
+                     {"locale", value.locale},
+                     {"timeMs", options.stage.time_ms},
+                     {"width", value.width},
+                     {"height", value.height},
+                     {"document", value.request_wire},
+                     {"resourceRoot", path_text(value.resource_root)}});
             }
         }
     }
@@ -894,7 +896,7 @@ int reprove_body(const Options& options, const fs::path& root, const fs::path& s
         !verify_focused_source_revisions(snapshot, root))
         return 1;
     verify_composition_inputs(options);
-    write_json(staging / "fence.json", {{"verified", true}});
+    write_json(staging / "fence.json", Json::object({{"verified", true}}));
     return 0;
 }
 
@@ -945,16 +947,17 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
     if (options.stage.subject == "composition")
         add("--space", options.stage.space);
     const auto input = control.path / "control.json";
-    write_json(input,
-               {{"root", path_text(root)},
-                {"staging", path_text(staging)},
-                {"arguments", args},
-                {"inputs", options.stage.inputs},
-                {"inputsPath",
-                 options.inputs_path ? Json(path_text(*options.inputs_path)) : Json(nullptr)},
-                {"inputsDigest", options.inputs_digest},
-                {"proof", proof}},
-               control_limit);
+    write_json(
+        input,
+        Json::object({{"root", path_text(root)},
+                      {"staging", path_text(staging)},
+                      {"arguments", args},
+                      {"inputs", options.stage.inputs},
+                      {"inputsPath",
+                       options.inputs_path ? Json(path_text(*options.inputs_path)) : Json(nullptr)},
+                      {"inputsDigest", options.inputs_digest},
+                      {"proof", proof}}),
+        control_limit);
     return supervise(deadline, executable_path(), {"__render-preparation", input});
 }
 
@@ -974,8 +977,8 @@ void reprove(const Options& options, const fs::path& root, const fs::path& stagi
     deadline.check();
     verify_composition_inputs(options);
     std::map<std::string, std::string> source_revisions;
-    for (const auto& [path, revision] : proof.at("sourceRevisions").items())
-        source_revisions.emplace(path, revision.get<std::string>());
+    for (const auto& [path, revision] : proof.at("sourceRevisions").object_range())
+        source_revisions.emplace(path, revision.as<std::string>());
     const auto cancelled = [&] { return deadline.cancelled(); };
     // Every pinned closure source must still match byte-for-byte; any drift
     // here is guaranteed to fail full reproof, so fail closed immediately.
@@ -989,7 +992,8 @@ void reprove(const Options& options, const fs::path& root, const fs::path& stagi
     if (verify_fast_reproof_fence(root, fence, &deadline))
         return;
     const auto process = run_preparation(options, root, staging, deadline, proof);
-    if (process.status != 0 || read_json(staging / "fence.json") != Json{{"verified", true}})
+    if (process.status != 0 ||
+        read_json(staging / "fence.json") != Json::object({{"verified", true}}))
         fail(5, "render.source_drift", "Focused Project source or dependency closure changed.");
 }
 
@@ -1021,14 +1025,14 @@ int run_native_render_preparation(const fs::path& input)
             !request["inputsDigest"].is_string() ||
             !(request["proof"].is_null() || request["proof"].is_object()))
             return 2;
-        for (const auto& argument : request["arguments"])
+        for (const auto& argument : request["arguments"].array_range())
             if (!argument.is_string())
                 return 2;
-        const auto root = native_path_from_utf8(request["root"].get<std::string>());
-        const auto staging = native_path_from_utf8(request["staging"].get<std::string>());
+        const auto root = native_path_from_utf8(request["root"].as<std::string>());
+        const auto staging = native_path_from_utf8(request["staging"].as<std::string>());
         if (!private_directory(staging) || staging == input.parent_path())
             return 2;
-        const auto args = request["arguments"].get<std::vector<std::string>>();
+        const auto args = request["arguments"].as<std::vector<std::string>>();
         if (args.empty() || args.front() != "render")
             return 2;
         auto options = parse_options(args, "");
@@ -1042,8 +1046,8 @@ int run_native_render_preparation(const fs::path& input)
         if (request["inputsPath"].is_string()) {
             if (options.stage.subject != "composition")
                 return 2;
-            options.inputs_path = native_path_from_utf8(request["inputsPath"].get<std::string>());
-            options.inputs_digest = request["inputsDigest"].get<std::string>();
+            options.inputs_path = native_path_from_utf8(request["inputsPath"].as<std::string>());
+            options.inputs_digest = request["inputsDigest"].as<std::string>();
             if (!options.inputs_path->is_absolute() || options.inputs_digest.empty())
                 return 2;
         }
@@ -1075,7 +1079,8 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                                      const std::string& selected_project,
                                      const fs::path& project_root)
 {
-    Json envelope{{"success", false}, {"exitCode", 6}, {"diagnostics", Json::array()}};
+    Json envelope =
+        Json::object({{"success", false}, {"exitCode", 6}, {"diagnostics", Json::array()}});
     std::string message;
     std::optional<Options> options;
     Json renderer = nullptr;
@@ -1100,12 +1105,12 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
         std::optional<Destination> destination;
         fs::path root;
         if (options->status) {
-            request = {{"schema", "noveltea.engine-render-request"},
-                       {"version", 1},
-                       {"operation", "render-status"},
-                       {"requestId", options->stage.request_id},
-                       {"backend", options->backend},
-                       {"timeoutMs", options->timeout_ms}};
+            request = Json::object({{"schema", "noveltea.engine-render-request"},
+                                    {"version", 1},
+                                    {"operation", "render-status"},
+                                    {"requestId", options->stage.request_id},
+                                    {"backend", options->backend},
+                                    {"timeoutMs", options->timeout_ms}});
         } else {
             root = fs::canonical(project_root);
             const auto media_work = focused_media_work_directory(root, staging.path);
@@ -1120,31 +1125,32 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             if (preparation.at("exitCode") != 0) {
                 envelope["exitCode"] = preparation.at("exitCode");
                 envelope["diagnostics"] = preparation.at("diagnostics");
-                return {envelope.dump(), "Focused preparation failed."};
+                return {json_access::dump(envelope), "Focused preparation failed."};
             }
             request = std::move(preparation.at("request"));
             proof = std::move(preparation.at("proof"));
-            fence = preparation.contains("fence") ? std::move(preparation.at("fence")) : Json();
+            fence =
+                preparation.contains("fence") ? std::move(preparation.at("fence")) : Json::null();
             envelope["diagnostics"] = std::move(preparation.at("diagnostics"));
             reject_sources(*destination, root, proof.at("sourceRevisions"));
         }
         const auto response =
             run_worker(*worker, staging.path, request, deadline, envelope["diagnostics"]);
         renderer = response.at("renderer");
-        for (const auto& item : response.at("diagnostics"))
+        for (const auto& item : response.at("diagnostics").array_range())
             envelope["diagnostics"].push_back(item);
         envelope["exitCode"] = response.at("exitCode");
         if (response.at("ok") == true) {
             if (options->status) {
                 envelope["success"] = true;
-                message = "Rendering available: " + renderer.at("backend").get<std::string>() +
-                          " (" + renderer.at("acceleration").get<std::string>() + ").";
+                message = "Rendering available: " + renderer.at("backend").as<std::string>() +
+                          " (" + renderer.at("acceleration").as<std::string>() + ").";
             } else {
                 auto png = read_bounded(staging.path / "frame.png", png_limit, 70);
                 if (Json(digest(png)) != response.at("pngSha256"))
                     fail(70, "render.invalid_png", "Worker PNG digest mismatch.");
-                const auto width = request.at("width").get<std::uint32_t>();
-                const auto height = request.at("height").get<std::uint32_t>();
+                const auto width = request.at("width").as<std::uint32_t>();
+                const auto height = request.at("height").as<std::uint32_t>();
                 verify_png(png, width, height);
                 deadline.check();
                 destination->stage(png, deadline);
@@ -1154,7 +1160,8 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                 reject_sources(*destination, root, proof.at("sourceRevisions"));
                 reject_inputs(*destination, *options);
                 Json published = renderer;
-                published.update({{"subject", options->stage.subject},
+                published.merge_or_update(static_cast<const Json&>(
+                    Json::object({{"subject", options->stage.subject},
                                   {"id", options->stage.id},
                                   {"sourceRevision", request.at("sourceRevision")},
                                   {"output", path_text(destination->path)},
@@ -1162,7 +1169,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                                   {"height", height},
                                   {"timeMs", request.at("timeMs")},
                                   {"locale", request.at("locale")},
-                                  {"requestedBackend", options->backend}});
+                                  {"requestedBackend", options->backend}})));
                 message = "Rendered " + path_text(destination->path) + " (" +
                           std::to_string(width) + "x" + std::to_string(height) + ").";
                 destination->publish(deadline);
@@ -1183,15 +1190,15 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
     }
     if (options && options->status) {
         Json status = renderer.is_object() ? renderer
-                                           : Json{{"backend", nullptr},
-                                                  {"acceleration", nullptr},
-                                                  {"vendor", nullptr},
-                                                  {"device", nullptr},
-                                                  {"version", nullptr}};
+                                           : Json(Json::object({{"backend", nullptr},
+                                                                {"acceleration", nullptr},
+                                                                {"vendor", nullptr},
+                                                                {"device", nullptr},
+                                                                {"version", nullptr}}));
         status["requestedBackend"] = options->backend;
         status["available"] = envelope.at("success");
         envelope["renderStatus"] = std::move(status);
     }
-    return {envelope.dump(), std::move(message)};
+    return {json_access::dump(envelope), std::move(message)};
 }
 } // namespace noveltea::cli

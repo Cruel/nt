@@ -9,7 +9,7 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -75,12 +75,12 @@ public:
     void invalidate_capabilities(runtime::CapabilityGeneration) noexcept override {}
 };
 
-nlohmann::json room_project()
+jsoncons::json room_project()
 {
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(input.good());
-    return nlohmann::json::parse(input);
+    return noveltea::core::json_access::parse(input).value();
 }
 } // namespace
 
@@ -89,17 +89,22 @@ TEST_CASE("Detached Room resolution uses initial world and compose without enter
 {
     auto document = room_project();
     bool explicit_stage = false;
-    SECTION("inline Room Stage") { document["stages"][0]["nodes"].push_back({{"id", "sprite"}}); }
+    SECTION("inline Room Stage")
+    {
+        document["stages"][0]["nodes"].push_back(jsoncons::json::object({{"id", "sprite"}}));
+    }
     SECTION("authored continuous Stage")
     {
         explicit_stage = true;
-        document["stages"] = nlohmann::json::parse(R"([
+        document["stages"] = noveltea::core::json_access::parse(R"([
           {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
             {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"sprite"}]}
-        ])");
-        document["roomStageMounts"] = nlohmann::json::parse(R"({
+        ])")
+                                 .value();
+        document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
           "start":[{"slotId":"world","stage":{"kind":"stage","id":"shared"}}]
-        })");
+        })")
+                                          .value();
     }
     const auto project = decode_compiled_project(document);
     REQUIRE(project);
@@ -168,8 +173,9 @@ TEST_CASE("Native focused Model Character uses the projected semantic cast",
     const std::filesystem::path root(directory);
     std::ifstream input(root / "focused-document.json");
     REQUIRE(input.good());
-    const auto envelope = nlohmann::json::parse(input);
-    auto decoded = editor::decode_focused_editor_document_request_text(envelope.dump());
+    const auto envelope = noveltea::core::json_access::parse(input).value();
+    auto decoded = editor::decode_focused_editor_document_request_text(
+        noveltea::core::json_access::dump(envelope));
     REQUIRE(decoded);
     auto request = std::move(decoded).value();
     REQUIRE(request.character_adapter);
@@ -229,8 +235,9 @@ TEST_CASE("Native interactive Engine3D swatch matches static render",
     const std::filesystem::path root(directory);
     std::ifstream input(root / "focused-document.json");
     REQUIRE(input.good());
-    const auto envelope = nlohmann::json::parse(input);
-    auto decoded = editor::decode_focused_editor_document_request_text(envelope.dump());
+    const auto envelope = noveltea::core::json_access::parse(input).value();
+    auto decoded = editor::decode_focused_editor_document_request_text(
+        noveltea::core::json_access::dump(envelope));
     REQUIRE(decoded);
     auto request = std::move(decoded).value();
     REQUIRE(request.kind == editor::FocusedEditorDocumentKind::Stage);

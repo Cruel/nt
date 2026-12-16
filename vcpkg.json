@@ -34,7 +34,6 @@
     "libunibreak",
     "libpng",
     "miniz",
-    "nlohmann-json",
     "fast-float"
   ],
   "features": {

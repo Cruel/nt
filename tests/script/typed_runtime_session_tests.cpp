@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -23,14 +24,14 @@
 #include <string>
 #include <type_traits>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace noveltea::script::test {
 namespace {
 
 using TypedRuntimeSession = runtime::RuntimeSession;
 
-nlohmann::json load_document(std::string_view filename)
+jsoncons::json load_document(std::string_view filename)
 {
     const std::string path = std::string(NOVELTEA_SOURCE_DIR) +
                              "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -39,12 +40,12 @@ nlohmann::json load_document(std::string_view filename)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    const auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    const auto document = noveltea::core::json_access::parse(source).value();
+
     return document;
 }
 
-core::CompiledProject decode_document(nlohmann::json document, std::string source)
+core::CompiledProject decode_document(jsoncons::json document, std::string source)
 {
     auto decoded = core::decode_compiled_project(document, std::move(source));
     if (!decoded)
@@ -56,7 +57,7 @@ core::CompiledProject decode_document(nlohmann::json document, std::string sourc
 }
 
 core::CompiledProject load_project(std::string_view filename,
-                                   const std::function<void(nlohmann::json&)>& amend = {})
+                                   const std::function<void(jsoncons::json&)>& amend = {})
 {
     auto document = load_document(filename);
     if (amend)
@@ -72,45 +73,49 @@ core::compiled::InventoryLocation player_inventory_location()
         core::compiled::ProjectInventoryOwner{}, std::move(inventory).value()}};
 }
 
-nlohmann::json scene_events(nlohmann::json instructions)
+jsoncons::json scene_events(jsoncons::json instructions)
 {
-    auto events = nlohmann::json::array();
-    for (auto& instruction : instructions) {
+    jsoncons::json events = jsoncons::json::array();
+    for (auto& instruction : (instructions).array_range()) {
         const auto id = instruction.at("id");
-        events.push_back({{"id", id},
-                          {"timeline",
-                           {{"trackId", "main"},
-                            {"startMs", 0},
-                            {"durationMs", instruction.value("durationMs", 0)}}},
-                          {"completionDependencies", nlohmann::json::array()},
-                          {"instruction", std::move(instruction)}});
+        events.push_back(jsoncons::json::object(
+            {{"id", id},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"},
+                                      {"startMs", 0},
+                                      {"durationMs", noveltea::core::json_access::value_or(
+                                                         instruction, "durationMs", 0)}})},
+             {"completionDependencies", jsoncons::json::array()},
+             {"instruction", std::move(instruction)}}));
     }
     return events;
 }
 
-nlohmann::json set_global_property_instruction(std::string_view id, std::string_view property,
-                                               nlohmann::json value)
+jsoncons::json set_global_property_instruction(std::string_view id, std::string_view property,
+                                               jsoncons::json value)
 {
-    return {{"id", id},
-            {"kind", "gameplay-effect-batch"},
-            {"operations",
-             nlohmann::json::array({{{"id", id},
-                                     {"kind", "set-global-property"},
-                                     {"property", {{"kind", "property"}, {"id", property}}},
-                                     {"value", std::move(value)}}})}};
+    return jsoncons::json::object(
+        {{"id", id},
+         {"kind", "gameplay-effect-batch"},
+         {"operations",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"id", id},
+               {"kind", "set-global-property"},
+               {"property", jsoncons::json::object({{"kind", "property"}, {"id", property}})},
+               {"value", std::move(value)}})})}});
 }
 
 core::CompiledProject make_immediate_audio_project(std::string source_name)
 {
     auto document = load_document("scene-program.json");
     auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] = scene_events(
-        nlohmann::json::array({{{"id", "audio"},
-                                {"kind", "run-lua"},
-                                {"autosaveSafePoint", false},
-                                {"mayYield", false},
-                                {"source", "local ok, err = audio.play('audio-voice', 'voice'); "
-                                           "assert(ok and err == nil)"}}}));
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object({{"id", "audio"},
+                                 {"kind", "run-lua"},
+                                 {"autosaveSafePoint", false},
+                                 {"mayYield", false},
+                                 {"source", "local ok, err = audio.play('audio-voice', 'voice'); "
+                                            "assert(ok and err == nil)"}})}));
     return decode_document(std::move(document), std::move(source_name));
 }
 
@@ -118,25 +123,25 @@ core::CompiledProject make_awaited_audio_cue_project(std::string source_name)
 {
     auto document = load_document("scene-program.json");
     auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] =
-        scene_events(nlohmann::json::array({{{"id", "audio"},
-                                             {"kind", "audio-cue"},
-                                             {"owner", "invocation"},
-                                             {"action", "fade-in"},
-                                             {"purpose", "voice"},
-                                             {"lifetime", "one-shot"},
-                                             {"pausePolicy", "gameplay"},
-                                             {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                             {"fadeMs", 25},
-                                             {"gain", 0.5},
-                                             {"pan", 0.0},
-                                             {"panSource", nullptr},
-                                             {"waitForCompletion", true},
-                                             {"causality", "causal"},
-                                             {"synchronized", false},
-                                             {"skipBehavior", "stop"},
-                                             {"instanceId", nullptr},
-                                             {"replacementGroup", nullptr}}}));
+    opening["program"]["events"] = scene_events(jsoncons::json::array({jsoncons::json::object(
+        {{"id", "audio"},
+         {"kind", "audio-cue"},
+         {"owner", "invocation"},
+         {"action", "fade-in"},
+         {"purpose", "voice"},
+         {"lifetime", "one-shot"},
+         {"pausePolicy", "gameplay"},
+         {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+         {"fadeMs", 25},
+         {"gain", 0.5},
+         {"pan", 0.0},
+         {"panSource", nullptr},
+         {"waitForCompletion", true},
+         {"causality", "causal"},
+         {"synchronized", false},
+         {"skipBehavior", "stop"},
+         {"instanceId", nullptr},
+         {"replacementGroup", nullptr}})}));
     return decode_document(std::move(document), std::move(source_name));
 }
 
@@ -144,26 +149,30 @@ core::CompiledProject make_audio_semantic_wait_project(std::string source_name)
 {
     auto document = load_document("scene-program.json");
     auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] = scene_events(nlohmann::json::array(
-        {{{"id", "audio"},
-          {"kind", "audio-cue"},
-          {"owner", "invocation"},
-          {"action", "play"},
-          {"purpose", "sound-effect"},
-          {"lifetime", "one-shot"},
-          {"pausePolicy", "gameplay"},
-          {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-          {"fadeMs", 0},
-          {"gain", 1.0},
-          {"pan", 0.0},
-          {"panSource", nullptr},
-          {"waitForCompletion", false},
-          {"causality", "causal"},
-          {"synchronized", false},
-          {"skipBehavior", "stop"},
-          {"instanceId", nullptr},
-          {"replacementGroup", nullptr}},
-         {{"id", "wait-audio"}, {"kind", "wait-audio"}, {"eventId", "audio"}, {"skippable", false}},
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "audio"},
+              {"kind", "audio-cue"},
+              {"owner", "invocation"},
+              {"action", "play"},
+              {"purpose", "sound-effect"},
+              {"lifetime", "one-shot"},
+              {"pausePolicy", "gameplay"},
+              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+              {"fadeMs", 0},
+              {"gain", 1.0},
+              {"pan", 0.0},
+              {"panSource", nullptr},
+              {"waitForCompletion", false},
+              {"causality", "causal"},
+              {"synchronized", false},
+              {"skipBehavior", "stop"},
+              {"instanceId", nullptr},
+              {"replacementGroup", nullptr}}),
+         jsoncons::json::object({{"id", "wait-audio"},
+                                 {"kind", "wait-audio"},
+                                 {"eventId", "audio"},
+                                 {"skippable", false}}),
          set_global_property_instruction("after-audio", "count", 9)}));
     return decode_document(std::move(document), std::move(source_name));
 }
@@ -173,22 +182,23 @@ core::CompiledProject make_transition_group_project(std::string source_name,
 {
     auto document = load_document("scene-program.json");
     auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] = scene_events(
-        nlohmann::json::array({{{"id", "transition"},
-                                {"kind", "transition-group"},
-                                {"owner", "invocation"},
-                                {"children", nlohmann::json::array({{{"id", "background"},
-                                                                     {"kind", "set-background"},
-                                                                     {"asset", nullptr},
-                                                                     {"material", nullptr},
-                                                                     {"color", "#556677"},
-                                                                     {"fit", "cover"}}})},
-                                {"transitionKind", "fade"},
-                                {"durationMs", 250},
-                                {"color", "#000000"},
-                                {"skippable", true},
-                                {"waitForCompletion", wait_for_completion}},
-                               set_global_property_instruction("after-transition", "count", 9)}));
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object({{"id", "transition"},
+                                 {"kind", "transition-group"},
+                                 {"owner", "invocation"},
+                                 {"children", jsoncons::json::array({jsoncons::json::object(
+                                                  {{"id", "background"},
+                                                   {"kind", "set-background"},
+                                                   {"asset", nullptr},
+                                                   {"material", nullptr},
+                                                   {"color", "#556677"},
+                                                   {"fit", "cover"}})})},
+                                 {"transitionKind", "fade"},
+                                 {"durationMs", 250},
+                                 {"color", "#000000"},
+                                 {"skippable", true},
+                                 {"waitForCompletion", wait_for_completion}}),
+         set_global_property_instruction("after-transition", "count", 9)}));
     return decode_document(std::move(document), std::move(source_name));
 }
 
@@ -196,25 +206,26 @@ core::CompiledProject make_transition_dependency_project(std::string source_name
 {
     auto document = load_document("scene-program.json");
     auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] = scene_events(
-        nlohmann::json::array({{{"id", "transition"},
-                                {"kind", "transition-group"},
-                                {"owner", "invocation"},
-                                {"children", nlohmann::json::array({{{"id", "background"},
-                                                                     {"kind", "set-background"},
-                                                                     {"asset", nullptr},
-                                                                     {"material", nullptr},
-                                                                     {"color", "#556677"},
-                                                                     {"fit", "cover"}}})},
-                                {"transitionKind", "fade"},
-                                {"durationMs", 250},
-                                {"color", "#000000"},
-                                {"skippable", true},
-                                {"waitForCompletion", false}},
-                               set_global_property_instruction("overlap", "count", 5),
-                               set_global_property_instruction("dependent", "count", 9)}));
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object({{"id", "transition"},
+                                 {"kind", "transition-group"},
+                                 {"owner", "invocation"},
+                                 {"children", jsoncons::json::array({jsoncons::json::object(
+                                                  {{"id", "background"},
+                                                   {"kind", "set-background"},
+                                                   {"asset", nullptr},
+                                                   {"material", nullptr},
+                                                   {"color", "#556677"},
+                                                   {"fit", "cover"}})})},
+                                 {"transitionKind", "fade"},
+                                 {"durationMs", 250},
+                                 {"color", "#000000"},
+                                 {"skippable", true},
+                                 {"waitForCompletion", false}}),
+         set_global_property_instruction("overlap", "count", 5),
+         set_global_property_instruction("dependent", "count", 9)}));
     opening["program"]["events"][2]["completionDependencies"] =
-        nlohmann::json::array({"transition"});
+        jsoncons::json::array({"transition"});
     return decode_document(std::move(document), std::move(source_name));
 }
 
@@ -222,75 +233,82 @@ core::CompiledProject make_transition_operation_wait_project(std::string source_
 {
     auto document = load_document("scene-program.json");
     auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] = scene_events(
-        nlohmann::json::array({{{"id", "transition"},
-                                {"kind", "transition-group"},
-                                {"owner", "invocation"},
-                                {"children", nlohmann::json::array({{{"id", "background"},
-                                                                     {"kind", "set-background"},
-                                                                     {"asset", nullptr},
-                                                                     {"material", nullptr},
-                                                                     {"color", "#556677"},
-                                                                     {"fit", "cover"}}})},
-                                {"transitionKind", "fade"},
-                                {"durationMs", 250},
-                                {"color", "#000000"},
-                                {"skippable", true},
-                                {"waitForCompletion", false}},
-                               {{"id", "wait-transition"},
-                                {"kind", "wait-operation"},
-                                {"eventId", "transition"},
-                                {"skippable", false}},
-                               set_global_property_instruction("after-transition", "count", 9)}));
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object({{"id", "transition"},
+                                 {"kind", "transition-group"},
+                                 {"owner", "invocation"},
+                                 {"children", jsoncons::json::array({jsoncons::json::object(
+                                                  {{"id", "background"},
+                                                   {"kind", "set-background"},
+                                                   {"asset", nullptr},
+                                                   {"material", nullptr},
+                                                   {"color", "#556677"},
+                                                   {"fit", "cover"}})})},
+                                 {"transitionKind", "fade"},
+                                 {"durationMs", 250},
+                                 {"color", "#000000"},
+                                 {"skippable", true},
+                                 {"waitForCompletion", false}}),
+         jsoncons::json::object({{"id", "wait-transition"},
+                                 {"kind", "wait-operation"},
+                                 {"eventId", "transition"},
+                                 {"skippable", false}}),
+         set_global_property_instruction("after-transition", "count", 9)}));
     return decode_document(std::move(document), std::move(source_name));
 }
 
 core::CompiledProject make_animated_room_project(std::string source_name, bool cut = false)
 {
     auto document = load_document("comprehensive.json");
-    document["settings"]["roomNavigationTransition"] = {
+    document["settings"]["roomNavigationTransition"] = jsoncons::json::object({
         {"kind", cut ? "cut" : "fade"},
         {"durationMs", cut ? 0 : 250},
-        {"color", cut ? nlohmann::json(nullptr) : nlohmann::json("#000000")},
+        {"color", cut ? jsoncons::json(nullptr) : jsoncons::json("#000000")},
         {"skippable", true},
-    };
-    document["resources"]["scripts"].push_back(
+    });
+    document["resources"]["scripts"].push_back(jsoncons::json::object(
         {{"id", "animated-room-hooks"},
          {"source",
-          {{"kind", "inline-lua"},
-           {"source",
-            "return { after_enter_start = function() "
-            "local ok, err = Game.set_prop('count', 7); assert(ok, err) end, "
-            "before_enter_hall = function() "
-            "local ok, err = Game.set_prop('count', 70); assert(ok, err); "
-            "ok, err = noveltea.presentation.set_background({owner='session', color='#123456'}); "
-            "assert(ok, err) end, "
-            "after_enter_hall = function() "
-            "local ok, err = Game.set_prop('count', 8); assert(ok, err) end }"}}}});
-    for (auto& room : document["definitions"]["rooms"]) {
-        const auto room_id = room["id"].get<std::string>();
+          jsoncons::json::object(
+              {{"kind", "inline-lua"},
+               {"source", "return { after_enter_start = function() "
+                          "local ok, err = Game.set_prop('count', 7); assert(ok, err) end, "
+                          "before_enter_hall = function() "
+                          "local ok, err = Game.set_prop('count', 70); assert(ok, err); "
+                          "ok, err = noveltea.presentation.set_background({owner='session', "
+                          "color='#123456'}); "
+                          "assert(ok, err) end, "
+                          "after_enter_hall = function() "
+                          "local ok, err = Game.set_prop('count', 8); assert(ok, err) end }"}})}}));
+    for (auto& room : (document["definitions"]["rooms"]).array_range()) {
+        const auto room_id = room["id"].as<std::string>();
         if (room_id != "start" && room_id != "hall")
             continue;
         auto& hooks = room["scriptHooks"];
         hooks.erase(std::remove_if(
-                        hooks.begin(), hooks.end(),
-                        [](const nlohmann::json& hook) { return hook["hook"] == "after-enter"; }),
-                    hooks.end());
-        hooks.push_back(
+                        hooks.array_range().begin(), hooks.array_range().end(),
+                        [](const jsoncons::json& hook) { return hook["hook"] == "after-enter"; }),
+                    hooks.array_range().end());
+        hooks.push_back(jsoncons::json::object(
             {{"hook", "after-enter"},
              {"handler",
-              {{"module", {{"kind", "script"}, {"id", "animated-room-hooks"}}},
-               {"export", room_id == "start" ? "after_enter_start" : "after_enter_hall"}}}});
+              jsoncons::json::object(
+                  {{"module",
+                    jsoncons::json::object({{"kind", "script"}, {"id", "animated-room-hooks"}})},
+                   {"export", room_id == "start" ? "after_enter_start" : "after_enter_hall"}})}}));
         if (room_id == "hall") {
-            hooks.erase(std::remove_if(hooks.begin(), hooks.end(),
-                                       [](const nlohmann::json& hook) {
+            hooks.erase(std::remove_if(hooks.array_range().begin(), hooks.array_range().end(),
+                                       [](const jsoncons::json& hook) {
                                            return hook["hook"] == "before-enter";
                                        }),
-                        hooks.end());
-            hooks.push_back({{"hook", "before-enter"},
-                             {"handler",
-                              {{"module", {{"kind", "script"}, {"id", "animated-room-hooks"}}},
-                               {"export", "before_enter_hall"}}}});
+                        hooks.array_range().end());
+            hooks.push_back(jsoncons::json::object(
+                {{"hook", "before-enter"},
+                 {"handler",
+                  jsoncons::json::object(
+                      {{"module", jsoncons::json::object(
+                                      {{"kind", "script"}, {"id", "animated-room-hooks"}})},
+                       {"export", "before_enter_hall"}})}}));
         }
     }
     return decode_document(std::move(document), std::move(source_name));
@@ -300,124 +318,141 @@ core::CompiledProject make_faulting_scene_project(std::string source_name)
 {
     auto document = load_document("scene-program.json");
     auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] =
-        scene_events(nlohmann::json::array({{{"id", "fault"},
-                                             {"kind", "run-lua"},
-                                             {"autosaveSafePoint", false},
-                                             {"mayYield", false},
-                                             {"source", "error('intentional runtime fault')"}}}));
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object({{"id", "fault"},
+                                 {"kind", "run-lua"},
+                                 {"autosaveSafePoint", false},
+                                 {"mayYield", false},
+                                 {"source", "error('intentional runtime fault')"}})}));
     return decode_document(std::move(document), std::move(source_name));
 }
 
-void configure_detached_duration_flow(nlohmann::json& document, std::string_view owner)
+void configure_detached_duration_flow(jsoncons::json& document, std::string_view owner)
 {
     auto& closing = document["definitions"]["scenes"][0];
     auto& opening = document["definitions"]["scenes"][1];
     REQUIRE(closing["id"] == "closing");
     REQUIRE(opening["id"] == "opening");
-    closing["program"]["events"] = scene_events(nlohmann::json::array(
-        {{{"id", "delay"}, {"kind", "wait-duration"}, {"durationMs", 1000}, {"skippable", true}},
-         set_global_property_instruction("detached-effect", "count", 9)}));
-    closing["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
-    opening["program"]["events"] = scene_events(nlohmann::json::array(
-        {{{"id", "start-detached"},
-          {"kind", "start-detached-scene"},
-          {"autosaveSafePoint", false},
-          {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-          {"inputs", nlohmann::json::array()},
-          {"owner", owner}},
+    closing["program"]["events"] = scene_events(
+        jsoncons::json::array({jsoncons::json::object({{"id", "delay"},
+                                                       {"kind", "wait-duration"},
+                                                       {"durationMs", 1000},
+                                                       {"skippable", true}}),
+                               set_global_property_instruction("detached-effect", "count", 9)}));
+    closing["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "start-detached"},
+              {"kind", "start-detached-scene"},
+              {"autosaveSafePoint", false},
+              {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+              {"inputs", jsoncons::json::array()},
+              {"owner", owner}}),
          set_global_property_instruction("foreground-effect", "count", 7),
-         {{"id", "foreground-input"}, {"kind", "wait-input"}, {"skippable", false}}}));
-    opening["terminal"] = {{"kind", "complete-game"}};
+         jsoncons::json::object(
+             {{"id", "foreground-input"}, {"kind", "wait-input"}, {"skippable", false}})}));
+    opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
 }
 
-void configure_scene_fast_forward_flow(nlohmann::json& document)
+void configure_scene_fast_forward_flow(jsoncons::json& document)
 {
     auto& opening = document["definitions"]["scenes"][1];
     REQUIRE(opening["id"] == "opening");
-    opening["program"]["events"] = scene_events(nlohmann::json::array(
-        {{{"id", "intro-text"},
-          {"kind", "show-text"},
-          {"autosaveSafePoint", true},
-          {"speaker", nullptr},
-          {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Intro"}}}}},
-          {"wait", "input"}},
-         {{"id", "skipped-audio"},
-          {"kind", "audio-cue"},
-          {"owner", "invocation"},
-          {"action", "play"},
-          {"purpose", "sound-effect"},
-          {"lifetime", "one-shot"},
-          {"pausePolicy", "gameplay"},
-          {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-          {"fadeMs", 0},
-          {"gain", 1.0},
-          {"pan", 0.0},
-          {"panSource", nullptr},
-          {"waitForCompletion", true},
-          {"causality", "causal"},
-          {"synchronized", false},
-          {"skipBehavior", "stop"},
-          {"instanceId", nullptr},
-          {"replacementGroup", nullptr}},
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "intro-text"},
+              {"kind", "show-text"},
+              {"autosaveSafePoint", true},
+              {"speaker", nullptr},
+              {"text",
+               jsoncons::json::object(
+                   {{"markup", "plain"},
+                    {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Intro"}})}})},
+              {"wait", "input"}}),
+         jsoncons::json::object(
+             {{"id", "skipped-audio"},
+              {"kind", "audio-cue"},
+              {"owner", "invocation"},
+              {"action", "play"},
+              {"purpose", "sound-effect"},
+              {"lifetime", "one-shot"},
+              {"pausePolicy", "gameplay"},
+              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+              {"fadeMs", 0},
+              {"gain", 1.0},
+              {"pan", 0.0},
+              {"panSource", nullptr},
+              {"waitForCompletion", true},
+              {"causality", "causal"},
+              {"synchronized", false},
+              {"skipBehavior", "stop"},
+              {"instanceId", nullptr},
+              {"replacementGroup", nullptr}}),
          set_global_property_instruction("semantic-effect", "count", 7),
-         {{"id", "skippable-delay"},
-          {"kind", "wait-duration"},
-          {"durationMs", 1500},
-          {"skippable", true}},
-         {{"id", "real-barrier"}, {"kind", "wait-input"}, {"skippable", false}},
+         jsoncons::json::object({{"id", "skippable-delay"},
+                                 {"kind", "wait-duration"},
+                                 {"durationMs", 1500},
+                                 {"skippable", true}}),
+         jsoncons::json::object(
+             {{"id", "real-barrier"}, {"kind", "wait-input"}, {"skippable", false}}),
          set_global_property_instruction("after-barrier", "count", 9)}));
-    opening["terminal"] = {{"kind", "complete-game"}};
+    opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
 }
 
-core::CompiledProject make_dialogue_cue_project(nlohmann::json cues, std::string source_name,
+core::CompiledProject make_dialogue_cue_project(jsoncons::json cues, std::string source_name,
                                                 std::optional<std::string> active_text = {},
                                                 std::optional<std::string> default_speaker = {})
 {
     auto document = load_document("dialogue-program.json");
-    for (auto& dialogue : document["definitions"]["dialogues"]) {
+    for (auto& dialogue : (document["definitions"]["dialogues"]).array_range()) {
         if (dialogue["id"] != "intro")
             continue;
-        dialogue["stageSlots"] = nlohmann::json::array();
-        dialogue["mediaSlots"] = nlohmann::json::array();
-        dialogue["program"] = {
+        dialogue["stageSlots"] = jsoncons::json::array();
+        dialogue["mediaSlots"] = jsoncons::json::array();
+        dialogue["program"] = jsoncons::json::object({
             {"blocks",
-             nlohmann::json::array(
-                 {{{"id", "start"},
-                   {"kind", "sequence"},
-                   {"defaultSpeaker", default_speaker ? nlohmann::json{{"kind", "character"},
-                                                                       {"id", *default_speaker}}
-                                                      : nlohmann::json(nullptr)},
-                   {"segments",
-                    nlohmann::json::array({{{"id", "line"},
-                                            {"kind", "line"},
-                                            {"autosaveSafePoint", false},
-                                            {"effects", nlohmann::json::array()},
-                                            {"logged", true},
-                                            {"showOnce", false},
-                                            {"speaker", nullptr},
-                                            {"text",
-                                             {{"markup", "plain"},
-                                              {"source", {{"kind", "inline"}, {"text", "ABCDE"}}}}},
-                                            {"cues", std::move(cues)}}})}}})},
-            {"edges", nlohmann::json::array()},
+             jsoncons::json::array({jsoncons::json::object(
+                 {{"id", "start"},
+                  {"kind", "sequence"},
+                  {"defaultSpeaker", default_speaker
+                                         ? jsoncons::json(jsoncons::json::object(
+                                               {{"kind", "character"}, {"id", *default_speaker}}))
+                                         : jsoncons::json(nullptr)},
+                  {"segments",
+                   jsoncons::json::array({jsoncons::json::object(
+                       {{"id", "line"},
+                        {"kind", "line"},
+                        {"autosaveSafePoint", false},
+                        {"effects", jsoncons::json::array()},
+                        {"logged", true},
+                        {"showOnce", false},
+                        {"speaker", nullptr},
+                        {"text", jsoncons::json::object(
+                                     {{"markup", "plain"},
+                                      {"source", jsoncons::json::object(
+                                                     {{"kind", "inline"}, {"text", "ABCDE"}})}})},
+                        {"cues", std::move(cues)}})})}})})},
+            {"edges", jsoncons::json::array()},
             {"entryBlockId", "start"},
-        };
+        });
         if (active_text) {
             auto& segments = dialogue["program"]["blocks"][0]["segments"];
-            segments[0]["text"] = {{"markup", "active-text"},
-                                   {"source", {{"kind", "inline"}, {"text", *active_text}}}};
-            auto next = segments[0];
+            segments[0]["text"] = jsoncons::json::object(
+                {{"markup", "active-text"},
+                 {"source", jsoncons::json::object({{"kind", "inline"}, {"text", *active_text}})}});
+            auto next = jsoncons::json(segments[0]);
             next["id"] = "history";
-            next["text"] = {{"markup", "plain"},
-                            {"source", {{"kind", "inline"}, {"text", "Next line"}}}};
-            next["cues"] = nlohmann::json::array();
+            next["text"] = jsoncons::json::object(
+                {{"markup", "plain"},
+                 {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Next line"}})}});
+            next["cues"] = jsoncons::json::array();
             segments.push_back(std::move(next));
         }
-        dialogue["completion"] = {{"kind", "end"}};
+        dialogue["completion"] = jsoncons::json::object({{"kind", "end"}});
     }
-    document["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
     return decode_document(std::move(document), std::move(source_name));
 }
 
@@ -426,31 +461,34 @@ core::CompiledProject make_localized_lua_dialogue_project(
                              "return Text.__message(23, { name = 'Ada' })")
 {
     auto document = load_document("dialogue-program.json");
-    for (auto& dialogue : document["definitions"]["dialogues"]) {
+    for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
         if (dialogue["id"] != "intro")
             continue;
         auto& line = dialogue["program"]["blocks"][0]["segments"][0];
-        line["cues"] = nlohmann::json::array();
-        line["text"] = {
-            {"markup", "plain"},
-            {"source", {{"kind", "lua-expression"}, {"source", std::move(lua_source)}}}};
+        line["cues"] = jsoncons::json::array();
+        line["text"] = jsoncons::json::object(
+            {{"markup", "plain"},
+             {"source", jsoncons::json::object(
+                            {{"kind", "lua-expression"}, {"source", std::move(lua_source)}})}});
     }
-    const auto arguments = nlohmann::json::array({{{"name", "name"}, {"type", "printable"}}});
-    for (auto& catalog : document["localization"]["catalogs"]) {
+    const jsoncons::json arguments =
+        jsoncons::json::array({jsoncons::json::object({{"name", "name"}, {"type", "printable"}})});
+    for (auto& catalog : document["localization"]["catalogs"].array_range()) {
         if (catalog["locale"] == "en") {
-            for (auto& entry : catalog["entries"]) {
+            for (auto& entry : catalog["entries"].array_range()) {
                 if (entry["messageId"] != 23)
                     continue;
                 entry["value"] = "Hello {name}";
                 entry["arguments"] = arguments;
             }
         } else if (catalog["locale"] == "es") {
-            catalog["entries"].push_back(
-                {{"messageId", 23}, {"value", "Hola {name}"}, {"arguments", arguments}});
+            catalog["entries"].push_back(jsoncons::json::object(
+                {{"messageId", 23}, {"value", "Hola {name}"}, {"arguments", arguments}}));
         }
     }
-    document["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
     return decode_document(std::move(document), "localized-lua-dialogue.json");
 }
 
@@ -458,27 +496,35 @@ core::CompiledProject make_localized_lua_scene_choice_project()
 {
     auto document = load_document("scene-program.json");
     auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] = scene_events(nlohmann::json::array(
-        {{{"id", "choice"},
-          {"kind", "choice"},
-          {"autosaveSafePoint", false},
-          {"prompt", {{"markup", "plain"}, {"source", {{"kind", "message"}, {"id", 5}}}}},
-          {"options",
-           nlohmann::json::array(
-               {{{"id", "pick"},
-                 {"effects", nlohmann::json::array()},
-                 {"label",
-                  {{"markup", "plain"},
-                   {"source",
-                    {{"kind", "lua-expression"},
-                     {"source", "lua_scene_choice_runs = (lua_scene_choice_runs or 0) + 1; "
-                                "return Text.__message(23, { name = 'Ada' })"}}}}},
-                 {"targetInstructionId", "done"}}})}},
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "choice"},
+              {"kind", "choice"},
+              {"autosaveSafePoint", false},
+              {"prompt",
+               jsoncons::json::object(
+                   {{"markup", "plain"},
+                    {"source", jsoncons::json::object({{"kind", "message"}, {"id", 5}})}})},
+              {"options",
+               jsoncons::json::array({jsoncons::json::object(
+                   {{"id", "pick"},
+                    {"effects", jsoncons::json::array()},
+                    {"label",
+                     jsoncons::json::object(
+                         {{"markup", "plain"},
+                          {"source",
+                           jsoncons::json::object(
+                               {{"kind", "lua-expression"},
+                                {"source",
+                                 "lua_scene_choice_runs = (lua_scene_choice_runs or 0) + 1; "
+                                 "return Text.__message(23, { name = 'Ada' })"}})}})},
+                    {"targetInstructionId", "done"}})})}}),
          set_global_property_instruction("done", "count", 9)}));
-    const auto arguments = nlohmann::json::array({{{"name", "name"}, {"type", "printable"}}});
-    for (auto& catalog : document["localization"]["catalogs"]) {
+    const jsoncons::json arguments =
+        jsoncons::json::array({jsoncons::json::object({{"name", "name"}, {"type", "printable"}})});
+    for (auto& catalog : document["localization"]["catalogs"].array_range()) {
         if (catalog["locale"] == "en") {
-            for (auto& entry : catalog["entries"]) {
+            for (auto& entry : catalog["entries"].array_range()) {
                 if (entry["messageId"] == 5)
                     entry["value"] = "Choose a path.";
                 else if (entry["messageId"] == 23) {
@@ -488,19 +534,22 @@ core::CompiledProject make_localized_lua_scene_choice_project()
             }
         } else if (catalog["locale"] == "es") {
             bool has_prompt = false;
-            for (auto& entry : catalog["entries"]) {
+            for (auto& entry : catalog["entries"].array_range()) {
                 if (entry["messageId"] == 5) {
                     entry["value"] = "Elige un camino.";
                     has_prompt = true;
                 }
             }
             if (!has_prompt)
-                catalog["entries"].push_back({{"messageId", 5}, {"value", "Elige un camino."}});
-            catalog["entries"].push_back(
-                {{"messageId", 23}, {"value", "Elige {name}"}, {"arguments", arguments}});
+                catalog["entries"].push_back(
+                    jsoncons::json::object({{"messageId", 5}, {"value", "Elige un camino."}}));
+            catalog["entries"].push_back(jsoncons::json::object(
+                {{"messageId", 23}, {"value", "Elige {name}"}, {"arguments", arguments}}));
         }
     }
-    document["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "scene"},
+         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
     return decode_document(std::move(document), "localized-lua-scene-choice.json");
 }
 
@@ -508,194 +557,216 @@ core::CompiledProject
 make_localized_lua_dialogue_choice_project(std::optional<bool> retained_window = std::nullopt)
 {
     auto document = load_document("dialogue-program.json");
-    for (auto& dialogue : document["definitions"]["dialogues"]) {
+    for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
         if (dialogue["id"] != "intro")
             continue;
         dialogue["settings"]["logMode"] = "everything";
-        dialogue["program"] = {
-            {"blocks", nlohmann::json::array(
-                           {{{"id", "choice"}, {"kind", "choice"}},
-                            {{"id", "final"},
-                             {"kind", "sequence"},
-                             {"defaultSpeaker", nullptr},
-                             {"segments",
-                              nlohmann::json::array(
-                                  {{{"id", "done"},
-                                    {"kind", "line"},
-                                    {"autosaveSafePoint", false},
-                                    {"cues", nlohmann::json::array()},
-                                    {"effects", nlohmann::json::array()},
-                                    {"logged", false},
-                                    {"showOnce", false},
-                                    {"speaker", nullptr},
-                                    {"text",
-                                     {{"markup", "plain"},
-                                      {"source", {{"kind", "inline"}, {"text", "Done"}}}}}}})}}})},
-            {"edges", nlohmann::json::array(
-                          {{{"id", "pick"},
-                            {"kind", "choice"},
-                            {"fromBlockId", "choice"},
-                            {"toBlockId", "final"},
-                            {"autosaveSafePoint", false},
-                            {"condition", {{"kind", "always"}}},
-                            {"effects", nlohmann::json::array()},
-                            {"logged", true},
-                            {"label",
-                             {{"markup", "plain"},
-                              {"source",
-                               {{"kind", "lua-expression"},
-                                {"source", "lua_choice_runs = (lua_choice_runs or 0) + 1; "
-                                           "return Text.__message(23, { name = 'Ada' })"}}}}}}})},
+        dialogue["program"] = jsoncons::json::object({
+            {"blocks",
+             jsoncons::json::array(
+                 {jsoncons::json::object({{"id", "choice"}, {"kind", "choice"}}),
+                  jsoncons::json::object(
+                      {{"id", "final"},
+                       {"kind", "sequence"},
+                       {"defaultSpeaker", nullptr},
+                       {"segments",
+                        jsoncons::json::array({jsoncons::json::object(
+                            {{"id", "done"},
+                             {"kind", "line"},
+                             {"autosaveSafePoint", false},
+                             {"cues", jsoncons::json::array()},
+                             {"effects", jsoncons::json::array()},
+                             {"logged", false},
+                             {"showOnce", false},
+                             {"speaker", nullptr},
+                             {"text", jsoncons::json::object(
+                                          {{"markup", "plain"},
+                                           {"source", jsoncons::json::object(
+                                                          {{"kind", "inline"},
+                                                           {"text", "Done"}})}})}})})}})})},
+            {"edges",
+             jsoncons::json::array({jsoncons::json::object(
+                 {{"id", "pick"},
+                  {"kind", "choice"},
+                  {"fromBlockId", "choice"},
+                  {"toBlockId", "final"},
+                  {"autosaveSafePoint", false},
+                  {"condition", jsoncons::json::object({{"kind", "always"}})},
+                  {"effects", jsoncons::json::array()},
+                  {"logged", true},
+                  {"label",
+                   jsoncons::json::object(
+                       {{"markup", "plain"},
+                        {"source",
+                         jsoncons::json::object(
+                             {{"kind", "lua-expression"},
+                              {"source", "lua_choice_runs = (lua_choice_runs or 0) + 1; "
+                                         "return Text.__message(23, { name = 'Ada' })"}})}})}})})},
             {"entryBlockId", "choice"},
-        };
-        dialogue["completion"] = {{"kind", "end"}};
+        });
+        dialogue["completion"] = jsoncons::json::object({{"kind", "end"}});
         if (retained_window) {
             dialogue["windowPolicy"] = "append";
             dialogue["presentationMode"] = "nvl";
             dialogue["includeChoicesInWindow"] = true;
-            dialogue["layout"] = {{"kind", "layout"}, {"id", "hud-inline"}};
+            dialogue["layout"] = jsoncons::json::object({{"kind", "layout"}, {"id", "hud-inline"}});
             auto& program = dialogue["program"];
-            auto localized = program["blocks"][1]["segments"][0];
+            auto localized = jsoncons::json(program["blocks"][1]["segments"][0]);
             localized["id"] = "localized";
             localized["logged"] = true;
-            localized["text"]["source"] = {
-                {"kind", "lua-expression"},
-                {"source", "window_localized_runs = (window_localized_runs or 0) + 1; "
-                           "return Text.__message(23, { name = 'Ada' })"}};
+            localized["text"]["source"] = jsoncons::json::object(
+                {{"kind", "lua-expression"},
+                 {"source", "window_localized_runs = (window_localized_runs or 0) + 1; "
+                            "return Text.__message(23, { name = 'Ada' })"}});
             auto frozen = localized;
             frozen["id"] = "frozen";
             frozen["text"]["source"]["source"] =
                 "window_frozen_runs = (window_frozen_runs or 0) + 1; return 'Frozen Lua'";
-            const auto start =
-                nlohmann::json{{"id", "start"},
-                               {"kind", "sequence"},
-                               {"defaultSpeaker", nullptr},
-                               {"segments", nlohmann::json::array({localized, frozen})}};
+            const auto start = jsoncons::json(
+                jsoncons::json::object({{"id", "start"},
+                                        {"kind", "sequence"},
+                                        {"defaultSpeaker", nullptr},
+                                        {"segments", jsoncons::json::array({localized, frozen})}}));
             program["blocks"][1]["segments"].insert(
-                program["blocks"][1]["segments"].begin(),
-                nlohmann::json{{"id", "child"},
-                               {"kind", "call-scene"},
-                               {"scene", {{"kind", "scene"}, {"id", "opening"}}},
-                               {"inputs", nlohmann::json::array()},
-                               {"uiPolicy", *retained_window ? "preserve" : "conceal"}});
-            program["blocks"].insert(program["blocks"].begin(), start);
+                program["blocks"][1]["segments"].array_range().begin(),
+                jsoncons::json(jsoncons::json::object(
+                    {{"id", "child"},
+                     {"kind", "call-scene"},
+                     {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})},
+                     {"inputs", jsoncons::json::array()},
+                     {"uiPolicy", *retained_window ? "preserve" : "conceal"}})));
+            program["blocks"].insert(program["blocks"].array_range().begin(), start);
             program["entryBlockId"] = "start";
-            program["edges"].push_back({{"id", "start-choice"},
-                                        {"kind", "next"},
-                                        {"fromBlockId", "start"},
-                                        {"toBlockId", "choice"}});
+            program["edges"].push_back(jsoncons::json::object({{"id", "start-choice"},
+                                                               {"kind", "next"},
+                                                               {"fromBlockId", "start"},
+                                                               {"toBlockId", "choice"}}));
         }
     }
     if (retained_window)
-        for (auto& scene : document["definitions"]["scenes"])
+        for (auto& scene : document["definitions"]["scenes"].array_range())
             if (scene["id"] == "opening")
-                scene["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
-    const auto arguments = nlohmann::json::array({{{"name", "name"}, {"type", "printable"}}});
-    for (auto& catalog : document["localization"]["catalogs"]) {
+                scene["terminal"] =
+                    jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
+    const jsoncons::json arguments =
+        jsoncons::json::array({jsoncons::json::object({{"name", "name"}, {"type", "printable"}})});
+    for (auto& catalog : document["localization"]["catalogs"].array_range()) {
         if (catalog["locale"] == "en") {
-            for (auto& entry : catalog["entries"]) {
+            for (auto& entry : catalog["entries"].array_range()) {
                 if (entry["messageId"] != 23)
                     continue;
                 entry["value"] = "Choose {name}";
                 entry["arguments"] = arguments;
             }
         } else if (catalog["locale"] == "es") {
-            catalog["entries"].push_back(
-                {{"messageId", 23}, {"value", "Elige {name}"}, {"arguments", arguments}});
+            catalog["entries"].push_back(jsoncons::json::object(
+                {{"messageId", 23}, {"value", "Elige {name}"}, {"arguments", arguments}}));
         }
     }
-    document["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
     return decode_document(std::move(document), "localized-lua-dialogue-choice.json");
 }
 
 core::CompiledProject make_localized_lua_dialogue_cue_project()
 {
     auto document = load_document("dialogue-program.json");
-    const auto cue = nlohmann::json{{"id", "localized-sfx"},
-                                    {"kind", "sound-effect"},
-                                    {"position", {{"offset", 8}, {"order", 0}}},
-                                    {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                    {"pausePolicy", "gameplay"},
-                                    {"gain", 1.0},
-                                    {"pan", 0.0},
-                                    {"waitForCompletion", false},
-                                    {"causality", "causal"},
-                                    {"synchronized", false},
-                                    {"skipBehavior", "play"}};
-    for (auto& dialogue : document["definitions"]["dialogues"]) {
+    const auto cue = jsoncons::json(jsoncons::json::object(
+        {{"id", "localized-sfx"},
+         {"kind", "sound-effect"},
+         {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})},
+         {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+         {"pausePolicy", "gameplay"},
+         {"gain", 1.0},
+         {"pan", 0.0},
+         {"waitForCompletion", false},
+         {"causality", "causal"},
+         {"synchronized", false},
+         {"skipBehavior", "play"}}));
+    for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
         if (dialogue["id"] != "intro")
             continue;
         auto& line = dialogue["program"]["blocks"][0]["segments"][0];
-        line["cues"] = nlohmann::json::array({cue});
-        line["text"] = {
-            {"markup", "active-text"},
-            {"source", {{"kind", "lua-expression"}, {"source", "return Text.__message(23, {})"}}}};
+        line["cues"] = jsoncons::json::array({cue});
+        line["text"] = jsoncons::json::object(
+            {{"markup", "active-text"},
+             {"source", jsoncons::json::object({{"kind", "lua-expression"},
+                                                {"source", "return Text.__message(23, {})"}})}});
     }
-    for (auto& catalog : document["localization"]["catalogs"]) {
+    for (auto& catalog : document["localization"]["catalogs"].array_range()) {
         if (catalog["locale"] == "en") {
-            for (auto& entry : catalog["entries"]) {
+            for (auto& entry : catalog["entries"].array_range()) {
                 if (entry["messageId"] != 23)
                     continue;
                 entry["value"] = "0123456789";
-                entry["dialogueCues"] = nlohmann::json::array(
-                    {{{"id", "localized-sfx"}, {"position", {{"offset", 8}, {"order", 0}}}}});
+                entry["dialogueCues"] = jsoncons::json::array({jsoncons::json::object(
+                    {{"id", "localized-sfx"},
+                     {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})}})});
             }
         } else if (catalog["locale"] == "es") {
-            catalog["entries"].push_back(
+            catalog["entries"].push_back(jsoncons::json::object(
                 {{"messageId", 23},
                  {"value", "abcdefghij"},
                  {"dialogueCues",
-                  nlohmann::json::array(
-                      {{{"id", "localized-sfx"}, {"position", {{"offset", 2}, {"order", 0}}}}})}});
+                  jsoncons::json::array({jsoncons::json::object(
+                      {{"id", "localized-sfx"},
+                       {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})}})})}}));
         }
     }
-    document["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
     return decode_document(std::move(document), "localized-lua-dialogue-cues.json");
 }
 
 core::CompiledProject make_localized_dialogue_cue_project()
 {
     auto document = load_document("dialogue-program.json");
-    const auto cue = nlohmann::json{{"id", "localized-sfx"},
-                                    {"kind", "sound-effect"},
-                                    {"position", {{"offset", 8}, {"order", 0}}},
-                                    {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                    {"pausePolicy", "gameplay"},
-                                    {"gain", 1.0},
-                                    {"pan", 0.0},
-                                    {"waitForCompletion", false},
-                                    {"causality", "causal"},
-                                    {"synchronized", false},
-                                    {"skipBehavior", "play"}};
-    for (auto& dialogue : document["definitions"]["dialogues"]) {
+    const auto cue = jsoncons::json(jsoncons::json::object(
+        {{"id", "localized-sfx"},
+         {"kind", "sound-effect"},
+         {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})},
+         {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+         {"pausePolicy", "gameplay"},
+         {"gain", 1.0},
+         {"pan", 0.0},
+         {"waitForCompletion", false},
+         {"causality", "causal"},
+         {"synchronized", false},
+         {"skipBehavior", "play"}}));
+    for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
         if (dialogue["id"] != "intro")
             continue;
         auto& line = dialogue["program"]["blocks"][0]["segments"][0];
-        line["cues"] = nlohmann::json::array({cue});
-        line["text"] = {{"markup", "active-text"}, {"source", {{"kind", "message"}, {"id", 23}}}};
+        line["cues"] = jsoncons::json::array({cue});
+        line["text"] = jsoncons::json::object(
+            {{"markup", "active-text"},
+             {"source", jsoncons::json::object({{"kind", "message"}, {"id", 23}})}});
     }
-    for (auto& catalog : document["localization"]["catalogs"]) {
+    for (auto& catalog : document["localization"]["catalogs"].array_range()) {
         if (catalog["locale"] == "en") {
-            for (auto& entry : catalog["entries"]) {
+            for (auto& entry : catalog["entries"].array_range()) {
                 if (entry["messageId"] != 23)
                     continue;
                 entry["value"] = "0123456789";
-                entry["dialogueCues"] = nlohmann::json::array(
-                    {{{"id", "localized-sfx"}, {"position", {{"offset", 8}, {"order", 0}}}}});
+                entry["dialogueCues"] = jsoncons::json::array({jsoncons::json::object(
+                    {{"id", "localized-sfx"},
+                     {"position", jsoncons::json::object({{"offset", 8}, {"order", 0}})}})});
             }
         } else if (catalog["locale"] == "es") {
-            catalog["entries"].push_back(
+            catalog["entries"].push_back(jsoncons::json::object(
                 {{"messageId", 23},
                  {"value", "abcdefghij"},
                  {"dialogueCues",
-                  nlohmann::json::array(
-                      {{{"id", "localized-sfx"}, {"position", {{"offset", 2}, {"order", 0}}}}})}});
+                  jsoncons::json::array({jsoncons::json::object(
+                      {{"id", "localized-sfx"},
+                       {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})}})})}}));
         }
     }
-    document["entrypoint"] = {{"kind", "dialogue"},
-                              {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}};
+    document["entrypoint"] = jsoncons::json::object(
+        {{"kind", "dialogue"},
+         {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})}});
     return decode_document(std::move(document), "localized-dialogue-cues.json");
 }
 
@@ -1026,7 +1097,7 @@ struct Fixture {
 
     explicit Fixture(std::string_view filename = "comprehensive.json",
                      runtime::RuntimeBudgetConfiguration budget = {},
-                     const std::function<void(nlohmann::json&)>& amend = {},
+                     const std::function<void(jsoncons::json&)>& amend = {},
                      TypedRuntimeSession::MotionDurationLookup motion_duration_lookup = {})
         : project(load_project(filename, amend)), runtime_budget(budget)
     {
@@ -1392,17 +1463,20 @@ TEST_CASE("locale commit uses captured Lua Message identity for translated Dialo
 TEST_CASE("Runtime publishes and rolls back a finite World Camera pose blend", "[spatial]")
 {
     Fixture fixture("minimal.json", {}, [](auto& project) {
-        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
-                                                        {"source", "return {}"}};
-        project["stages"] = nlohmann::json::parse(R"JSON([
+        project["resources"]["scripts"][0]["source"] =
+            jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}});
+        project["stages"] = noveltea::core::json_access::parse(R"JSON([
           {"id":"world","space":"world-3d","nodes":[
             {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
             {"id":"box","transform":{"position":[0,0,-4]},
              "mesh":{"primitive":"box","size":[2,2,2]}}
           ]}
-        ])JSON");
-        project["roomStageMounts"] = nlohmann::json::parse(
-            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+        ])JSON")
+                                .value();
+        project["roomStageMounts"] =
+            noveltea::core::json_access::parse(
+                R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})")
+                .value();
     });
     auto started = fixture.session->dispatch(core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -1471,22 +1545,26 @@ const core::MountedStageNode& stage_node_named(const core::StageSnapshot& snapsh
 TEST_CASE("Stage Controller public transient handles admit whole trees and isolate durable state",
           "[spatial][controller-transients]")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        document["compositions"] = nlohmann::json::parse(R"json([
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["compositions"] = noveltea::core::json_access::parse(R"json([
           {"id":"badge","nodes":[{"id":"face","children":[{"id":"detail"}]}]}
-        ])json");
-        for (auto& stage : document["stages"])
-            for (auto& node : stage["nodes"])
+        ])json")
+                                       .value();
+        for (auto& stage : document["stages"].array_range())
+            for (auto& node : stage["nodes"].array_range())
                 if (node["id"] == "camera")
-                    node["controller"] = nlohmann::json::parse(R"json({
+                    node["controller"] = noveltea::core::json_access::parse(R"json({
                       "script":{"kind":"script","id":"controller"},
                       "maxTransientNodes":5,
                       "dependencies":{"assets":[{"kind":"asset","id":"image-main"}],
                                       "audio":[{"kind":"asset","id":"audio-voice"}],
                                       "compositions":[{"kind":"composition","id":"badge"}]}
-                    })json");
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+                    })json")
+                                             .value();
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -1731,18 +1809,23 @@ TEST_CASE("Stage Controller public world spawn methods construct mesh and input 
           "[spatial][controller-transients]")
 {
     Fixture fixture("minimal.json", {}, [](auto& project) {
-        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
-                                                        {"source", "return {}"}};
-        project["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
-        project["stages"] = nlohmann::json::parse(R"JSON([
+        project["resources"]["scripts"][0]["source"] =
+            jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}});
+        project["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
+        project["stages"] = noveltea::core::json_access::parse(R"JSON([
           {"id":"world","space":"world-3d","nodes":[
             {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20},
              "controller":{"script":{"kind":"script","id":"controller"}}}
           ]}
-        ])JSON");
-        project["roomStageMounts"] = nlohmann::json::parse(
-            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+        ])JSON")
+                                .value();
+        project["roomStageMounts"] =
+            noveltea::core::json_access::parse(
+                R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})")
+                .value();
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -1842,13 +1925,17 @@ TEST_CASE("Stage Controller transient budgets release orphaned authored-parent s
 
 TEST_CASE("Stage Controller callback property and transform batches commit atomically")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        for (auto& stage : document["stages"])
-            for (auto& node : stage["nodes"])
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        for (auto& stage : document["stages"].array_range())
+            for (auto& node : stage["nodes"].array_range())
                 if (node["id"] == "camera")
-                    node["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+                    node["controller"] = jsoncons::json::object(
+                        {{"script",
+                          jsoncons::json::object({{"kind", "script"}, {"id", "controller"}})}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -1921,29 +2008,36 @@ TEST_CASE("Stage Controller callback property and transform batches commit atomi
 
 TEST_CASE("Stage Controller state commands validate atomically and roll back on Stage admission")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        auto stage = document["stages"][0];
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        auto stage = jsoncons::json(document["stages"][0]);
         stage["id"] = "controller-overlay";
         const auto camera = std::ranges::find_if(
-            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
-        REQUIRE(camera != stage["nodes"].end());
+            stage["nodes"].array_range().begin(), stage["nodes"].array_range().end(),
+            [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE(camera != stage["nodes"].array_range().end());
         const auto camera_node = *camera;
-        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage["nodes"] = jsoncons::json::array({camera_node});
         stage.erase("cast");
         stage.erase("motionTracks");
         document["stages"].push_back(std::move(stage));
-        auto undeclared = document["stages"].back();
+        auto undeclared = jsoncons::json(document["stages"][document["stages"].size() - 1]);
         undeclared["id"] = "undeclared-overlay";
         document["stages"].push_back(std::move(undeclared));
-        for (auto& item : document["stages"])
-            for (auto& node : item["nodes"])
+        for (auto& item : document["stages"].array_range())
+            for (auto& node : item["nodes"].array_range())
                 if (node["id"] == "camera")
-                    node["controller"] = {
-                        {"script", {{"kind", "script"}, {"id", "controller"}}},
-                        {"dependencies",
-                         {{"stages", {{{"kind", "stage"}, {"id", "controller-overlay"}}}}}}};
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+                    node["controller"] = jsoncons::json::object(
+                        {{"script",
+                          jsoncons::json::object({{"kind", "script"}, {"id", "controller"}})},
+                         {"dependencies",
+                          jsoncons::json::object(
+                              {{"stages",
+                                jsoncons::json::array({jsoncons::json::object(
+                                    {{"kind", "stage"}, {"id", "controller-overlay"}})})}})}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -2098,18 +2192,22 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
 
 TEST_CASE("Stage Controller world mutations predict identities and defer audio until admission")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        for (auto& stage : document["stages"])
-            for (auto& node : stage["nodes"])
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        for (auto& stage : document["stages"].array_range())
+            for (auto& node : stage["nodes"].array_range())
                 if (node["id"] == "camera")
-                    node["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
-        for (auto& definition : document["definitions"]["interactables"])
+                    node["controller"] = jsoncons::json::object(
+                        {{"script",
+                          jsoncons::json::object({{"kind", "script"}, {"id", "controller"}})}});
+        for (auto& definition : document["definitions"]["interactables"].array_range())
             if (definition["id"] == "credits") {
                 definition["stackable"] = true;
                 definition["stackLimit"] = 100;
             }
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -2205,28 +2303,35 @@ TEST_CASE("Stage Controller world mutations predict identities and defer audio u
 
 TEST_CASE("Stage Controller trailing navigation rolls back the entire callback on rejection")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        document["settings"]["roomNavigationTransition"] = {
-            {"kind", "cut"}, {"durationMs", 0}, {"color", nullptr}, {"skippable", true}};
-        document["resources"]["scripts"].push_back(
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["settings"]["roomNavigationTransition"] = jsoncons::json::object(
+            {{"kind", "cut"}, {"durationMs", 0}, {"color", nullptr}, {"skippable", true}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", "controller-before-enter"},
              {"source",
-              {{"kind", "inline-lua"},
-               {"source", "return {run=function() assert(Game.set_prop('ratio', 0.875)); "
-                          "assert(not audio.play('audio-voice', 'voice')) end}"}}}});
-        for (auto& room : document["definitions"]["rooms"])
+              jsoncons::json::object(
+                  {{"kind", "inline-lua"},
+                   {"source", "return {run=function() assert(Game.set_prop('ratio', 0.875)); "
+                              "assert(not audio.play('audio-voice', 'voice')) end}"}})}}));
+        for (auto& room : document["definitions"]["rooms"].array_range())
             if (room["id"] == "hall")
-                room["scriptHooks"].push_back(
+                room["scriptHooks"].push_back(jsoncons::json::object(
                     {{"hook", "before-enter"},
                      {"handler",
-                      {{"module", {{"kind", "script"}, {"id", "controller-before-enter"}}},
-                       {"export", "run"}}}});
-        for (auto& stage : document["stages"])
-            for (auto& node : stage["nodes"])
+                      jsoncons::json::object(
+                          {{"module", jsoncons::json::object(
+                                          {{"kind", "script"}, {"id", "controller-before-enter"}})},
+                           {"export", "run"}})}}));
+        for (auto& stage : document["stages"].array_range())
+            for (auto& node : stage["nodes"].array_range())
                 if (node["id"] == "camera")
-                    node["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+                    node["controller"] = jsoncons::json::object(
+                        {{"script",
+                          jsoncons::json::object({{"kind", "script"}, {"id", "controller"}})}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -2371,40 +2476,49 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
 
 TEST_CASE("Stage Controller signals validate their own Composition and roll back with navigation")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        document["compositions"] = nlohmann::json::parse(R"json([{
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["compositions"] = noveltea::core::json_access::parse(R"json([{
             "id":"badge", "inputs":{"count":{"type":"integer","default":1}},
             "signals":{"selected":{"count":{"type":"integer"}}},
             "nodes":[{"id":"button","controller":{"script":{"kind":"script","id":"controller"}}}]
-        }])json");
-        for (auto& stage : document["stages"])
+        }])json")
+                                       .value();
+        for (auto& stage : document["stages"].array_range())
             if (stage["id"] == "room:start:default") {
-                stage["nodes"].push_back(
+                stage["nodes"].push_back(jsoncons::json::object(
                     {{"id", "badge-a"},
-                     {"composition", {{"kind", "composition"}, {"id", "badge"}}}});
-                stage["nodes"].push_back(
+                     {"composition",
+                      jsoncons::json::object({{"kind", "composition"}, {"id", "badge"}})}}));
+                stage["nodes"].push_back(jsoncons::json::object(
                     {{"id", "badge-b"},
-                     {"composition", {{"kind", "composition"}, {"id", "badge"}}}});
+                     {"composition",
+                      jsoncons::json::object({{"kind", "composition"}, {"id", "badge"}})}}));
             }
-        document["roomStageMounts"]["start"][0]["signalBindings"] = nlohmann::json::parse(R"json([
+        document["roomStageMounts"]["start"][0]["signalBindings"] =
+            noveltea::core::json_access::parse(R"json([
             {"instance":{"compositionInstances":[],"terminal":["badge-a"]},
              "signalId":"selected","target":{"kind":"exit","id":"north-exit"}}
-        ])json");
-        for (auto& scene : document["definitions"]["scenes"])
+        ])json")
+                .value();
+        for (auto& scene : document["definitions"]["scenes"].array_range())
             if (scene["id"] == "opening") {
-                scene["stage"] = {{"kind", "inherited"}};
-                scene["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
-                scene["program"]["events"] = nlohmann::json::parse(R"json([
+                scene["stage"] = jsoncons::json::object({{"kind", "inherited"}});
+                scene["terminal"] =
+                    jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
+                scene["program"]["events"] = noveltea::core::json_access::parse(R"json([
                     {"id":"wait","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
                      "instruction":{"id":"wait","kind":"wait-composition-signal","owner":"active-room",
                      "target":{"kind":"instance","slotId":"default","address":{"compositionInstances":[],"terminal":["badge-a"]}},
                      "signalId":"selected","skippable":false}},
                     {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
                      "instruction":{"id":"after","kind":"wait-input","skippable":false}}
-                ])json");
+                ])json")
+                                                 .value();
             }
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -2534,25 +2648,32 @@ TEST_CASE("Stage Controller signals validate their own Composition and roll back
 
 TEST_CASE("Stage Controller Room Feature signal and Layout fade admission are transactional")
 {
-    Fixture fixture("interaction-program.json", {}, [](nlohmann::json& document) {
-        for (auto& interaction : document["definitions"]["interactions"])
-            for (auto& rule : interaction["rules"])
+    Fixture fixture("interaction-program.json", {}, [](jsoncons::json& document) {
+        for (auto& interaction : document["definitions"]["interactions"].array_range())
+            for (auto& rule : interaction["rules"].array_range())
                 if (rule.contains("offer") && !rule["offer"].is_null())
                     rule["offer"]["primary"] = false;
-        document["compositions"] = nlohmann::json::parse(R"json([{
+        document["compositions"] = noveltea::core::json_access::parse(R"json([{
             "id":"badge","inputs":{},"signals":{"selected":{}},
             "nodes":[{"id":"button","controller":{"script":{"kind":"script","id":"controller"}}}]
-        }])json");
-        for (auto& stage : document["stages"])
+        }])json")
+                                       .value();
+        for (auto& stage : document["stages"].array_range())
             if (stage["id"] == "room:start:default")
-                stage["nodes"].push_back(
-                    {{"id", "badge"}, {"composition", {{"kind", "composition"}, {"id", "badge"}}}});
-        document["roomStageMounts"]["start"][0]["signalBindings"] = nlohmann::json::parse(R"json([
+                stage["nodes"].push_back(jsoncons::json::object(
+                    {{"id", "badge"},
+                     {"composition",
+                      jsoncons::json::object({{"kind", "composition"}, {"id", "badge"}})}}));
+        document["roomStageMounts"]["start"][0]["signalBindings"] =
+            noveltea::core::json_access::parse(R"json([
             {"instance":{"compositionInstances":[],"terminal":["badge"]},
              "signalId":"selected","target":{"kind":"feature","id":"door"}}
-        ])json");
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        ])json")
+                .value();
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -2684,18 +2805,22 @@ TEST_CASE("Stage Controller Room Feature signal and Layout fade admission are tr
 
 TEST_CASE("Stage Controller cursor images require an occurrence allowlist and live callback")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        for (auto& stage : document["stages"])
-            for (auto& node : stage["nodes"])
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        for (auto& stage : document["stages"].array_range())
+            for (auto& node : stage["nodes"].array_range())
                 if (node["id"] == "camera")
-                    node["controller"] = {
-                        {"script", {{"kind", "script"}, {"id", "controller"}}},
-                        {"dependencies",
-                         {{"assets",
-                           nlohmann::json::array({{{"kind", "asset"}, {"id", "image-main"}}})}}}};
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
-        for (const auto& asset : document["resources"]["assets"])
+                    node["controller"] = jsoncons::json::object(
+                        {{"script",
+                          jsoncons::json::object({{"kind", "script"}, {"id", "controller"}})},
+                         {"dependencies",
+                          jsoncons::json::object(
+                              {{"assets", jsoncons::json::array({jsoncons::json::object(
+                                              {{"kind", "asset"}, {"id", "image-main"}})})}})}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
+        for (const auto& asset : document["resources"]["assets"].array_range())
             if (asset["id"] == "image-main") {
                 auto other = asset;
                 other["id"] = "other-image";
@@ -2749,15 +2874,16 @@ TEST_CASE("Stage Controller cursor images require an occurrence allowlist and li
 
 TEST_CASE("Stage Controller Material samples validate declared types and remain disposable")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
         auto& interfaces = document["resources"]["materialInterfaces"];
         const auto material = std::ranges::find_if(
-            interfaces, [](const auto& value) { return value["id"] == "sprite-material"; });
-        REQUIRE(material != interfaces.end());
-        (*material)["parameters"].push_back(
-            {{"name", "u_runtime"}, {"type", "float"}, {"rendererBinding", nullptr}});
-        (*material)["parameters"].push_back(
-            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}});
+            interfaces.array_range().begin(), interfaces.array_range().end(),
+            [](const auto& value) { return value["id"] == "sprite-material"; });
+        REQUIRE(material != interfaces.array_range().end());
+        (*material)["parameters"].push_back(jsoncons::json::object(
+            {{"name", "u_runtime"}, {"type", "float"}, {"rendererBinding", nullptr}}));
+        (*material)["parameters"].push_back(jsoncons::json::object(
+            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -2960,7 +3086,8 @@ TEST_CASE("locale commit re-realizes an active Scene choice without re-executing
     REQUIRE(saved.diagnostics.empty());
     auto checkpoint = saves.read_checkpoint(slot);
     REQUIRE(checkpoint);
-    const auto checkpoint_json = nlohmann::json::parse(checkpoint.value_if()->encoded_save);
+    const auto checkpoint_json =
+        noveltea::core::json_access::parse(checkpoint.value_if()->encoded_save).value();
     CHECK(checkpoint_json["presentation"]["activeChoice"]["prompt"] == "Choose a path.");
     CHECK(checkpoint_json["presentation"]["activeChoice"]["options"][0]["label"] == "Pick Ada");
     REQUIRE(checkpoint_json["presentation"]["activeChoice"]["localizedPrompt"].is_object());
@@ -3066,7 +3193,8 @@ TEST_CASE(
     REQUIRE(choice_saved.diagnostics.empty());
     auto choice_checkpoint = saves.read_checkpoint(choice_slot);
     REQUIRE(choice_checkpoint);
-    const auto choice_json = nlohmann::json::parse(choice_checkpoint.value_if()->encoded_save);
+    const auto choice_json =
+        noveltea::core::json_access::parse(choice_checkpoint.value_if()->encoded_save).value();
     REQUIRE(choice_json["presentation"]["activeChoice"]["options"].size() == 1);
     CHECK(choice_json["presentation"]["activeChoice"]["options"][0]["label"] == "Choose Ada");
     REQUIRE(
@@ -3082,7 +3210,8 @@ TEST_CASE(
     REQUIRE(log_saved.diagnostics.empty());
     auto log_checkpoint = saves.read_checkpoint(log_slot);
     REQUIRE(log_checkpoint);
-    const auto log_json = nlohmann::json::parse(log_checkpoint.value_if()->encoded_save);
+    const auto log_json =
+        noveltea::core::json_access::parse(log_checkpoint.value_if()->encoded_save).value();
     REQUIRE(log_json["textLog"].size() == 1);
     CHECK(log_json["textLog"][0]["text"] == "Choose Ada");
     REQUIRE(log_json["textLog"][0]["localizedMessage"].is_object());
@@ -3138,7 +3267,8 @@ TEST_CASE("checkpoint restore re-realizes captured Lua Message text in the curre
     REQUIRE(saved.diagnostics.empty());
     auto english_checkpoint = saves.read_checkpoint(slot);
     REQUIRE(english_checkpoint);
-    const auto english_json = nlohmann::json::parse(english_checkpoint.value_if()->encoded_save);
+    const auto english_json =
+        noveltea::core::json_access::parse(english_checkpoint.value_if()->encoded_save).value();
     REQUIRE(english_json["presentation"]["presentedText"]["localizedMessage"].is_object());
     CHECK(english_json["presentation"]["presentedText"]["text"] == "Hello Ada");
     REQUIRE(english_json["flowStack"][0]["window"]["entries"].size() == 1);
@@ -3159,7 +3289,8 @@ TEST_CASE("checkpoint restore re-realizes captured Lua Message text in the curre
     REQUIRE(spanish_saved.diagnostics.empty());
     auto spanish_checkpoint = saves.read_checkpoint(spanish_slot);
     REQUIRE(spanish_checkpoint);
-    const auto spanish_json = nlohmann::json::parse(spanish_checkpoint.value_if()->encoded_save);
+    const auto spanish_json =
+        noveltea::core::json_access::parse(spanish_checkpoint.value_if()->encoded_save).value();
     CHECK(spanish_json["presentation"]["presentedText"]["text"] == "Hello Ada");
     CHECK(spanish_json["presentation"]["presentedText"]["localizedMessage"] ==
           english_json["presentation"]["presentedText"]["localizedMessage"]);
@@ -3258,7 +3389,8 @@ TEST_CASE("Dialogue Window reconstructs mixed entries during a child Scene and r
             dispatch_settled(*session, core::SaveRuntimeInput{.slot = slot}).diagnostics.empty());
         const auto checkpoint = saves.read_checkpoint(slot);
         REQUIRE(checkpoint);
-        const auto json = nlohmann::json::parse(checkpoint.value_if()->encoded_save);
+        const auto json =
+            noveltea::core::json_access::parse(checkpoint.value_if()->encoded_save).value();
         REQUIRE(json["flowStack"].size() == 2);
         const auto& entries = json["flowStack"][0]["window"]["entries"];
         REQUIRE(entries.size() == 3);
@@ -3377,27 +3509,29 @@ TEST_CASE("checkpoint restore uses the current runtime locale rather than saved 
 
 TEST_CASE("runtime publication carries authoritative non-global prediction condition facts")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         auto& slice = document["flowPrediction"]["slices"][0];
-        slice["condition"] = {
+        slice["condition"] = jsoncons::json::object({
             {"kind", "trait-presence"},
-            {"owner",
-             {{"kind", "interactable"},
-              {"interactable", {{"kind", "interactable"}, {"id", "wallet"}}}}},
-            {"trait", {{"kind", "trait"}, {"id", "currency"}}},
+            {"owner", jsoncons::json::object(
+                          {{"kind", "interactable"},
+                           {"interactable", jsoncons::json::object(
+                                                {{"kind", "interactable"}, {"id", "wallet"}})}})},
+            {"trait", jsoncons::json::object({{"kind", "trait"}, {"id", "currency"}})},
             {"present", true},
-        };
+        });
         // This resident-only Condition is structurally valid prediction metadata but is unrelated
         // to the active Scene root. Prediction Context construction must not scan the whole index
         // and publish its authoritative value merely because some other Flow could need it later.
-        auto& resident = document["flowPrediction"]["slices"].back();
+        auto& resident =
+            document["flowPrediction"]["slices"][document["flowPrediction"]["slices"].size() - 1];
         REQUIRE(resident["point"]["kind"] == "verb-default");
-        resident["condition"] = {
+        resident["condition"] = jsoncons::json::object({
             {"kind", "global-property-comparison"},
-            {"property", {{"kind", "property"}, {"id", "ratio"}}},
+            {"property", jsoncons::json::object({{"kind", "property"}, {"id", "ratio"}})},
             {"operator", "greater"},
             {"value", 0.0},
-        };
+        });
     });
 
     auto initial = fixture.session->publish_initial_state();
@@ -3422,19 +3556,20 @@ TEST_CASE("runtime publication carries authoritative non-global prediction condi
 
 TEST_CASE("prediction requirements change when the active Scene advances past a frontier")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        document["entrypoint"] = {{"kind", "scene"},
-                                  {"scene", {{"kind", "scene"}, {"id", "closing"}}}};
-        document["flowPrediction"]["slices"][0]["condition"] = {
-            {"kind", "global-property-comparison"},
-            {"property", {{"kind", "property"}, {"id", "count"}}},
-            {"operator", "greater-equal"},
-            {"value", 0}};
-        document["flowPrediction"]["slices"][2]["condition"] = {
-            {"kind", "global-property-comparison"},
-            {"property", {{"kind", "property"}, {"id", "ratio"}}},
-            {"operator", "greater-equal"},
-            {"value", 0.0}};
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["entrypoint"] = jsoncons::json::object(
+            {{"kind", "scene"},
+             {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})}});
+        document["flowPrediction"]["slices"][0]["condition"] = jsoncons::json::object(
+            {{"kind", "global-property-comparison"},
+             {"property", jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+             {"operator", "greater-equal"},
+             {"value", 0}});
+        document["flowPrediction"]["slices"][2]["condition"] = jsoncons::json::object(
+            {{"kind", "global-property-comparison"},
+             {"property", jsoncons::json::object({{"kind", "property"}, {"id", "ratio"}})},
+             {"operator", "greater-equal"},
+             {"value", 0.0}});
     });
     auto initial = fixture.session->publish_initial_state();
     REQUIRE(initial.diagnostics.empty());
@@ -3455,22 +3590,29 @@ TEST_CASE("prediction requirements change when the active Scene advances past a 
 
 TEST_CASE("prediction requirements retain fresh global and Condition values across clock ticks")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        document["entrypoint"] = {{"kind", "scene"},
-                                  {"scene", {{"kind", "scene"}, {"id", "closing"}}}};
-        document["flowPrediction"]["slices"][2]["condition"] = {
-            {"kind", "all"},
-            {"conditions", nlohmann::json::array(
-                               {{{"kind", "global-property-comparison"},
-                                 {"property", {{"kind", "property"}, {"id", "count"}}},
-                                 {"operator", "greater-equal"},
-                                 {"value", 0}},
-                                {{"kind", "property-comparison"},
-                                 {"owner",
-                                  {{"kind", "interactable"},
-                                   {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}},
-                                 {"propertyId", "enabled"},
-                                 {"operator", "truthy"}}})}};
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["entrypoint"] = jsoncons::json::object(
+            {{"kind", "scene"},
+             {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})}});
+        document["flowPrediction"]["slices"][2]["condition"] = jsoncons::json::object(
+            {{"kind", "all"},
+             {"conditions",
+              jsoncons::json::array(
+                  {jsoncons::json::object(
+                       {{"kind", "global-property-comparison"},
+                        {"property",
+                         jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+                        {"operator", "greater-equal"},
+                        {"value", 0}}),
+                   jsoncons::json::object(
+                       {{"kind", "property-comparison"},
+                        {"owner",
+                         jsoncons::json::object(
+                             {{"kind", "interactable"},
+                              {"interactable", jsoncons::json::object(
+                                                   {{"kind", "interactable"}, {"id", "key"}})}})},
+                        {"propertyId", "enabled"},
+                        {"operator", "truthy"}})})}});
     });
     const auto count = make_id<core::PropertyIdTag>("count");
     const auto key = make_id<core::InteractableInstanceIdTag>("key");
@@ -3748,12 +3890,12 @@ TEST_CASE("On Game Ready observes the requested runtime locale before candidate 
 
 TEST_CASE("rollback captures dialogue waits once and hydrates a private timeline", "[rollback]")
 {
-    Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {
-        for (auto& dialogue : document["definitions"]["dialogues"]) {
+    Fixture fixture("dialogue-program.json", {}, [](jsoncons::json& document) {
+        for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
             if (dialogue["id"] == "intro") {
                 auto& second = dialogue["program"]["blocks"][0]["segments"][1];
-                second["condition"] = {{"kind", "always"}};
-                second["effects"] = nlohmann::json::array();
+                second["condition"] = jsoncons::json::object({{"kind", "always"}});
+                second["effects"] = jsoncons::json::array();
             }
         }
     });
@@ -3804,8 +3946,8 @@ TEST_CASE("rollback captures dialogue waits once and hydrates a private timeline
 
 TEST_CASE("disabled rollback does not disable the quicksave slot", "[rollback]")
 {
-    Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {
-        document["settings"]["rollback"] = {{"enabled", false}};
+    Fixture fixture("dialogue-program.json", {}, [](jsoncons::json& document) {
+        document["settings"]["rollback"] = jsoncons::json::object({{"enabled", false}});
     });
     REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
     const auto& history = fixture.session->checkpoint_service().rollback_history();
@@ -3819,8 +3961,8 @@ TEST_CASE("disabled rollback does not disable the quicksave slot", "[rollback]")
 
 TEST_CASE("Oversized rollback checkpoints warn without disturbing the retained save", "[rollback]")
 {
-    Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {
-        document["settings"]["rollback"] = {{"memoryBudgetBytes", 1}};
+    Fixture fixture("dialogue-program.json", {}, [](jsoncons::json& document) {
+        document["settings"]["rollback"] = jsoncons::json::object({{"memoryBudgetBytes", 1}});
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.accepted());
@@ -3839,36 +3981,42 @@ TEST_CASE("Oversized rollback checkpoints warn without disturbing the retained s
 TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted or divergent IDs",
           "[rollback]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        document["settings"]["rollback"] = {{"maxSteps", 1}};
-        document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
-        document["profileProperties"] = nlohmann::json::parse(R"json({
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["settings"]["rollback"] = jsoncons::json::object({{"maxSteps", 1}});
+        document["unlocks"] =
+            jsoncons::json::object({{"ending", jsoncons::json::object({{"kind", "ending"}})}});
+        document["profileProperties"] = noveltea::core::json_access::parse(R"json({
             "count":{"type":"integer","nullable":false,"hasDefault":true,"defaultValue":0}
-        })json");
+        })json")
+                                            .value();
         auto& opening = document["definitions"]["scenes"][1];
-        auto text = nlohmann::json{
-            {"id", "repeat"},
-            {"kind", "show-text"},
-            {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Repeat"}}}}},
-            {"speaker", nullptr},
-            {"autosaveSafePoint", false},
-            {"wait", "input"}};
-        auto branch = nlohmann::json{
-            {"id", "loop"},
-            {"kind", "conditional-branch"},
-            {"branches", nlohmann::json::array({{{"id", "again"},
-                                                 {"condition", {{"kind", "always"}}},
-                                                 {"targetInstructionId", "repeat"}}})},
-            {"fallbackInstructionId", "repeat"}};
-        auto progression = nlohmann::json{
-            {"id", "progression"},
-            {"kind", "run-lua"},
-            {"autosaveSafePoint", false},
-            {"mayYield", false},
-            {"source", "assert(Game.profile.set('count', Game.profile.get('count') + 1)); "
-                       "assert(Game.profile.unlock('ending'))"}};
+        auto text = jsoncons::json(jsoncons::json::object(
+            {{"id", "repeat"},
+             {"kind", "show-text"},
+             {"text",
+              jsoncons::json::object(
+                  {{"markup", "plain"},
+                   {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Repeat"}})}})},
+             {"speaker", nullptr},
+             {"autosaveSafePoint", false},
+             {"wait", "input"}}));
+        auto branch = jsoncons::json(jsoncons::json::object(
+            {{"id", "loop"},
+             {"kind", "conditional-branch"},
+             {"branches", jsoncons::json::array({jsoncons::json::object(
+                              {{"id", "again"},
+                               {"condition", jsoncons::json::object({{"kind", "always"}})},
+                               {"targetInstructionId", "repeat"}})})},
+             {"fallbackInstructionId", "repeat"}}));
+        auto progression = jsoncons::json(jsoncons::json::object(
+            {{"id", "progression"},
+             {"kind", "run-lua"},
+             {"autosaveSafePoint", false},
+             {"mayYield", false},
+             {"source", "assert(Game.profile.set('count', Game.profile.get('count') + 1)); "
+                        "assert(Game.profile.unlock('ending'))"}}));
         opening["program"]["events"] =
-            scene_events(nlohmann::json::array({text, progression, branch}));
+            scene_events(jsoncons::json::array({text, progression, branch}));
         document["flowPrediction"] = nullptr;
     });
     REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
@@ -3927,16 +4075,17 @@ TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted o
 
 TEST_CASE("Gameplay Lua rollback barrier clears history at the next settled wait", "[rollback]")
 {
-    Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {
-        for (auto& dialogue : document["definitions"]["dialogues"]) {
+    Fixture fixture("dialogue-program.json", {}, [](jsoncons::json& document) {
+        for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
             if (dialogue["id"] != "intro")
                 continue;
             auto& segments = dialogue["program"]["blocks"][0]["segments"];
-            segments[0]["effects"].push_back({{"id", "rollback-barrier"},
-                                              {"kind", "run-lua"},
-                                              {"source", "assert(noveltea.rollback.block())"}});
-            segments[1]["condition"] = {{"kind", "always"}};
-            segments[1]["effects"] = nlohmann::json::array();
+            segments[0]["effects"].push_back(
+                jsoncons::json::object({{"id", "rollback-barrier"},
+                                        {"kind", "run-lua"},
+                                        {"source", "assert(noveltea.rollback.block())"}}));
+            segments[1]["condition"] = jsoncons::json::object({{"kind", "always"}});
+            segments[1]["effects"] = jsoncons::json::array();
         }
     });
     REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
@@ -3952,21 +4101,23 @@ TEST_CASE("authored Dialogue rollback barriers apply only to presented lines", "
 {
     const bool condition = GENERATE(true, false);
     CAPTURE(condition);
-    Fixture fixture("dialogue-program.json", {}, [condition](nlohmann::json& document) {
-        for (auto& dialogue : document["definitions"]["dialogues"]) {
+    Fixture fixture("dialogue-program.json", {}, [condition](jsoncons::json& document) {
+        for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
             if (dialogue["id"] != "intro")
                 continue;
             auto& segments = dialogue["program"]["blocks"][0]["segments"];
             segments[1]["blockRollback"] = true;
             segments[1]["condition"] =
-                condition ? nlohmann::json{{"kind", "always"}}
-                          : nlohmann::json{{"kind", "global-property-comparison"},
-                                           {"operator", "less"},
-                                           {"property", {{"kind", "property"}, {"id", "count"}}},
-                                           {"value", -1}};
-            segments[1]["effects"] = nlohmann::json::array();
-            segments[2]["condition"] = {{"kind", "always"}};
-            segments[2]["text"] = segments[0]["text"];
+                condition ? jsoncons::json(jsoncons::json::object({{"kind", "always"}}))
+                          : jsoncons::json(jsoncons::json::object(
+                                {{"kind", "global-property-comparison"},
+                                 {"operator", "less"},
+                                 {"property",
+                                  jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+                                 {"value", -1}}));
+            segments[1]["effects"] = jsoncons::json::array();
+            segments[2]["condition"] = jsoncons::json::object({{"kind", "always"}});
+            segments[2]["text"] = jsoncons::json(segments[0]["text"]);
         }
     });
     REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
@@ -3983,27 +4134,31 @@ TEST_CASE("authored Scene event rollback barrier cuts history even on an immedia
 {
     const bool condition = GENERATE(true, false);
     CAPTURE(condition);
-    Fixture fixture("scene-program.json", {}, [condition](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [condition](jsoncons::json& document) {
         auto& opening = document["definitions"]["scenes"][1];
         auto text = [](const char* id) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "show-text"},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"speaker", nullptr},
-                {"autosaveSafePoint", false},
-                {"wait", "input"}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"speaker", nullptr},
+                 {"autosaveSafePoint", false},
+                 {"wait", "input"}}));
         };
         auto barrier = set_global_property_instruction("barrier", "count", 7);
         if (!condition)
-            barrier["condition"] = {{"kind", "global-property-comparison"},
-                                    {"operator", "less"},
-                                    {"property", {{"kind", "property"}, {"id", "count"}}},
-                                    {"value", -1}};
-        auto events = scene_events(nlohmann::json::array({text("first"), barrier, text("second")}));
+            barrier["condition"] = jsoncons::json::object(
+                {{"kind", "global-property-comparison"},
+                 {"operator", "less"},
+                 {"property", jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+                 {"value", -1}});
+        auto events = scene_events(jsoncons::json::array({text("first"), barrier, text("second")}));
         events[1]["blockRollback"] = true;
         opening["program"]["events"] = std::move(events);
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
@@ -4020,8 +4175,9 @@ TEST_CASE("rollback room policy retains only the destination when crossing is pr
 {
     for (const bool allow : {true, false}) {
         CAPTURE(allow);
-        Fixture fixture("comprehensive.json", {}, [allow](nlohmann::json& document) {
-            document["settings"]["rollback"] = {{"allowAcrossRoomTransitions", allow}};
+        Fixture fixture("comprehensive.json", {}, [allow](jsoncons::json& document) {
+            document["settings"]["rollback"] =
+                jsoncons::json::object({{"allowAcrossRoomTransitions", allow}});
         });
         REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
         const auto& history = fixture.session->checkpoint_service().rollback_history();
@@ -4040,33 +4196,35 @@ TEST_CASE("rollback choice policy clears history on accepted choice only", "[rol
 {
     for (const bool allow : {true, false}) {
         CAPTURE(allow);
-        Fixture fixture("dialogue-program.json", {}, [allow](nlohmann::json& document) {
-            document["settings"]["rollback"] = {{"allowAcrossChoices", allow}};
-            for (auto& dialogue : document["definitions"]["dialogues"]) {
+        Fixture fixture("dialogue-program.json", {}, [allow](jsoncons::json& document) {
+            document["settings"]["rollback"] =
+                jsoncons::json::object({{"allowAcrossChoices", allow}});
+            for (auto& dialogue : document["definitions"]["dialogues"].array_range()) {
                 if (dialogue["id"] != "intro")
                     continue;
                 auto& program = dialogue["program"];
                 program["entryBlockId"] = "choice";
-                program["edges"] = nlohmann::json::array(
-                    {{{"id", "pick"},
-                      {"kind", "choice"},
-                      {"fromBlockId", "choice"},
-                      {"toBlockId", "final"},
-                      {"autosaveSafePoint", false},
-                      {"condition", {{"kind", "always"}}},
-                      {"effects", nlohmann::json::array()},
-                      {"logged", false},
-                      {"label",
-                       {{"markup", "plain"},
-                        {"source", {{"kind", "inline"}, {"text", "Pick"}}}}}}});
+                program["edges"] = jsoncons::json::array({jsoncons::json::object(
+                    {{"id", "pick"},
+                     {"kind", "choice"},
+                     {"fromBlockId", "choice"},
+                     {"toBlockId", "final"},
+                     {"autosaveSafePoint", false},
+                     {"condition", jsoncons::json::object({{"kind", "always"}})},
+                     {"effects", jsoncons::json::array()},
+                     {"logged", false},
+                     {"label", jsoncons::json::object(
+                                   {{"markup", "plain"},
+                                    {"source", jsoncons::json::object(
+                                                   {{"kind", "inline"}, {"text", "Pick"}})}})}})});
                 auto& blocks = program["blocks"];
-                for (auto it = blocks.begin(); it != blocks.end();) {
+                for (auto it = blocks.array_range().begin(); it != blocks.array_range().end();) {
                     if ((*it)["id"] != "choice" && (*it)["id"] != "final")
                         it = blocks.erase(it);
                     else
                         ++it;
                 }
-                dialogue["completion"] = {{"kind", "end"}};
+                dialogue["completion"] = jsoncons::json::object({{"kind", "end"}});
             }
             document["flowPrediction"] = nullptr;
         });
@@ -4421,17 +4579,19 @@ TEST_CASE("Room navigation dismisses an open contextual Verb Menu before composi
 TEST_CASE("failed Room recomposition republishes diagnostics with the prior complete target")
 {
     auto document = load_document("minimal.json");
-    document["properties"] = nlohmann::json::array({{{"id", "flag"},
-                                                     {"label", "Flag"},
-                                                     {"description", ""},
-                                                     {"type", "boolean"},
-                                                     {"nullable", false},
-                                                     {"defaultValue", false},
-                                                     {"enumValues", nlohmann::json::array()},
-                                                     {"scope", "global"}}});
-    document["definitions"]["rooms"][0]["description"] = {
-        {"markup", "plain"},
-        {"source", {{"kind", "lua-expression"}, {"source", "return room_description()"}}}};
+    document["properties"] =
+        jsoncons::json::array({jsoncons::json::object({{"id", "flag"},
+                                                       {"label", "Flag"},
+                                                       {"description", ""},
+                                                       {"type", "boolean"},
+                                                       {"nullable", false},
+                                                       {"defaultValue", false},
+                                                       {"enumValues", jsoncons::json::array()},
+                                                       {"scope", "global"}})});
+    document["definitions"]["rooms"][0]["description"] = jsoncons::json::object(
+        {{"markup", "plain"},
+         {"source", jsoncons::json::object(
+                        {{"kind", "lua-expression"}, {"source", "return room_description()"}})}});
     auto project = decode_document(std::move(document), "room-recomposition-failure.json");
     test_support::MemoryScriptSource sources;
     sources.add("project:/scripts/bootstrap.lua", "return {}\n");
@@ -4596,18 +4756,20 @@ TEST_CASE(
 TEST_CASE("runtime publication retains suspended Room transition continuation while awaited "
           "Dialogue runs")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        for (auto& room : document["definitions"]["rooms"]) {
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        for (auto& room : document["definitions"]["rooms"].array_range()) {
             if (room["id"] != "hall")
                 continue;
-            room["lifecycle"]["afterEnter"] =
-                nlohmann::json::array({{{"id", "after-enter-dialogue"},
-                                        {"kind", "call-dialogue"},
-                                        {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}}},
-                                       {{"id", "after-dialogue-count"},
-                                        {"kind", "set-global-property"},
-                                        {"property", {{"kind", "property"}, {"id", "count"}}},
-                                        {"value", 11}}});
+            room["lifecycle"]["afterEnter"] = jsoncons::json::array(
+                {jsoncons::json::object({{"id", "after-enter-dialogue"},
+                                         {"kind", "call-dialogue"},
+                                         {"dialogue", jsoncons::json::object({{"kind", "dialogue"},
+                                                                              {"id", "intro"}})}}),
+                 jsoncons::json::object(
+                     {{"id", "after-dialogue-count"},
+                      {"kind", "set-global-property"},
+                      {"property", jsoncons::json::object({{"kind", "property"}, {"id", "count"}})},
+                      {"value", 11}})});
         }
     });
     REQUIRE(dispatch_settled(*fixture.session, core::RuntimeInputMessage{core::StartRuntimeInput{}})
@@ -4646,40 +4808,42 @@ TEST_CASE("runtime publication retains suspended Room transition continuation wh
 
 TEST_CASE("active Interaction prediction scopes authoritative slot-bound Condition facts")
 {
-    const nlohmann::json slot_condition = {
-        {"kind", "property-comparison"},
-        {"owner", {{"kind", "interaction-slot"}, {"slotId", "target"}}},
-        {"propertyId", "enabled"},
-        {"operator", "truthy"}};
-    Fixture fixture("interaction-program.json", {}, [&](nlohmann::json& document) {
-        for (auto& interaction : document["definitions"]["interactions"]) {
+    const jsoncons::json slot_condition = jsoncons::json::object(
+        {{"kind", "property-comparison"},
+         {"owner", jsoncons::json::object({{"kind", "interaction-slot"}, {"slotId", "target"}})},
+         {"propertyId", "enabled"},
+         {"operator", "truthy"}});
+    Fixture fixture("interaction-program.json", {}, [&](jsoncons::json& document) {
+        for (auto& interaction : document["definitions"]["interactions"].array_range()) {
             if (interaction["id"] != "actions")
                 continue;
-            for (auto& rule : interaction["rules"]) {
+            for (auto& rule : interaction["rules"].array_range()) {
                 if (rule["id"] != "placement-context")
                     continue;
-                rule["program"]["instructions"] = nlohmann::json::array(
-                    {{{"id", "wait"},
-                      {"kind", "run-lua"},
-                      {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice'); "
-                                 "assert(ok and err == nil)"}},
-                     {{"id", "slot-branch"},
-                      {"kind", "if"},
-                      {"condition", slot_condition},
-                      {"then", nlohmann::json::array()},
-                      {"else", nlohmann::json::array()}}});
+                rule["program"]["instructions"] = jsoncons::json::array(
+                    {jsoncons::json::object(
+                         {{"id", "wait"},
+                          {"kind", "run-lua"},
+                          {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice'); "
+                                     "assert(ok and err == nil)"}}),
+                     jsoncons::json::object({{"id", "slot-branch"},
+                                             {"kind", "if"},
+                                             {"condition", slot_condition},
+                                             {"then", jsoncons::json::array()},
+                                             {"else", jsoncons::json::array()}})});
             }
         }
-        for (auto& slice : document["flowPrediction"]["slices"]) {
+        for (auto& slice : document["flowPrediction"]["slices"].array_range()) {
             const auto& point = slice["point"];
             if (point["kind"] != "interaction-rule" || point["ruleId"] != "placement-context")
                 continue;
-            slice["program"] = nlohmann::json::array({{{"commandId", "wait"}, {"kind", "opaque"}},
-                                                      {{"commandId", "slot-branch"},
-                                                       {"kind", "if"},
-                                                       {"condition", slot_condition},
-                                                       {"thenCommands", nlohmann::json::array()},
-                                                       {"elseCommands", nlohmann::json::array()}}});
+            slice["program"] = jsoncons::json::array(
+                {jsoncons::json::object({{"commandId", "wait"}, {"kind", "opaque"}}),
+                 jsoncons::json::object({{"commandId", "slot-branch"},
+                                         {"kind", "if"},
+                                         {"condition", slot_condition},
+                                         {"thenCommands", jsoncons::json::array()},
+                                         {"elseCommands", jsoncons::json::array()}})});
         }
     });
     REQUIRE(dispatch_settled(*fixture.session, core::RuntimeInputMessage{core::StartRuntimeInput{}})
@@ -4809,14 +4973,15 @@ TEST_CASE("Primary Activate executes the unique primary Verb Offer")
 TEST_CASE("Distant approach uses the ordinary Exit guard", "[reachability]")
 {
     Fixture fixture("interaction-program.json", {}, [](auto& document) {
-        for (auto& room : document["definitions"]["rooms"])
+        for (auto& room : document["definitions"]["rooms"].array_range())
             if (room["id"] == "start") {
-                room["reachability"] = nlohmann::json::parse(R"([
+                room["reachability"] = noveltea::core::json_access::parse(R"([
                     {"match":{"subject":{"kind":"interactable","interactable":{"kind":"interactable","id":"key"}}},
                      "mode":"distant","approachExit":"north-exit"}
-                ])");
-                room["exits"][0]["condition"] = {{"kind", "not"},
-                                                 {"condition", {{"kind", "always"}}}};
+                ])")
+                                           .value();
+                room["exits"][0]["condition"] = jsoncons::json::object(
+                    {{"kind", "not"}, {"condition", jsoncons::json::object({{"kind", "always"}})}});
             }
     });
     auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
@@ -4851,39 +5016,43 @@ TEST_CASE("Continuous Stage claims project sibling presence and gate offscreen r
     bool conflict = false;
     SECTION("distinct claims") {}
     SECTION("conflicting claims") { conflict = true; }
-    const auto amend = [&](nlohmann::json& document) {
-        document["stages"] = nlohmann::json::parse(R"([
+    const auto amend = [&](jsoncons::json& document) {
+        document["stages"] = noveltea::core::json_access::parse(R"([
           {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
             {"id":"camera","camera":{"projection":"canvas-2d"}},
             {"id":"near","transform":{"position":[10,10,0]},"bounds":{"x":0,"y":0,"width":192,"height":108}},
             {"id":"far","transform":{"position":[1700,0,0]},"bounds":{"x":0,"y":0,"width":192,"height":108},"painterOrder":1,"motion":{"track":{"kind":"motion-track","id":"offscreen"}}}
           ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
                         "target":{"kind":"viewport"}}]}
-        ])");
-        document["roomStageMounts"] = nlohmann::json::parse(R"({
+        ])")
+                                 .value();
+        document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
           "start":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
                     "slotClaims":[{"node":["near"],"placementId":"key-placement","occupants":[{"id":"key","interactable":{"kind":"interactable","id":"key"},"condition":{"kind":"always"},"visible":true}]}]}],
           "hall":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
                    "slotClaims":[{"node":["far"],"placementId":"coin-placement","occupants":[{"id":"coin","interactable":{"kind":"interactable","id":"coin"},"condition":{"kind":"always"},"visible":true}]}]}],
           "tower":[]
-        })");
-        document["motionTracks"] = nlohmann::json::parse(R"([
+        })")
+                                          .value();
+        document["motionTracks"] = noveltea::core::json_access::parse(R"([
           {"id":"offscreen","durationMs":1000,"loop":"ping-pong","root":{"type":"keyframes","durationMs":1000,
            "target":"self","property":"position","frames":[{"timeMs":0,"value":[100000,0,0]},{"timeMs":1000,"value":[100000,0,0]}]}}
-        ])");
+        ])")
+                                       .value();
         if (conflict)
             document["roomStageMounts"]["hall"][0]["slotClaims"][0]["node"][0] = "near";
-        for (auto& instance : document["interactableInstances"])
+        for (auto& instance : document["interactableInstances"].array_range())
             if (instance["id"] == "coin")
-                instance["location"] = {{"kind", "room"},
-                                        {"room", {{"kind", "room"}, {"id", "hall"}}}};
+                instance["location"] = jsoncons::json::object(
+                    {{"kind", "room"},
+                     {"room", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})}});
     };
     if (conflict) {
         std::ifstream input(
             std::string(NOVELTEA_SOURCE_DIR) +
             "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
         REQUIRE(input.good());
-        auto document = nlohmann::json::parse(input);
+        auto document = noveltea::core::json_access::parse(input).value();
         amend(document);
         CHECK_FALSE(core::decode_compiled_project(document, "conflicting-slot-claims"));
         return;
@@ -4949,25 +5118,29 @@ TEST_CASE("Continuous Stage cast resolves independently of tracked Location",
     SECTION("Stage cast visible") {}
     SECTION("False Stage cast condition suppresses appearance") { condition = false; }
     Fixture fixture("interaction-program.json", {}, [&](auto& document) {
-        document["definitions"]["characters"][0]["initialWorldState"]["location"] = {
-            {"kind", "room"}, {"room", {{"kind", "room"}, {"id", "tower"}}}};
-        document["stages"] = nlohmann::json::parse(R"([
+        document["definitions"]["characters"][0]["initialWorldState"]["location"] =
+            jsoncons::json::object(
+                {{"kind", "room"},
+                 {"room", jsoncons::json::object({{"kind", "room"}, {"id", "tower"}})}});
+        document["stages"] = noveltea::core::json_access::parse(R"([
           {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
             {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"far","bounds":{"x":0,"y":0,"width":192,"height":108}}
           ],"cast":[{"id":"default-hero","node":["far"],
                      "character":{"kind":"character","id":"hero"},"condition":{"kind":"always"}}],
             "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
                         "target":{"kind":"viewport"}}]}
-        ])");
-        document["roomStageMounts"] = nlohmann::json::parse(R"({
+        ])")
+                                 .value();
+        document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
           "start":[{"slotId":"main","stage":{"kind":"stage","id":"shared"}}],
           "hall":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
                    "slotClaims":[{"node":["far"],"placementId":"coin-placement"}]}],
           "tower":[]
-        })");
+        })")
+                                          .value();
         if (!condition)
-            document["stages"][0]["cast"][0]["condition"] = {{"kind", "not"},
-                                                             {"condition", {{"kind", "always"}}}};
+            document["stages"][0]["cast"][0]["condition"] = jsoncons::json::object(
+                {{"kind", "not"}, {"condition", jsoncons::json::object({{"kind", "always"}})}});
     });
     auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -5102,22 +5275,23 @@ TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets"
 
 TEST_CASE("ambiguous primary Verb Offers diagnose and open the ordinary menu")
 {
-    Fixture fixture("interaction-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("interaction-program.json", {}, [](jsoncons::json& document) {
         auto& verbs = document["definitions"]["verbs"];
-        auto inspect = std::find_if(verbs.begin(), verbs.end(),
+        auto inspect = std::find_if(verbs.array_range().begin(), verbs.array_range().end(),
                                     [](const auto& verb) { return verb["id"] == "inspect"; });
-        REQUIRE(inspect != verbs.end());
-        (*inspect)["offers"].push_back(
+        REQUIRE(inspect != verbs.array_range().end());
+        (*inspect)["offers"].push_back(jsoncons::json::object(
             {{"id", "inspect-key"},
              {"slotId", "target"},
-             {"selectors",
-              nlohmann::json::array(
-                  {{{"kind", "exact"},
-                    {"subject",
-                     {{"kind", "interactable"},
-                      {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}}}})},
+             {"selectors", jsoncons::json::array({jsoncons::json::object(
+                               {{"kind", "exact"},
+                                {"subject", jsoncons::json::object(
+                                                {{"kind", "interactable"},
+                                                 {"interactable",
+                                                  jsoncons::json::object({{"kind", "interactable"},
+                                                                          {"id", "key"}})}})}})})},
              {"rank", 1},
-             {"primary", true}});
+             {"primary", true}}));
     });
     REQUIRE(dispatch_settled(*fixture.session, core::RuntimeInputMessage{core::StartRuntimeInput{}})
                 .diagnostics.empty());
@@ -5148,29 +5322,30 @@ TEST_CASE("ambiguous primary Verb Offers diagnose and open the ordinary menu")
 TEST_CASE(
     "Command Builder publishes watched references rejects stale occurrences and submits atomically")
 {
-    Fixture fixture("interaction-program.json", {}, [](nlohmann::json& document) {
-        for (auto& verb : document["definitions"]["verbs"]) {
+    Fixture fixture("interaction-program.json", {}, [](jsoncons::json& document) {
+        for (auto& verb : document["definitions"]["verbs"].array_range()) {
             if (verb["id"] != "combine")
                 continue;
-            verb["offers"].push_back(
+            verb["offers"].push_back(jsoncons::json::object(
                 {{"id", "combine-key"},
                  {"slotId", "first"},
-                 {"selectors",
-                  nlohmann::json::array(
-                      {{{"kind", "exact"},
-                        {"subject",
-                         {{"kind", "interactable"},
-                          {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}}}})},
+                 {"selectors", jsoncons::json::array({jsoncons::json::object(
+                                   {{"kind", "exact"},
+                                    {"subject", jsoncons::json::object(
+                                                    {{"kind", "interactable"},
+                                                     {"interactable", jsoncons::json::object(
+                                                                          {{"kind", "interactable"},
+                                                                           {"id", "key"}})}})}})})},
                  {"rank", 0},
-                 {"primary", false}});
+                 {"primary", false}}));
         }
-        for (auto& interaction : document["definitions"]["interactions"]) {
+        for (auto& interaction : document["definitions"]["interactions"].array_range()) {
             if (interaction["id"] != "actions")
                 continue;
-            for (auto& rule : interaction["rules"]) {
+            for (auto& rule : interaction["rules"].array_range()) {
                 if (rule["id"] == "predicate-context") {
                     rule["slots"][1]["selectors"][0]["subject"]["interactable"]["id"] = "key";
-                    rule["program"]["instructions"] = nlohmann::json::array();
+                    rule["program"]["instructions"] = jsoncons::json::array();
                     rule["program"]["outcome"] = "handled";
                 }
             }
@@ -5265,30 +5440,31 @@ TEST_CASE(
 
 TEST_CASE("Command Builder captures Inventory Interactables and submits them as named bindings")
 {
-    Fixture fixture("interaction-program.json", {}, [](nlohmann::json& document) {
-        for (auto& verb : document["definitions"]["verbs"]) {
+    Fixture fixture("interaction-program.json", {}, [](jsoncons::json& document) {
+        for (auto& verb : document["definitions"]["verbs"].array_range()) {
             if (verb["id"] != "combine")
                 continue;
-            verb["offers"].push_back(
+            verb["offers"].push_back(jsoncons::json::object(
                 {{"id", "combine-key"},
                  {"slotId", "first"},
-                 {"selectors",
-                  nlohmann::json::array(
-                      {{{"kind", "exact"},
-                        {"subject",
-                         {{"kind", "interactable"},
-                          {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}}}})},
+                 {"selectors", jsoncons::json::array({jsoncons::json::object(
+                                   {{"kind", "exact"},
+                                    {"subject", jsoncons::json::object(
+                                                    {{"kind", "interactable"},
+                                                     {"interactable", jsoncons::json::object(
+                                                                          {{"kind", "interactable"},
+                                                                           {"id", "key"}})}})}})})},
                  {"rank", 0},
-                 {"primary", false}});
+                 {"primary", false}}));
         }
-        for (auto& interaction : document["definitions"]["interactions"]) {
+        for (auto& interaction : document["definitions"]["interactions"].array_range()) {
             if (interaction["id"] != "actions")
                 continue;
-            for (auto& rule : interaction["rules"]) {
+            for (auto& rule : interaction["rules"].array_range()) {
                 if (rule["id"] != "predicate-context")
                     continue;
                 rule["slots"][1]["selectors"][0]["subject"]["interactable"]["id"] = "wallet";
-                rule["program"]["instructions"] = nlohmann::json::array();
+                rule["program"]["instructions"] = jsoncons::json::array();
                 rule["program"]["outcome"] = "handled";
             }
         }
@@ -5334,26 +5510,27 @@ TEST_CASE("Command Builder captures Inventory Interactables and submits them as 
 
 TEST_CASE("Command Builder submission preserves the activation Trigger Context")
 {
-    Fixture fixture("interaction-program.json", {}, [](nlohmann::json& document) {
-        document["settings"]["inventory"] = {
+    Fixture fixture("interaction-program.json", {}, [](jsoncons::json& document) {
+        document["settings"]["inventory"] = jsoncons::json::object({
             {"playerInventory", "player"},
             {"defaultLayout", nullptr},
-        };
-        for (auto& interaction : document["definitions"]["interactions"]) {
+        });
+        for (auto& interaction : document["definitions"]["interactions"].array_range()) {
             if (interaction["id"] != "actions")
                 continue;
-            for (auto& rule : interaction["rules"]) {
+            for (auto& rule : interaction["rules"].array_range()) {
                 if (rule["id"] != "predicate-context")
                     continue;
                 rule["slots"][1]["selectors"][0]["subject"]["interactable"]["id"] = "key";
-                rule["program"] = {
-                    {"instructions",
-                     nlohmann::json::array({{{"id", "show-player-inventory"},
-                                             {"kind", "present-inventory"},
-                                             {"inventory", {{"kind", "player-inventory"}}}}})},
+                rule["program"] = jsoncons::json::object({
+                    {"instructions", jsoncons::json::array({jsoncons::json::object(
+                                         {{"id", "show-player-inventory"},
+                                          {"kind", "present-inventory"},
+                                          {"inventory", jsoncons::json::object(
+                                                            {{"kind", "player-inventory"}})}})})},
                     {"outcome", "handled"},
-                    {"completion", {{"kind", "return"}}},
-                };
+                    {"completion", jsoncons::json::object({{"kind", "return"}})},
+                });
             }
         }
     });
@@ -5630,10 +5807,11 @@ TEST_CASE("deferred runtime commands execute inside one outer transaction")
 
 TEST_CASE("detached Scene duration work is non-awaited and advances beside foreground Flow")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         configure_detached_duration_flow(document, "flow");
-        document["definitions"]["scenes"][0]["stage"] = {
-            {"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        document["definitions"]["scenes"][0]["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
     });
     const auto count = make_id<core::PropertyIdTag>("count");
 
@@ -5719,7 +5897,7 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
 
 TEST_CASE("detached awaited child publication retains its caller continuation")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         auto& closing = document["definitions"]["scenes"][0];
         auto& opening = document["definitions"]["scenes"][1];
         REQUIRE(closing["id"] == "closing");
@@ -5727,33 +5905,37 @@ TEST_CASE("detached awaited child publication retains its caller continuation")
 
         auto child = closing;
         child["id"] = "detached-child";
-        child["program"]["events"] = scene_events(nlohmann::json::array({{{"id", "child-delay"},
-                                                                          {"kind", "wait-duration"},
-                                                                          {"durationMs", 1000},
-                                                                          {"skippable", true}}}));
-        child["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+        child["program"]["events"] =
+            scene_events(jsoncons::json::array({jsoncons::json::object({{"id", "child-delay"},
+                                                                        {"kind", "wait-duration"},
+                                                                        {"durationMs", 1000},
+                                                                        {"skippable", true}})}));
+        child["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
 
-        closing["program"]["events"] = scene_events(
-            nlohmann::json::array({{{"id", "await-child"},
-                                    {"kind", "call-scene"},
-                                    {"autosaveSafePoint", false},
-                                    {"scene", {{"kind", "scene"}, {"id", "detached-child"}}},
-                                    {"inputs", nlohmann::json::array()}},
-                                   {{"id", "parent-delay"},
-                                    {"kind", "wait-duration"},
-                                    {"durationMs", 1000},
-                                    {"skippable", true}}}));
-        closing["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+        closing["program"]["events"] = scene_events(jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "await-child"},
+                  {"kind", "call-scene"},
+                  {"autosaveSafePoint", false},
+                  {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "detached-child"}})},
+                  {"inputs", jsoncons::json::array()}}),
+             jsoncons::json::object({{"id", "parent-delay"},
+                                     {"kind", "wait-duration"},
+                                     {"durationMs", 1000},
+                                     {"skippable", true}})}));
+        closing["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
 
-        opening["program"]["events"] = scene_events(nlohmann::json::array(
-            {{{"id", "start-detached"},
-              {"kind", "start-detached-scene"},
-              {"autosaveSafePoint", false},
-              {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-              {"inputs", nlohmann::json::array()},
-              {"owner", "flow"}},
-             {{"id", "foreground-input"}, {"kind", "wait-input"}, {"skippable", false}}}));
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "start-detached"},
+                  {"kind", "start-detached-scene"},
+                  {"autosaveSafePoint", false},
+                  {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+                  {"inputs", jsoncons::json::array()},
+                  {"owner", "flow"}}),
+             jsoncons::json::object(
+                 {{"id", "foreground-input"}, {"kind", "wait-input"}, {"skippable", false}})}));
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["definitions"]["scenes"].push_back(std::move(child));
 
         // This regression is about canonical Runtime Session Flow positions, not prediction-index
@@ -5779,7 +5961,7 @@ TEST_CASE(
     "Scene fast-forward commits semantic work once suppresses one-shots and stops at barriers")
 {
     Fixture fixture("scene-program.json", {},
-                    [](nlohmann::json& document) { configure_scene_fast_forward_flow(document); });
+                    [](jsoncons::json& document) { configure_scene_fast_forward_flow(document); });
     const auto count = make_id<core::PropertyIdTag>("count");
 
     auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
@@ -5827,7 +6009,7 @@ TEST_CASE(
 
 TEST_CASE("runtime-session detached Scene save omits causal Flow owner")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         configure_detached_duration_flow(document, "runtime-session");
     });
 
@@ -5839,7 +6021,8 @@ TEST_CASE("runtime-session detached Scene save omits causal Flow owner")
     REQUIRE(saved.diagnostics.empty());
     auto checkpoint = fixture.saves.read_checkpoint(slot);
     REQUIRE(checkpoint);
-    const auto encoded = nlohmann::json::parse(checkpoint.value_if()->encoded_save);
+    const auto encoded =
+        noveltea::core::json_access::parse(checkpoint.value_if()->encoded_save).value();
     REQUIRE(encoded["detachedFlows"].size() == 1);
     CHECK(encoded["detachedFlows"][0]["owner"] == "runtime-session");
     CHECK(encoded["detachedFlows"][0]["flowOwner"].is_null());
@@ -5847,10 +6030,10 @@ TEST_CASE("runtime-session detached Scene save omits causal Flow owner")
 
 TEST_CASE("Flow-owned detached Scene is cancelled when its initiating Flow ends")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         configure_detached_duration_flow(document, "flow");
         auto& opening = document["definitions"]["scenes"][1];
-        opening["program"]["events"].erase(opening["program"]["events"].begin() + 2);
+        opening["program"]["events"].erase(opening["program"]["events"].array_range().begin() + 2);
     });
     const auto count = make_id<core::PropertyIdTag>("count");
 
@@ -5870,15 +6053,15 @@ TEST_CASE("Flow-owned detached Scene is cancelled when its initiating Flow ends"
 
 TEST_CASE("detached Scene failure terminates only its branch and leaves foreground resumable")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         configure_detached_duration_flow(document, "runtime-session");
         auto& closing = document["definitions"]["scenes"][0];
-        closing["program"]["events"] =
-            scene_events(nlohmann::json::array({{{"id", "detached-fault"},
-                                                 {"kind", "run-lua"},
-                                                 {"autosaveSafePoint", false},
-                                                 {"mayYield", false},
-                                                 {"source", "error('detached failure')"}}}));
+        closing["program"]["events"] = scene_events(jsoncons::json::array(
+            {jsoncons::json::object({{"id", "detached-fault"},
+                                     {"kind", "run-lua"},
+                                     {"autosaveSafePoint", false},
+                                     {"mayYield", false},
+                                     {"source", "error('detached failure')"}})}));
     });
     const auto count = make_id<core::PropertyIdTag>("count");
 
@@ -5912,27 +6095,30 @@ TEST_CASE("deferred command self-enqueue is bounded by the transaction command b
     Fixture fixture(
         "comprehensive.json",
         runtime::RuntimeBudgetConfiguration{.instruction_limit = 100'000, .command_limit = 1},
-        [](nlohmann::json& document) {
-            document["resources"]["scripts"].push_back(
+        [](jsoncons::json& document) {
+            document["resources"]["scripts"].push_back(jsoncons::json::object(
                 {{"id", "self-enqueue-hooks"},
                  {"source",
-                  {{"kind", "inline-lua"},
-                   {"source", "return { before_leave = function()\n"
-                              "  local ok, err = noveltea.interactables.set_location('key', {\n"
-                              "    kind = 'inventory',\n"
-                              "    inventory = { owner = { kind = 'project' }, id = 'player' }\n"
-                              "  })\n"
-                              "  assert(ok and err == nil)\n"
-                              "end }"}}}});
-            for (auto& room : document["definitions"]["rooms"]) {
+                  jsoncons::json::object(
+                      {{"kind", "inline-lua"},
+                       {"source",
+                        "return { before_leave = function()\n"
+                        "  local ok, err = noveltea.interactables.set_location('key', {\n"
+                        "    kind = 'inventory',\n"
+                        "    inventory = { owner = { kind = 'project' }, id = 'player' }\n"
+                        "  })\n"
+                        "  assert(ok and err == nil)\n"
+                        "end }"}})}}));
+            for (auto& room : document["definitions"]["rooms"].array_range()) {
                 if (room["id"] != "start")
                     continue;
-                for (auto& hook : room["scriptHooks"]) {
+                for (auto& hook : room["scriptHooks"].array_range()) {
                     if (hook["hook"] != "before-leave")
                         continue;
-                    hook["handler"] = {
-                        {"module", {{"kind", "script"}, {"id", "self-enqueue-hooks"}}},
-                        {"export", "before_leave"}};
+                    hook["handler"] = jsoncons::json::object(
+                        {{"module", jsoncons::json::object(
+                                        {{"kind", "script"}, {"id", "self-enqueue-hooks"}})},
+                         {"export", "before_leave"}});
                 }
             }
         });
@@ -6786,21 +6972,25 @@ TEST_CASE("runtime script API lowers indexed navigation to the current stable ex
 TEST_CASE(
     "runtime script API drains commands queued by Lua reached during the same outer operation")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        document["resources"]["scripts"].push_back(
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", "save-on-leave-hooks"},
              {"source",
-              {{"kind", "inline-lua"},
-               {"source", "return { before_leave = function() "
-                          "local ok, err = Game.save(8); assert(ok and err == nil) end }"}}}});
-        for (auto& room : document["definitions"]["rooms"]) {
+              jsoncons::json::object(
+                  {{"kind", "inline-lua"},
+                   {"source",
+                    "return { before_leave = function() "
+                    "local ok, err = Game.save(8); assert(ok and err == nil) end }"}})}}));
+        for (auto& room : document["definitions"]["rooms"].array_range()) {
             if (room["id"] != "start")
                 continue;
-            for (auto& hook : room["scriptHooks"]) {
+            for (auto& hook : room["scriptHooks"].array_range()) {
                 if (hook["hook"] != "before-leave")
                     continue;
-                hook["handler"] = {{"module", {{"kind", "script"}, {"id", "save-on-leave-hooks"}}},
-                                   {"export", "before_leave"}};
+                hook["handler"] = jsoncons::json::object(
+                    {{"module",
+                      jsoncons::json::object({{"kind", "script"}, {"id", "save-on-leave-hooks"}})},
+                     {"export", "before_leave"}});
             }
         }
     });
@@ -7177,14 +7367,20 @@ TEST_CASE("runtime Lua Material Parameters and postprocess effects stay semantic
 
 TEST_CASE("runtime Lua motion selection settles into owner-scoped semantic desired presentation")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        document["resources"]["animations"] = nlohmann::json::parse(
-            R"([{"id":"key-motion","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence","markers":[{"id":"open","timeMs":50}],"frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":100}]}]}])");
-        auto key = std::ranges::find_if(document["definitions"]["interactables"],
-                                        [](const auto& value) { return value["id"] == "key"; });
-        REQUIRE(key != document["definitions"]["interactables"].end());
-        (*key)["presentation"]["visual"] = nlohmann::json::parse(
-            R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})");
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["resources"]["animations"] =
+            noveltea::core::json_access::parse(
+                R"([{"id":"key-motion","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence","markers":[{"id":"open","timeMs":50}],"frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":100}]}]}])")
+                .value();
+        auto key =
+            std::ranges::find_if(document["definitions"]["interactables"].array_range().begin(),
+                                 document["definitions"]["interactables"].array_range().end(),
+                                 [](const auto& value) { return value["id"] == "key"; });
+        REQUIRE(key != document["definitions"]["interactables"].array_range().end());
+        (*key)["presentation"]["visual"] =
+            noveltea::core::json_access::parse(
+                R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})")
+                .value();
     });
     REQUIRE(fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                 .diagnostics.empty());
@@ -7233,18 +7429,25 @@ TEST_CASE("runtime Lua motion selection settles into owner-scoped semantic desir
 
 TEST_CASE("runtime finite video motion uses prepared media endpoint instead of sprite frames")
 {
-    const auto prepare_project = [](nlohmann::json& document) {
-        document["resources"]["assets"].push_back({{"id", "video-source"},
-                                                   {"kind", "video"},
-                                                   {"path", "assets/video/source.mp4"},
-                                                   {"aliases", nlohmann::json::array()}});
-        document["resources"]["animations"] = nlohmann::json::parse(
-            R"([{"id":"key-motion","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"video","video":{"kind":"asset","id":"video-source"},"markers":[{"id":"middle","timeMs":50}]}]}])");
-        auto key = std::ranges::find_if(document["definitions"]["interactables"],
-                                        [](const auto& value) { return value["id"] == "key"; });
-        REQUIRE(key != document["definitions"]["interactables"].end());
-        (*key)["presentation"]["visual"] = nlohmann::json::parse(
-            R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})");
+    const auto prepare_project = [](jsoncons::json& document) {
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "video-source"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/source.mp4"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["animations"] =
+            noveltea::core::json_access::parse(
+                R"([{"id":"key-motion","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"video","video":{"kind":"asset","id":"video-source"},"markers":[{"id":"middle","timeMs":50}]}]}])")
+                .value();
+        auto key =
+            std::ranges::find_if(document["definitions"]["interactables"].array_range().begin(),
+                                 document["definitions"]["interactables"].array_range().end(),
+                                 [](const auto& value) { return value["id"] == "key"; });
+        REQUIRE(key != document["definitions"]["interactables"].array_range().end());
+        (*key)["presentation"]["visual"] =
+            noveltea::core::json_access::parse(
+                R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})")
+                .value();
     };
     const auto media_duration =
         [](const core::AnimationId& animation,
@@ -7309,33 +7512,43 @@ TEST_CASE("runtime finite video motion uses prepared media endpoint instead of s
 
 TEST_CASE("rejected host publication of an awaited Lua motion cancels the suspended script")
 {
-    const auto prepare_project = [](nlohmann::json& document) {
-        document["resources"]["assets"].push_back({{"id", "video-source"},
-                                                   {"kind", "video"},
-                                                   {"path", "assets/video/source.mp4"},
-                                                   {"aliases", nlohmann::json::array()}});
-        document["resources"]["animations"] = nlohmann::json::parse(
-            R"([{"id":"key-motion","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"video","video":{"kind":"asset","id":"video-source"},"markers":[{"id":"middle","timeMs":50}]}]}])");
-        auto key = std::ranges::find_if(document["definitions"]["interactables"],
-                                        [](const auto& value) { return value["id"] == "key"; });
-        REQUIRE(key != document["definitions"]["interactables"].end());
-        (*key)["presentation"]["visual"] = nlohmann::json::parse(
-            R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})");
+    const auto prepare_project = [](jsoncons::json& document) {
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "video-source"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/source.mp4"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["animations"] =
+            noveltea::core::json_access::parse(
+                R"([{"id":"key-motion","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"video","video":{"kind":"asset","id":"video-source"},"markers":[{"id":"middle","timeMs":50}]}]}])")
+                .value();
+        auto key =
+            std::ranges::find_if(document["definitions"]["interactables"].array_range().begin(),
+                                 document["definitions"]["interactables"].array_range().end(),
+                                 [](const auto& value) { return value["id"] == "key"; });
+        REQUIRE(key != document["definitions"]["interactables"].array_range().end());
+        (*key)["presentation"]["visual"] =
+            noveltea::core::json_access::parse(
+                R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})")
+                .value();
         auto& opening = document["definitions"]["scenes"][1];
-        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
-        opening["program"]["events"] = scene_events(nlohmann::json::array(
-            {{{"id", "publish-stage"},
-              {"kind", "wait-duration"},
-              {"durationMs", 10},
-              {"skippable", true}},
-             {{"id", "motion-lua"},
-              {"kind", "run-lua"},
-              {"autosaveSafePoint", false},
-              {"mayYield", true},
-              {"source",
-               "local ok, err = noveltea.presentation.play_motion_and_wait('key', 'idle', "
-               "{['repeat']='once', rate=1, clock='gameplay'}); assert(ok, tostring(err)); "
-               "Game.set_prop('count', 99)"}},
+        opening["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
+            {jsoncons::json::object({{"id", "publish-stage"},
+                                     {"kind", "wait-duration"},
+                                     {"durationMs", 10},
+                                     {"skippable", true}}),
+             jsoncons::json::object(
+                 {{"id", "motion-lua"},
+                  {"kind", "run-lua"},
+                  {"autosaveSafePoint", false},
+                  {"mayYield", true},
+                  {"source",
+                   "local ok, err = noveltea.presentation.play_motion_and_wait('key', 'idle', "
+                   "{['repeat']='once', rate=1, clock='gameplay'}); assert(ok, tostring(err)); "
+                   "Game.set_prop('count', 99)"}}),
              set_global_property_instruction("after-motion", "count", 42)}));
     };
     const auto media_duration =
@@ -7377,13 +7590,14 @@ TEST_CASE("rejected host publication of an awaited Lua motion cancels the suspen
 
 TEST_CASE("runtime Lua Material Parameters support Material Definition and Interactable scopes")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         auto material = std::ranges::find_if(
-            document["resources"]["materialInterfaces"],
+            document["resources"]["materialInterfaces"].array_range().begin(),
+            document["resources"]["materialInterfaces"].array_range().end(),
             [](const auto& value) { return value["id"] == "sprite-material"; });
-        REQUIRE(material != document["resources"]["materialInterfaces"].end());
-        (*material)["parameters"].push_back(
-            {{"name", "u_runtime"}, {"type", "float"}, {"rendererBinding", nullptr}});
+        REQUIRE(material != document["resources"]["materialInterfaces"].array_range().end());
+        (*material)["parameters"].push_back(jsoncons::json::object(
+            {{"name", "u_runtime"}, {"type", "float"}, {"rendererBinding", nullptr}}));
         auto alternate = *material;
         alternate["id"] = "alternate-material";
         document["resources"]["materialInterfaces"].push_back(std::move(alternate));
@@ -7461,13 +7675,14 @@ TEST_CASE("runtime Lua Material Parameters support Material Definition and Inter
 
 TEST_CASE("runtime Lua Material integers enforce the exact float-backed ABI boundary")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         auto& interfaces = document["resources"]["materialInterfaces"];
         auto material = std::ranges::find_if(
-            interfaces, [](const auto& value) { return value["id"] == "sprite-material"; });
-        REQUIRE(material != interfaces.end());
-        (*material)["parameters"].push_back(
-            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}});
+            interfaces.array_range().begin(), interfaces.array_range().end(),
+            [](const auto& value) { return value["id"] == "sprite-material"; });
+        REQUIRE(material != interfaces.array_range().end());
+        (*material)["parameters"].push_back(jsoncons::json::object(
+            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}}));
     });
     auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
     REQUIRE(started.diagnostics.empty());
@@ -7485,14 +7700,14 @@ TEST_CASE("runtime Lua Material integers enforce the exact float-backed ABI boun
 }
 
 namespace {
-void add_model_playback_stage(nlohmann::json& document)
+void add_model_playback_stage(jsoncons::json& document)
 {
     document["resources"]["assets"].push_back(
-        {{"id", "model-prop"},
-         {"kind", "model"},
-         {"path", "assets/.prepared-models/model-prop/model.ntpm"},
-         {"aliases", nlohmann::json::array()}});
-    document["stages"].push_back(nlohmann::json::parse(R"({
+        jsoncons::json::object({{"id", "model-prop"},
+                                {"kind", "model"},
+                                {"path", "assets/.prepared-models/model-prop/model.ntpm"},
+                                {"aliases", jsoncons::json::array()}}));
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"model-world","space":"world-3d","nodes":[
             {"id":"prop","model":{"asset":{"kind":"asset","id":"model-prop"},"scene":0,
               "ozzClipCount":2,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -7503,48 +7718,59 @@ void add_model_playback_stage(nlohmann::json& document)
               "clips":[{"clip":0,"loopMode":"ping-pong","rate":1,"paused":false,"clock":"gameplay"}]}},
             {"id":"camera","camera":{"projection":"perspective-3d"}}
           ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},"target":{"kind":"viewport"}}]
-        })"));
+        })")
+                                     .value());
 }
 
 // Expression-only VRMA keeps these semantic tests independent of a GPU
 // or Ozz archive. The prepared-pose and backend suites certify the actual
 // evaluator and CPU-only asset admission separately.
-void add_humanoid_playback_catalog(nlohmann::json& document)
+void add_humanoid_playback_catalog(jsoncons::json& document)
 {
-    document["resources"]["assets"].push_back(
+    document["resources"]["assets"].push_back(jsoncons::json::object(
         {{"id", "model-motion"},
          {"kind", "model"},
          {"path", "assets/.prepared-models/model-motion/model.ntpm"},
-         {"aliases", nlohmann::json::array()},
-         {"modelVrm", {{"animationOnly", true}, {"hasBoneTracks", false}}}});
-    auto& catalog = document["stages"].back()["nodes"][0]["model"]["playbackCatalog"];
-    catalog["vrmExpressionKeys"] = {"happy"};
-    catalog["externalClips"]["model-motion"] = nlohmann::json::parse(R"([
+         {"aliases", jsoncons::json::array()},
+         {"modelVrm",
+          jsoncons::json::object({{"animationOnly", true}, {"hasBoneTracks", false}})}}));
+    auto& catalog = document.at("stages")
+                        .at(document.at("stages").size() - 1)
+                        .at("nodes")
+                        .at(0)
+                        .at("model")
+                        .at("playbackCatalog");
+    catalog["vrmExpressionKeys"] = jsoncons::json::array({"happy"});
+    catalog["externalClips"]["model-motion"] = noveltea::core::json_access::parse(R"([
       {"duration":2,"channels":[],"expressionChannels":["happy"],"lookAt":true}
-    ])");
+    ])")
+                                                   .value();
     catalog["externalClipKeys"]["model-motion"]["Happy"] = 0;
-    catalog["externalClipDependencies"] = {"model-motion"};
+    catalog["externalClipDependencies"] = jsoncons::json::array({"model-motion"});
 }
 
-nlohmann::json model_playback_mounts()
+jsoncons::json model_playback_mounts()
 {
-    return nlohmann::json::parse(R"([
+    return noveltea::core::json_access::parse(R"([
           {"slotId":"left","stage":{"kind":"stage","id":"model-world"}},
           {"slotId":"right","stage":{"kind":"stage","id":"model-world"}}
-        ])");
+        ])")
+        .value();
 }
 
-nlohmann::json model_instruction(const char* id, const char* action, const char* slot)
+jsoncons::json model_instruction(const char* id, const char* action, const char* slot)
 {
-    return {{"id", id},
-            {"kind", "model-playback"},
-            {"owner", "invocation"},
-            {"action", action},
-            {"clip", "open"},
-            {"target",
-             {{"slotId", slot},
-              {"address",
-               {{"compositionInstances", nlohmann::json::array()}, {"terminal", {"prop"}}}}}}};
+    return jsoncons::json::object(
+        {{"id", id},
+         {"kind", "model-playback"},
+         {"owner", "invocation"},
+         {"action", action},
+         {"clip", "open"},
+         {"target", jsoncons::json::object(
+                        {{"slotId", slot},
+                         {"address", jsoncons::json::object(
+                                         {{"compositionInstances", jsoncons::json::array()},
+                                          {"terminal", jsoncons::json::array({"prop"})}})}})}});
 }
 
 const core::ModelPlayback& playback_at(const TypedRuntimeSession& session, std::string_view slot)
@@ -7592,37 +7818,43 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
     bool bound_track = false;
     SECTION("Durable gameplay Model Clip") {}
     SECTION("Durable gameplay Model Motion Track") { bound_track = true; }
-    const auto amend = [&](nlohmann::json& document) {
+    const auto amend = [&](jsoncons::json& document) {
         add_model_playback_stage(document);
-        auto& prop = document["stages"].back()["nodes"][0];
-        prop["transform"] = {{"position", {0, 0, -6}}};
-        prop["model"]["playbackCatalog"]["nodeParents"] = {nullptr};
+        auto& prop = document["stages"][document["stages"].size() - 1]["nodes"][0];
+        prop["transform"] =
+            jsoncons::json::object({{"position", jsoncons::json::array({0, 0, -6})}});
+        prop["model"]["playbackCatalog"]["nodeParents"] = jsoncons::json::array({nullptr});
         prop["model"]["clips"][0]["loopMode"] = "once";
         if (bound_track) {
             prop["model"].erase("clips");
-            document["motionTracks"] = nlohmann::json::parse(R"([
+            document["motionTracks"] = noveltea::core::json_access::parse(R"([
                 {"id":"open-door","durationMs":2000,"loop":"ping-pong","clock":"gameplay",
                  "root":{"type":"keyframes","durationMs":2000,"target":"self","modelNode":"door",
                     "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
                                                    {"timeMs":2000,"value":[2,0,0]}]}}
-            ])");
-            prop["motion"] = {{"track", {{"kind", "motion-track"}, {"id", "open-door"}}}};
+            ])")
+                                           .value();
+            prop["motion"] = jsoncons::json::object(
+                {{"track",
+                  jsoncons::json::object({{"kind", "motion-track"}, {"id", "open-door"}})}});
         }
-        prop["inputRegions"] = nlohmann::json::parse(R"([
+        prop["inputRegions"] = noveltea::core::json_access::parse(R"([
             {"id":"handle","modelNode":"door","shape":"rect",
              "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}
-        ])");
+        ])")
+                                   .value();
         auto& mounts = document["roomStageMounts"]["start"];
         auto& bindings = mounts[0]["regionBindings"];
         bindings.erase(
-            std::remove_if(bindings.begin(), bindings.end(),
+            std::remove_if(bindings.array_range().begin(), bindings.array_range().end(),
                            [](const auto& entry) { return entry["regionId"] == "north-door"; }),
-            bindings.end());
-        mounts.push_back(nlohmann::json::parse(R"(
+            bindings.array_range().end());
+        mounts.push_back(noveltea::core::json_access::parse(R"(
             {"slotId":"main","stage":{"kind":"stage","id":"model-world"},
              "regionBindings":[{"node":{"compositionInstances":[],"terminal":["prop"]},
              "regionId":"handle","target":{"kind":"exit","exitId":"north-exit"}}]}
-        )"));
+        )")
+                             .value());
     };
     const core::compiled::ResolvedHotspotTarget target = core::compiled::RoomExitRef{
         make_id<core::RoomIdTag>("start"), make_id<core::RoomExitIdTag>("north-exit")};
@@ -7696,17 +7928,21 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
 TEST_CASE("Stage Controller Model queries and commits preserve callback and durable boundaries",
           "[model-controller]")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
         document["sessionStages"] = model_playback_mounts();
-        auto& prop = document["stages"].back()["nodes"].front();
+        auto& prop = document["stages"][document["stages"].size() - 1]["nodes"][0];
         auto& catalog = prop["model"]["playbackCatalog"];
         catalog["morphChannels"] =
-            nlohmann::json::array({{{"node", 0}, {"target", 0}}, {{"node", 0}, {"target", 1}}});
-        catalog["morphKeys"]["smile"] = catalog["morphChannels"];
-        prop["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+            jsoncons::json::array({jsoncons::json::object({{"node", 0}, {"target", 0}}),
+                                   jsoncons::json::object({{"node", 0}, {"target", 1}})});
+        catalog["morphKeys"]["smile"] = jsoncons::json(catalog.at("morphChannels"));
+        prop["controller"] = jsoncons::json::object(
+            {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "controller"}})}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -7863,26 +8099,32 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
 TEST_CASE("Durable Model Controller batches reconstruct through semantic Rollback",
           "[model-controller]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
         document["sessionStages"] = model_playback_mounts();
-        auto& prop = document["stages"].back()["nodes"].front();
-        prop["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        auto& prop = document["stages"][document["stages"].size() - 1]["nodes"][0];
+        prop["controller"] = jsoncons::json::object(
+            {{"script", jsoncons::json::object({{"kind", "script"}, {"id", "controller"}})}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
         auto& opening = document["definitions"]["scenes"][1];
         const auto text = [](const char* id) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "show-text"},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"speaker", nullptr},
-                {"autosaveSafePoint", false},
-                {"wait", "input"}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"speaker", nullptr},
+                 {"autosaveSafePoint", false},
+                 {"wait", "input"}}));
         };
         opening["program"]["events"] =
-            scene_events(nlohmann::json::array({text("first"), text("second"), text("third")}));
-        opening["terminal"] = {{"kind", "complete-game"}};
+            scene_events(jsoncons::json::array({text("first"), text("second"), text("third")}));
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     const auto check = [](const auto& result) {
@@ -7960,24 +8202,27 @@ TEST_CASE("Durable Model Controller batches reconstruct through semantic Rollbac
 TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges weighted budgets",
           "[model-controller]")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
         document["sessionStages"] = model_playback_mounts();
-        auto& prop = document["stages"].back()["nodes"].front();
-        prop["controller"] = nlohmann::json::parse(R"({
+        auto& prop = document["stages"][document["stages"].size() - 1]["nodes"][0];
+        prop["controller"] = noveltea::core::json_access::parse(R"({
             "script":{"kind":"script","id":"controller"},
             "maxTransientNodes":4,
             "dependencies":{"models":[{"kind":"asset","id":"model-prop"}]}
-        })");
-        auto other = document["stages"].back();
+        })")
+                                 .value();
+        auto other = jsoncons::json(document["stages"][document["stages"].size() - 1]);
         other["id"] = "model-world-right";
         other["nodes"][0]["controller"].erase("dependencies");
         document["stages"].push_back(std::move(other));
         document["sessionStages"][1]["stage"]["id"] = "model-world-right";
-        document["resources"]["scripts"].push_back(
-            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
-        auto& asset = document["resources"]["assets"].back();
-        auto model = nlohmann::json::parse(R"({
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
+        auto& asset = document["resources"]["assets"][document["resources"]["assets"].size() - 1];
+        auto model = noveltea::core::json_access::parse(R"({
             "asset":{"kind":"asset","id":"model-prop"},"scene":0,"activeNodeCount":3,
             "ozzClipCount":2,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "clipKeys":{"open":0,"excluded":1},"nodeKeys":{"door":0,"knob":1,"other":2},
@@ -7986,21 +8231,24 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
                 "nodeParents":[null,0,null],"clips":[
                 {"duration":2,"channels":[{"node":0,"property":"translation"}]},
                 {"duration":1,"channels":[{"node":2,"property":"scale"}]}]}
-        })");
-        asset["modelSpawn"] = {
-            {"defaultScene", 0},
-            {"sourceRevision", "sha256:" + std::string(64, 'a')},
-            {"scenes",
-             nlohmann::json::array({{{"name", "world"},
-                                     {"model", model},
-                                     {"roots", {0, 2}},
-                                     {"nodeMaterials", nlohmann::json::parse(R"([
+        })")
+                         .value();
+        asset["modelSpawn"] = jsoncons::json::object(
+            {{"defaultScene", 0},
+             {"sourceRevision", "sha256:" + std::string(64, 'a')},
+             {"scenes",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"name", "world"},
+                   {"model", model},
+                   {"roots", jsoncons::json::array({0, 2})},
+                   {"nodeMaterials", noveltea::core::json_access::parse(R"([
                  {"node":0,"slots":[0]},{"node":1,"slots":[]},{"node":2,"slots":[]}
-             ])")},
-                                     {"rootKeys", {{"door", 0}, {"knob", 1}, {"other", 2}}},
-                                     {"unlitMaterials", nlohmann::json::array()},
-                                     {"textureKeys", {{"paint", 0}}}}})}};
-        auto second = asset["modelSpawn"]["scenes"][0];
+             ])")
+                                         .value()},
+                   {"rootKeys", jsoncons::json::object({{"door", 0}, {"knob", 1}, {"other", 2}})},
+                   {"unlitMaterials", jsoncons::json::array()},
+                   {"textureKeys", jsoncons::json::object({{"paint", 0}})}})})}});
+        auto second = jsoncons::json(asset["modelSpawn"]["scenes"][0]);
         second["model"]["scene"] = 1;
         asset["modelSpawn"]["scenes"].push_back(std::move(second));
     });
@@ -8186,41 +8434,50 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
 
 TEST_CASE("Scene Light cues reconstruct through semantic Rollback", "[lighting]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        document["stages"].push_back(nlohmann::json::parse(R"({
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"light-world","space":"world-3d","nodes":[
             {"id":"lamp","light":{"kind":"point"}},
             {"id":"camera","camera":{"projection":"perspective-3d"}}
           ]
-        })"));
-        document["roomStageMounts"]["start"].push_back(nlohmann::json::parse(R"(
+        })")
+                                         .value());
+        document["roomStageMounts"]["start"].push_back(noveltea::core::json_access::parse(R"(
           {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
-        )"));
+        )")
+                                                           .value());
         auto& opening = document["definitions"]["scenes"][1];
-        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        opening["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
         auto cue = [](const char* id, float intensity) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "set-stage-light"},
-                {"owner", "invocation"},
-                {"target",
-                 {{"slotId", "lighting"},
-                  {"address",
-                   {{"compositionInstances", nlohmann::json::array()}, {"terminal", {"lamp"}}}}}},
-                {"patch", {{"intensity", intensity}}}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "set-stage-light"},
+                 {"owner", "invocation"},
+                 {"target",
+                  jsoncons::json::object(
+                      {{"slotId", "lighting"},
+                       {"address",
+                        jsoncons::json::object({{"compositionInstances", jsoncons::json::array()},
+                                                {"terminal", jsoncons::json::array({"lamp"})}})}})},
+                 {"patch", jsoncons::json::object({{"intensity", intensity}})}}));
         };
         auto line = [](const char* id) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "show-text"},
-                {"autosaveSafePoint", true},
-                {"speaker", nullptr},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"wait", "input"}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"autosaveSafePoint", true},
+                 {"speaker", nullptr},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"wait", "input"}}));
         };
-        opening["program"]["events"] = scene_events(nlohmann::json::array(
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
             {cue("dim", 0.5f), line("first"), cue("bright", 4.f), line("second")}));
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     const auto check = [](const auto& result) {
@@ -8263,16 +8520,18 @@ TEST_CASE("Scene Light cues reconstruct through semantic Rollback", "[lighting]"
 
 TEST_CASE("Runtime Lua Light writes merge in order and survive Save Load", "[lighting]")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        document["stages"].push_back(nlohmann::json::parse(R"({
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"light-world","space":"world-3d","nodes":[
             {"id":"lamp","light":{"kind":"spot","castShadows":true}},
             {"id":"camera","camera":{"projection":"perspective-3d"}}
           ]
-        })"));
-        document["sessionStages"] = nlohmann::json::parse(R"([
+        })")
+                                         .value());
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
           {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
-        ])");
+        ])")
+                                        .value();
     });
     REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
     REQUIRE(execute_session_lua(fixture, R"(
@@ -8306,17 +8565,19 @@ TEST_CASE("Runtime Lua Light writes merge in order and survive Save Load", "[lig
 TEST_CASE("Finite Light Motion commits clamp on semantic skip and replay",
           "[lighting][motion-track]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        document["stages"].push_back(nlohmann::json::parse(R"({
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"light-world","space":"world-3d","nodes":[
             {"id":"lamp","light":{"kind":"spot","intensity":4,"range":10,"castShadows":true}},
             {"id":"camera","camera":{"projection":"perspective-3d"}}
           ]
-        })"));
-        document["roomStageMounts"]["start"].push_back(nlohmann::json::parse(R"(
+        })")
+                                         .value());
+        document["roomStageMounts"]["start"].push_back(noveltea::core::json_access::parse(R"(
           {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
-        )"));
-        document["motionTracks"] = nlohmann::json::parse(R"([
+        )")
+                                                           .value());
+        document["motionTracks"] = noveltea::core::json_access::parse(R"([
           {"id":"dim-lamp","durationMs":1000,"loop":"once","blend":"additive",
            "root":{"type":"parallel","durationMs":1000,"children":[
              {"type":"keyframes","durationMs":1000,"target":"self","property":"lightIntensity",
@@ -8324,34 +8585,42 @@ TEST_CASE("Finite Light Motion commits clamp on semantic skip and replay",
              {"type":"keyframes","durationMs":1000,"target":"self","property":"lightRange",
               "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":-20}]}
            ]}}
-        ])");
+        ])")
+                                       .value();
         auto& opening = document["definitions"]["scenes"][1];
-        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
-        const auto motion = nlohmann::json::parse(R"({
+        opening["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
+        const auto motion = noveltea::core::json_access::parse(R"({
             "id":"dim","kind":"stage-motion","mode":"once","owner":"invocation",
             "target":{"slotId":"lighting","address":{"compositionInstances":[],"terminal":["lamp"]}},
             "track":{"kind":"record","id":"dim-lamp"},"persistence":"commit",
             "await":true,"skippable":true,"playbackRate":1,"clock":"gameplay"
-        })");
+        })")
+                                .value();
         const auto line = [](const char* id) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "show-text"},
-                {"autosaveSafePoint", true},
-                {"speaker", nullptr},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"wait", "input"}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"autosaveSafePoint", true},
+                 {"speaker", nullptr},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"wait", "input"}}));
         };
-        opening["program"]["events"] = scene_events(nlohmann::json::array(
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
             {line("first"),
-             {{"id", "delay"},
-              {"kind", "wait-duration"},
-              {"durationMs", 1000},
-              {"skippable", true}},
+             jsoncons::json::object({{"id", "delay"},
+                                     {"kind", "wait-duration"},
+                                     {"durationMs", 1000},
+                                     {"skippable", true}}),
              motion,
-             {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}},
+             jsoncons::json::object(
+                 {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}}),
              line("second")}));
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     const auto check = [](const auto& result) {
@@ -8406,20 +8675,23 @@ TEST_CASE("Finite Light Motion commits clamp on semantic skip and replay",
 
 TEST_CASE("Ambient Controller Light commands commit atomically and survive Save Load", "[lighting]")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        document["stages"].push_back(nlohmann::json::parse(R"({
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"light-world","space":"world-3d","nodes":[
             {"id":"lamp","light":{"kind":"spot"},
              "controller":{"script":{"kind":"script","id":"light-controller"}}},
             {"id":"camera","camera":{"projection":"perspective-3d"}}
           ]
-        })"));
-        document["sessionStages"] = nlohmann::json::parse(R"([
+        })")
+                                         .value());
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
           {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
-        ])");
-        document["resources"]["scripts"].push_back(
+        ])")
+                                        .value();
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", "light-controller"},
-             {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -8478,33 +8750,39 @@ TEST_CASE("Ambient Controller Light commands commit atomically and survive Save 
 
 TEST_CASE("Durable Light Controller batches reconstruct through Rollback and Replay", "[lighting]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        document["stages"].push_back(nlohmann::json::parse(R"({
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"light-world","space":"world-3d","nodes":[
             {"id":"lamp","light":{"kind":"point"},
              "controller":{"script":{"kind":"script","id":"light-controller"}}},
             {"id":"camera","camera":{"projection":"perspective-3d"}}
           ]
-        })"));
-        document["sessionStages"] = nlohmann::json::parse(R"([
+        })")
+                                         .value());
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
           {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
-        ])");
-        document["resources"]["scripts"].push_back(
+        ])")
+                                        .value();
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", "light-controller"},
-             {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
         auto& opening = document["definitions"]["scenes"][1];
         const auto line = [](const char* id) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "show-text"},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"speaker", nullptr},
-                {"autosaveSafePoint", false},
-                {"wait", "input"}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"speaker", nullptr},
+                 {"autosaveSafePoint", false},
+                 {"wait", "input"}}));
         };
         opening["program"]["events"] =
-            scene_events(nlohmann::json::array({line("first"), line("second"), line("third")}));
-        opening["terminal"] = {{"kind", "complete-game"}};
+            scene_events(jsoncons::json::array({line("first"), line("second"), line("third")}));
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     const auto check = [](const auto& result) {
@@ -8569,13 +8847,15 @@ TEST_CASE("Durable Light Controller batches reconstruct through Rollback and Rep
 
 TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
-        auto& catalog = document["stages"].back()["nodes"][0]["model"]["playbackCatalog"];
+        auto& catalog = document["stages"][document["stages"].size() - 1]["nodes"][0]["model"]
+                                ["playbackCatalog"];
         const auto targets =
-            nlohmann::json::array({{{"node", 0}, {"target", 0}}, {{"node", 0}, {"target", 1}}});
+            jsoncons::json::array({jsoncons::json::object({{"node", 0}, {"target", 0}}),
+                                   jsoncons::json::object({{"node", 0}, {"target", 1}})});
         catalog["morphChannels"] = targets;
-        catalog["morphKeys"] = {{"smile", targets}};
+        catalog["morphKeys"] = jsoncons::json::object({{"smile", targets}});
         document["sessionStages"] = model_playback_mounts();
     });
     auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
@@ -8683,7 +8963,7 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
 TEST_CASE("Gameplay Lua humanoid commands validate, save and restore raw Model intents",
           "[vrm][model-ozz]")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
         document["sessionStages"] = model_playback_mounts();
         add_humanoid_playback_catalog(document);
@@ -8742,7 +9022,7 @@ TEST_CASE("Gameplay Lua humanoid commands validate, save and restore raw Model i
 TEST_CASE("Runtime Lua Model fades interrupt atomically and Save Load settles the incoming clip",
           "[model-ozz]")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
         document["sessionStages"] = model_playback_mounts();
     });
@@ -8792,21 +9072,24 @@ TEST_CASE(
     "Inherited Scene Model commands arbitrate on the foreground occurrence and restore checkpoints",
     "[model-ozz][model-motion]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
-        auto& prop = document["stages"].back()["nodes"][0];
-        prop["transform"] = {{"position", {0, 0, -6}}};
-        prop["model"]["playbackCatalog"]["nodeParents"] = {nullptr};
+        auto& prop = document["stages"][document["stages"].size() - 1]["nodes"][0];
+        prop["transform"] =
+            jsoncons::json::object({{"position", jsoncons::json::array({0, 0, -6})}});
+        prop["model"]["playbackCatalog"]["nodeParents"] = jsoncons::json::array({nullptr});
         const auto targets =
-            nlohmann::json::array({{{"node", 0}, {"target", 0}}, {{"node", 0}, {"target", 1}}});
+            jsoncons::json::array({jsoncons::json::object({{"node", 0}, {"target", 0}}),
+                                   jsoncons::json::object({{"node", 0}, {"target", 1}})});
         prop["model"]["playbackCatalog"]["morphChannels"] = targets;
         prop["model"]["playbackCatalog"]["morphKeys"]["smile"] = targets;
         prop["model"]["morphWeights"]["smile"] = .25;
-        prop["inputRegions"] = nlohmann::json::parse(R"([
+        prop["inputRegions"] = noveltea::core::json_access::parse(R"([
             {"id":"handle","modelNode":"door","shape":"rect",
              "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}
-        ])");
-        document["motionTracks"] = nlohmann::json::parse(R"([
+        ])")
+                                   .value();
+        document["motionTracks"] = noveltea::core::json_access::parse(R"([
             {"id":"nudge-door","durationMs":1000,"loop":"once","clock":"gameplay","blend":"additive",
              "root":{"type":"parallel","durationMs":1000,"children":[
                  {"type":"keyframes","durationMs":1000,"target":"self","modelNode":"door",
@@ -8816,15 +9099,19 @@ TEST_CASE(
                   "property":"model-morph-weight","frames":[{"timeMs":0,"value":0},
                                                            {"timeMs":1000,"value":0.5}]}
              ]}}
-        ])");
+        ])")
+                                       .value();
         auto& mounts = document["roomStageMounts"]["start"];
-        for (const auto& mount : model_playback_mounts())
+        const auto playback_mounts = model_playback_mounts();
+        for (const auto& mount : playback_mounts.array_range())
             mounts.push_back(mount);
         auto& opening = document["definitions"]["scenes"][1];
         auto& child = document["definitions"]["scenes"][0];
-        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
-        child["stage"] = {{"kind", "inherited"}};
-        child["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+        opening["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
+        child["stage"] = jsoncons::json::object({{"kind", "inherited"}});
+        child["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
         auto play = model_instruction("play-once", "play", "left");
         play["loopMode"] = "once";
         play["replace"] = true;
@@ -8834,38 +9121,47 @@ TEST_CASE(
         skip_play["id"] = "skip-play";
         auto skip_replace = play;
         skip_replace["id"] = "skip-replace";
-        auto nudge = nlohmann::json::parse(R"({
+        auto nudge = noveltea::core::json_access::parse(R"({
             "id":"commit-model-motion","kind":"stage-motion","mode":"once","owner":"invocation",
             "target":{"slotId":"left","address":{"compositionInstances":[],"terminal":["prop"]}},
             "track":{"kind":"record","id":"nudge-door"},"persistence":"commit",
             "await":true,"skippable":true,"playbackRate":1,"clock":"gameplay"
-        })");
-        child["program"]["events"] = scene_events(nlohmann::json::array({seek}));
+        })")
+                         .value();
+        child["program"]["events"] = scene_events(jsoncons::json::array({seek}));
         auto text = [](const char* id) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "show-text"},
-                {"autosaveSafePoint", true},
-                {"speaker", nullptr},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"wait", "input"}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"autosaveSafePoint", true},
+                 {"speaker", nullptr},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"wait", "input"}}));
         };
-        opening["program"]["events"] = scene_events(nlohmann::json::array({
+        opening["program"]["events"] = scene_events(jsoncons::json::array({
             play,
-            {{"id", "child"},
-             {"kind", "call-scene"},
-             {"autosaveSafePoint", false},
-             {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-             {"inputs", nlohmann::json::array()}},
+            jsoncons::json::object(
+                {{"id", "child"},
+                 {"kind", "call-scene"},
+                 {"autosaveSafePoint", false},
+                 {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+                 {"inputs", jsoncons::json::array()}}),
             text("first"),
-            {{"id", "delay"}, {"kind", "wait-duration"}, {"durationMs", 1000}, {"skippable", true}},
+            jsoncons::json::object({{"id", "delay"},
+                                    {"kind", "wait-duration"},
+                                    {"durationMs", 1000},
+                                    {"skippable", true}}),
             skip_play,
             skip_replace,
             nudge,
-            {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}},
+            jsoncons::json::object(
+                {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}}),
             text("second"),
         }));
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     const auto check = [](const runtime::RuntimeDispatchResult& result) {
@@ -8984,16 +9280,19 @@ TEST_CASE(
 TEST_CASE("Scene humanoid commands reconstruct external playback through rollback and replay",
           "[vrm][model-ozz]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
         add_humanoid_playback_catalog(document);
-        for (const auto& mount : model_playback_mounts())
+        const auto mounts = model_playback_mounts();
+        for (const auto& mount : mounts.array_range())
             document["roomStageMounts"]["start"].push_back(mount);
-        auto& opening = document["definitions"]["scenes"][1];
-        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        auto& opening = document.at("definitions").at("scenes").at(1);
+        opening["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
         auto play = model_instruction("vrma", "play", "left");
         play["clip"] = "Happy";
-        play["clipAsset"] = {{"kind", "asset"}, {"id", "model-motion"}};
+        play["clipAsset"] = jsoncons::json::object({{"kind", "asset"}, {"id", "model-motion"}});
         play["layer"] = 7;
         play["loopMode"] = "once";
         auto expression = model_instruction("expression", "set-expression", "left");
@@ -9002,19 +9301,25 @@ TEST_CASE("Scene humanoid commands reconstruct external playback through rollbac
         expression["expressionWeight"] = .25;
         auto gaze = model_instruction("gaze", "set-gaze", "left");
         gaze.erase("clip");
-        gaze["gaze"] = {{"kind", "worldPoint"}, {"position", {1, 2, 3}}, {"smoothMs", 100}};
+        gaze["gaze"] = jsoncons::json::object({{"kind", "worldPoint"},
+                                               {"position", jsoncons::json::array({1, 2, 3})},
+                                               {"smoothMs", 100}});
         auto ik = model_instruction("ik", "set-ik", "left");
         ik.erase("clip");
-        ik["ik"] = nlohmann::json::parse(R"([{"binding":{"limb":"leftArm"},
-            "target":{"kind":"worldPoint","position":[4,5,6]},"smoothMs":150}])");
+        ik["ik"] = noveltea::core::json_access::parse(R"([{"binding":{"limb":"leftArm"},
+            "target":{"kind":"worldPoint","position":[4,5,6]},"smoothMs":150}])")
+                       .value();
         const auto text = [](const char* id) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "show-text"},
-                {"autosaveSafePoint", true},
-                {"speaker", nullptr},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"wait", "input"}};
+            return jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"autosaveSafePoint", true},
+                 {"speaker", nullptr},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"wait", "input"}});
         };
         auto terminal_play = play;
         terminal_play["id"] = "terminal-play";
@@ -9024,28 +9329,22 @@ TEST_CASE("Scene humanoid commands reconstruct external playback through rollbac
         terminal_expression["expressionWeight"] = .75;
         auto terminal_gaze = gaze;
         terminal_gaze["id"] = "terminal-gaze";
-        terminal_gaze["gaze"] = {{"kind", "none"}};
+        terminal_gaze["gaze"] = jsoncons::json::object({{"kind", "none"}});
         auto terminal_ik = ik;
         terminal_ik["id"] = "terminal-ik";
         terminal_ik["action"] = "clear-ik";
         terminal_ik.erase("ik");
-        opening["program"]["events"] = scene_events(nlohmann::json::array(
-            {play,
-             expression,
-             gaze,
-             ik,
-             text("first"),
-             {{"id", "delay"},
-              {"kind", "wait-duration"},
-              {"durationMs", 1000},
-              {"skippable", true}},
-             terminal_play,
-             terminal_expression,
-             terminal_gaze,
-             terminal_ik,
-             {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}},
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
+            {play, expression, gaze, ik, text("first"),
+             jsoncons::json::object({{"id", "delay"},
+                                     {"kind", "wait-duration"},
+                                     {"durationMs", 1000},
+                                     {"skippable", true}}),
+             terminal_play, terminal_expression, terminal_gaze, terminal_ik,
+             jsoncons::json::object(
+                 {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}}),
              text("second")}));
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     const auto check = [](const runtime::RuntimeDispatchResult& result) {
@@ -9108,77 +9407,85 @@ TEST_CASE("Scene humanoid commands reconstruct external playback through rollbac
 TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross reveal boundaries",
           "[model-ozz]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
         add_humanoid_playback_catalog(document);
-        for (const auto& mount : model_playback_mounts())
+        const auto playback_mounts = model_playback_mounts();
+        for (const auto& mount : playback_mounts.array_range())
             document["roomStageMounts"]["start"].push_back(mount);
-        auto& opening = document["definitions"]["scenes"][1];
-        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
-        opening["program"]["events"] = scene_events(nlohmann::json::array({
-            {{"id", "dialogue"},
-             {"kind", "call-dialogue"},
-             {"autosaveSafePoint", false},
-             {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}},
-             {"startBlockId", nullptr}},
-            {{"id", "after"}, {"kind", "wait-input"}, {"skippable", false}},
+        auto& opening = document.at("definitions").at("scenes").at(1);
+        opening["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
+        opening["program"]["events"] = scene_events(jsoncons::json::array({
+            jsoncons::json::object(
+                {{"id", "dialogue"},
+                 {"kind", "call-dialogue"},
+                 {"autosaveSafePoint", false},
+                 {"dialogue", jsoncons::json::object({{"kind", "dialogue"}, {"id", "intro"}})},
+                 {"startBlockId", nullptr}}),
+            jsoncons::json::object({{"id", "after"}, {"kind", "wait-input"}, {"skippable", false}}),
         }));
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         auto dialogue =
-            std::ranges::find_if(document["definitions"]["dialogues"],
+            std::ranges::find_if(document["definitions"]["dialogues"].array_range().begin(),
+                                 document["definitions"]["dialogues"].array_range().end(),
                                  [](const auto& value) { return value["id"] == "intro"; });
-        REQUIRE(dialogue != document["definitions"]["dialogues"].end());
-        (*dialogue)["stageSlots"] = nlohmann::json::array();
-        (*dialogue)["mediaSlots"] = nlohmann::json::array();
+        REQUIRE(dialogue != document["definitions"]["dialogues"].array_range().end());
+        (*dialogue)["stageSlots"] = jsoncons::json::array();
+        (*dialogue)["mediaSlots"] = jsoncons::json::array();
         auto seek = model_instruction("cue-seek", "seek", "left");
         seek["seconds"] = 1.25;
-        seek["position"] = {{"offset", 1}, {"order", 0}};
+        seek["position"] = jsoncons::json::object({{"offset", 1}, {"order", 0}});
         auto play = model_instruction("cue-play", "play", "right");
         play["replace"] = true;
         play["loopMode"] = "once";
-        play["position"] = {{"offset", 3}, {"order", 0}};
+        play["position"] = jsoncons::json::object({{"offset", 3}, {"order", 0}});
         auto expression = model_instruction("cue-expression", "set-expression", "left");
         expression.erase("clip");
         expression["expression"] = "happy";
         expression["expressionWeight"] = .25;
-        expression["position"] = {{"offset", 2}, {"order", 0}};
+        expression["position"] = jsoncons::json::object({{"offset", 2}, {"order", 0}});
         auto gaze = model_instruction("cue-gaze", "set-gaze", "left");
         gaze.erase("clip");
-        gaze["gaze"] = {{"kind", "none"}};
-        gaze["position"] = {{"offset", 3}, {"order", 1}};
+        gaze["gaze"] = jsoncons::json::object({{"kind", "none"}});
+        gaze["position"] = jsoncons::json::object({{"offset", 3}, {"order", 1}});
         auto ik = model_instruction("cue-ik", "set-ik", "left");
         ik.erase("clip");
-        ik["ik"] = nlohmann::json::parse(R"([{"binding":{"limb":"leftArm"},
-            "target":{"kind":"worldPoint","position":[1,2,3]}}])");
-        ik["position"] = {{"offset", 3}, {"order", 2}};
+        ik["ik"] = noveltea::core::json_access::parse(R"([{"binding":{"limb":"leftArm"},
+            "target":{"kind":"worldPoint","position":[1,2,3]}}])")
+                       .value();
+        ik["position"] = jsoncons::json::object({{"offset", 3}, {"order", 2}});
         auto external = model_instruction("cue-vrma", "play", "left");
         external["clip"] = "Happy";
-        external["clipAsset"] = {{"kind", "asset"}, {"id", "model-motion"}};
+        external["clipAsset"] = jsoncons::json::object({{"kind", "asset"}, {"id", "model-motion"}});
         external["layer"] = 7;
         external["loopMode"] = "once";
-        external["position"] = {{"offset", 3}, {"order", 3}};
-        (*dialogue)["program"] = {
-            {"entryBlockId", "start"},
-            {"edges", nlohmann::json::array()},
-            {"blocks",
-             nlohmann::json::array(
-                 {{{"id", "start"},
+        external["position"] = jsoncons::json::object({{"offset", 3}, {"order", 3}});
+        (*dialogue)["program"] = jsoncons::json::object(
+            {{"entryBlockId", "start"},
+             {"edges", jsoncons::json::array()},
+             {"blocks",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "start"},
                    {"kind", "sequence"},
                    {"defaultSpeaker", nullptr},
-                   {"segments", nlohmann::json::array(
-                                    {{{"id", "line"},
-                                      {"kind", "line"},
-                                      {"autosaveSafePoint", false},
-                                      {"effects", nlohmann::json::array()},
-                                      {"logged", true},
-                                      {"showOnce", false},
-                                      {"speaker", nullptr},
-                                      {"text",
-                                       {{"markup", "plain"},
-                                        {"source", {{"kind", "inline"}, {"text", "ABCDE"}}}}},
-                                      {"cues", nlohmann::json::array({seek, expression, play, gaze,
-                                                                      ik, external})}}})}}})}};
-        (*dialogue)["completion"] = {{"kind", "end"}};
+                   {"segments",
+                    jsoncons::json::array({jsoncons::json::object(
+                        {{"id", "line"},
+                         {"kind", "line"},
+                         {"autosaveSafePoint", false},
+                         {"effects", jsoncons::json::array()},
+                         {"logged", true},
+                         {"showOnce", false},
+                         {"speaker", nullptr},
+                         {"text", jsoncons::json::object(
+                                      {{"markup", "plain"},
+                                       {"source", jsoncons::json::object(
+                                                      {{"kind", "inline"}, {"text", "ABCDE"}})}})},
+                         {"cues", jsoncons::json::array(
+                                      {seek, expression, play, gaze, ik, external})}})})}})})}});
+        (*dialogue)["completion"] = jsoncons::json::object({{"kind", "end"}});
         document["flowPrediction"] = nullptr;
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
@@ -9231,35 +9538,40 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
 
 TEST_CASE("runtime Lua Stage mounts resolve computed targets and preserve typed mount options")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
-        auto stage = document["stages"][0];
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        auto stage = jsoncons::json(document["stages"][0]);
         stage["id"] = "compass";
         const auto camera = std::ranges::find_if(
-            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
-        REQUIRE(camera != stage["nodes"].end());
+            stage["nodes"].array_range().begin(), stage["nodes"].array_range().end(),
+            [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE(camera != stage["nodes"].array_range().end());
         const auto camera_node = *camera;
-        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage["nodes"] = jsoncons::json::array({camera_node});
         stage.erase("cast");
         stage.erase("motionTracks");
         document["stages"].push_back(std::move(stage));
-        document["resources"]["scripts"].push_back(
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", "stage-mount-module"},
              {"source",
-              {{"kind", "inline-lua"},
-               {"source",
-                "return { mount = function() "
-                "local stage = 'com' .. 'pass'; "
-                "local ok, err = noveltea.stages.mount('compass', stage, "
-                "{owner='session', order=3, bounds={x=0.75,y=0,width=0.25,height=0.25}, "
-                "admits_input=false, during_modal_activity='visible'}); assert(ok, err) end }"}}}});
-        auto hall = std::ranges::find_if(document["definitions"]["rooms"],
+              jsoncons::json::object(
+                  {{"kind", "inline-lua"},
+                   {"source",
+                    "return { mount = function() "
+                    "local stage = 'com' .. 'pass'; "
+                    "local ok, err = noveltea.stages.mount('compass', stage, "
+                    "{owner='session', order=3, bounds={x=0.75,y=0,width=0.25,height=0.25}, "
+                    "admits_input=false, during_modal_activity='visible'}); assert(ok, err) end "
+                    "}"}})}}));
+        auto hall = std::ranges::find_if(document["definitions"]["rooms"].array_range().begin(),
+                                         document["definitions"]["rooms"].array_range().end(),
                                          [](const auto& room) { return room["id"] == "hall"; });
-        REQUIRE(hall != document["definitions"]["rooms"].end());
-        (*hall)["scriptHooks"].push_back(
+        REQUIRE(hall != document["definitions"]["rooms"].array_range().end());
+        (*hall)["scriptHooks"].push_back(jsoncons::json::object(
             {{"hook", "before-enter"},
-             {"handler",
-              {{"module", {{"kind", "script"}, {"id", "stage-mount-module"}}},
-               {"export", "mount"}}}});
+             {"handler", jsoncons::json::object(
+                             {{"module", jsoncons::json::object(
+                                             {{"kind", "script"}, {"id", "stage-mount-module"}})},
+                              {"export", "mount"}})}}));
     });
     auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
     REQUIRE(started.diagnostics.empty());
@@ -9358,19 +9670,20 @@ TEST_CASE("runtime Lua Stage mounts resolve computed targets and preserve typed 
 
 TEST_CASE("Scene Stage mount instructions cut atomically and release invocation-owned mounts")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        auto stage = document["stages"][0];
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        auto stage = jsoncons::json(document["stages"][0]);
         stage["id"] = "compass";
         const auto camera = std::ranges::find_if(
-            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
-        REQUIRE(camera != stage["nodes"].end());
+            stage["nodes"].array_range().begin(), stage["nodes"].array_range().end(),
+            [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE(camera != stage["nodes"].array_range().end());
         const auto camera_node = *camera;
-        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage["nodes"] = jsoncons::json::array({camera_node});
         stage.erase("cast");
         stage.erase("motionTracks");
         document["stages"].push_back(std::move(stage));
-        auto& opening = document["definitions"]["scenes"][1];
-        opening["program"]["events"] = scene_events(nlohmann::json::parse(R"([
+        auto& opening = document.at("definitions").at("scenes").at(1);
+        opening["program"]["events"] = scene_events(noveltea::core::json_access::parse(R"([
             {"id":"mount-session","kind":"mount-stage","owner":"runtime-session",
              "slotId":"default","stage":{"kind":"stage","id":"compass"}},
             {"id":"mount-scene","kind":"mount-stage","owner":"invocation",
@@ -9380,10 +9693,12 @@ TEST_CASE("Scene Stage mount instructions cut atomically and release invocation-
             {"id":"unmount-temporary","kind":"unmount-stage","owner":"invocation",
              "slotId":"temporary"},
             {"id":"wait","kind":"wait-duration","durationMs":10,"skippable":true}
-        ])"));
-        opening["terminal"] = {{"kind", "continue-scene"},
-                               {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-                               {"inputs", nlohmann::json::array()}};
+        ])")
+                                                        .value());
+        opening["terminal"] = jsoncons::json::object(
+            {{"kind", "continue-scene"},
+             {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+             {"inputs", jsoncons::json::array()}});
     });
     const auto advance = [&](int ms) {
         auto result = fixture.session->dispatch(
@@ -9565,41 +9880,41 @@ TEST_CASE("runtime Lua custom gameplay Layout mounts preserve typed policy owner
 
 TEST_CASE("runtime Lua custom Layout mounts accept typed contract bindings and signal connections")
 {
-    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
         auto& layouts = document["resources"]["layouts"];
-        auto source = std::find_if(layouts.begin(), layouts.end(), [](const nlohmann::json& value) {
-            return value["id"] == "hud-assets";
-        });
-        REQUIRE(source != layouts.end());
+        auto source =
+            std::find_if(layouts.array_range().begin(), layouts.array_range().end(),
+                         [](const jsoncons::json& value) { return value["id"] == "hud-assets"; });
+        REQUIRE(source != layouts.array_range().end());
         auto layout = *source;
         layout["id"] = "contract-layout";
-        layout["contract"] = {
-            {"inputs", nlohmann::json::array({
-                           {{"id", "count"},
-                            {"type", "integer"},
-                            {"nullable", false},
-                            {"hasDefault", false},
-                            {"defaultValue", nullptr}},
-                           {{"id", "mood"},
-                            {"type", "string"},
-                            {"nullable", false},
-                            {"hasDefault", false},
-                            {"defaultValue", nullptr}},
-                           {{"id", "paused"},
-                            {"type", "boolean"},
-                            {"nullable", false},
-                            {"hasDefault", false},
-                            {"defaultValue", nullptr}},
-                           {{"id", "title"},
-                            {"type", "string"},
-                            {"nullable", false},
-                            {"hasDefault", false},
-                            {"defaultValue", nullptr}},
+        layout["contract"] = jsoncons::json::object({
+            {"inputs", jsoncons::json::array({
+                           jsoncons::json::object({{"id", "count"},
+                                                   {"type", "integer"},
+                                                   {"nullable", false},
+                                                   {"hasDefault", false},
+                                                   {"defaultValue", nullptr}}),
+                           jsoncons::json::object({{"id", "mood"},
+                                                   {"type", "string"},
+                                                   {"nullable", false},
+                                                   {"hasDefault", false},
+                                                   {"defaultValue", nullptr}}),
+                           jsoncons::json::object({{"id", "paused"},
+                                                   {"type", "boolean"},
+                                                   {"nullable", false},
+                                                   {"hasDefault", false},
+                                                   {"defaultValue", nullptr}}),
+                           jsoncons::json::object({{"id", "title"},
+                                                   {"type", "string"},
+                                                   {"nullable", false},
+                                                   {"hasDefault", false},
+                                                   {"defaultValue", nullptr}}),
                        })},
-            {"signals",
-             nlohmann::json::array({{{"id", "confirm"}, {"fields", nlohmann::json::array()}}})},
+            {"signals", jsoncons::json::array({jsoncons::json::object(
+                            {{"id", "confirm"}, {"fields", jsoncons::json::array()}})})},
             {"state", nullptr},
-        };
+        });
         layouts.push_back(std::move(layout));
     });
     auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
@@ -9827,15 +10142,17 @@ TEST_CASE("runtime Lua pause blocks gameplay and is reset by typed load")
 TEST_CASE("Lua profile APIs are transaction-bound and enforce read-only capabilities", "[profile]")
 {
     auto document = load_document("scene-program.json");
-    document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
-    document["profileProperties"] = nlohmann::json::parse(R"json({
+    document["unlocks"] =
+        jsoncons::json::object({{"ending", jsoncons::json::object({{"kind", "ending"}})}});
+    document["profileProperties"] = noveltea::core::json_access::parse(R"json({
         "count":{"type":"integer","nullable":false,"hasDefault":true,"defaultValue":0},
         "data":{"type":"object","nullable":false,"hasDefault":true,
             "defaultValue":{"items":[]},
             "fields":[{"id":"items","required":true,"shape":
                 {"type":"array","nullable":false,"hasDefault":false,"defaultValue":null,
                  "items":{"type":"string","nullable":true,"hasDefault":false,"defaultValue":null}}}]}
-    })json");
+    })json")
+                                        .value();
     std::string source = R"lua(
         assert(Game.profile == noveltea.profile)
         assert(Game.profile.get('count') == 0)
@@ -9876,13 +10193,13 @@ TEST_CASE("Lua profile APIs are transaction-bound and enforce read-only capabili
         fail = true;
         source += "\nerror('reject profile transaction')";
     }
-    document["definitions"]["scenes"][1]["program"]["events"] = scene_events(
-        nlohmann::json::array({{{"id", "profile-script"},
-                                {"kind", "run-lua"},
-                                {"autosaveSafePoint", false},
-                                {"mayYield", false},
-                                {"source", source}},
-                               {{"id", "wait"}, {"kind", "wait-input"}, {"skippable", false}}}));
+    document["definitions"]["scenes"][1]["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object({{"id", "profile-script"},
+                                 {"kind", "run-lua"},
+                                 {"autosaveSafePoint", false},
+                                 {"mayYield", false},
+                                 {"source", source}}),
+         jsoncons::json::object({{"id", "wait"}, {"kind", "wait-input"}, {"skippable", false}})}));
     auto project = decode_document(std::move(document), "lua-profile.json");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
@@ -10007,13 +10324,14 @@ TEST_CASE("Lua profile APIs are transaction-bound and enforce read-only capabili
 TEST_CASE("runtime Lua pause takes effect before the next typed instruction")
 {
     auto document = load_document("scene-program.json");
-    auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] = scene_events(nlohmann::json::array(
-        {{{"id", "pause"},
-          {"kind", "run-lua"},
-          {"autosaveSafePoint", false},
-          {"mayYield", false},
-          {"source", "local ok, err = Game.pause(); assert(ok and err == nil)"}},
+    auto& opening = document.at("definitions").at("scenes").at(1);
+    opening["program"]["events"] = scene_events(jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "pause"},
+              {"kind", "run-lua"},
+              {"autosaveSafePoint", false},
+              {"mayYield", false},
+              {"source", "local ok, err = Game.pause(); assert(ok and err == nil)"}}),
          set_global_property_instruction("after-pause", "count", 77)}));
     auto project = decode_document(std::move(document), "typed-pause-in-flow.json");
     test_support::MemoryScriptSource sources;
@@ -10246,15 +10564,15 @@ TEST_CASE("semantic audio replay rebinds recorded completion and cancellation to
           "[audio-seek]")
 {
     const bool cancel = GENERATE(false, true);
-    const auto amend = [](nlohmann::json& document) {
-        auto& opening = document["definitions"]["scenes"][1];
-        opening["program"]["events"] = scene_events(nlohmann::json::array(
-            {{{"id", "lua"},
-              {"kind", "run-lua"},
-              {"autosaveSafePoint", false},
-              {"mayYield", true},
-              {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice'); "
-                         "assert(ok and err == nil); Game.set_prop('count', 50)"}}}));
+    const auto amend = [](jsoncons::json& document) {
+        auto& opening = document.at("definitions").at("scenes").at(1);
+        opening["program"]["events"] = scene_events(jsoncons::json::array({jsoncons::json::object(
+            {{"id", "lua"},
+             {"kind", "run-lua"},
+             {"autosaveSafePoint", false},
+             {"mayYield", true},
+             {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice'); "
+                        "assert(ok and err == nil); Game.set_prop('count', 50)"}})}));
     };
     const auto count = make_id<core::PropertyIdTag>("count");
     Fixture live("scene-program.json", {}, amend);
@@ -10406,17 +10724,17 @@ TEST_CASE(
     CHECK(std::holds_alternative<core::NewAudioPlaybackTarget>(ui_operation.target));
 
     auto document = load_document("scene-program.json");
-    auto& opening = document["definitions"]["scenes"][1];
-    opening["program"]["events"] = scene_events(nlohmann::json::array(
-        {{{"id", "lua"},
-          {"kind", "run-lua"},
-          {"autosaveSafePoint", false},
-          {"mayYield", true},
-          {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4, "
-                     "start_ms=50, speaker='hero', duck=false}); "
-                     "assert(ok and err == nil); Game.set_prop('count', 50); "
-                     "ok, err = audio.stop_and_wait('voice', {fade_ms=5}); "
-                     "assert(ok and err == nil); Game.set_prop('count', 77)"}}}));
+    auto& opening = document.at("definitions").at("scenes").at(1);
+    opening["program"]["events"] = scene_events(jsoncons::json::array({jsoncons::json::object(
+        {{"id", "lua"},
+         {"kind", "run-lua"},
+         {"autosaveSafePoint", false},
+         {"mayYield", true},
+         {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4, "
+                    "start_ms=50, speaker='hero', duck=false}); "
+                    "assert(ok and err == nil); Game.set_prop('count', 50); "
+                    "ok, err = audio.stop_and_wait('voice', {fade_ms=5}); "
+                    "assert(ok and err == nil); Game.set_prop('count', 77)"}})}));
     auto project = decode_document(std::move(document), "typed-audio-await.json");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
@@ -10477,10 +10795,10 @@ TEST_CASE("Scene-only Voice emits an attributed speech operation", "[speech-sign
     const bool speech_sync = GENERATE(true, false);
     auto document = load_document("scene-program.json");
     auto& events = document["definitions"]["scenes"][1]["program"]["events"];
-    auto cue = events[6]["instruction"];
-    cue["speaker"] = {{"kind", "character"}, {"id", "hero"}};
+    auto cue = jsoncons::json(events[6]["instruction"]);
+    cue["speaker"] = jsoncons::json::object({{"kind", "character"}, {"id", "hero"}});
     cue["speechSync"] = speech_sync;
-    events = scene_events(nlohmann::json::array({std::move(cue)}));
+    events = scene_events(jsoncons::json::array({std::move(cue)}));
     auto project = decode_document(std::move(document), "scene-speech-attribution.json");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
@@ -10503,32 +10821,35 @@ TEST_CASE("Scene-only Voice emits an attributed speech operation", "[speech-sign
 
 TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        auto& opening = document["definitions"]["scenes"][1];
-        const nlohmann::json bus = {{"kind", "bus"}, {"purpose", "music"}};
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        auto& opening = document.at("definitions").at("scenes").at(1);
+        const jsoncons::json bus = jsoncons::json::object({{"kind", "bus"}, {"purpose", "music"}});
         auto filter = [&](std::string id, std::string owner, double cutoff) {
-            return nlohmann::json{{"id", id},
-                                  {"kind", "audio-filter"},
-                                  {"owner", owner},
-                                  {"action", "upsert"},
-                                  {"target", bus},
-                                  {"filterKind", "low-pass"},
-                                  {"params", {{"cutoffHz", cutoff}, {"order", 2}, {"wet", 1.0}}},
-                                  {"fadeMs", 120}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "audio-filter"},
+                 {"owner", owner},
+                 {"action", "upsert"},
+                 {"target", bus},
+                 {"filterKind", "low-pass"},
+                 {"params",
+                  jsoncons::json::object({{"cutoffHz", cutoff}, {"order", 2}, {"wet", 1.0}})},
+                 {"fadeMs", 120}}));
         };
-        opening["program"]["events"] = scene_events(
-            nlohmann::json::array({filter("session-filter", "runtime-session", 1800),
-                                   filter("scene-filter", "invocation", 400),
-                                   {{"id", "wait"}, {"kind", "wait-input"}, {"skippable", true}},
-                                   {{"id", "clear"},
-                                    {"kind", "audio-filter"},
-                                    {"owner", "invocation"},
-                                    {"action", "remove"},
-                                    {"target", bus},
-                                    {"filterKind", "all"},
-                                    {"params", nullptr},
-                                    {"fadeMs", 250}},
-                                   {{"id", "end"}, {"kind", "wait-input"}, {"skippable", true}}}));
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
+            {filter("session-filter", "runtime-session", 1800),
+             filter("scene-filter", "invocation", 400),
+             jsoncons::json::object({{"id", "wait"}, {"kind", "wait-input"}, {"skippable", true}}),
+             jsoncons::json::object({{"id", "clear"},
+                                     {"kind", "audio-filter"},
+                                     {"owner", "invocation"},
+                                     {"action", "remove"},
+                                     {"target", bus},
+                                     {"filterKind", "all"},
+                                     {"params", nullptr},
+                                     {"fadeMs", 250}}),
+             jsoncons::json::object(
+                 {{"id", "end"}, {"kind", "wait-input"}, {"skippable", true}})}));
     });
     auto result = fixture.session->dispatch(core::StartRuntimeInput{});
     REQUIRE(result.diagnostics.empty());
@@ -10584,25 +10905,28 @@ TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
 TEST_CASE("Phase 5B semantic checkpoint restores scoped filters and loop intent across rollback",
           "[phase5b][rollback]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        auto& opening = document["definitions"]["scenes"][1];
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        auto& opening = document.at("definitions").at("scenes").at(1);
         const auto text = [](const char* id) {
-            return nlohmann::json{
-                {"id", id},
-                {"kind", "show-text"},
-                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
-                {"speaker", nullptr},
-                {"autosaveSafePoint", false},
-                {"wait", "input"}};
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"speaker", nullptr},
+                 {"autosaveSafePoint", false},
+                 {"wait", "input"}}));
         };
         const auto lua = [](const char* id, const char* source) {
-            return nlohmann::json{{"id", id},
-                                  {"kind", "run-lua"},
-                                  {"autosaveSafePoint", false},
-                                  {"mayYield", false},
-                                  {"source", source}};
+            return jsoncons::json(jsoncons::json::object({{"id", id},
+                                                          {"kind", "run-lua"},
+                                                          {"autosaveSafePoint", false},
+                                                          {"mayYield", false},
+                                                          {"source", source}}));
         };
-        opening["program"]["events"] = scene_events(nlohmann::json::array({
+        opening["program"]["events"] = scene_events(jsoncons::json::array({
             lua("first-audio", R"(
                 assert(audio.set_loop('radio', 'audio-voice', 'ambience',
                     {owner='session', start_ms=40, loop_range={startMs=100,endMs=900}}))
@@ -10630,7 +10954,7 @@ TEST_CASE("Phase 5B semantic checkpoint restores scoped filters and loop intent 
             )"),
             text("second"),
         }));
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     const core::AudioFilterTarget bus =
@@ -10724,31 +11048,36 @@ TEST_CASE("Phase 5B semantic checkpoint restores scoped filters and loop intent 
 TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a rejected cue")
 {
     auto project = make_dialogue_cue_project(
-        nlohmann::json::array({{{"id", "muffle"},
-                                {"kind", "audio-filter"},
-                                {"position", {{"offset", 1}, {"order", 0}}},
-                                {"action", "upsert"},
-                                {"filterKind", "low-pass"},
-                                {"target", {{"kind", "bus"}, {"purpose", "voice"}}},
-                                {"params", {{"cutoffHz", 500}, {"order", 2}, {"wet", 1.0}}},
-                                {"fadeMs", 120}},
-                               {{"id", "voice"},
-                                {"kind", "voice"},
-                                {"position", {{"offset", 2}, {"order", 0}}},
-                                {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                {"pausePolicy", "gameplay"},
-                                {"gain", 1.0},
-                                {"pan", 0.0},
-                                {"waitForCompletion", false},
-                                {"skipBehavior", "stop"}},
-                               {{"id", "clear"},
-                                {"kind", "audio-filter"},
-                                {"position", {{"offset", 4}, {"order", 0}}},
-                                {"action", "remove"},
-                                {"filterKind", "all"},
-                                {"target", {{"kind", "bus"}, {"purpose", "voice"}}},
-                                {"params", nullptr},
-                                {"fadeMs", 200}}}),
+        jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "muffle"},
+                  {"kind", "audio-filter"},
+                  {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+                  {"action", "upsert"},
+                  {"filterKind", "low-pass"},
+                  {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "voice"}})},
+                  {"params",
+                   jsoncons::json::object({{"cutoffHz", 500}, {"order", 2}, {"wet", 1.0}})},
+                  {"fadeMs", 120}}),
+             jsoncons::json::object(
+                 {{"id", "voice"},
+                  {"kind", "voice"},
+                  {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})},
+                  {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+                  {"pausePolicy", "gameplay"},
+                  {"gain", 1.0},
+                  {"pan", 0.0},
+                  {"waitForCompletion", false},
+                  {"skipBehavior", "stop"}}),
+             jsoncons::json::object(
+                 {{"id", "clear"},
+                  {"kind", "audio-filter"},
+                  {"position", jsoncons::json::object({{"offset", 4}, {"order", 0}})},
+                  {"action", "remove"},
+                  {"filterKind", "all"},
+                  {"target", jsoncons::json::object({{"kind", "bus"}, {"purpose", "voice"}})},
+                  {"params", nullptr},
+                  {"fadeMs", 200}})}),
         "dialogue-cue-filter.json");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
@@ -10830,38 +11159,42 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
 {
     const bool speech_sync = GENERATE(true, false);
     auto project = make_dialogue_cue_project(
-        nlohmann::json::array({{{"id", "sfx-before"},
-                                {"kind", "sound-effect"},
-                                {"position", {{"offset", 1}, {"order", 0}}},
-                                {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                {"pausePolicy", "gameplay"},
-                                {"gain", 1.0},
-                                {"pan", 0.0},
-                                {"waitForCompletion", false},
-                                {"causality", "disposable"},
-                                {"synchronized", false},
-                                {"skipBehavior", "suppress"}},
-                               {{"id", "voice"},
-                                {"kind", "voice"},
-                                {"position", {{"offset", 2}, {"order", 0}}},
-                                {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                {"pausePolicy", "gameplay"},
-                                {"gain", 0.75},
-                                {"pan", -0.25},
-                                {"waitForCompletion", true},
-                                {"speechSync", speech_sync},
-                                {"skipBehavior", "stop"}},
-                               {{"id", "sfx-after"},
-                                {"kind", "sound-effect"},
-                                {"position", {{"offset", 3}, {"order", 0}}},
-                                {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                {"pausePolicy", "gameplay"},
-                                {"gain", 0.5},
-                                {"pan", 0.25},
-                                {"waitForCompletion", false},
-                                {"causality", "causal"},
-                                {"synchronized", false},
-                                {"skipBehavior", "suppress"}}}),
+        jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "sfx-before"},
+                  {"kind", "sound-effect"},
+                  {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+                  {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+                  {"pausePolicy", "gameplay"},
+                  {"gain", 1.0},
+                  {"pan", 0.0},
+                  {"waitForCompletion", false},
+                  {"causality", "disposable"},
+                  {"synchronized", false},
+                  {"skipBehavior", "suppress"}}),
+             jsoncons::json::object(
+                 {{"id", "voice"},
+                  {"kind", "voice"},
+                  {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})},
+                  {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+                  {"pausePolicy", "gameplay"},
+                  {"gain", 0.75},
+                  {"pan", -0.25},
+                  {"waitForCompletion", true},
+                  {"speechSync", speech_sync},
+                  {"skipBehavior", "stop"}}),
+             jsoncons::json::object(
+                 {{"id", "sfx-after"},
+                  {"kind", "sound-effect"},
+                  {"position", jsoncons::json::object({{"offset", 3}, {"order", 0}})},
+                  {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+                  {"pausePolicy", "gameplay"},
+                  {"gain", 0.5},
+                  {"pan", 0.25},
+                  {"waitForCompletion", false},
+                  {"causality", "causal"},
+                  {"synchronized", false},
+                  {"skipBehavior", "suppress"}})}),
         "dialogue-cue-audio.json", {}, "hero");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
@@ -10948,7 +11281,7 @@ TEST_CASE("Resolved semantic dialogue replay preserves page identity and exactly
 {
     const std::string text = "A[page][pause 1s lock]B[page 600ms]C[nw]";
     auto project =
-        make_dialogue_cue_project(nlohmann::json::array(), "typography-semantic-replay.json", text);
+        make_dialogue_cue_project(jsoncons::json::array(), "typography-semantic-replay.json", text);
     std::vector<core::RuntimeInputMessage> recorded;
     struct Witness {
         std::string segment;
@@ -11023,36 +11356,40 @@ TEST_CASE("Resolved semantic dialogue replay preserves page identity and exactly
 
 TEST_CASE("Dialogue fast-forward suppresses unreached disposable audio and skippable camera cues")
 {
-    const auto cues = nlohmann::json::array({{{"id", "sfx"},
-                                              {"kind", "sound-effect"},
-                                              {"position", {{"offset", 1}, {"order", 0}}},
-                                              {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                              {"pausePolicy", "gameplay"},
-                                              {"gain", 1.0},
-                                              {"pan", 0.0},
-                                              {"waitForCompletion", false},
-                                              {"causality", "disposable"},
-                                              {"synchronized", false},
-                                              {"skipBehavior", "suppress"}},
-                                             {{"id", "voice"},
-                                              {"kind", "voice"},
-                                              {"position", {{"offset", 2}, {"order", 0}}},
-                                              {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
-                                              {"pausePolicy", "gameplay"},
-                                              {"gain", 1.0},
-                                              {"pan", 0.0},
-                                              {"waitForCompletion", false},
-                                              {"skipBehavior", "stop"}},
-                                             {{"id", "camera"},
-                                              {"kind", "camera"},
-                                              {"position", {{"offset", 3}, {"order", 0}}},
-                                              {"emphasis",
-                                               {{"kind", "shake"},
-                                                {"amplitude", {{"x", 4.0}, {"y", 2.0}}},
-                                                {"frequencyHz", 12.0},
-                                                {"durationMs", 150},
-                                                {"skippable", true},
-                                                {"waitForCompletion", false}}}}});
+    const jsoncons::json cues = jsoncons::json::array(
+        {jsoncons::json::object(
+             {{"id", "sfx"},
+              {"kind", "sound-effect"},
+              {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+              {"pausePolicy", "gameplay"},
+              {"gain", 1.0},
+              {"pan", 0.0},
+              {"waitForCompletion", false},
+              {"causality", "disposable"},
+              {"synchronized", false},
+              {"skipBehavior", "suppress"}}),
+         jsoncons::json::object(
+             {{"id", "voice"},
+              {"kind", "voice"},
+              {"position", jsoncons::json::object({{"offset", 2}, {"order", 0}})},
+              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "audio-voice"}})},
+              {"pausePolicy", "gameplay"},
+              {"gain", 1.0},
+              {"pan", 0.0},
+              {"waitForCompletion", false},
+              {"skipBehavior", "stop"}}),
+         jsoncons::json::object(
+             {{"id", "camera"},
+              {"kind", "camera"},
+              {"position", jsoncons::json::object({{"offset", 3}, {"order", 0}})},
+              {"emphasis", jsoncons::json::object(
+                               {{"kind", "shake"},
+                                {"amplitude", jsoncons::json::object({{"x", 4.0}, {"y", 2.0}})},
+                                {"frequencyHz", 12.0},
+                                {"durationMs", 150},
+                                {"skippable", true},
+                                {"waitForCompletion", false}})}})});
     auto project = make_dialogue_cue_project(cues, "dialogue-cue-fast-forward.json");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
@@ -11076,17 +11413,18 @@ TEST_CASE("Dialogue fast-forward suppresses unreached disposable audio and skipp
 TEST_CASE("Dialogue camera cue emits one typed finite operation at its reveal position")
 {
     auto project = make_dialogue_cue_project(
-        nlohmann::json::array({{{"id", "camera"},
-                                {"kind", "camera"},
-                                {"position", {{"offset", 1}, {"order", 0}}},
-                                {"emphasis",
-                                 {{"kind", "punch"},
-                                  {"translation", {{"x", 6.0}, {"y", -3.0}}},
-                                  {"zoomDelta", 0.15},
-                                  {"rotationDegrees", 2.0},
-                                  {"durationMs", 120},
-                                  {"skippable", true},
-                                  {"waitForCompletion", false}}}}}),
+        jsoncons::json::array({jsoncons::json::object(
+            {{"id", "camera"},
+             {"kind", "camera"},
+             {"position", jsoncons::json::object({{"offset", 1}, {"order", 0}})},
+             {"emphasis", jsoncons::json::object(
+                              {{"kind", "punch"},
+                               {"translation", jsoncons::json::object({{"x", 6.0}, {"y", -3.0}})},
+                               {"zoomDelta", 0.15},
+                               {"rotationDegrees", 2.0},
+                               {"durationMs", 120},
+                               {"skippable", true},
+                               {"waitForCompletion", false}})}})}),
         "dialogue-cue-camera.json");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
@@ -11274,32 +11612,37 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
 {
     const bool allow_rollback = GENERATE(true, false);
     CAPTURE(allow_rollback);
-    Fixture fixture("scene-program.json", {}, [allow_rollback](nlohmann::json& document) {
-        document["settings"]["rollback"] = {{"allowAcrossStageActivities", allow_rollback}};
-        document["resources"]["scripts"].push_back(
+    Fixture fixture("scene-program.json", {}, [allow_rollback](jsoncons::json& document) {
+        document["settings"]["rollback"] =
+            jsoncons::json::object({{"allowAcrossStageActivities", allow_rollback}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", "activity-controller"},
-             {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
-        document["stages"].push_back(nlohmann::json::parse(R"JSON(
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
+        document["stages"].push_back(noveltea::core::json_access::parse(R"JSON(
           {"id":"activity","space":"world-3d","nodes":[
             {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
             {"id":"controller","controller":{"script":{"kind":"script","id":"activity-controller"},
               "activityContract":{"inputs":{"count":{"type":"integer"}},
               "outcomes":{"done":{"payload":{"type":"integer"}}},"allowCancel":true}}}
           ]}
-        )JSON"));
-        auto& opening = document["definitions"]["scenes"][1];
+        )JSON")
+                                         .value());
+        auto& opening = document.at("definitions").at("scenes").at(1);
         auto instructions =
-            nlohmann::json::array({set_global_property_instruction("before", "count", 7)});
-        instructions.push_back(nlohmann::json::parse(R"JSON({
+            jsoncons::json::array({set_global_property_instruction("before", "count", 7)});
+        instructions.push_back(noveltea::core::json_access::parse(R"JSON({
           "id":"activity","kind":"run-stage-activity","stage":{"kind":"stage","id":"activity"},
           "inputs":{"count":{"globalProperty":{"kind":"property","id":"count"}}},
           "outcomes":{"done":{"targetInstructionId":"finished","payloadProperty":{"kind":"property","id":"count"}}},
           "onCancel":"cancelled","onFault":"faulted"
-        })JSON"));
+        })JSON")
+                                   .value());
         for (const auto* step : {"finished", "cancelled", "faulted"})
-            instructions.push_back({{"id", step}, {"kind", "wait-input"}, {"skippable", false}});
+            instructions.push_back(jsoncons::json::object(
+                {{"id", step}, {"kind", "wait-input"}, {"skippable", false}}));
         opening["program"]["events"] = scene_events(std::move(instructions));
-        opening["terminal"] = {{"kind", "complete-game"}};
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
     });
     auto start = fixture.session->dispatch(core::StartRuntimeInput{});

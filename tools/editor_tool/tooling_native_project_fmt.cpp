@@ -1,4 +1,6 @@
 #include "tooling_native_project_fmt.hpp"
+#include <noveltea/core/json_access.hpp>
+#include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
 
 #include "../project_authoring/contracts.hpp"
 #include "../project_authoring/room_session.hpp"
@@ -17,10 +19,15 @@
 #include <vector>
 
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 using namespace noveltea::authoring;
+namespace jp = jsoncons::jsonpointer;
 
-Json failure(std::string message) { return {{"ok", false}, {"error", std::move(message)}}; }
+Json failure(std::string message)
+{
+    return Json::object({{"ok", false}, {"error", std::move(message)}});
+}
 
 std::string bytes_at(const std::filesystem::path& path)
 {
@@ -77,8 +84,9 @@ std::optional<Json> omission_default(const Json& metadata, const Json& source,
         if (!metadata.contains(key)) {
             // Record maps (e.g. fontFamilies and recordMetadata) declare
             // wildcard slots just like arrays. Match only registered paths.
-            for (auto it = metadata.begin(); it != metadata.end(); ++it) {
-                const auto& pattern = it.key();
+            for (auto it = metadata.object_range().begin(); it != metadata.object_range().end();
+                 ++it) {
+                const auto& pattern = it->key();
                 std::size_t start = 0;
                 std::size_t index = 0;
                 for (; index < prefix && start <= pattern.size(); ++index) {
@@ -103,7 +111,7 @@ std::optional<Json> omission_default(const Json& metadata, const Json& source,
                 complete = false;
                 break;
             }
-            value = value.at(parts[index]);
+            value = Json(value.at(parts[index]));
         }
         if (complete && value.is_object() &&
             (value.contains("$sibling") || value.contains("$variant"))) {
@@ -117,15 +125,15 @@ std::optional<Json> omission_default(const Json& metadata, const Json& source,
             if (!owner->is_object())
                 return std::nullopt;
             if (value.contains("$sibling")) {
-                const auto sibling = value.at("$sibling").get<std::string>();
+                const auto sibling = value.at("$sibling").as<std::string>();
                 if (owner->contains(sibling))
                     return std::optional<Json>{std::in_place, owner->at(sibling)};
                 return std::nullopt;
             }
-            const auto tag = value.at("$variant").get<std::string>();
+            const auto tag = value.at("$variant").as<std::string>();
             if (!owner->contains(tag) || !owner->at(tag).is_string())
                 return std::nullopt;
-            const auto selected = owner->at(tag).get<std::string>();
+            const auto selected = owner->at(tag).as<std::string>();
             const auto& cases = value.at("values");
             return cases.contains(selected) ? std::optional<Json>{cases.at(selected)}
                                             : std::nullopt;
@@ -149,9 +157,10 @@ bool matches_omission(const Json& authored, const Json& expected)
         return true;
     if (!authored.is_object() || !expected.is_object())
         return false;
-    for (auto member = authored.begin(); member != authored.end(); ++member)
-        if (!expected.contains(member.key()) ||
-            !matches_omission(member.value(), expected.at(member.key())))
+    for (auto member = authored.object_range().begin(); member != authored.object_range().end();
+         ++member)
+        if (!expected.contains(member->key()) ||
+            !matches_omission(member->value(), expected.at(member->key())))
             return false;
     return true;
 }
@@ -178,12 +187,12 @@ SparseCompaction compact_record(std::string_view family, std::string_view baseli
         result.error = opened.error;
         return result;
     }
-    const auto defaults = Json::parse(*defaults_json);
+    const auto defaults = json_access::parse(*defaults_json).value();
     if (defaults.empty()) {
         result.accepted = true;
         return result;
     }
-    const auto explicit_data = Json::parse(opened.source_json);
+    const auto explicit_data = json_access::parse(opened.source_json).value();
     std::set<std::string> annotated;
     for (const auto& location : opened.locations) {
         if (!location.has_comment)
@@ -205,9 +214,9 @@ SparseCompaction compact_record(std::string_view family, std::string_view baseli
             continue;
         const auto parts = tokens(location.path);
         const auto value = omission_default(defaults, explicit_data, parts);
-        const auto pointer = Json::json_pointer(location.path);
-        if (value && explicit_data.contains(pointer) &&
-            matches_omission(explicit_data.at(pointer), *value))
+        const auto pointer = jp::json_pointer(location.path);
+        if (value && jp::contains(explicit_data, pointer) &&
+            matches_omission(jp::get(explicit_data, pointer), *value))
             candidates.push_back({location.path, *value, parts.size()});
     }
     if (candidates.empty()) {
@@ -223,26 +232,27 @@ SparseCompaction compact_record(std::string_view family, std::string_view baseli
         result.error = "Native default stripping requires a valid semantic record.";
         return result;
     }
-    const auto expected = Json::parse(first.effective_json);
+    const auto expected = json_access::parse(first.effective_json).value();
     const auto equivalent = [&](const std::string& source_json) {
         const auto normalized = normalize(family, source_json);
-        return normalized.accepted && Json::parse(normalized.effective_json) == expected;
+        return normalized.accepted &&
+               json_access::parse(normalized.effective_json).value() == expected;
     };
     // Prove a complete set of omissions once on the common path. If any
     // combination is not equivalent, replay conservatively with individual proofs.
     const auto compact = [&](bool prove_each) {
         auto current_data = explicit_data;
         for (const auto& candidate : candidates) {
-            const auto pointer = Json::json_pointer(candidate.path);
-            if (!current_data.contains(pointer) ||
-                !matches_omission(current_data.at(pointer), candidate.value))
+            const auto pointer = jp::json_pointer(candidate.path);
+            if (!jp::contains(current_data, pointer) ||
+                !matches_omission(jp::get(current_data, pointer), candidate.value))
                 continue;
             YamlValueEdit edit;
             edit.path = candidate.path;
-            edit.value_json = current_data.at(pointer).dump();
+            edit.value_json = json_access::dump(jp::get(current_data, pointer));
             edit.omission_default_json = edit.value_json;
             auto compacted = edit_yaml_source(result.candidate, {edit});
-            if (!compacted.accepted && current_data.at(pointer).is_object()) {
+            if (!compacted.accepted && jp::get(current_data, pointer).is_object()) {
                 // Block mappings may not be removed through scalar omission.
                 // The comment and normalized equivalence checks also govern this
                 // explicit whole-field removal.
@@ -256,7 +266,7 @@ SparseCompaction compact_record(std::string_view family, std::string_view baseli
             if (prove_each && !equivalent(compacted.source_json))
                 continue;
             result.candidate = compacted.source;
-            current_data = Json::parse(compacted.source_json);
+            current_data = json_access::parse(compacted.source_json).value();
             result.edits.push_back(std::move(edit));
         }
     };
@@ -275,9 +285,9 @@ SparseCompaction compact_record(std::string_view family, std::string_view baseli
     // A single omission edit may prune several now-empty YAML map nodes.
     // Report the actual number of eligible default fields removed rather
     // than the number of edit calls used to express the compaction.
-    const auto final_source = Json::parse(after.source_json);
+    const auto final_source = json_access::parse(after.source_json).value();
     for (const auto& candidate : candidates) {
-        if (!final_source.contains(Json::json_pointer(candidate.path)))
+        if (!jp::contains(final_source, jp::json_pointer(candidate.path)))
             ++result.removed_defaults;
     }
     result.accepted = true;
@@ -290,10 +300,10 @@ Json native_project_strip_defaults(const Json& request, ProjectSession& session,
                                    const std::filesystem::path& root)
 {
     if (!request.contains("path") || !request.at("path").is_string() ||
-        (request.contains("check") && !request.at("check").is_boolean()) ||
+        (request.contains("check") && !request.at("check").is_bool()) ||
         (request.contains("sourceRevision") && !request.at("sourceRevision").is_string()))
         return failure("Native sparse format requires a tracked source path.");
-    const std::string path = request.at("path").get<std::string>();
+    const std::string path = request.at("path").as<std::string>();
     // This command intentionally accepts only an existing record-owned source.
     // Do not generalize an arbitrary user path to the filesystem writer.
     const auto prefix = std::string("records/");
@@ -324,20 +334,20 @@ Json native_project_strip_defaults(const Json& request, ProjectSession& session,
 
     const std::string baseline = bytes_at(root / path);
     const auto revision = exact_source_revision(baseline);
-    const bool check = request.value("check", true);
+    const bool check = json_access::value_or(request, "check", true);
     if (!check && (!request.contains("sourceRevision") ||
-                   request.at("sourceRevision").get<std::string>() != revision))
+                   request.at("sourceRevision").as<std::string>() != revision))
         return failure("Native format commit requires the current exact source revision.");
     const auto compaction = compact_record(family, baseline);
     if (!compaction.accepted)
         return failure(compaction.error);
     const bool changed = compaction.candidate != baseline;
-    Json response{{"ok", true},
-                  {"check", check},
-                  {"changed", changed},
-                  {"path", path},
-                  {"sourceRevision", revision},
-                  {"removedDefaults", compaction.removed_defaults}};
+    Json response = Json::object({{"ok", true},
+                                  {"check", check},
+                                  {"changed", changed},
+                                  {"path", path},
+                                  {"sourceRevision", revision},
+                                  {"removedDefaults", compaction.removed_defaults}});
     if (!check && changed) {
         YamlTransactionService writer(root);
         const auto prepared = writer.prepare({YamlTransactionTarget{.path = path,
@@ -365,15 +375,15 @@ Json native_project_format(const Json& request, ProjectSession& session,
                            const std::filesystem::path& root)
 {
     if ((request.contains("path") && !request.at("path").is_string()) ||
-        (request.contains("check") && !request.at("check").is_boolean()) ||
+        (request.contains("check") && !request.at("check").is_bool()) ||
         (request.contains("diskPreconditions") && !request.at("diskPreconditions").is_object()) ||
-        (request.contains("stripDefaults") && !request.at("stripDefaults").is_boolean()))
+        (request.contains("stripDefaults") && !request.at("stripDefaults").is_bool()))
         return failure("Native fmt requires a tracked source path and valid options.");
-    const bool check = request.value("check", true);
-    const bool strip_defaults = request.value("stripDefaults", false);
+    const bool check = json_access::value_or(request, "check", true);
+    const bool strip_defaults = json_access::value_or(request, "stripDefaults", false);
     if (strip_defaults && !session.validate_project().valid)
         return failure("Cannot compact sparse YAML defaults from an invalid Project.");
-    const auto path = request.value("path", std::string{});
+    const auto path = json_access::value_or(request, "path", std::string{});
     std::vector<std::string> selected;
     for (const auto& file : session.file_inventory()) {
         if (file.kind != ProjectFileKind::TrackedSource || !file.path.ends_with(".yaml"))
@@ -436,15 +446,15 @@ Json native_project_format(const Json& request, ProjectSession& session,
                                                 .replacement_source = formatted.source,
                                                 .semantic_compaction_family = semantic_family});
     }
-    Json response{{"ok", true},
-                  {"check", check},
-                  {"changed", !files.empty()},
-                  {"checked", selected.size()},
-                  {"stripDefaults", strip_defaults},
-                  {"removedDefaults", removed_defaults},
-                  {"files", files},
-                  {"diskPreconditions", std::move(disk_preconditions)},
-                  {"writes", Json::array()}};
+    Json response = Json::object({{"ok", true},
+                                  {"check", check},
+                                  {"changed", !files.empty()},
+                                  {"checked", selected.size()},
+                                  {"stripDefaults", strip_defaults},
+                                  {"removedDefaults", removed_defaults},
+                                  {"files", files},
+                                  {"diskPreconditions", std::move(disk_preconditions)},
+                                  {"writes", Json::array()}});
     if (!check && !targets.empty()) {
         YamlTransactionService transaction(root);
         const auto prepared = transaction.prepare(targets, TransactionDecision::KeepComments);

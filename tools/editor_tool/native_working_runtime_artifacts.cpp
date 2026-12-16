@@ -1,4 +1,5 @@
 #include "native_working_runtime_artifacts.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "tooling_native.hpp"
 
 #include "native_runtime_artifact.hpp"
@@ -24,7 +25,8 @@
 
 namespace noveltea::tooling {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 namespace fs = std::filesystem;
 using cli::runtime_path_from_utf8;
 using cli::runtime_path_to_utf8;
@@ -119,7 +121,10 @@ struct PhysicalCacheBudget {
     ~PhysicalCacheBudget() { trim_physical_cache(root); }
 };
 
-Json cancelled_result() { return {{"status", "cancelled"}, {"diagnostics", Json::array()}}; }
+Json cancelled_result()
+{
+    return Json::object({{"status", "cancelled"}, {"diagnostics", Json::array()}});
+}
 } // namespace
 
 struct WorkingRuntimeArtifacts::Content {
@@ -222,29 +227,32 @@ WorkingRuntimeArtifacts::pin_verified(std::string_view bytes, const std::string&
 
 Json WorkingRuntimeArtifacts::blocked(std::string code, std::string message, std::string path)
 {
-    return {{"status", "blocked"},
-            {"diagnostics", Json::array({{{"code", std::move(code)},
-                                          {"severity", "error"},
-                                          {"path", path},
-                                          {"message", std::move(message)},
-                                          {"category", "Runtime package readiness"},
-                                          {"boundaries", Json::array({"runtime-package"})},
-                                          {"ownerPaths", Json::array({path})}}})}};
+    return Json::object(
+        {{"status", "blocked"},
+         {"diagnostics",
+          Json::array({Json::object({{"code", std::move(code)},
+                                     {"severity", "error"},
+                                     {"path", path},
+                                     {"message", std::move(message)},
+                                     {"category", "Runtime package readiness"},
+                                     {"boundaries", Json::array({"runtime-package"})},
+                                     {"ownerPaths", Json::array({path})}})})}});
 }
 
 Json WorkingRuntimeArtifacts::acquire(const std::shared_ptr<Entry>& entry)
 {
     const auto lease = root_.filename().string() + "-lease-" + std::to_string(++sequence_);
     leases_.emplace(lease, entry);
-    return {{"status", "prepared"},
-            {"leaseId", lease},
-            {"artifactId", root_.filename().string() + "-" + entry->path.filename().string()},
-            {"root", runtime_path_to_utf8(entry->path)},
-            {"manifestPath", runtime_path_to_utf8(entry->path / "manifest.json")},
-            {"sourceFingerprint", entry->fingerprint},
-            {"diagnosticCount", entry->diagnostic_count},
-            {"diagnosticsPath", runtime_path_to_utf8(entry->path / "diagnostics.json")},
-            {"diagnostics", entry->diagnostics}};
+    return Json::object(
+        {{"status", "prepared"},
+         {"leaseId", lease},
+         {"artifactId", root_.filename().string() + "-" + entry->path.filename().string()},
+         {"root", runtime_path_to_utf8(entry->path)},
+         {"manifestPath", runtime_path_to_utf8(entry->path / "manifest.json")},
+         {"sourceFingerprint", entry->fingerprint},
+         {"diagnosticCount", entry->diagnostic_count},
+         {"diagnosticsPath", runtime_path_to_utf8(entry->path / "diagnostics.json")},
+         {"diagnostics", entry->diagnostics}});
 }
 
 void WorkingRuntimeArtifacts::evict()
@@ -283,8 +291,8 @@ Json WorkingRuntimeArtifacts::run_test(const std::string& lease, const Json& cat
     // bounded validation acknowledgment; only a connection-private result
     // descriptor crosses the framing boundary.
     const auto path = root_ / "test-response.json";
-    write_bytes(path, report.dump());
-    return {{"status", "executed"}, {"responsePath", runtime_path_to_utf8(path)}};
+    write_bytes(path, json_access::dump(report));
+    return Json::object({{"status", "executed"}, {"responsePath", runtime_path_to_utf8(path)}});
 }
 
 void WorkingRuntimeArtifacts::discard_test_response() const noexcept
@@ -304,9 +312,9 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeArtifactKeyMicros);
         // This identity contains only fragment/source digests and the small
         // output profile, never a serialized Project or compiled payload.
-        Json key{{"dependencies", inputs.dependency_identity},
-                 {"profile", inputs.profile},
-                 {"previewLocale", inputs.preview_locale}};
+        Json key = Json::object({{"dependencies", inputs.dependency_identity},
+                                 {"profile", inputs.profile},
+                                 {"previewLocale", inputs.preview_locale}});
         if (inputs.watch_epoch != 0) {
             for (auto it = entries_.begin(); it != entries_.end(); ++it) {
                 // Each offer has a freshly admitted source-generation
@@ -327,7 +335,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         ensure_root();
         std::erase_if(source_pins_,
                       [](const auto& entry) { return entry.second.content.expired(); });
-        const auto fingerprint = digest(key.dump());
+        const auto fingerprint = digest(json_access::dump(key));
         timer.finish();
         const auto assemble = [&](const Json& project, const Json& compiled) {
             RuntimePreparationTimer assembly(
@@ -346,7 +354,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             auto project = inputs.project;
             auto compiled = inputs.compiled;
             auto& localization = project.at("localization");
-            const auto source = localization.at("sourceLocale").get<std::string>();
+            const auto source = localization.at("sourceLocale").as<std::string>();
             const auto locale = authoring::pseudo_runtime_locale(source);
             auto definition = localization.at("locales").at(source);
             definition["parentLocale"] = source;
@@ -354,57 +362,64 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             localization["locales"][locale] = std::move(definition);
             auto& runtime = compiled.at("localization");
             auto& definitions = runtime.at("locales");
-            const auto found = std::ranges::find_if(
-                definitions, [&](const Json& item) { return item.at("locale") == source; });
-            if (found == definitions.end())
+            const auto found =
+                std::find_if(definitions.array_range().begin(), definitions.array_range().end(),
+                             [&](const Json& item) { return item.at("locale") == source; });
+            if (found == definitions.array_range().end())
                 throw std::runtime_error("Pseudo preview source locale was not compiled.");
             auto runtime_definition = *found;
             runtime_definition["locale"] = locale;
             runtime_definition["parentLocale"] = source;
             runtime_definition["supported"] = true;
-            std::erase_if(definitions.get_ref<Json::array_t&>(),
-                          [&](const Json& item) { return item.at("locale") == locale; });
+            definitions.erase(
+                std::remove_if(definitions.array_range().begin(), definitions.array_range().end(),
+                               [&](const Json& item) { return item.at("locale") == locale; }),
+                definitions.array_range().end());
             definitions.push_back(std::move(runtime_definition));
             auto& catalogs = runtime.at("catalogs");
-            const auto catalog = std::ranges::find_if(
-                catalogs, [&](const Json& item) { return item.at("locale") == source; });
-            if (catalog == catalogs.end())
+            const auto catalog =
+                std::find_if(catalogs.array_range().begin(), catalogs.array_range().end(),
+                             [&](const Json& item) { return item.at("locale") == source; });
+            if (catalog == catalogs.array_range().end())
                 throw std::runtime_error("Pseudo preview source catalog was not compiled.");
             auto translated = *catalog;
             translated["locale"] = locale;
-            for (auto& entry : translated.at("entries")) {
-                const auto transformed = authoring::pseudo_localize_text(
-                    entry.at("value").get_ref<const std::string&>());
+            for (auto& entry : translated.at("entries").array_range()) {
+                const auto transformed =
+                    authoring::pseudo_localize_text(entry.at("value").as_string_view());
                 entry["value"] = transformed.text;
                 if (entry.contains("pattern"))
-                    for (auto& node : entry.at("pattern").at("nodes"))
+                    for (auto& node : entry.at("pattern").at("nodes").array_range())
                         if (node.at("kind") == "text")
-                            node["text"] = authoring::pseudo_localize_text(
-                                               node.at("text").get_ref<const std::string&>())
-                                               .text;
+                            node["text"] =
+                                authoring::pseudo_localize_text(node.at("text").as_string_view())
+                                    .text;
                 if (entry.contains("dialogueCues"))
-                    for (auto& cue : entry.at("dialogueCues")) {
+                    for (auto& cue : entry.at("dialogueCues").array_range()) {
                         auto& offset = cue.at("position").at("offset");
                         offset = transformed.boundary_offsets.at(std::min(
-                            offset.get<std::size_t>(), transformed.boundary_offsets.size() - 1));
+                            offset.as<std::size_t>(), transformed.boundary_offsets.size() - 1));
                     }
             }
-            std::erase_if(catalogs.get_ref<Json::array_t&>(),
-                          [&](const Json& item) { return item.at("locale") == locale; });
+            catalogs.erase(
+                std::remove_if(catalogs.array_range().begin(), catalogs.array_range().end(),
+                               [&](const Json& item) { return item.at("locale") == locale; }),
+                catalogs.array_range().end());
             catalogs.push_back(std::move(translated));
             pseudo.finish();
             assembled = assemble(project, compiled);
         } else {
             assembled = assemble(inputs.project, inputs.compiled);
         }
-        if (assembled.value("status", "") != "prepared")
+        if (json_access::value_or(assembled, "status", std::string("")) != "prepared")
             return assembled;
         if (stopped())
             return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimeArtifactAdmissionCopyMicros);
-        const Json admitted{{"project", inputs.project},
-                            {"sourceRevisions", inputs.revisions},
-                            {"materialEffectiveInputs", inputs.effective_materials}};
+        const Json admitted =
+            Json::object({{"project", inputs.project},
+                          {"sourceRevisions", inputs.revisions},
+                          {"materialEffectiveInputs", inputs.effective_materials}});
         const PhysicalCacheBudget budget{root_ / "physical"};
         fs::create_directories(budget.root);
         // Pin each proved source at the moment its admitted bytes are read.
@@ -435,7 +450,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         auto prepared = cli::prepare_native_runtime_physical(
             assembled.at("artifact"), admitted, runtime_path_to_utf8(inputs.project_root), stopped,
             &physical);
-        if (prepared.value("status", "") != "prepared")
+        if (json_access::value_or(prepared, "status", std::string("")) != "prepared")
             return prepared;
         if (stopped())
             return cancelled_result();
@@ -452,12 +467,13 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         // batch for tooling consumers without retransmitting thousands of
         // localization warnings with each independent lease.
         entry->diagnostics = Json::array();
-        for (const auto& diagnostic : diagnostics)
-            if (entry->diagnostics.size() < 6 || diagnostic.value("severity", "") == "error")
+        for (const auto& diagnostic : diagnostics.array_range())
+            if (entry->diagnostics.size() < 6 ||
+                json_access::value_or(diagnostic, "severity", std::string("")) == "error")
                 entry->diagnostics.push_back(diagnostic);
         if (!fs::create_directory(entry->path))
             throw std::runtime_error("Cannot reserve immutable runtime artifact.");
-        write_bytes(entry->path / "diagnostics.json", diagnostics.dump());
+        write_bytes(entry->path / "diagnostics.json", json_access::dump(diagnostics));
         fs::create_directory(entry->path / "resources");
         Json files = Json::array();
         std::set<std::string> paths;
@@ -473,15 +489,15 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             if (error)
                 fs::copy_file(content->path, path);
             entry->pins.push_back(content);
-            files.push_back(
-                {{"runtimePath", relative}, {"sha256", expected}, {"byteSize", content->size}});
+            files.push_back(Json::object(
+                {{"runtimePath", relative}, {"sha256", expected}, {"byteSize", content->size}}));
         };
         const auto& options = artifact.at("packageOptions");
         entry->shader_variants = options.at("shaderVariants");
-        for (const auto& file : options.at("fileEntries")) {
+        for (const auto& file : options.at("fileEntries").array_range()) {
             if (stopped())
                 return cancelled_result();
-            const auto& expected = file.at("expectedSha256").get_ref<const std::string&>();
+            const auto expected = file.at("expectedSha256").as<std::string>();
             // Every ordinary file has been pinned from admitted bytes above;
             // derived model/media files have an actual SHA-256 proof from
             // physical preparation. A retained immutable copy with that
@@ -491,33 +507,35 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                 runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
             else
                 content =
-                    pin(read_bytes(runtime_path_from_utf8(file.at("source").get<std::string>())),
+                    pin(read_bytes(runtime_path_from_utf8(file.at("source").as<std::string>())),
                         expected);
-            add(file.at("packagePath").get<std::string>(), content, expected);
+            add(file.at("packagePath").as<std::string>(), content, expected);
         }
-        for (const auto& text : options.at("textEntries")) {
+        for (const auto& text : options.at("textEntries").array_range()) {
             if (stopped())
                 return cancelled_result();
-            const auto& bytes = text.at("text").get_ref<const std::string&>();
+            const auto bytes = text.at("text").as_string_view();
             const auto hash = digest(bytes);
-            add(text.at("packagePath").get<std::string>(), pin_verified(bytes, hash), hash);
+            add(text.at("packagePath").as<std::string>(), pin_verified(bytes, hash), hash);
         }
-        const auto required = artifact.at("requiredShaderBinaryPaths").get<std::set<std::string>>();
-        const auto shader_metadata = artifact.value("shaderMaterialMetadata", Json(nullptr));
+        const auto required = artifact.at("requiredShaderBinaryPaths").as<std::set<std::string>>();
+        const auto shader_metadata =
+            (artifact.contains("shaderMaterialMetadata") ? artifact.at("shaderMaterialMetadata")
+                                                         : Json::null());
         const auto shader_revisions = core::shader_binary_revisions(shader_metadata, required);
         if (!shader_revisions)
             throw std::runtime_error("Native runtime shader proof is incomplete.");
         for (const auto& [relative, proof] : *shader_revisions) {
             if (stopped())
                 return cancelled_result();
-            auto content = inputs.profile.value("compileShadersBeforeExport", true)
+            auto content = json_access::value_or(inputs.profile, "compileShadersBeforeExport", true)
                                ? retained_content(proof.sha256)
                                : nullptr;
             if (content)
                 runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
             else
                 content = pin(read_bytes(runtime_path_from_utf8(
-                                             options.at("shaderAssetRoot").get<std::string>()) /
+                                             options.at("shaderAssetRoot").as<std::string>()) /
                                          runtime_path_from_utf8(relative)),
                               proof.sha256);
             if (content->size != proof.byte_size)
@@ -525,21 +543,21 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             add(relative, content, proof.sha256);
         }
         timer.next(RuntimePreparationMetric::runtimeArtifactManifestMicros);
-        const auto& gameplay = artifact.at("gameplayJson").get_ref<const std::string&>();
+        const auto gameplay = artifact.at("gameplayJson").as_string_view();
         write_bytes(entry->path / "gameplay.json", gameplay);
-        Json manifest{{"gameplayPath", "gameplay.json"},
-                      {"gameplaySha256", digest(gameplay)},
-                      {"gameplayByteSize", gameplay.size()},
-                      {"shaderMetadataPath", nullptr},
-                      {"files", std::move(files)}};
+        Json manifest = Json::object({{"gameplayPath", "gameplay.json"},
+                                      {"gameplaySha256", digest(gameplay)},
+                                      {"gameplayByteSize", gameplay.size()},
+                                      {"shaderMetadataPath", nullptr},
+                                      {"files", std::move(files)}});
         if (!shader_metadata.is_null()) {
-            const auto bytes = shader_metadata.dump();
+            const auto bytes = json_access::dump(shader_metadata);
             write_bytes(entry->path / "shader-materials.json", bytes);
             manifest["shaderMetadataPath"] = "shader-materials.json";
             manifest["shaderMetadataSha256"] = digest(bytes);
             manifest["shaderMetadataByteSize"] = bytes.size();
         }
-        write_bytes(entry->path / "manifest.json", manifest.dump());
+        write_bytes(entry->path / "manifest.json", json_access::dump(manifest));
         if (stopped())
             return cancelled_result();
         entries_.push_front(entry);

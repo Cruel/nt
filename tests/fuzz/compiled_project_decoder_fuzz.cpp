@@ -8,15 +8,18 @@
 #include <string>
 #include <string_view>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace {
 
 bool exercise_input(std::span<const std::uint8_t> bytes, std::string_view source_path)
 {
     const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    const auto document = nlohmann::json::parse(text, nullptr, false);
-    const auto result = noveltea::core::decode_compiled_project(document, std::string(source_path));
+    const auto document = noveltea::core::json_access::parse(text);
+    if (!document)
+        return true; // malformed JSON was rejected at admission
+    const auto result =
+        noveltea::core::decode_compiled_project(*document, std::string(source_path));
     return result.has_value() || !result.error().empty();
 }
 
@@ -32,10 +35,10 @@ bool exercise_fixture(std::string_view name)
 
     const std::string text((std::istreambuf_iterator<char>(stream)),
                            std::istreambuf_iterator<char>());
-    const auto document = nlohmann::json::parse(text, nullptr, false);
-    if (document.is_discarded())
+    const auto document = noveltea::core::json_access::parse(text);
+    if (!document)
         return false;
-    return noveltea::core::decode_compiled_project(document, path).has_value();
+    return noveltea::core::decode_compiled_project(*document, path).has_value();
 }
 #endif
 

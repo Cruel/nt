@@ -10,7 +10,7 @@
 #include "noveltea/core/compiled_project_codec.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -21,7 +21,7 @@
 #include <vector>
 
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 Json disk_validate(const std::filesystem::path& project_root, std::string action = "validate",
                    Json fields = Json::object())
@@ -30,7 +30,7 @@ Json disk_validate(const std::filesystem::path& project_root, std::string action
         action == "project-validate" || action == "validation-source-generation-proof";
     fields["projectRoot"] = project_root.string();
     fields["action"] = std::move(action);
-    const auto text = fields.dump();
+    const auto text = noveltea::core::json_access::dump(fields);
     std::vector<std::uint8_t> bytes(16 * 1024 * 1024);
     // The native operation is stateful. A size probe followed by execution
     // would consume cold authority and incorrectly turn one invocation warm.
@@ -40,7 +40,9 @@ Json disk_validate(const std::filesystem::path& project_root, std::string action
                               bytes.data(), bytes.size());
     REQUIRE(count > 0);
     REQUIRE(count <= bytes.size());
-    return Json::parse(std::string(reinterpret_cast<const char*>(bytes.data()), count));
+    return noveltea::core::json_access::parse(
+               std::string(reinterpret_cast<const char*>(bytes.data()), count))
+        .value();
 }
 
 std::string read(const std::filesystem::path& path)
@@ -87,8 +89,10 @@ constexpr std::string_view kMinimalProject =
 TEST_CASE("Voice ducking default timings retain the native Save Contract")
 {
     auto document =
-        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
     const auto baseline = noveltea::cli::compiled_project_save_contract(document);
     CHECK(baseline == "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
     auto& ducking = document["settings"]["audio"]["voiceDucking"];
@@ -103,24 +107,27 @@ TEST_CASE("Voice ducking default timings retain the native Save Contract")
 TEST_CASE("World3D lighting defaults preserve the native and editor Save Contract", "[lighting]")
 {
     auto document =
-        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
     CHECK(noveltea::cli::compiled_project_save_contract(document) ==
           "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
-    document["stages"].push_back(Json::parse(R"({
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
         "id":"world","space":"world-3d","nodes":[{"id":"box","mesh":{"primitive":"box"}}]
-    })"));
+    })")
+                                     .value());
     const auto baseline = noveltea::cli::compiled_project_save_contract(document);
     // Identical fixture and oracle in compiled-project-wire.test.ts.
     CHECK(baseline == "sc2:ff73a271a0b4153fe14e8c2186332293");
-    auto& stage = document["stages"].back();
+    auto& stage = (document["stages"]).at((document["stages"]).size() - 1);
     stage["toneMapping"] = "aces";
     stage["nodes"][0]["mesh"]["castShadows"] = true;
     stage["nodes"][0]["mesh"]["receiveShadows"] = true;
     CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
     stage["nodes"][0]["light"] = Json::object();
     CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
-    stage["nodes"][0]["light"] = {{"kind", "point"}};
+    stage["nodes"][0]["light"] = jsoncons::json::object({{"kind", "point"}});
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
     stage["nodes"][0].erase("light");
     stage["nodes"][0]["mesh"]["castShadows"] = false;
@@ -131,23 +138,26 @@ TEST_CASE("Humanoid Save Contract preserves defaults and authoritative intent",
           "[model][save-contract]")
 {
     auto document =
-        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
     CHECK(noveltea::cli::compiled_project_save_contract(document) ==
           "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
-    document["stages"].push_back(Json::parse(R"({
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
         "id":"world","space":"world-3d","nodes":[{"id":"prop","model":{
           "asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0,
           "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"clips":[]}
         }}]
-    })"));
-    auto& model = document["stages"].back()["nodes"][0]["model"];
+    })")
+                                     .value());
+    auto& model = (document["stages"]).at((document["stages"]).size() - 1)["nodes"][0]["model"];
     const auto legacy = noveltea::cli::compiled_project_save_contract(document);
     model["expressionWeights"] = Json::object();
     model["ik"] = Json::array();
     model["playbackCatalog"]["externalClips"] = Json::object();
     CHECK(noveltea::cli::compiled_project_save_contract(document) == legacy);
-    model["gaze"] = {{"kind", "none"}};
+    model["gaze"] = jsoncons::json::object({{"kind", "none"}});
     const auto neutral = noveltea::cli::compiled_project_save_contract(document);
     CHECK(neutral != legacy);
     model["gaze"]["smoothMs"] = 250;
@@ -155,8 +165,9 @@ TEST_CASE("Humanoid Save Contract preserves defaults and authoritative intent",
     model["expressionWeights"]["happy"] = .5;
     const auto expressed = noveltea::cli::compiled_project_save_contract(document);
     CHECK(expressed != neutral);
-    model["ik"] = Json::parse(R"([{"binding":{"limb":"leftArm"},
-        "target":{"kind":"worldPoint","position":[1,2,3]}}])");
+    model["ik"] = noveltea::core::json_access::parse(R"([{"binding":{"limb":"leftArm"},
+        "target":{"kind":"worldPoint","position":[1,2,3]}}])")
+                      .value();
     const auto ik = noveltea::cli::compiled_project_save_contract(document);
     CHECK(ik != expressed);
     auto& chain = model["ik"][0];
@@ -168,7 +179,9 @@ TEST_CASE("Humanoid Save Contract preserves defaults and authoritative intent",
     chain["weight"] = .5;
     CHECK(noveltea::cli::compiled_project_save_contract(document) != ik);
     chain["weight"] = 1;
-    model["clips"] = Json::parse(R"([{"clip":0,"clipAsset":{"kind":"asset","id":"motion"}}])");
+    model["clips"] = noveltea::core::json_access::parse(
+                         R"([{"clip":0,"clipAsset":{"kind":"asset","id":"motion"}}])")
+                         .value();
     const auto external = noveltea::cli::compiled_project_save_contract(document);
     CHECK(external != ik);
     model["clips"][0]["clipAsset"]["id"] = "other-motion";
@@ -178,25 +191,30 @@ TEST_CASE("Humanoid Save Contract preserves defaults and authoritative intent",
 TEST_CASE("Character Profile kind and blink defaults preserve the native and editor Save Contract",
           "[character][save-contract]")
 {
-    auto document = Json::parse(
-        read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-             "editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json"));
+    auto document =
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json"))
+            .value();
     auto& character = document["definitions"]["characters"][0];
     auto& profile = character["profiles"][0];
-    profile["animationClips"] = Json::parse(R"([
+    profile["animationClips"] = noveltea::core::json_access::parse(R"([
         {"id":"talk","clock":"gameplay","frames":[
           {"durationMs":100,"layers":[{"layerId":"body","visible":true}]}
         ]}
-    ])");
-    profile["automaticAnimations"] = Json::parse(R"({
+    ])")
+                                    .value();
+    profile["automaticAnimations"] = noveltea::core::json_access::parse(R"({
         "blink":null,"speaking":{"clipId":"talk","role":"body"}
-    })");
+    })")
+                                         .value();
     // Existing layered-2d hash from compiled-project-wire.test.ts.
     CHECK(noveltea::cli::compiled_project_save_contract(document) ==
           "sc2:45125e134c371ed112734043fdb402a5");
-    profile["automaticAnimations"] = Json::parse(R"({
+    profile["automaticAnimations"] = noveltea::core::json_access::parse(R"({
         "blink":{"clipId":"talk","role":"body","intervalMs":3000},"speaking":null
-    })");
+    })")
+                                         .value();
     const auto interval = noveltea::cli::compiled_project_save_contract(document);
     profile["kind"] = "layered-2d";
     profile["automaticAnimations"]["blink"]["mode"] = "interval";
@@ -213,23 +231,27 @@ TEST_CASE("Character Profile kind and blink defaults preserve the native and edi
     blink["doubleBlinkChance"] = 0.25;
     CHECK(noveltea::cli::compiled_project_save_contract(document) != random);
 
-    character["profiles"].push_back(Json::parse(R"({
+    character["profiles"].push_back(noveltea::core::json_access::parse(R"({
         "id":"world","kind":"model-3d","asset":{"kind":"asset","id":"hero-model"},
         "defaultPoseId":"idle","poses":[{"id":"idle","clip":"Idle","morphWeights":{"smile":0.4}}],
         "layerMasks":{"face":["Head"]},
         "automaticAnimations":{"blink":{"intervalMs":3000,"morphWeights":{"eye":1}},
                                "speaking":{"morphWeights":{"jaw":1}}}
-    })"));
-    auto& model = character["profiles"].back();
-    model["poses"][0]["nodeOverrides"]["Head"]["position"] = {0, 1, 0};
-    character["expressions"][0]["profiles"].push_back({{"profileId", "world"}, {"clip", "Smile"}});
-    character["gestures"] = Json::parse(R"([
+    })")
+                                        .value());
+    auto& model = (character["profiles"]).at((character["profiles"]).size() - 1);
+    model["poses"][0]["nodeOverrides"]["Head"]["position"] = jsoncons::json::array({0, 1, 0});
+    character["expressions"][0]["profiles"].push_back(
+        jsoncons::json::object({{"profileId", "world"}, {"clip", "Smile"}}));
+    character["gestures"] = noveltea::core::json_access::parse(R"([
         {"id":"wave","profiles":[{"profileId":"world","clip":"Wave","cues":[]}]}
-    ])");
-    character["idles"] = Json::parse(R"([
+    ])")
+                                .value();
+    character["idles"] = noveltea::core::json_access::parse(R"([
         {"id":"idle","kind":"bob","amplitude":0,"periodMs":1000,"clock":"gameplay",
          "profiles":[{"profileId":"world","clip":"Idle"}]}
-    ])");
+    ])")
+                             .value();
     const auto model_hash = noveltea::cli::compiled_project_save_contract(document);
     model["castShadows"] = true;
     model["receiveShadows"] = true;
@@ -237,7 +259,8 @@ TEST_CASE("Character Profile kind and blink defaults preserve the native and edi
     model["poses"][0]["rate"] = 1;
     model["poses"][0]["fadeMs"] = 0;
     model["poses"][0]["nodeOverrides"]["Head"]["mode"] = "replace";
-    character["expressions"][0]["profiles"].back()["fadeMs"] = 0;
+    (character["expressions"][0]["profiles"])
+        .at((character["expressions"][0]["profiles"]).size() - 1)["fadeMs"] = 0;
     character["gestures"][0]["profiles"][0]["fadeInMs"] = 0;
     character["gestures"][0]["profiles"][0]["fadeOutMs"] = 0;
     character["idles"][0]["profiles"][0]["mode"] = "override";
@@ -259,8 +282,10 @@ TEST_CASE("Character Profile kind and blink defaults preserve the native and edi
 TEST_CASE("Voice ducking timing bounds are strict in native authoring and compiled decoding")
 {
     auto document =
-        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
     const auto defaults = noveltea::core::decode_compiled_project(document);
     REQUIRE(defaults);
     const auto& policy = defaults.value().settings().audio.voice_ducking;
@@ -299,7 +324,8 @@ TEST_CASE("Voice ducking timing bounds are strict in native authoring and compil
         malformed["settings"]["audio"]["voiceDucking"][field] = invalid;
         CHECK_FALSE(noveltea::core::decode_compiled_project(malformed));
         auto edited = original;
-        edited.insert(insert, "      " + field + ": " + invalid.dump() + "\n");
+        edited.insert(insert,
+                      "      " + field + ": " + noveltea::core::json_access::dump(invalid) + "\n");
         write(manifest, edited);
         CHECK(disk_validate(project.root)["valid"] == false);
     }
@@ -311,12 +337,14 @@ TEST_CASE("Voice cue ducking composes with timed and attributed speech fields")
     using namespace noveltea::core::compiled;
     const auto golden = std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                         "editor/src/renderer/test/fixtures/compiled-project-golden";
-    auto scene = Json::parse(read(golden / "scene-program.json"));
+    auto scene = noveltea::core::json_access::parse(read(golden / "scene-program.json")).value();
     auto& instruction = scene["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
-    instruction.update({{"startMs", 125},
-                        {"speaker", {{"kind", "character"}, {"id", "hero"}}},
-                        {"speechSync", false},
-                        {"duck", false}});
+    const jsoncons::json instruction_fields = jsoncons::json::object(
+        {{"startMs", 125},
+         {"speaker", jsoncons::json::object({{"kind", "character"}, {"id", "hero"}})},
+         {"speechSync", false},
+         {"duck", false}});
+    instruction.merge_or_update(instruction_fields);
     const auto project = decode_compiled_project(scene);
     REQUIRE(project);
     const auto* opening = project.value().find_scene(SceneId::create("opening").value());
@@ -331,12 +359,15 @@ TEST_CASE("Voice cue ducking composes with timed and attributed speech fields")
     instruction["purpose"] = "sound-effect";
     CHECK_FALSE(decode_compiled_project(scene));
 
-    auto dialogue = Json::parse(read(golden / "canonical-vocabulary.json"));
+    auto dialogue =
+        noveltea::core::json_access::parse(read(golden / "canonical-vocabulary.json")).value();
     auto& cues =
         dialogue["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"][0]["cues"];
-    for (auto& value : cues)
+    const jsoncons::json cue_fields =
+        jsoncons::json::object({{"startMs", 125}, {"speechSync", false}, {"duck", false}});
+    for (auto& value : (cues).array_range())
         if (value["kind"] == "voice")
-            value.update({{"startMs", 125}, {"speechSync", false}, {"duck", false}});
+            value.merge_or_update(cue_fields);
     const auto decoded = decode_compiled_project(dialogue);
     REQUIRE(decoded);
     const auto* definition =
@@ -354,7 +385,7 @@ TEST_CASE("Voice cue ducking composes with timed and attributed speech fields")
         }
     }
     CHECK(found);
-    for (auto& value : cues)
+    for (auto& value : (cues).array_range())
         if (value["kind"] == "sound-effect")
             value["duck"] = false;
     CHECK_FALSE(decode_compiled_project(dialogue));
@@ -364,8 +395,10 @@ TEST_CASE("Controller compilation closes literal imports against pinned sources"
           "[stage][controller]")
 {
     auto document =
-        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
     const auto baseline = noveltea::cli::compiled_project_save_contract(document);
     // The unchanged Phase 3 golden retains its exact pre-Controller identity.
     CHECK(baseline == "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
@@ -376,19 +409,23 @@ TEST_CASE("Controller compilation closes literal imports against pinned sources"
     CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
 
     auto& scripts = document["resources"]["scripts"];
-    scripts.push_back({{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+    scripts.push_back(jsoncons::json::object(
+        {{"id", "controller"},
+         {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", R"lua(
         local helper = import("helper")
         ctx:spawn_sprite({asset = "entry-image"})
         ctx:spawn_sprite({asset = computed_asset})
-        )lua"}}}});
-    scripts.push_back(
+        )lua"}})}}));
+    scripts.push_back(jsoncons::json::object(
         {{"id", "helper"},
-         {"source", {{"kind", "project-file"}, {"path", "project:/scripts/helper.lua"}}}});
-    document["stages"].push_back(Json::parse(R"json({
+         {"source", jsoncons::json::object(
+                        {{"kind", "project-file"}, {"path", "project:/scripts/helper.lua"}})}}));
+    document["stages"].push_back(noveltea::core::json_access::parse(R"json({
         "id":"probe","space":"canvas-2d","nodes":[{"id":"root","controller":{
         "script":{"kind":"script","id":"controller"},
         "dependencies":{"assets":[{"kind":"asset","id":"dynamic-image"}]}}}]
-    })json"));
+    })json")
+                                     .value());
     Copy project(kMinimalProject);
     const std::string helper = R"lua(
         local parent = import("controller")
@@ -400,19 +437,25 @@ TEST_CASE("Controller compilation closes literal imports against pinned sources"
         ctx.input:is_action_down(computed_action)
     )lua";
     write(project.root / "scripts/helper.lua", helper);
-    Json revisions{{"scripts/helper.lua", noveltea::authoring::exact_source_revision(helper)}};
+    Json revisions =
+        Json::object({{"scripts/helper.lua", noveltea::authoring::exact_source_revision(helper)}});
     const auto reader = noveltea::cli::pinned_controller_source_reader(project.root, revisions);
-    const Json actions{{"move_left", {{"keyboard", {"left"}}}}};
+    const Json actions = Json::object(
+        {{"move_left", jsoncons::json::object({{"keyboard", jsoncons::json::array({"left"})}})}});
     noveltea::cli::infer_stage_controller_resources(document, scripts, reader, actions);
-    const auto& controller = document["stages"].back()["nodes"][0]["controller"];
+    const auto& controller =
+        (document["stages"]).at((document["stages"]).size() - 1)["nodes"][0]["controller"];
     CHECK(controller.at("requiresSpatial3D") == true);
-    CHECK(controller.at("inferredDependencies") == Json::parse(R"([
+    CHECK(controller.at("inferredDependencies") == (noveltea::core::json_access::parse(R"([
         {"assets":[{"kind":"asset","id":"entry-image"},{"kind":"asset","id":"helper-image"}],
          "audio":[{"kind":"asset","id":"helper-audio"}]}
     ])")
-                                                       .front());
-    CHECK(controller.at("dependencies") ==
-          Json::parse(R"({"assets":[{"kind":"asset","id":"dynamic-image"}]})"));
+                                                        .value())
+                                                       .at(0));
+    CHECK(
+        controller.at("dependencies") ==
+        noveltea::core::json_access::parse(R"({"assets":[{"kind":"asset","id":"dynamic-image"}]})")
+            .value());
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
     const std::string neutral = "return {}";
     write(project.root / "scripts/helper.lua", neutral);
@@ -420,7 +463,8 @@ TEST_CASE("Controller compilation closes literal imports against pinned sources"
     noveltea::cli::infer_stage_controller_resources(document, scripts, reader);
     CHECK_FALSE(controller.contains("requiresSpatial3D"));
     CHECK(controller.at("inferredDependencies") ==
-          Json::parse(R"({"assets":[{"kind":"asset","id":"entry-image"}]})"));
+          noveltea::core::json_access::parse(R"({"assets":[{"kind":"asset","id":"entry-image"}]})")
+              .value());
 }
 
 TEST_CASE("native project validation rejects unknown Controller action literals",
@@ -437,22 +481,22 @@ TEST_CASE("native project validation rejects unknown Controller action literals"
                       source);
     const auto validate = [&] {
         return disk_validate(project.root, "project-validate",
-                             {{"includeFontCoverageInputs", true},
-                              {"compactValidationResponse", true},
-                              {"finalizeSourceGenerationProof", true}});
+                             jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                                     {"compactValidationResponse", true},
+                                                     {"finalizeSourceGenerationProof", true}}));
     };
     const auto unknown = validate();
-    REQUIRE(unknown.value("ok", false));
+    REQUIRE(noveltea::core::json_access::value_or(unknown, "ok", false));
     CHECK(unknown["valid"] == false);
     REQUIRE(unknown.contains("downstreamDiagnostics"));
-    CHECK(unknown["downstreamDiagnostics"].dump().find("Unknown Input Action 'move_left'") !=
-          std::string::npos);
+    CHECK(noveltea::core::json_access::dump(unknown["downstreamDiagnostics"])
+              .find("Unknown Input Action 'move_left'") != std::string::npos);
     write(manifest, original_manifest + "\ninputActions:\n  move_left:\n    keyboard: [left]\n");
     const auto declared = validate();
-    REQUIRE(declared.value("ok", false));
+    REQUIRE(noveltea::core::json_access::value_or(declared, "ok", false));
     REQUIRE(declared.contains("downstreamDiagnostics"));
-    CHECK(declared["downstreamDiagnostics"].dump().find("Unknown Input Action 'move_left'") ==
-          std::string::npos);
+    CHECK(noveltea::core::json_access::dump(declared["downstreamDiagnostics"])
+              .find("Unknown Input Action 'move_left'") == std::string::npos);
     CHECK(declared["valid"] == true);
 }
 
@@ -463,9 +507,13 @@ TEST_CASE("working Drop Surface mask proofs follow overlays and tombstones", "[w
     const auto bytes = read(project.root / relative);
     const auto revision = noveltea::authoring::exact_source_revision(bytes);
     Json effective = Json::object();
-    effective["assets"]["white"]["data"] = {{"kind", "image"}, {"source", {{"path", relative}}}};
-    effective["stages"]["stage"]["data"]["nodes"] =
-        Json::array({{{"dropSurface", {{"mask", {{"$ref", {{"id", "white"}}}}}}}}});
+    effective["assets"]["white"]["data"] = jsoncons::json::object(
+        {{"kind", "image"}, {"source", jsoncons::json::object({{"path", relative}})}});
+    effective["stages"]["stage"]["data"]["nodes"] = Json::array({jsoncons::json::object(
+        {{"dropSurface",
+          jsoncons::json::object(
+              {{"mask", jsoncons::json::object(
+                            {{"$ref", jsoncons::json::object({{"id", "white"}})}})}})}})});
     std::map<std::string, std::string> revisions{{relative, revision}}, overlays;
     std::set<std::string> deletions;
     DropMaskInspectionCache cache;
@@ -518,7 +566,7 @@ TEST_CASE("native disk validation stays resident and proves edits without mutati
     REQUIRE(cold["cliDiagnostics"].size() == 2);
     REQUIRE(cold["cliDiagnostics"][0]["code"] == "AUTHORING_HOTSPOT_AUTHORING_TARGET_NONE");
     REQUIRE(cold["cliDiagnostics"][1]["code"] == "hotspot.authoring.target.none");
-    for (const auto& diagnostic : cold["cliDiagnostics"]) {
+    for (const auto& diagnostic : (cold["cliDiagnostics"]).array_range()) {
         REQUIRE(diagnostic["severity"] == "info");
         REQUIRE(diagnostic["path"] ==
                 "/interactables/custom-board/data/presentation/inputRegions/5/target");
@@ -572,9 +620,11 @@ TEST_CASE("native disk validation stays resident and proves edits without mutati
     write(source, original_script);
     REQUIRE(disk_validate(project.root)["valid"] == true);
     const auto has_code = [](const Json& snapshot, std::string_view code) {
-        return std::any_of(
-            snapshot.at("diagnostics").begin(), snapshot.at("diagnostics").end(),
-            [&](const Json& item) { return item.value("code", std::string{}) == code; });
+        return std::any_of((snapshot.at("diagnostics")).array_range().begin(),
+                           (snapshot.at("diagnostics")).array_range().end(), [&](const Json& item) {
+                               return noveltea::core::json_access::value_or(item, "code",
+                                                                            std::string{}) == code;
+                           });
     };
     write(source, original_script + "\nText.msg('missing.cache.test')\n");
     const auto missing_message = disk_validate(project.root);
@@ -596,9 +646,10 @@ TEST_CASE("native disk validation stays resident and proves edits without mutati
     const auto invalid_yaml = disk_validate(project.root);
     REQUIRE(invalid_yaml["valid"] == false);
     bool attributed = false;
-    for (const auto& diagnostic : invalid_yaml["diagnostics"])
+    for (const auto& diagnostic : (invalid_yaml["diagnostics"]).array_range())
         attributed |=
-            diagnostic.value("sourcePath", "") == "records/rooms/room-lifecycle-roundtrip.yaml";
+            noveltea::core::json_access::value_or(diagnostic, "sourcePath", std::string("")) ==
+            "records/rooms/room-lifecycle-roundtrip.yaml";
     REQUIRE(attributed);
     const auto repeated_invalid = disk_validate(project.root);
     REQUIRE(repeated_invalid["diagnostics"] == invalid_yaml["diagnostics"]);
@@ -618,8 +669,9 @@ TEST_CASE("native disk validation stays resident and proves edits without mutati
     const auto deleted_record = disk_validate(project.root);
     REQUIRE(deleted_record["ok"] == true);
     REQUIRE(deleted_record["warm"] == true);
-    for (const auto& diagnostic : deleted_record["diagnostics"])
-        REQUIRE(diagnostic.value("code", "") != "WORKSPACE_SOURCE_READ");
+    for (const auto& diagnostic : (deleted_record["diagnostics"]).array_range())
+        REQUIRE(noveltea::core::json_access::value_or(diagnostic, "code", std::string("")) !=
+                "WORKSPACE_SOURCE_READ");
     write(room, original_room);
     const auto recreated_record = disk_validate(project.root);
     REQUIRE(recreated_record["ok"] == true);
@@ -640,8 +692,8 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
     Copy project;
     const auto room = project.root / "records/rooms/feature-lab-home.yaml";
     const auto original = read(room);
-    const auto cold =
-        disk_validate(project.root, "project-validate", {{"includeFontCoverageInputs", true}});
+    const auto cold = disk_validate(project.root, "project-validate",
+                                    jsoncons::json::object({{"includeFontCoverageInputs", true}}));
     REQUIRE(cold["valid"] == true);
     auto edited = original;
     const auto label = edited.find("label: Feature Lab Home");
@@ -649,7 +701,8 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
     edited.replace(label, std::string("label: Feature Lab Home").size(), "label: Edited Home");
     write(room, edited);
     const auto changed =
-        disk_validate(project.root, "project-validate", {{"includeFontCoverageInputs", true}});
+        disk_validate(project.root, "project-validate",
+                      jsoncons::json::object({{"includeFontCoverageInputs", true}}));
     REQUIRE(changed["valid"] == true);
     REQUIRE(changed["warm"] == true);
     REQUIRE(changed["work"]["sessionAdmissions"] == cold["work"]["sessionAdmissions"]);
@@ -663,7 +716,7 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
     // A diagnostics-only source location update can reuse prior findings;
     // at most one diagnostic assembly is permitted for this single edit.
     REQUIRE(changed.at("work").contains("diagnosticAssemblies"));
-    REQUIRE(changed["work"]["diagnosticAssemblies"].get<unsigned>() <= 1);
+    REQUIRE(changed["work"]["diagnosticAssemblies"].as<unsigned>() <= 1);
     // The optimized resident now retains independently certified external
     // projections and skips the entire complete-Project assembly. No
     // assembly counters are emitted when that stage does not run.
@@ -681,13 +734,14 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
     REQUIRE(changed["cliDiagnostics"] == cold["cliDiagnostics"]);
     // An unrelated label edit must not admit a fresh Project or recursively
     // multiply source scans through nested full Project preparation.
-    REQUIRE(changed["work"]["sourceCaptures"].get<std::uint64_t>() <= 5);
+    REQUIRE(changed["work"]["sourceCaptures"].as<std::uint64_t>() <= 5);
     REQUIRE(changed["fontCoverageInputs"] == cold["fontCoverageInputs"]);
     REQUIRE(changed["materialCompilerPrograms"] == cold["materialCompilerPrograms"]);
     REQUIRE(changed["materialEffectiveInputs"] == cold["materialEffectiveInputs"]);
     const auto proof = [&]() {
-        return disk_validate(project.root, "validation-source-generation-proof",
-                             {{"expectedSourceGeneration", changed.at("sourceGeneration")}});
+        return disk_validate(
+            project.root, "validation-source-generation-proof",
+            jsoncons::json::object({{"expectedSourceGeneration", changed.at("sourceGeneration")}}));
     };
     const auto current = proof();
     REQUIRE(current["ok"] == true);
@@ -705,7 +759,8 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
                      "displayName: Changed Feature Lab");
     write(room, contents);
     const auto semantic =
-        disk_validate(project.root, "project-validate", {{"includeFontCoverageInputs", true}});
+        disk_validate(project.root, "project-validate",
+                      jsoncons::json::object({{"includeFontCoverageInputs", true}}));
     REQUIRE(semantic["valid"] == true);
     REQUIRE(semantic["work"]["localizationRebuilds"] == 1);
     REQUIRE(proof()["ok"] == false);
@@ -731,8 +786,9 @@ TEST_CASE("validation final proof rejects intervening disk changes on a minimal 
     REQUIRE(changed["warm"] == true);
     REQUIRE(changed["work"]["sessionAdmissions"] == cold["work"]["sessionAdmissions"]);
     const auto proof = [&]() {
-        return disk_validate(project.root, "validation-source-generation-proof",
-                             {{"expectedSourceGeneration", changed.at("sourceGeneration")}});
+        return disk_validate(
+            project.root, "validation-source-generation-proof",
+            jsoncons::json::object({{"expectedSourceGeneration", changed.at("sourceGeneration")}}));
     };
     const auto current = proof();
     REQUIRE(current["ok"] == true);
@@ -782,12 +838,12 @@ TEST_CASE("downstream validation aggregates independent failures and retains exa
 {
     Copy project("tests/projects/spatial-reference-a");
     const auto validate = [&] {
-        return disk_validate(
-            project.root, "project-validate",
-            {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
+        return disk_validate(project.root, "project-validate",
+                             jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                                     {"compactValidationResponse", true}}));
     };
     const auto has = [](const Json& result, std::string_view code) {
-        for (const auto& finding : result.at("downstreamDiagnostics"))
+        for (const auto& finding : (result.at("downstreamDiagnostics")).array_range())
             if (finding.at("code") == code)
                 return true;
         return false;
@@ -816,7 +872,7 @@ TEST_CASE("downstream validation aggregates independent failures and retains exa
                               "  distributionNotices:\n    - path: notes/missing.md\n");
     }
     const auto clean = validate();
-    INFO(clean.dump());
+    INFO(noveltea::core::json_access::dump(clean));
     REQUIRE(clean.at("semanticValid") == true);
     REQUIRE(clean.at("compiledEligible") == true);
     REQUIRE(clean.at("downstreamDiagnostics").empty());
@@ -846,7 +902,8 @@ TEST_CASE("downstream validation aggregates independent failures and retains exa
     CHECK(has(invalid_markup, "rich_text.invalid_tag"));
     CHECK(invalid_markup["work"]["spatialCompilerReuses"] == 0);
     CHECK(validate()["work"]["spatialCompilerReuses"] == 1);
-    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+    REQUIRE(
+        noveltea::core::json_access::value_or(disk_validate(project.root, "release"), "ok", false));
     CHECK(validate().at("downstreamDiagnostics") == invalid_markup.at("downstreamDiagnostics"));
     write(manifest, missing_notice);
     const auto mixed_markup = validate();
@@ -856,7 +913,7 @@ TEST_CASE("downstream validation aggregates independent failures and retains exa
 
     write(image, "corrupt but present");
     const auto mixed = validate();
-    INFO(mixed.dump());
+    INFO(noveltea::core::json_access::dump(mixed));
     REQUIRE(mixed.at("semanticValid") == true);
     REQUIRE(mixed.at("compiledEligible") == true);
     CHECK(has(mixed, "source.portable"));
@@ -870,7 +927,7 @@ TEST_CASE("downstream validation aggregates independent failures and retains exa
     REQUIRE(entrypoint != std::string::npos);
     write(manifest, missing_notice.substr(0, entrypoint));
     const auto without_entrypoint = validate();
-    INFO(without_entrypoint.dump());
+    INFO(noveltea::core::json_access::dump(without_entrypoint));
     REQUIRE(without_entrypoint.at("semanticValid") == true);
     REQUIRE(without_entrypoint.at("compiledEligible") == false);
     CHECK(has(without_entrypoint, "COMPILER_ENTRYPOINT_REQUIRED"));
@@ -886,11 +943,12 @@ TEST_CASE("downstream validation aggregates independent failures and retains exa
     write(image, image_bytes);
     write(manifest, manifest_text);
     const auto repaired = validate();
-    INFO(repaired.dump());
+    INFO(noveltea::core::json_access::dump(repaired));
     REQUIRE(repaired.at("semanticValid") == true);
     CHECK(repaired.at("downstreamDiagnostics").empty());
     CHECK(repaired["work"]["dropMaskInspections"] == 1);
-    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+    REQUIRE(
+        noveltea::core::json_access::value_or(disk_validate(project.root, "release"), "ok", false));
     const auto cold = validate();
     CHECK(cold.at("downstreamDiagnostics") == repaired.at("downstreamDiagnostics"));
 }
@@ -901,12 +959,12 @@ TEST_CASE("warm font coverage matches cold recomputation after a translation edi
     Copy project;
     const auto validate = [&]() {
         return disk_validate(project.root, "project-validate",
-                             {{"includeFontCoverageInputs", true}});
+                             jsoncons::json::object({{"includeFontCoverageInputs", true}}));
     };
     const auto initial = validate();
-    REQUIRE(initial.value("valid", false));
+    REQUIRE(noveltea::core::json_access::value_or(initial, "valid", false));
     const auto unchanged = validate();
-    REQUIRE(unchanged.value("valid", false));
+    REQUIRE(noveltea::core::json_access::value_or(unchanged, "valid", false));
     REQUIRE(unchanged.at("fontCoverageInputs") == initial.at("fontCoverageInputs"));
     REQUIRE(unchanged["work"]["fontInputReuses"] == 1);
     REQUIRE(unchanged["work"]["fontCoverageRuns"] == 0);
@@ -921,18 +979,20 @@ TEST_CASE("warm font coverage matches cold recomputation after a translation edi
     write(locale, text);
 
     const auto changed = validate();
-    REQUIRE(changed.value("valid", false));
+    REQUIRE(noveltea::core::json_access::value_or(changed, "valid", false));
     REQUIRE(changed["work"]["localizationRebuilds"] == 1);
     REQUIRE(changed["work"]["fontInputReuses"] == 0);
     // fr-CA inherits fr translations, so both locales consume this change.
     REQUIRE(changed["work"]["fontCoverageRuns"] == 2);
     REQUIRE(changed["work"]["fontCoverageReusedLocales"] > 0);
     REQUIRE(changed.at("fontCoverageInputs") != initial.at("fontCoverageInputs"));
-    REQUIRE(changed.at("fontCoverageInputs").dump().find("Salut, {name} !") != std::string::npos);
+    REQUIRE(noveltea::core::json_access::dump(changed.at("fontCoverageInputs"))
+                .find("Salut, {name} !") != std::string::npos);
 
-    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+    REQUIRE(
+        noveltea::core::json_access::value_or(disk_validate(project.root, "release"), "ok", false));
     const auto cold = validate();
-    REQUIRE(cold.value("valid", false));
+    REQUIRE(noveltea::core::json_access::value_or(cold, "valid", false));
     REQUIRE(cold.at("warm") == false);
     for (const auto* field :
          {"fontCoverageInputs", "materialCompilerPrograms", "materialEffectiveInputs",
@@ -977,8 +1037,9 @@ TEST_CASE("same-size binary Asset edits cannot reuse exact generation evidence",
     REQUIRE(changed["ok"] == true);
     REQUIRE(changed["valid"] == true);
     REQUIRE(changed["sourceGeneration"] != generation);
-    REQUIRE(disk_validate(project.root, "validation-source-generation-proof",
-                          {{"expectedSourceGeneration", generation}})["ok"] == false);
+    REQUIRE(disk_validate(
+                project.root, "validation-source-generation-proof",
+                jsoncons::json::object({{"expectedSourceGeneration", generation}}))["ok"] == false);
 }
 
 TEST_CASE("portable validation checks source paths without exporting unused revision maps",
@@ -992,14 +1053,15 @@ TEST_CASE("portable validation checks source paths without exporting unused revi
     const auto prepared =
         session->prepare_complete_working(session->snapshot().working_revision, {}, true);
     REQUIRE(prepared.accepted);
-    const auto admitted = Json::parse(prepared.complete_project_json);
+    const auto admitted =
+        noveltea::core::json_access::parse(prepared.complete_project_json).value();
     const auto check = [&] {
-        return native_project_bundle(
-            {{"action", "validation-source-check"}, {"admittedProject", admitted}}, session.get(),
-            project.root);
+        return native_project_bundle(jsoncons::json::object({{"action", "validation-source-check"},
+                                                             {"admittedProject", admitted}}),
+                                     session.get(), project.root);
     };
     const auto valid = check();
-    REQUIRE(valid.value("ok", false));
+    REQUIRE(noveltea::core::json_access::value_or(valid, "ok", false));
     REQUIRE_FALSE(valid.contains("sourceRevisions"));
     // Portable validation now returns its proven source-path membership
     // (without a revision map) so the resident can independently cache
@@ -1008,16 +1070,17 @@ TEST_CASE("portable validation checks source paths without exporting unused revi
     REQUIRE(valid.at("sourcePaths").is_array());
     REQUIRE_FALSE(valid.at("sourcePaths").empty());
     REQUIRE_FALSE(valid.contains("project"));
-    const auto pinned = native_project_bundle(
-        {{"action", "test-source-preparation"}, {"admittedProject", admitted}}, session.get(),
-        project.root);
-    REQUIRE(pinned.value("ok", false));
+    const auto pinned =
+        native_project_bundle(jsoncons::json::object({{"action", "test-source-preparation"},
+                                                      {"admittedProject", admitted}}),
+                              session.get(), project.root);
+    REQUIRE(noveltea::core::json_access::value_or(pinned, "ok", false));
     REQUIRE(pinned.contains("sourceRevisions"));
     REQUIRE(pinned.at("sourceRevisions").contains("project.yaml"));
 
-    const auto referenced_path = valid.at("sourcePaths").front().get<std::string>();
+    const auto referenced_path = (valid.at("sourcePaths")).at(0).as<std::string>();
     REQUIRE(std::filesystem::remove(project.root / referenced_path));
-    REQUIRE_FALSE(check().value("ok", false));
+    REQUIRE_FALSE(noveltea::core::json_access::value_or(check(), "ok", false));
 }
 
 TEST_CASE("localization projections reuse unchanged records and refresh changed Message inputs",
@@ -1028,14 +1091,14 @@ TEST_CASE("localization projections reuse unchanged records and refresh changed 
     auto session = noveltea::authoring::ProjectSession::open(project.root, error);
     REQUIRE(session != nullptr);
     REQUIRE(session->validate_project().valid);
-    const Json request{{"locale", "fr"}};
+    const Json request = Json::object({{"locale", "fr"}});
     // Font-coverage mode must use a distinct per-record cache key so it never
     // poisons subsequent full localization views on the same session.
     const auto font_only = native_project_localization_view(
-        {{"locale", "fr"}, {"forFontCoverage", true}}, *session, true);
-    REQUIRE(font_only.value("ok", false));
+        jsoncons::json::object({{"locale", "fr"}, {"forFontCoverage", true}}), *session, true);
+    REQUIRE(noveltea::core::json_access::value_or(font_only, "ok", false));
     const auto initial = native_project_localization_view(request, *session, true);
-    REQUIRE(initial.value("ok", false));
+    REQUIRE(noveltea::core::json_access::value_or(initial, "ok", false));
     REQUIRE(native_project_localization_view(request, *session, true) == initial);
     REQUIRE(session->localization_record_cache_hits() >= 200);
     REQUIRE(session->localization_source_path_cache_hits() >= 200);
@@ -1060,7 +1123,7 @@ TEST_CASE("localization projections reuse unchanged records and refresh changed 
     write(room, contents);
     REQUIRE(session->validate_project().valid);
     const auto changed = native_project_localization_view(request, *session, true);
-    REQUIRE(changed.value("ok", false));
+    REQUIRE(noveltea::core::json_access::value_or(changed, "ok", false));
     REQUIRE(changed != initial);
 
     // A fresh Project must produce the identical projection, not a stale
@@ -1130,7 +1193,7 @@ TEST_CASE("complete Project assembly reuses unchanged contributors across an ext
     REQUIRE(session->complete_project_assembly_work().second == 1);
     REQUIRE(session->complete_project_assembly_work().first >= 200);
     REQUIRE(session->complete_project_snapshot_reads() == 1);
-    const auto parsed = Json::parse(changed.complete_project_json);
+    const auto parsed = noveltea::core::json_access::parse(changed.complete_project_json).value();
     REQUIRE(parsed["rooms"]["feature-lab-home"]["label"] == "Complete Project Cache Edit");
     REQUIRE(changed.complete_project_json != cold.complete_project_json);
     auto fresh = noveltea::authoring::ProjectSession::open(project.root, error);
@@ -1138,7 +1201,7 @@ TEST_CASE("complete Project assembly reuses unchanged contributors across an ext
     REQUIRE(fresh->validate_project().valid);
     const auto rebuilt = prepare(*fresh);
     REQUIRE(rebuilt.accepted);
-    REQUIRE(Json::parse(rebuilt.complete_project_json) == parsed);
+    REQUIRE(noveltea::core::json_access::parse(rebuilt.complete_project_json).value() == parsed);
 }
 
 TEST_CASE("saved validation stage ledger reader scans header/stages and rejects corruption",
@@ -1147,10 +1210,12 @@ TEST_CASE("saved validation stage ledger reader scans header/stages and rejects 
     Copy project(kMinimalProject);
     const auto initial =
         disk_validate(project.root, "project-validate",
-                      {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
-    REQUIRE(initial.value("ok", false));
-    REQUIRE(initial.value("valid", false));
-    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+                      jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                              {"compactValidationResponse", true}}));
+    REQUIRE(noveltea::core::json_access::value_or(initial, "ok", false));
+    REQUIRE(noveltea::core::json_access::value_or(initial, "valid", false));
+    REQUIRE(
+        noveltea::core::json_access::value_or(disk_validate(project.root, "release"), "ok", false));
 
     const auto cache_path = project.root / ".noveltea/cache/authoring/native-clean-current.json";
     REQUIRE(std::filesystem::is_regular_file(cache_path));
@@ -1158,7 +1223,7 @@ TEST_CASE("saved validation stage ledger reader scans header/stages and rejects 
 
     const auto loaded = noveltea::authoring::read_saved_validation_stage_ledger(project.root);
     REQUIRE(loaded.has_value());
-    const auto parsed_stages = Json::parse(*loaded);
+    const auto parsed_stages = noveltea::core::json_access::parse(*loaded).value();
     REQUIRE(parsed_stages.is_object());
     REQUIRE(parsed_stages.contains("fonts"));
     REQUIRE(parsed_stages.contains("shaders"));
@@ -1166,31 +1231,31 @@ TEST_CASE("saved validation stage ledger reader scans header/stages and rejects 
     REQUIRE_FALSE(parsed_stages.at("projection").contains("fontCoverageInputs"));
 
     // Pretty-printed but semantically intact JSON still validates via fallback.
-    auto parsed_full = Json::parse(original);
-    write(cache_path, parsed_full.dump(2) + "\n");
+    auto parsed_full = noveltea::core::json_access::parse(original).value();
+    write(cache_path, noveltea::core::json_access::dump_pretty(parsed_full, 2) + "\n");
     const auto pretty_loaded =
         noveltea::authoring::read_saved_validation_stage_ledger(project.root);
     REQUIRE(pretty_loaded.has_value());
-    REQUIRE(Json::parse(*pretty_loaded) == parsed_stages);
+    REQUIRE(noveltea::core::json_access::parse(*pretty_loaded).value() == parsed_stages);
 
     // Corrupted stageRevision is rejected.
     auto bad_stage_rev = parsed_full;
     bad_stage_rev["stageRevision"] = "xxh3-128:00000000000000000000000000000000";
-    write(cache_path, bad_stage_rev.dump() + "\n");
+    write(cache_path, noveltea::core::json_access::dump(bad_stage_rev) + "\n");
     REQUIRE_FALSE(
         noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
 
     // Wrong projectRoot is rejected.
     auto wrong_root = parsed_full;
     wrong_root["projectRoot"] = project.root.parent_path().generic_string();
-    write(cache_path, wrong_root.dump() + "\n");
+    write(cache_path, noveltea::core::json_access::dump(wrong_root) + "\n");
     REQUIRE_FALSE(
         noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
 
     // Extra top-level key is rejected.
     auto extra_key = parsed_full;
     extra_key["unexpected"] = true;
-    write(cache_path, extra_key.dump() + "\n");
+    write(cache_path, noveltea::core::json_access::dump(extra_key) + "\n");
     REQUIRE_FALSE(
         noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
 
@@ -1219,10 +1284,12 @@ TEST_CASE("working validation hydrates cold Stage 1 read-only and reuses equival
     Copy project(kMinimalProject);
     const auto initial =
         disk_validate(project.root, "project-validate",
-                      {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
-    REQUIRE(initial.value("ok", false));
-    REQUIRE(initial.value("valid", false));
-    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+                      jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                              {"compactValidationResponse", true}}));
+    REQUIRE(noveltea::core::json_access::value_or(initial, "ok", false));
+    REQUIRE(noveltea::core::json_access::value_or(initial, "valid", false));
+    REQUIRE(
+        noveltea::core::json_access::value_or(disk_validate(project.root, "release"), "ok", false));
 
     const auto cache_path = project.root / ".noveltea/cache/authoring/native-clean-current.json";
     REQUIRE(std::filesystem::is_regular_file(cache_path));
@@ -1300,10 +1367,12 @@ TEST_CASE("working validation hydrates cold Stage 1 read-only and reuses equival
     write(manifest_path, manifest_yaml);
     const auto republished =
         disk_validate(project.root, "project-validate",
-                      {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
-    REQUIRE(republished.value("ok", false));
-    REQUIRE(republished.value("valid", false));
-    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+                      jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                              {"compactValidationResponse", true}}));
+    REQUIRE(noveltea::core::json_access::value_or(republished, "ok", false));
+    REQUIRE(noveltea::core::json_access::value_or(republished, "valid", false));
+    REQUIRE(
+        noveltea::core::json_access::value_or(disk_validate(project.root, "release"), "ok", false));
     const auto drifted = stale_editor->validate_working_project();
     REQUIRE_FALSE(drifted.valid);
     bool saw_manifest_conflict = false;

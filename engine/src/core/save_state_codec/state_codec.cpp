@@ -5,32 +5,34 @@
 namespace noveltea::core::save_state_codec {
 namespace {
 
-nlohmann::json encode_dynamic_occurrence(const InteractableState::DynamicRoomOccurrence& value)
+jsoncons::json encode_dynamic_occurrence(const InteractableState::DynamicRoomOccurrence& value)
 {
     if (const auto* legacy = std::get_if<RoomPlacementId>(&value.placement))
-        return {
-            {"room", value.room.text()}, {"kind", "room-placement"}, {"placement", legacy->text()}};
+        return jsoncons::json::object({{"room", value.room.text()},
+                                       {"kind", "room-placement"},
+                                       {"placement", legacy->text()}});
     const auto& drop = std::get<StageRootDropPlacement>(value.placement);
     const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&drop.mount_key.owner);
-    const nlohmann::json owner =
-        continuous
-            ? nlohmann::json{{"kind", "continuous-stage"}, {"stage", continuous->stage.text()}}
-            : nlohmann::json{{"kind", "room"}, {"room", value.room.text()}};
-    return {
-        {"room", value.room.text()},
-        {"kind", "stage-root"},
-        {"mountKey", {{"owner", owner}, {"slot", drop.mount_key.slot.text()}}},
-        {"stagePosition", {drop.stage_position.x, drop.stage_position.y, drop.stage_position.z}},
-        {"stageRotation",
-         {drop.stage_rotation.x, drop.stage_rotation.y, drop.stage_rotation.z,
-          drop.stage_rotation.w}},
-        {"scale", drop.scale},
-        {"painterOrder", drop.painter_order},
-        {"zpos", drop.zpos}};
+    const jsoncons::json owner =
+        continuous ? jsoncons::json::object(
+                         {{"kind", "continuous-stage"}, {"stage", continuous->stage.text()}})
+                   : jsoncons::json::object({{"kind", "room"}, {"room", value.room.text()}});
+    return jsoncons::json::object(
+        {{"room", value.room.text()},
+         {"kind", "stage-root"},
+         {"mountKey",
+          jsoncons::json::object({{"owner", owner}, {"slot", drop.mount_key.slot.text()}})},
+         {"stagePosition", jsoncons::json::array({drop.stage_position.x, drop.stage_position.y,
+                                                  drop.stage_position.z})},
+         {"stageRotation", jsoncons::json::array({drop.stage_rotation.x, drop.stage_rotation.y,
+                                                  drop.stage_rotation.z, drop.stage_rotation.w})},
+         {"scale", drop.scale},
+         {"painterOrder", drop.painter_order},
+         {"zpos", drop.zpos}});
 }
 
 std::optional<InteractableState::DynamicRoomOccurrence>
-decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_dynamic_occurrence(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     const auto* kind_value = d.member(value, "kind", pointer);
     const auto* room_value = d.member(value, "room", pointer);
@@ -86,7 +88,7 @@ decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_v
         d.error(k_variant, "Invalid durable Drop Surface mount owner.", op);
         return std::nullopt;
     }
-    const auto scalar = [&](const nlohmann::json& entry,
+    const auto scalar = [&](const jsoncons::json& entry,
                             std::string_view p) -> std::optional<float> {
         const auto number = d.finite_number(entry, p);
         if (!number)
@@ -107,7 +109,8 @@ decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_v
         }
         std::array<float, N> result{};
         for (std::size_t i = 0; i < N; ++i) {
-            auto number = scalar((*entry)[i], child(p, std::to_string(i)));
+            const auto* item = json_access::element(*entry, i);
+            auto number = item ? scalar(*item, child(p, std::to_string(i))) : std::nullopt;
             if (!number)
                 return std::nullopt;
             result[i] = *number;
@@ -135,21 +138,21 @@ decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_v
                                *zpos}};
 }
 
-nlohmann::json encode_character_location(const CharacterWorldLocation& location)
+jsoncons::json encode_character_location(const CharacterWorldLocation& location)
 {
     return std::visit(
-        [](const auto& item) -> nlohmann::json {
+        [](const auto& item) -> jsoncons::json {
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, compiled::UnplacedLocation>)
-                return {{"kind", "unplaced"}};
+                return jsoncons::json::object({{"kind", "unplaced"}});
             else
-                return {{"kind", "room"}, {"room", item.room.text()}};
+                return jsoncons::json::object({{"kind", "room"}, {"room", item.room.text()}});
         },
         location);
 }
 
 std::optional<CharacterWorldLocation>
-decode_character_location(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_character_location(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!value.is_object()) {
         d.error(k_type, "Expected a Character location object.", std::string(pointer));
@@ -208,7 +211,7 @@ std::string_view execution_relationship_name(ExecutionRelationship relationship)
 }
 
 std::optional<ExecutionRelationship>
-decode_execution_relationship(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_execution_relationship(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     auto name = d.string(value, pointer);
     if (!name)
@@ -248,7 +251,7 @@ std::string_view execution_state_name(ExecutionState state) noexcept
     return "running";
 }
 
-std::optional<ExecutionState> decode_execution_state(Decoder& d, const nlohmann::json& value,
+std::optional<ExecutionState> decode_execution_state(Decoder& d, const jsoncons::json& value,
                                                      std::string_view pointer)
 {
     auto name = d.string(value, pointer);
@@ -270,40 +273,41 @@ std::optional<ExecutionState> decode_execution_state(Decoder& d, const nlohmann:
     return std::nullopt;
 }
 
-nlohmann::json encode_room_visit(const std::optional<RoomVisitContext>& visit)
+jsoncons::json encode_room_visit(const std::optional<RoomVisitContext>& visit)
 {
     if (!visit)
-        return nullptr;
-    nlohmann::json entry_exit = nullptr;
+        return jsoncons::json::null();
+    jsoncons::json entry_exit = jsoncons::json::null();
     if (visit->entry_exit)
-        entry_exit = {{"room", visit->entry_exit->room.text()},
-                      {"exit", visit->entry_exit->exit_id.text()}};
-    return {{"room", visit->room.text()},
-            {"sourceRoom", visit->source_room ? nlohmann::json(visit->source_room->text())
-                                              : nlohmann::json(nullptr)},
-            {"entryExit", std::move(entry_exit)},
-            {"entryCause", room_entry_cause_name(visit->entry_cause)},
-            {"entrySequence", visit->entry_sequence},
-            {"visitIndex", visit->visit_index}};
+        entry_exit = jsoncons::json::object({{"room", visit->entry_exit->room.text()},
+                                             {"exit", visit->entry_exit->exit_id.text()}});
+    return jsoncons::json::object(
+        {{"room", visit->room.text()},
+         {"sourceRoom",
+          visit->source_room ? jsoncons::json(visit->source_room->text()) : jsoncons::json::null()},
+         {"entryExit", std::move(entry_exit)},
+         {"entryCause", room_entry_cause_name(visit->entry_cause)},
+         {"entrySequence", visit->entry_sequence},
+         {"visitIndex", visit->visit_index}});
 }
 
-nlohmann::json encode_gameplay_instance_ref(const GameplayInstanceRef& value)
+jsoncons::json encode_gameplay_instance_ref(const GameplayInstanceRef& value)
 {
     return std::visit(
-        [](const auto& id) -> nlohmann::json {
+        [](const auto& id) -> jsoncons::json {
             using T = std::decay_t<decltype(id)>;
             if constexpr (std::is_same_v<T, RoomId>)
-                return {{"kind", "room"}, {"id", id.text()}};
+                return jsoncons::json::object({{"kind", "room"}, {"id", id.text()}});
             else if constexpr (std::is_same_v<T, CharacterId>)
-                return {{"kind", "character"}, {"id", id.text()}};
+                return jsoncons::json::object({{"kind", "character"}, {"id", id.text()}});
             else
-                return {{"kind", "interactable"}, {"id", id.text()}};
+                return jsoncons::json::object({{"kind", "interactable"}, {"id", id.text()}});
         },
         value);
 }
 
 std::optional<GameplayInstanceRef>
-decode_gameplay_instance_ref(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_gameplay_instance_ref(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer, {"id", "kind"}))
         return std::nullopt;
@@ -328,25 +332,29 @@ decode_gameplay_instance_ref(Decoder& d, const nlohmann::json& value, std::strin
     return std::nullopt;
 }
 
-nlohmann::json encode_configuration_source(const RuntimeConfigurationSource& source)
+jsoncons::json encode_configuration_source(const RuntimeConfigurationSource& source)
 {
     return std::visit(
-        [](const auto& value) -> nlohmann::json {
+        [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, CompiledRoomConfigurationSource>)
-                return {{"kind", "room-definition"}, {"id", value.room.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "room-definition"}, {"id", value.room.text()}});
             else if constexpr (std::is_same_v<T, CompiledCharacterConfigurationSource>)
-                return {{"kind", "character-definition"}, {"id", value.character.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "character-definition"}, {"id", value.character.text()}});
             else if constexpr (std::is_same_v<T, CompiledInteractableConfigurationSource>)
-                return {{"kind", "interactable-definition"}, {"id", value.definition.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "interactable-definition"}, {"id", value.definition.text()}});
             else
-                return {{"kind", "archetype"}, {"id", value.archetype.text()}};
+                return jsoncons::json::object(
+                    {{"kind", "archetype"}, {"id", value.archetype.text()}});
         },
         source);
 }
 
 std::optional<RuntimeConfigurationSource>
-decode_configuration_source(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_configuration_source(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer, {"id", "kind"}))
         return std::nullopt;
@@ -385,7 +393,7 @@ decode_configuration_source(Decoder& d, const nlohmann::json& value, std::string
     return std::nullopt;
 }
 
-nlohmann::json encode_provenance(const RuntimeInstanceProvenance& provenance)
+jsoncons::json encode_provenance(const RuntimeInstanceProvenance& provenance)
 {
     std::string kind = "declared";
     switch (provenance.kind) {
@@ -402,16 +410,17 @@ nlohmann::json encode_provenance(const RuntimeInstanceProvenance& provenance)
         kind = "clone";
         break;
     }
-    return {{"kind", std::move(kind)},
-            {"archetype", provenance.archetype ? nlohmann::json(provenance.archetype->text())
-                                               : nlohmann::json(nullptr)},
-            {"source", provenance.source_instance
-                           ? encode_gameplay_instance_ref(*provenance.source_instance)
-                           : nlohmann::json(nullptr)}};
+    return jsoncons::json::object(
+        {{"kind", std::move(kind)},
+         {"archetype", provenance.archetype ? jsoncons::json(provenance.archetype->text())
+                                            : jsoncons::json::null()},
+         {"source", provenance.source_instance
+                        ? encode_gameplay_instance_ref(*provenance.source_instance)
+                        : jsoncons::json::null()}});
 }
 
 std::optional<std::vector<RuntimeRoomExitTargetOverride>>
-decode_room_exit_targets(Decoder& d, const nlohmann::json* value, std::string_view pointer)
+decode_room_exit_targets(Decoder& d, const jsoncons::json* value, std::string_view pointer)
 {
     if (!value || !value->is_array()) {
         d.error(k_type, "Expected an array.", std::string(pointer));
@@ -436,7 +445,7 @@ decode_room_exit_targets(Decoder& d, const nlohmann::json* value, std::string_vi
     return result;
 }
 
-std::optional<RuntimeInstanceProvenance> decode_provenance(Decoder& d, const nlohmann::json& value,
+std::optional<RuntimeInstanceProvenance> decode_provenance(Decoder& d, const jsoncons::json& value,
                                                            std::string_view pointer)
 {
     if (!d.object(value, pointer, {"archetype", "kind", "source"}))
@@ -478,7 +487,7 @@ std::optional<RuntimeInstanceProvenance> decode_provenance(Decoder& d, const nlo
                                      std::move(saved_source)};
 }
 
-std::optional<RoomEntryCause> decode_room_entry_cause(Decoder& d, const nlohmann::json& value,
+std::optional<RoomEntryCause> decode_room_entry_cause(Decoder& d, const jsoncons::json& value,
                                                       std::string_view pointer)
 {
     auto name = d.string(value, pointer);
@@ -495,7 +504,7 @@ std::optional<RoomEntryCause> decode_room_entry_cause(Decoder& d, const nlohmann
 }
 
 std::optional<std::optional<RoomVisitContext>>
-decode_room_visit(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+decode_room_visit(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (value.is_null())
         return std::optional<RoomVisitContext>{};
@@ -552,7 +561,7 @@ decode_room_visit(Decoder& d, const nlohmann::json& value, std::string_view poin
 } // namespace
 
 template<class T, class Function>
-std::optional<std::vector<T>> decode_array(Decoder& d, const nlohmann::json* value,
+std::optional<std::vector<T>> decode_array(Decoder& d, const jsoncons::json* value,
                                            std::string_view pointer, Function&& decode)
 {
     if (!value || !value->is_array()) {
@@ -570,153 +579,159 @@ std::optional<std::vector<T>> decode_array(Decoder& d, const nlohmann::json* val
     return result;
 }
 
-Result<nlohmann::json, Diagnostics> encode_save_state_impl(const CompiledProject& project,
+Result<jsoncons::json, Diagnostics> encode_save_state_impl(const CompiledProject& project,
                                                            const SaveState& save)
 {
     auto validation = validate_save_state_impl(project, save, {});
     if (!validation)
-        return Result<nlohmann::json, Diagnostics>::failure(validation.error());
-    nlohmann::json overrides = nlohmann::json::array();
+        return Result<jsoncons::json, Diagnostics>::failure(validation.error());
+    jsoncons::json overrides = jsoncons::json::array();
     for (const auto& value : save.property_overrides)
-        overrides.push_back({{"target", encode_property_target(value.target)},
-                             {"property", value.property.text()},
-                             {"value", encode_value(value.value)}});
-    nlohmann::json interactables = nlohmann::json::array();
+        overrides.push_back(
+            jsoncons::json::object({{"target", encode_property_target(value.target)},
+                                    {"property", value.property.text()},
+                                    {"value", encode_value(value.value)}}));
+    jsoncons::json interactables = jsoncons::json::array();
     for (const auto& value : save.interactables) {
-        nlohmann::json dynamic_room_occurrence = nullptr;
+        jsoncons::json dynamic_room_occurrence = jsoncons::json::null();
         if (value.dynamic_room_occurrence)
             dynamic_room_occurrence = encode_dynamic_occurrence(*value.dynamic_room_occurrence);
-        interactables.push_back({{"id", value.interactable.text()},
-                                 {"location", encode_location(value.location)},
-                                 {"enabled", value.enabled},
-                                 {"visible", value.visible},
-                                 {"quantity", value.quantity},
-                                 {"dynamicRoomOccurrence", std::move(dynamic_room_occurrence)}});
+        interactables.push_back(jsoncons::json::object(
+            {{"id", value.interactable.text()},
+             {"location", encode_location(value.location)},
+             {"enabled", value.enabled},
+             {"visible", value.visible},
+             {"quantity", value.quantity},
+             {"dynamicRoomOccurrence", std::move(dynamic_room_occurrence)}}));
     }
-    nlohmann::json characters = nlohmann::json::array();
+    jsoncons::json characters = jsoncons::json::array();
     for (const auto& value : save.characters)
-        characters.push_back({{"id", value.character.text()},
-                              {"location", encode_character_location(value.location)},
-                              {"enabled", value.enabled},
-                              {"visible", value.visible}});
-    nlohmann::json runtime_rooms = nlohmann::json::array();
+        characters.push_back(
+            jsoncons::json::object({{"id", value.character.text()},
+                                    {"location", encode_character_location(value.location)},
+                                    {"enabled", value.enabled},
+                                    {"visible", value.visible}}));
+    jsoncons::json runtime_rooms = jsoncons::json::array();
     for (const auto& value : save.runtime_rooms) {
-        nlohmann::json birth_exit_targets = nlohmann::json::array();
+        jsoncons::json birth_exit_targets = jsoncons::json::array();
         for (const auto& edit : value.birth_exit_target_overrides)
-            birth_exit_targets.push_back(
-                {{"exit", edit.exit.text()}, {"target", edit.target.text()}});
-        nlohmann::json structural_exit_targets = nlohmann::json::array();
+            birth_exit_targets.push_back(jsoncons::json::object(
+                {{"exit", edit.exit.text()}, {"target", edit.target.text()}}));
+        jsoncons::json structural_exit_targets = jsoncons::json::array();
         for (const auto& edit : value.structural_override_exit_target_overrides)
-            structural_exit_targets.push_back(
-                {{"exit", edit.exit.text()}, {"target", edit.target.text()}});
-        nlohmann::json exit_targets = nlohmann::json::array();
+            structural_exit_targets.push_back(jsoncons::json::object(
+                {{"exit", edit.exit.text()}, {"target", edit.target.text()}}));
+        jsoncons::json exit_targets = jsoncons::json::array();
         for (const auto& edit : value.exit_target_overrides)
-            exit_targets.push_back({{"exit", edit.exit.text()}, {"target", edit.target.text()}});
-        runtime_rooms.push_back(
+            exit_targets.push_back(jsoncons::json::object(
+                {{"exit", edit.exit.text()}, {"target", edit.target.text()}}));
+        runtime_rooms.push_back(jsoncons::json::object(
             {{"id", value.id.text()},
              {"declared", value.declared},
              {"birthSource", encode_configuration_source(value.birth_source)},
              {"structuralOverrideSource",
               value.structural_override_source
                   ? encode_configuration_source(*value.structural_override_source)
-                  : nlohmann::json(nullptr)},
+                  : jsoncons::json::null()},
              {"provenance", encode_provenance(value.provenance)},
              {"birthExitTargetOverrides", std::move(birth_exit_targets)},
              {"structuralOverrideExitTargetOverrides", std::move(structural_exit_targets)},
-             {"exitTargetOverrides", std::move(exit_targets)}});
+             {"exitTargetOverrides", std::move(exit_targets)}}));
     }
-    nlohmann::json runtime_characters = nlohmann::json::array();
+    jsoncons::json runtime_characters = jsoncons::json::array();
     for (const auto& value : save.runtime_characters)
-        runtime_characters.push_back(
+        runtime_characters.push_back(jsoncons::json::object(
             {{"id", value.id.text()},
              {"declared", value.declared},
              {"birthSource", encode_configuration_source(value.birth_source)},
              {"structuralOverrideSource",
               value.structural_override_source
                   ? encode_configuration_source(*value.structural_override_source)
-                  : nlohmann::json(nullptr)},
-             {"provenance", encode_provenance(value.provenance)}});
-    nlohmann::json runtime_interactables = nlohmann::json::array();
+                  : jsoncons::json::null()},
+             {"provenance", encode_provenance(value.provenance)}}));
+    jsoncons::json runtime_interactables = jsoncons::json::array();
     for (const auto& value : save.runtime_interactables)
-        runtime_interactables.push_back(
+        runtime_interactables.push_back(jsoncons::json::object(
             {{"id", value.id.text()},
              {"declared", value.declared},
              {"birthSource", encode_configuration_source(value.birth_source)},
              {"structuralOverrideSource",
               value.structural_override_source
                   ? encode_configuration_source(*value.structural_override_source)
-                  : nlohmann::json(nullptr)},
-             {"provenance", encode_provenance(value.provenance)}});
-    nlohmann::json runtime_world = {{"nextInstanceId", save.next_runtime_instance_id},
-                                    {"roomEntrySequence", save.room_entry_sequence},
-                                    {"rooms", std::move(runtime_rooms)},
-                                    {"characters", std::move(runtime_characters)},
-                                    {"interactables", std::move(runtime_interactables)}};
+                  : jsoncons::json::null()},
+             {"provenance", encode_provenance(value.provenance)}}));
+    jsoncons::json runtime_world =
+        jsoncons::json::object({{"nextInstanceId", save.next_runtime_instance_id},
+                                {"roomEntrySequence", save.room_entry_sequence},
+                                {"rooms", std::move(runtime_rooms)},
+                                {"characters", std::move(runtime_characters)},
+                                {"interactables", std::move(runtime_interactables)}});
 
-    nlohmann::json room_visits = nlohmann::json::array();
+    jsoncons::json room_visits = jsoncons::json::array();
     for (const auto& value : save.room_visits)
-        room_visits.push_back({{"room", value.room.text()}, {"count", value.count}});
-    nlohmann::json line_history = nlohmann::json::array();
+        room_visits.push_back(
+            jsoncons::json::object({{"room", value.room.text()}, {"count", value.count}}));
+    jsoncons::json line_history = jsoncons::json::array();
     for (const auto& value : save.dialogue_line_history)
-        line_history.push_back({{"dialogue", value.key.dialogue.text()},
-                                {"segment", value.key.segment.text()},
-                                {"count", value.count}});
-    nlohmann::json choice_history = nlohmann::json::array();
+        line_history.push_back(jsoncons::json::object({{"dialogue", value.key.dialogue.text()},
+                                                       {"segment", value.key.segment.text()},
+                                                       {"count", value.count}}));
+    jsoncons::json choice_history = jsoncons::json::array();
     for (const auto& value : save.dialogue_choice_history)
-        choice_history.push_back({{"dialogue", value.key.dialogue.text()},
-                                  {"edge", value.key.edge.text()},
-                                  {"count", value.count}});
-    nlohmann::json log = nlohmann::json::array();
+        choice_history.push_back(jsoncons::json::object({{"dialogue", value.key.dialogue.text()},
+                                                         {"edge", value.key.edge.text()},
+                                                         {"count", value.count}}));
+    jsoncons::json log = jsoncons::json::array();
     for (const auto& value : save.text_log)
         log.push_back(encode_text_log(project, value));
-    nlohmann::json timers = nlohmann::json::array();
+    jsoncons::json timers = jsoncons::json::array();
     for (const auto& value : save.logical_timers)
-        timers.push_back(
+        timers.push_back(jsoncons::json::object(
             {{"id", value.id.value},
              {"remainingMs", value.remaining.count()},
-             {"repeatMs", value.repeat_interval ? nlohmann::json(value.repeat_interval->count())
-                                                : nlohmann::json(nullptr)}});
-    nlohmann::json completions = nlohmann::json::array();
+             {"repeatMs", value.repeat_interval ? jsoncons::json(value.repeat_interval->count())
+                                                : jsoncons::json::null()}}));
+    jsoncons::json completions = jsoncons::json::array();
     for (const auto& value : save.pending_timer_completions)
-        completions.push_back({{"id", value.id.value}, {"occurrences", value.occurrences}});
-    nlohmann::json frames = nlohmann::json::array();
+        completions.push_back(
+            jsoncons::json::object({{"id", value.id.value}, {"occurrences", value.occurrences}}));
+    jsoncons::json frames = jsoncons::json::array();
     for (const auto& value : save.flow_stack)
         frames.push_back(encode_frame(value));
-    nlohmann::json detached_flows = nlohmann::json::array();
+    jsoncons::json detached_flows = jsoncons::json::array();
     for (const auto& value : save.detached_flows) {
-        nlohmann::json detached_frames = nlohmann::json::array();
+        jsoncons::json detached_frames = jsoncons::json::array();
         for (const auto& frame : value.flow_stack)
             detached_frames.push_back(encode_frame(frame));
         const char* owner = value.owner == compiled::DetachedSceneOwner::Flow ? "flow"
                             : value.owner == compiled::DetachedSceneOwner::ActiveRoom
                                 ? "active-room"
                                 : "runtime-session";
-        detached_flows.push_back(
+        detached_flows.push_back(jsoncons::json::object(
             {{"owner", owner},
              {"flowOwner",
-              value.flow_owner ? nlohmann::json(value.flow_owner->value) : nlohmann::json(nullptr)},
+              value.flow_owner ? jsoncons::json(value.flow_owner->value) : jsoncons::json::null()},
              {"roomEntrySequence", value.room_entry_sequence},
              {"flowStack", std::move(detached_frames)},
-             {"blocker", encode_blocker(value.blocker)}});
+             {"blocker", encode_blocker(value.blocker)}}));
     }
-    nlohmann::json execution_provenance = nlohmann::json::array();
+    jsoncons::json execution_provenance = jsoncons::json::array();
     for (const auto& value : save.execution_provenance) {
-        execution_provenance.push_back(
+        execution_provenance.push_back(jsoncons::json::object(
             {{"id", value.id},
-             {"activeFrame", value.active_frame ? nlohmann::json(value.active_frame->value)
-                                                : nlohmann::json(nullptr)},
-             {"parent", value.parent ? nlohmann::json(*value.parent) : nlohmann::json(nullptr)},
+             {"activeFrame", value.active_frame ? jsoncons::json(value.active_frame->value)
+                                                : jsoncons::json::null()},
+             {"parent", value.parent ? jsoncons::json(*value.parent) : jsoncons::json::null()},
              {"root", value.root},
              {"relationship", execution_relationship_name(value.relationship)},
-             {"source", value.source ? nlohmann::json(*value.source) : nlohmann::json(nullptr)},
-             {"state", execution_state_name(value.state)}});
+             {"source", value.source ? jsoncons::json(*value.source) : jsoncons::json::null()},
+             {"state", execution_state_name(value.state)}}));
     }
-    return Result<nlohmann::json, Diagnostics>::success(
+    return Result<jsoncons::json, Diagnostics>::success(jsoncons::json::object(
         {{"schema", std::string(k_schema)},
-         {"metadata",
-          {{"project", save.metadata.project.text()},
-           {"projectVersion", save.metadata.project_version},
-           {"saveContract", save.metadata.save_contract}}},
+         {"metadata", jsoncons::json::object({{"project", save.metadata.project.text()},
+                                              {"projectVersion", save.metadata.project_version},
+                                              {"saveContract", save.metadata.save_contract}})},
          {"playTimeMs", save.play_time.count()},
          {"randomState", save.random_state},
          {"runtimeWorld", std::move(runtime_world)},
@@ -735,10 +750,10 @@ Result<nlohmann::json, Diagnostics> encode_save_state_impl(const CompiledProject
          {"flowStack", std::move(frames)},
          {"blocker", encode_blocker(save.blocker)},
          {"detachedFlows", std::move(detached_flows)},
-         {"executionProvenance", std::move(execution_provenance)}});
+         {"executionProvenance", std::move(execution_provenance)}}));
 }
 
-Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json& document,
+Result<SaveState, Diagnostics> decode_save_state_wire_impl(const jsoncons::json& document,
                                                            std::string source_path)
 {
     Decoder d(std::move(source_path));
@@ -835,7 +850,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                                 : std::nullopt;
         saved_runtime_rooms = decode_array<SavedRuntimeRoomConfiguration>(
             d, rooms, "/runtimeWorld/rooms",
-            [&d](const nlohmann::json& value,
+            [&d](const jsoncons::json& value,
                  const std::string& pointer) -> std::optional<SavedRuntimeRoomConfiguration> {
                 if (!d.object(value, pointer,
                               {"id", "declared", "birthSource", "structuralOverrideSource",
@@ -890,7 +905,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
             });
         saved_runtime_characters = decode_array<SavedRuntimeCharacterConfiguration>(
             d, characters_value, "/runtimeWorld/characters",
-            [&d](const nlohmann::json& value,
+            [&d](const jsoncons::json& value,
                  const std::string& pointer) -> std::optional<SavedRuntimeCharacterConfiguration> {
                 if (!d.object(value, pointer,
                               {"id", "declared", "birthSource", "structuralOverrideSource",
@@ -930,7 +945,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
             });
         saved_runtime_interactables = decode_array<SavedRuntimeInteractableConfiguration>(
             d, interactables_value, "/runtimeWorld/interactables",
-            [&d](const nlohmann::json& value, const std::string& pointer)
+            [&d](const jsoncons::json& value, const std::string& pointer)
                 -> std::optional<SavedRuntimeInteractableConfiguration> {
                 if (!d.object(value, pointer,
                               {"id", "declared", "birthSource", "structuralOverrideSource",
@@ -976,7 +991,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
     }
     auto saved_overrides = decode_array<SavedPropertyOverride>(
         d, overrides, "/propertyOverrides",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<SavedPropertyOverride> {
             if (!d.object(value, pointer, {"property", "target", "value"}))
                 return std::nullopt;
@@ -995,7 +1010,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
         });
     auto saved_interactables = decode_array<InteractableState>(
         d, interactables, "/interactables",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<InteractableState> {
             if (!d.object(
                     value, pointer,
@@ -1041,7 +1056,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
         });
     auto saved_characters = decode_array<CharacterWorldState>(
         d, characters, "/characters",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<CharacterWorldState> {
             if (!d.object(value, pointer, {"id", "location", "enabled", "visible"}))
                 return std::nullopt;
@@ -1068,7 +1083,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                           : std::nullopt;
     auto saved_room_visits = decode_array<SavedRoomVisits>(
         d, room_visits, "/roomVisits",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<SavedRoomVisits> {
             if (!d.object(value, pointer, {"room", "count"}))
                 return std::nullopt;
@@ -1083,7 +1098,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
         });
     auto saved_line_history = decode_array<SavedDialogueLineHistory>(
         d, line_history, "/dialogueLineHistory",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<SavedDialogueLineHistory> {
             if (!d.object(value, pointer, {"dialogue", "segment", "count"}))
                 return std::nullopt;
@@ -1103,7 +1118,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
         });
     auto saved_choice_history = decode_array<SavedDialogueChoiceHistory>(
         d, choice_history, "/dialogueChoiceHistory",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<SavedDialogueChoiceHistory> {
             if (!d.object(value, pointer, {"dialogue", "edge", "count"}))
                 return std::nullopt;
@@ -1122,12 +1137,12 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                        : std::nullopt;
         });
     auto saved_log = decode_array<TextLogEntry>(
-        d, text_log, "/textLog", [&d](const nlohmann::json& value, const std::string& pointer) {
+        d, text_log, "/textLog", [&d](const jsoncons::json& value, const std::string& pointer) {
             return decode_text_log(d, value, pointer);
         });
     auto saved_timers = decode_array<SavedLogicalTimer>(
         d, timers, "/logicalTimers",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<SavedLogicalTimer> {
             if (!d.object(value, pointer, {"id", "remainingMs", "repeatMs"}))
                 return std::nullopt;
@@ -1162,7 +1177,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
         });
     auto saved_completions = decode_array<SavedLogicalTimerCompletion>(
         d, completions, "/pendingTimerCompletions",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<SavedLogicalTimerCompletion> {
             if (!d.object(value, pointer, {"id", "occurrences"}))
                 return std::nullopt;
@@ -1182,13 +1197,13 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                                   : std::nullopt;
     auto saved_mode = mode ? decode_mode(d, *mode, "/mode") : std::nullopt;
     auto saved_frames = decode_array<SavedFlowFrame>(
-        d, frames, "/flowStack", [&d](const nlohmann::json& value, const std::string& pointer) {
+        d, frames, "/flowStack", [&d](const jsoncons::json& value, const std::string& pointer) {
             return decode_frame(d, value, pointer);
         });
     auto saved_blocker = blocker ? decode_blocker(d, *blocker, "/blocker") : std::nullopt;
     auto saved_detached_flows = decode_array<SavedDetachedFlowExecution>(
         d, detached_flows, "/detachedFlows",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<SavedDetachedFlowExecution> {
             if (!d.object(value, pointer,
                           {"owner", "flowOwner", "roomEntrySequence", "flowStack", "blocker"}))
@@ -1226,7 +1241,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                                 : std::nullopt;
             auto saved_frames = decode_array<SavedFlowFrame>(
                 d, frames_value, child(pointer, "flowStack"),
-                [&d](const nlohmann::json& frame, const std::string& frame_pointer) {
+                [&d](const jsoncons::json& frame, const std::string& frame_pointer) {
                     return decode_frame(d, frame, frame_pointer);
                 });
             auto saved_blocker = blocker_value
@@ -1240,7 +1255,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
         });
     auto saved_execution_provenance = decode_array<SavedExecutionProvenance>(
         d, execution_provenance, "/executionProvenance",
-        [&d](const nlohmann::json& value,
+        [&d](const jsoncons::json& value,
              const std::string& pointer) -> std::optional<SavedExecutionProvenance> {
             if (!d.object(
                     value, pointer,
@@ -1275,7 +1290,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                 if (number)
                     active_frame = SavedFlowFrameId{*number};
             }
-            const auto decode_optional_id = [&](const nlohmann::json* field, std::string_view name,
+            const auto decode_optional_id = [&](const jsoncons::json* field, std::string_view name,
                                                 bool& ok) -> std::optional<std::uint64_t> {
                 ok = field != nullptr;
                 if (field == nullptr || field->is_null())
@@ -1346,7 +1361,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
 }
 
 Result<SaveState, Diagnostics> decode_save_state_impl(const CompiledProject& project,
-                                                      const nlohmann::json& document,
+                                                      const jsoncons::json& document,
                                                       std::string source_path)
 {
     // Compatibility is independent of the presentation wire shape. A retired

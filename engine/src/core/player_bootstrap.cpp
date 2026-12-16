@@ -10,7 +10,7 @@
 #include <cmath>
 #include <set>
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #define MINIZ_NO_ZLIB_APIS
 #if __has_include(<miniz/miniz.h>)
@@ -22,7 +22,7 @@
 namespace noveltea::core {
 namespace {
 
-using json = nlohmann::json;
+using json = jsoncons::json;
 constexpr std::string_view runtime_package_format = "noveltea.runtime-package";
 constexpr std::array<std::string_view, 10> known_capabilities = {
     "network.client", "external-url", "clipboard.read", "clipboard.write",   "gamepad",
@@ -49,16 +49,16 @@ bool exact_keys(const json& value, std::initializer_list<std::string_view> requi
         allowed.emplace(key);
     bool ok = true;
     for (auto key : required) {
-        if (!value.contains(std::string(key))) {
+        if (!value.contains(key)) {
             fail(result, PlayerBootstrapError::ConfigParse,
                  std::string(path) + "/" + std::string(key), "missing required field");
             ok = false;
         }
     }
-    for (const auto& [key, unused] : value.items()) {
-        if (!allowed.contains(key)) {
-            fail(result, PlayerBootstrapError::ConfigParse, std::string(path) + "/" + key,
-                 "unknown field");
+    for (const auto& entry : value.object_range()) {
+        if (!allowed.contains(std::string(entry.key()))) {
+            fail(result, PlayerBootstrapError::ConfigParse,
+                 std::string(path) + "/" + std::string(entry.key()), "unknown field");
             ok = false;
         }
     }
@@ -111,9 +111,10 @@ bool verify_manifest(std::span<const std::byte> bytes, PlayerBootstrapResult& re
              "package manifest cannot be read");
         return false;
     }
-    json manifest = json::parse(static_cast<const char*>(data),
-                                static_cast<const char*>(data) + size, nullptr, false);
+    const auto parsed_manifest =
+        json_access::parse(std::string_view(static_cast<const char*>(data), size));
     mz_free(data);
+    const json manifest = parsed_manifest ? *parsed_manifest : json::null();
     if (!manifest.is_object() ||
         json_access::value_or(manifest, "format", std::string()) != runtime_package_format ||
         json_access::value_or(manifest, "runtime_api_version", 0) != player_runtime_api_version) {
@@ -121,14 +122,14 @@ bool verify_manifest(std::span<const std::byte> bytes, PlayerBootstrapResult& re
              "unsupported runtime package manifest");
         return false;
     }
-    if (const auto features = manifest.find("required_features"); features != manifest.end()) {
+    if (const auto* features = json_access::member(manifest, "required_features")) {
         std::set<std::string> seen;
         if (!features->is_array() || features->empty()) {
             fail(result, PlayerBootstrapError::PackageContent, "/package/required_features",
                  "package compiled features must be a nonempty array");
             return false;
         }
-        for (const auto& entry : *features) {
+        for (const auto& entry : features->array_range()) {
             const auto feature = json_access::get_or<std::string>(entry, {});
             if (feature.empty() || !seen.insert(feature).second) {
                 fail(result, PlayerBootstrapError::PackageContent, "/package/required_features",
@@ -247,107 +248,103 @@ std::string sha256_hex(std::span<const std::byte> input)
 PlayerBootstrapResult parse_player_config(std::string_view text)
 {
     PlayerBootstrapResult result;
-    auto root = json::parse(text.begin(), text.end(), nullptr, false);
+    const auto parsed_root = json_access::parse(text);
+    const json root = parsed_root ? *parsed_root : json::null();
     if (!exact_keys(root,
                     {"format", "formatVersion", "displayName", "applicationId", "saveNamespace",
                      "versionName", "package", "capabilities", "display", "accessibility"},
                     {"defaultLocale", "assetMemory"}, result, ""))
         return result;
-    const auto format = root.find("format");
-    const auto format_version = root.find("formatVersion");
-    const auto display_name = root.find("displayName");
-    const auto application_id = root.find("applicationId");
-    const auto save_namespace = root.find("saveNamespace");
-    const auto version_name = root.find("versionName");
-    const auto package_it = root.find("package");
-    const auto display_it = root.find("display");
-    const auto accessibility_it = root.find("accessibility");
-    const auto capabilities = root.find("capabilities");
-    if (format == root.end() || !format->is_string() || format_version == root.end() ||
-        !format_version->is_number_integer() || display_name == root.end() ||
-        !display_name->is_string() || application_id == root.end() ||
-        !application_id->is_string() || save_namespace == root.end() ||
-        !save_namespace->is_string() || version_name == root.end() || !version_name->is_string() ||
-        package_it == root.end() || !package_it->is_object() || display_it == root.end() ||
-        !display_it->is_object() || accessibility_it == root.end() ||
-        !accessibility_it->is_object() || capabilities == root.end() || !capabilities->is_array()) {
+    const auto format = json_access::member_as<std::string>(root, "format");
+    const auto format_version = json_access::member_as<std::int64_t>(root, "formatVersion");
+    const auto display_name = json_access::member_as<std::string>(root, "displayName");
+    const auto application_id = json_access::member_as<std::string>(root, "applicationId");
+    const auto save_namespace = json_access::member_as<std::string>(root, "saveNamespace");
+    const auto version_name = json_access::member_as<std::string>(root, "versionName");
+    const auto* package_it = json_access::member(root, "package");
+    const auto* display_it = json_access::member(root, "display");
+    const auto* accessibility_it = json_access::member(root, "accessibility");
+    const auto* capabilities = json_access::member(root, "capabilities");
+    if (!format || !format_version || !display_name || !application_id || !save_namespace ||
+        !version_name || !package_it || !package_it->is_object() || !display_it ||
+        !display_it->is_object() || !accessibility_it || !accessibility_it->is_object() ||
+        !capabilities || !capabilities->is_array()) {
         fail(result, PlayerBootstrapError::ConfigParse, "",
              "player config fields have invalid types");
         return result;
     }
-    if (*format != "noveltea.player-config" ||
-        format_version->get<std::int64_t>() != player_runtime_api_version) {
+    if (*format != "noveltea.player-config" || *format_version != player_runtime_api_version) {
         fail(result, PlayerBootstrapError::ConfigParse, "/formatVersion",
              "unsupported player config format");
         return result;
     }
     auto& config = result.config;
-    config.display_name = display_name->get<std::string>();
-    config.application_id = application_id->get<std::string>();
-    config.save_namespace = save_namespace->get<std::string>();
-    config.version_name = version_name->get<std::string>();
-    if (const auto locale = root.find("defaultLocale"); locale != root.end()) {
-        if (!locale->is_string()) {
+    config.display_name = *display_name;
+    config.application_id = *application_id;
+    config.save_namespace = *save_namespace;
+    config.version_name = *version_name;
+    if (const auto* locale = json_access::member(root, "defaultLocale")) {
+        auto parsed_locale = json_access::get<std::string>(*locale);
+        if (!parsed_locale) {
             fail(result, PlayerBootstrapError::ConfigParse, "/defaultLocale", "expected string");
             return result;
         }
-        config.default_locale = locale->get<std::string>();
+        config.default_locale = std::move(*parsed_locale);
     }
     const auto& package = *package_it;
     if (!exact_keys(package, {"path", "sha256"}, {}, result, "/package"))
         return result;
-    const auto package_path = package.find("path");
-    const auto package_sha = package.find("sha256");
-    if (!package_path->is_string() || !package_sha->is_string()) {
+    const auto package_path = json_access::member_as<std::string>(package, "path");
+    const auto package_sha = json_access::member_as<std::string>(package, "sha256");
+    if (!package_path || !package_sha) {
         fail(result, PlayerBootstrapError::ConfigParse, "/package",
              "package fields have invalid types");
         return result;
     }
-    config.package_path = package_path->get<std::string>();
-    config.package_sha256 = package_sha->get<std::string>();
+    config.package_path = *package_path;
+    config.package_sha256 = *package_sha;
     const auto& display = *display_it;
     if (!exact_keys(display, {"referenceResolution", "worldRasterPolicy", "barColor"}, {}, result,
                     "/display"))
         return result;
-    const auto resolution = display.find("referenceResolution");
-    const auto raster_policy = display.find("worldRasterPolicy");
-    const auto bar_color = display.find("barColor");
-    if (resolution == display.end() || !resolution->is_object() || raster_policy == display.end() ||
-        !raster_policy->is_string() || bar_color == display.end() || !bar_color->is_string() ||
+    const auto* resolution = json_access::member(display, "referenceResolution");
+    const auto raster_policy = json_access::member_as<std::string>(display, "worldRasterPolicy");
+    const auto bar_color = json_access::member_as<std::string>(display, "barColor");
+    if (!resolution || !resolution->is_object() || !raster_policy || !bar_color ||
         !exact_keys(*resolution, {"width", "height"}, {}, result, "/display/referenceResolution"))
         return result;
-    const auto width = resolution->find("width");
-    const auto height = resolution->find("height");
-    if (!width->is_number_unsigned() || !height->is_number_unsigned()) {
+    const auto width = json_access::member_as<std::uint32_t>(*resolution, "width");
+    const auto height = json_access::member_as<std::uint32_t>(*resolution, "height");
+    if (!width || !height) {
         fail(result, PlayerBootstrapError::ConfigParse, "/display/referenceResolution",
              "expected unsigned dimensions");
         return result;
     }
-    config.display.reference_width = width->get<std::uint32_t>();
-    config.display.reference_height = height->get<std::uint32_t>();
-    config.display.world_raster_policy = raster_policy->get<std::string>();
-    config.display.bar_color = bar_color->get<std::string>();
+    config.display.reference_width = *width;
+    config.display.reference_height = *height;
+    config.display.world_raster_policy = *raster_policy;
+    config.display.bar_color = *bar_color;
     const auto& accessibility = *accessibility_it;
     if (!exact_keys(accessibility, {"uiScale", "textScale"}, {}, result, "/accessibility"))
         return result;
     const auto parse_scale_policy = [&](std::string_view name,
                                         PlayerAccessibilityScaleConfig& policy) -> bool {
-        const auto policy_it = accessibility.find(name);
+        const auto* policy_it = json_access::member(accessibility, name);
         const std::string path = "/accessibility/" + std::string(name);
-        if (policy_it == accessibility.end() || !policy_it->is_object() ||
+        if (!policy_it || !policy_it->is_object() ||
             !exact_keys(*policy_it, {"enabled", "minimum", "maximum"}, {}, result, path))
             return false;
-        const auto enabled = policy_it->find("enabled");
-        const auto minimum = policy_it->find("minimum");
-        const auto maximum = policy_it->find("maximum");
-        if (!enabled->is_boolean() || !minimum->is_number() || !maximum->is_number()) {
+        const auto enabled = json_access::member_as<bool>(*policy_it, "enabled");
+        const auto minimum = json_access::member_as<double>(*policy_it, "minimum");
+        const auto maximum = json_access::member_as<double>(*policy_it, "maximum");
+        if (!enabled || !minimum || !maximum) {
             fail(result, PlayerBootstrapError::ConfigParse, path,
                  "accessibility policy fields have invalid types");
             return false;
         }
-        policy.enabled = enabled->get<bool>();
-        policy.minimum = minimum->get<double>();
-        policy.maximum = maximum->get<double>();
+        policy.enabled = *enabled;
+        policy.minimum = *minimum;
+        policy.maximum = *maximum;
         if (!std::isfinite(policy.minimum) || !std::isfinite(policy.maximum) ||
             policy.minimum <= 0.0 || policy.maximum <= 0.0 || policy.minimum > policy.maximum ||
             (policy.enabled && (policy.minimum > 1.0 || policy.maximum < 1.0))) {
@@ -360,38 +357,38 @@ PlayerBootstrapResult parse_player_config(std::string_view text)
     if (!parse_scale_policy("uiScale", config.accessibility.ui_scale) ||
         !parse_scale_policy("textScale", config.accessibility.text_scale))
         return result;
-    if (const auto memory_it = root.find("assetMemory"); memory_it != root.end()) {
+    if (const auto* memory_it = json_access::member(root, "assetMemory")) {
         if (!memory_it->is_object() ||
             !exact_keys(*memory_it,
                         {"preset", "preparedCpuBytes", "gpuBytes", "audioBytes", "temporaryBytes",
                          "warmPreparedCpuBytes", "warmGpuBytes", "warmAudioBytes"},
                         {}, result, "/assetMemory"))
             return result;
-        const auto preset = memory_it->find("preset");
-        const auto prepared_cpu = memory_it->find("preparedCpuBytes");
-        const auto gpu = memory_it->find("gpuBytes");
-        const auto audio = memory_it->find("audioBytes");
-        const auto temporary = memory_it->find("temporaryBytes");
-        const auto warm_prepared_cpu = memory_it->find("warmPreparedCpuBytes");
-        const auto warm_gpu = memory_it->find("warmGpuBytes");
-        const auto warm_audio = memory_it->find("warmAudioBytes");
-        if (!preset->is_string() || !prepared_cpu->is_number_unsigned() ||
-            !gpu->is_number_unsigned() || !audio->is_number_unsigned() ||
-            !temporary->is_number_unsigned() || !warm_prepared_cpu->is_number_unsigned() ||
-            !warm_gpu->is_number_unsigned() || !warm_audio->is_number_unsigned()) {
+        const auto preset = json_access::member_as<std::string>(*memory_it, "preset");
+        const auto prepared_cpu =
+            json_access::member_as<std::uint64_t>(*memory_it, "preparedCpuBytes");
+        const auto gpu = json_access::member_as<std::uint64_t>(*memory_it, "gpuBytes");
+        const auto audio = json_access::member_as<std::uint64_t>(*memory_it, "audioBytes");
+        const auto temporary = json_access::member_as<std::uint64_t>(*memory_it, "temporaryBytes");
+        const auto warm_prepared_cpu =
+            json_access::member_as<std::uint64_t>(*memory_it, "warmPreparedCpuBytes");
+        const auto warm_gpu = json_access::member_as<std::uint64_t>(*memory_it, "warmGpuBytes");
+        const auto warm_audio = json_access::member_as<std::uint64_t>(*memory_it, "warmAudioBytes");
+        if (!preset || !prepared_cpu || !gpu || !audio || !temporary || !warm_prepared_cpu ||
+            !warm_gpu || !warm_audio) {
             fail(result, PlayerBootstrapError::ConfigParse, "/assetMemory",
                  "asset memory fields have invalid types");
             return result;
         }
         PlayerAssetMemoryConfig memory{
-            .preset = preset->get<std::string>(),
-            .prepared_cpu_bytes = prepared_cpu->get<std::uint64_t>(),
-            .gpu_bytes = gpu->get<std::uint64_t>(),
-            .audio_bytes = audio->get<std::uint64_t>(),
-            .temporary_bytes = temporary->get<std::uint64_t>(),
-            .warm_prepared_cpu_bytes = warm_prepared_cpu->get<std::uint64_t>(),
-            .warm_gpu_bytes = warm_gpu->get<std::uint64_t>(),
-            .warm_audio_bytes = warm_audio->get<std::uint64_t>(),
+            .preset = *preset,
+            .prepared_cpu_bytes = *prepared_cpu,
+            .gpu_bytes = *gpu,
+            .audio_bytes = *audio,
+            .temporary_bytes = *temporary,
+            .warm_prepared_cpu_bytes = *warm_prepared_cpu,
+            .warm_gpu_bytes = *warm_gpu,
+            .warm_audio_bytes = *warm_audio,
         };
         if (memory.preset != "low" && memory.preset != "balanced" && memory.preset != "high" &&
             memory.preset != "custom") {
@@ -421,13 +418,14 @@ PlayerBootstrapResult parse_player_config(std::string_view text)
                  "Warm audio ceiling must not exceed the audio residency ceiling");
         config.asset_memory = std::move(memory);
     }
-    for (const auto& capability : *capabilities) {
-        if (!capability.is_string()) {
+    for (const auto& capability : capabilities->array_range()) {
+        auto capability_text = json_access::get<std::string>(capability);
+        if (!capability_text) {
             fail(result, PlayerBootstrapError::ConfigParse, "/capabilities",
                  "expected string entries");
             return result;
         }
-        config.capabilities.push_back(json_access::get_or<std::string>(capability, {}));
+        config.capabilities.push_back(std::move(*capability_text));
     }
     if (config.display_name.empty() || config.application_id.empty() ||
         config.save_namespace.empty() || config.version_name.empty())

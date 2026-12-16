@@ -1,4 +1,5 @@
 #include "native_focused_preview_preparation.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "native_focused_room_projection.hpp"
 #include "pseudo_localization.hpp"
 
@@ -33,7 +34,8 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
 namespace fs = std::filesystem;
 using Limits = core::editor::FocusedEditorDocumentLimits;
 
@@ -59,61 +61,67 @@ std::vector<core::FeatureDependency> room_visual_roots(const Json& project,
 {
     const auto& definitions = project.at("definitions");
     const auto& rooms = definitions.at("rooms");
-    const auto room =
-        std::ranges::find_if(rooms, [&](const auto& value) { return value.at("id") == room_id; });
-    if (room == rooms.end())
+    const auto room = std::find_if(rooms.array_range().begin(), rooms.array_range().end(),
+                                   [&](const auto& value) { return value.at("id") == room_id; });
+    if (room == rooms.array_range().end())
         throw Failure(4, "Static Room is absent from the compiled initial world.");
     std::vector<core::FeatureDependency> roots;
     const auto append_animation_refs = [&](const auto& self, const Json& value) -> void {
         if (value.is_object()) {
-            if (value.value("kind", Json(nullptr)) == "animation" && value.contains("id")) {
-                auto id = core::AnimationId::create(value.at("id").get<std::string>());
+            if ((value.contains("kind") ? value.at("kind") : Json::null()) == "animation" &&
+                value.contains("id")) {
+                auto id = core::AnimationId::create(value.at("id").as<std::string>());
                 if (!id)
                     throw Failure(4, "Invalid compiled Room Animation reference.");
                 roots.emplace_back(id.value());
             }
-            for (const auto& [_, child] : value.items())
+            for (const auto& [_, child] : value.object_range())
                 self(self, child);
         } else if (value.is_array()) {
-            for (const auto& child : value)
+            for (const auto& child : value.array_range())
                 self(self, child);
         }
     };
     const auto& mounts = project.at("roomStageMounts").at(room_id);
     std::set<std::string> characters, instances, interactables;
-    for (const auto& mount : mounts) {
-        const auto identity = mount.at("stage").at("id").get<std::string>();
+    for (const auto& mount : mounts.array_range()) {
+        const auto identity = mount.at("stage").at("id").as<std::string>();
         auto id =
             identity.starts_with("room:")
-                ? core::StageId::create_inline_stage(room_id, mount.at("slotId").get<std::string>())
+                ? core::StageId::create_inline_stage(room_id, mount.at("slotId").as<std::string>())
                 : core::StageId::create(identity);
         if (!id || id.value().text() != identity)
             throw Failure(4, "Invalid compiled Room Stage reference.");
         roots.emplace_back(id.value());
         const auto& stages = project.at("stages");
-        const auto stage = std::ranges::find_if(
-            stages, [&](const auto& value) { return value.at("id") == identity; });
-        if (stage == stages.end())
+        const auto stage =
+            std::find_if(stages.array_range().begin(), stages.array_range().end(),
+                         [&](const auto& value) { return value.at("id") == identity; });
+        if (stage == stages.array_range().end())
             throw Failure(4, "Missing compiled Room Stage.");
-        for (const auto& cast : stage->value("cast", Json::array()))
-            characters.insert(cast.at("character").at("id").get<std::string>());
-        for (const auto& claim : mount.value("slotClaims", Json::array()))
-            for (const auto& occupant : claim.value("occupants", Json::array()))
-                instances.insert(occupant.at("interactable").at("id").get<std::string>());
+        const Json stage_cast = stage->contains("cast") ? stage->at("cast") : Json(Json::array());
+        for (const auto& cast : stage_cast.array_range())
+            characters.insert(cast.at("character").at("id").as<std::string>());
+        if (mount.contains("slotClaims"))
+            for (const auto& claim : mount.at("slotClaims").array_range())
+                if (claim.contains("occupants"))
+                    for (const auto& occupant : claim.at("occupants").array_range())
+                        instances.insert(occupant.at("interactable").at("id").as<std::string>());
     }
     const auto located_in_room = [&](const Json& location) {
-        return location.value("kind", "") == "room" && location.at("room").at("id") == room_id;
+        return json_access::value_or(location, "kind", std::string("")) == "room" &&
+               location.at("room").at("id") == room_id;
     };
-    for (const auto& character : definitions.at("characters"))
-        if (characters.contains(character.at("id").get<std::string>()) ||
+    for (const auto& character : definitions.at("characters").array_range())
+        if (characters.contains(character.at("id").as<std::string>()) ||
             located_in_room(character.at("initialWorldState").at("location")))
             append_animation_refs(append_animation_refs, character);
-    for (const auto& instance : project.at("interactableInstances"))
-        if (instances.contains(instance.at("id").get<std::string>()) ||
+    for (const auto& instance : project.at("interactableInstances").array_range())
+        if (instances.contains(instance.at("id").as<std::string>()) ||
             located_in_room(instance.at("location")))
-            interactables.insert(instance.at("definition").at("id").get<std::string>());
-    for (const auto& definition : definitions.at("interactables"))
-        if (interactables.contains(definition.at("id").get<std::string>()))
+            interactables.insert(instance.at("definition").at("id").as<std::string>());
+    for (const auto& definition : definitions.at("interactables").array_range())
+        if (interactables.contains(definition.at("id").as<std::string>()))
             append_animation_refs(append_animation_refs, definition.at("presentation"));
     return roots;
 }
@@ -226,8 +234,8 @@ void write_bytes(const fs::path& root, const std::string& path, std::string_view
 std::pair<std::uint32_t, std::uint32_t> output_extent(const Json& reference,
                                                       const FocusedStageOptions& options)
 {
-    const auto rw = reference.at("width").get<std::uint64_t>();
-    const auto rh = reference.at("height").get<std::uint64_t>();
+    const auto rw = reference.at("width").as<std::uint64_t>();
+    const auto rh = reference.at("height").as<std::uint64_t>();
     if (!rw || !rh || rw > 10'000 || rh > 10'000 ||
         (options.width && (!*options.width || *options.width > 8192)) ||
         (options.height && (!*options.height || *options.height > 8192)))
@@ -267,16 +275,15 @@ Json audition_initial_clips(const Json& value, bool allow_clock = false)
 {
     if (!value.is_array() || value.size() > core::model_limits::clips)
         throw Failure(4, "Invalid Model audition layers.");
-    auto clips = Json::array();
-    for (auto layer : value) {
+    Json clips = Json::array();
+    for (auto layer : value.array_range()) {
         if (!layer.is_object() || !layer.contains("clip") || !layer.at("clip").is_string() ||
-            layer.at("clip").get_ref<const std::string&>().empty() ||
-            layer.at("clip").get_ref<const std::string&>().size() > 1024 ||
-            !layer.contains("layer") || !layer.at("layer").is_number_integer() ||
-            layer.at("layer").get<double>() < 0 ||
-            layer.at("layer").get<double>() >= core::model_layer_count)
+            layer.at("clip").as_string_view().empty() ||
+            layer.at("clip").as_string_view().size() > 1024 || !layer.contains("layer") ||
+            !layer.at("layer").is_int64() || layer.at("layer").as<double>() < 0 ||
+            layer.at("layer").as<double>() >= core::model_layer_count)
             throw Failure(4, "Invalid Model audition layer.");
-        for (const auto& [field, sample] : layer.items()) {
+        for (const auto& [field, sample] : layer.object_range()) {
             if (field == "clip" || field == "layer")
                 continue;
             if (field == "mode" && (sample == "override" || sample == "additive"))
@@ -286,24 +293,23 @@ Json audition_initial_clips(const Json& value, bool allow_clock = false)
             if (field == "loopMode" &&
                 (sample == "once" || sample == "loop" || sample == "ping-pong"))
                 continue;
-            if (field == "weight" && sample.is_number() && sample.get<double>() >= 0 &&
-                sample.get<double>() <= 1)
+            if (field == "weight" && sample.is_number() && sample.as<double>() >= 0 &&
+                sample.as<double>() <= 1)
                 continue;
-            if (field == "rate" && sample.is_number() && sample.get<double>() > 0 &&
-                sample.get<double>() <= 64)
+            if (field == "rate" && sample.is_number() && sample.as<double>() > 0 &&
+                sample.as<double>() <= 64)
                 continue;
-            if (field == "paused" && sample.is_boolean())
+            if (field == "paused" && sample.is_bool())
                 continue;
             if (field == "mask" && sample.is_array() &&
                 sample.size() <= core::model_limits::scene_nodes &&
-                std::ranges::all_of(sample, [](const auto& node) {
-                    return node.is_string() &&
-                           !node.template get_ref<const std::string&>().empty() &&
-                           node.template get_ref<const std::string&>().size() <= 1024;
+                std::ranges::all_of(sample.array_range(), [](const auto& node) {
+                    return node.is_string() && !node.as_string_view().empty() &&
+                           node.as_string_view().size() <= 1024;
                 }))
                 continue;
-            if (field == "fadeMs" && sample.is_number_integer() && sample.get<double>() >= 0 &&
-                sample.get<double>() <= 10000)
+            if (field == "fadeMs" && sample.is_int64() && sample.as<double>() >= 0 &&
+                sample.as<double>() <= 10000)
                 continue;
             throw Failure(4, "Invalid Model audition layer field: " + field);
         }
@@ -355,7 +361,7 @@ struct Staging {
             size > Limits{}.max_total_resource_bytes - resource_bytes ||
             manifest.size() >= Limits{}.max_resources)
             throw Failure(4, "Focused resource manifest exceeds size limit.");
-        const auto identity = entry.at("resourceId").get<std::string>();
+        const auto identity = entry.at("resourceId").as<std::string>();
         if (!resource_paths.emplace(path, identity).second)
             throw Failure(4, "Conflicting focused logical resource path: " + path);
     }
@@ -375,9 +381,9 @@ struct Staging {
                                            std::size_t max_bytes = Limits{}.max_resource_bytes)
     {
         const auto size_it = source_sizes.find(source_path);
-        const auto digest_it = source_digests.find(source_path);
-        if (size_it == source_sizes.end() || digest_it == source_digests.end() ||
-            !digest_it->is_string() || digest_it->get_ref<const std::string&>() == "absent") {
+        const auto* digest_it = json_access::member(source_digests, source_path);
+        if (size_it == source_sizes.end() || !digest_it || !digest_it->is_string() ||
+            digest_it->as_string_view() == "absent") {
             const auto bytes = read_bounded(checked_path(sources, source_path), max_bytes, 4);
             stage_resource(path, bytes, std::move(entry));
             return;
@@ -397,8 +403,7 @@ struct Staging {
             if (ec)
                 throw Failure(6, "Cannot stage private focused resource: " + path);
         }
-        record_resource_manifest(path, size, digest_it->get_ref<const std::string&>(),
-                                 std::move(entry));
+        record_resource_manifest(path, size, digest_it->as<std::string>(), std::move(entry));
     }
 };
 } // namespace
@@ -470,7 +475,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         owns_resources = fs::create_directory(staging.resources);
         if (!owns_sources || !owns_resources)
             throw Failure(6, "Cannot establish private focused resource directories.");
-        auto project = Json::parse(snapshot.project_json);
+        auto project = json_access::parse(snapshot.project_json).value();
         const bool standalone_model = options.subject == "model";
         const bool character = options.subject == "character";
         const bool animation = options.subject == "animation";
@@ -502,11 +507,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, "Empty humanoid override Stage Node path.");
             return result;
         };
-        Json gaze_override;
+        Json gaze_override = Json::null();
         if (options.gaze_target) {
             const std::string_view spec = *options.gaze_target;
             if (spec == "none" || spec == "camera")
-                gaze_override = {{"kind", spec == "none" ? "none" : "activeCamera"}};
+                gaze_override = Json::object({{"kind", spec == "none" ? "none" : "activeCamera"}});
             else if (spec.starts_with("world:")) {
                 auto point = spec.substr(6);
                 Json coordinates = Json::array();
@@ -524,7 +529,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     if (comma != point.npos)
                         point.remove_prefix(comma + 1);
                 }
-                gaze_override = {{"kind", "worldPoint"}, {"position", coordinates}};
+                gaze_override = Json::object({{"kind", "worldPoint"}, {"position", coordinates}});
             } else if (spec.starts_with("node:")) {
                 auto path = spec.substr(5);
                 Json instances = Json::array();
@@ -533,18 +538,18 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     instances.push_back(split_node_path(path.substr(0, split)));
                     path.remove_prefix(split + 2);
                 }
-                gaze_override = {
-                    {"kind", "stageNode"},
-                    {"address",
-                     {{"compositionInstances", instances}, {"terminal", split_node_path(path)}}}};
+                gaze_override = Json::object(
+                    {{"kind", "stageNode"},
+                     {"address", Json::object({{"compositionInstances", instances},
+                                               {"terminal", split_node_path(path)}})}});
             } else if (spec.starts_with("anchor:") &&
                        core::RoomAnchorId::create(std::string(spec.substr(7))))
-                gaze_override = {{"kind", "anchor"}, {"anchor", spec.substr(7)}};
+                gaze_override = Json::object({{"kind", "anchor"}, {"anchor", spec.substr(7)}});
             else
                 throw Failure(
                     4, "Expected --gaze-target none|camera|world:x,y,z|node:path|anchor:id.");
         }
-        Json vrma_override;
+        Json vrma_override = Json::null();
         if ((options.material_shape != "cube" && options.material_shape != "plane") ||
             (!material_preview && options.material_shape != "cube"))
             throw Failure(4, "Invalid focused Material preview shape.");
@@ -604,12 +609,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, "Invalid Stage Hotspot Focus origin or regions.");
             auto* nodes = &stage.at("nodes");
             Json* node = nullptr;
-            for (const auto& id : path) {
+            for (const auto& id : path.array_range()) {
                 if (!id.is_string() || !nodes || !nodes->is_array())
                     throw Failure(4, "Invalid Stage Hotspot Focus node path.");
-                auto found = std::ranges::find_if(
-                    *nodes, [&](const auto& item) { return item.at("id") == id; });
-                if (found == nodes->end())
+                auto found = std::find_if(nodes->array_range().begin(), nodes->array_range().end(),
+                                          [&](const auto& item) { return item.at("id") == id; });
+                if (found == nodes->array_range().end())
                     throw Failure(4, "Stage Hotspot Focus node no longer exists.");
                 node = &*found;
                 nodes = node->contains("children") ? &node->at("children") : nullptr;
@@ -628,21 +633,21 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 visual["motionId"] = focus.at("motionId");
             }
             std::set<std::string> ids;
-            for (const auto& region : regions) {
+            for (const auto& region : regions.array_range()) {
                 if (!region.is_object() || region.at("shape") == "box" ||
-                    !ids.insert(region.at("id").get<std::string>()).second ||
+                    !ids.insert(region.at("id").as<std::string>()).second ||
                     (storage == "single" && region.at("id") != node->at("id")))
                     throw Failure(4, "Invalid Stage Hotspot Focus region.");
             }
             const auto& selected = focus.at("selectedRegion");
             if (!selected.is_null() &&
-                (!selected.is_string() || !ids.contains(selected.get<std::string>())))
+                (!selected.is_string() || !ids.contains(selected.as<std::string>())))
                 throw Failure(4, "Unknown selected Stage Hotspot Focus region.");
             node->erase("inputRegion");
             node->erase("inputRegions");
             if (storage == "single") {
                 if (!regions.empty()) {
-                    auto region = regions.front();
+                    auto region = regions.at(0);
                     region.erase("id");
                     (*node)["inputRegion"] = std::move(region);
                 }
@@ -652,11 +657,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         }
         const auto& localization = project.at("localization");
         const auto locale = options.locale.empty()
-                                ? localization.at("defaultLocale").get<std::string>()
+                                ? localization.at("defaultLocale").as<std::string>()
                                 : options.locale;
         const bool pseudo = interactive && locale == authoring::pseudo_preview_locale;
         const auto physical_locale =
-            pseudo ? localization.at("sourceLocale").get<std::string>() : locale;
+            pseudo ? localization.at("sourceLocale").as<std::string>() : locale;
         if (!localization.at("locales").contains(physical_locale))
             throw Failure(4, "Unknown focused locale: " + locale);
         if (snapshot.locale != locale)
@@ -683,22 +688,25 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!staging.revisions.contains(path))
                 throw Failure(4, "Unpinned focused shader overlay: " + path);
 
-        Json source_identity{{"project", project}, {"sources", staging.source_digests}};
+        Json source_identity =
+            Json::object({{"project", project}, {"sources", staging.source_digests}});
         if (snapshot.inline_stage_origin)
             source_identity["inlineStageIdentity"] = options.id;
-        const auto source_revision = digest(source_identity.dump());
+        const auto source_revision = digest(json_access::dump(source_identity));
         // The private query world is source evidence, not part of the
         // authored presentation/resource compilation closure.
-        auto controller_query_project =
-            project.value("focusedControllerQueryProject", Json::object());
+        auto controller_query_project = (project.contains("focusedControllerQueryProject")
+                                             ? project.at("focusedControllerQueryProject")
+                                             : Json(Json::object()));
         project.erase("focusedControllerQueryProject");
-        const auto& settings = project.at("settings");
+        // Private preview records can relocate members of the sorted project object.
+        const auto settings = project.at("settings");
         const auto& display = settings.at("display");
-        const auto& reference =
-            animation ? project.at("animations").at(options.id).at("data").at("canvas")
-                      : display.at("referenceResolution");
-        auto [width, height] = interactive ? std::pair{reference.at("width").get<std::uint32_t>(),
-                                                       reference.at("height").get<std::uint32_t>()}
+        const auto reference = animation
+                                   ? project.at("animations").at(options.id).at("data").at("canvas")
+                                   : display.at("referenceResolution");
+        auto [width, height] = interactive ? std::pair{reference.at("width").as<std::uint32_t>(),
+                                                       reference.at("height").as<std::uint32_t>()}
                                            : output_extent(reference, options);
         std::string profile_name = "CLI static preview";
         if (interactive) {
@@ -728,7 +736,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!project.at("assets").contains(id))
                 throw Failure(4, "Unknown VRMA Asset: " + id, "model.clip_unavailable");
             const auto& asset = project.at("assets").at(id).at("data");
-            if (asset.value("kind", "") != "model")
+            if (json_access::value_or(asset, "kind", std::string{}) != "model")
                 throw Failure(4, "VRMA selection requires a Model Asset.",
                               "model.clip_unavailable");
             const auto prepared = prepare_pinned_model_asset(
@@ -743,64 +751,73 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (name.empty() || std::ranges::count(clips, name, &core::PreparedVrmaClip::name) != 1)
                 throw Failure(4, "Unknown or ambiguous VRMA clip: " + name,
                               "model.clip_unavailable");
-            vrma_override = {{"clip", name},
-                             {"clipAsset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}},
-                             {"loopMode", "once"}};
+            vrma_override = Json::object(
+                {{"clip", name},
+                 {"clipAsset",
+                  Json::object({{"$ref", Json::object({{"collection", "assets"}, {"id", id}})}})},
+                 {"loopMode", "once"}});
         }
-        const auto override_character =
-            [&](const std::string& id, const std::string& profile_id, const std::string& pose_id,
-                std::optional<std::string> expression_id = std::nullopt) {
-                auto effective = effective_focused_authoring_record(project, "characters", id);
-                auto& data = effective.at("data");
-                auto& profiles = data.at("profiles");
-                auto profile = std::ranges::find_if(
-                    profiles, [&](const auto& p) { return p.at("id") == profile_id; });
-                if (profile == profiles.end() || profile->value("kind", "layered-2d") != "model-3d")
-                    throw Failure(4, "Humanoid overrides require a model-3d Character Profile.");
-                if (!gaze_override.is_null())
-                    (*profile)["gaze"] = gaze_override;
-                if (!vrma_override.is_null()) {
-                    auto& poses = profile->at("poses");
-                    auto pose = std::ranges::find_if(
-                        poses, [&](const auto& p) { return p.at("id") == pose_id; });
-                    if (pose == poses.end())
-                        throw Failure(4, "Unknown Character Pose: " + pose_id);
-                    for (const auto& [key, value] : vrma_override.items())
-                        (*pose)[key] = value;
+        const auto override_character = [&](const std::string& id, const std::string& profile_id,
+                                            const std::string& pose_id,
+                                            std::optional<std::string> expression_id =
+                                                std::nullopt) {
+            auto effective = effective_focused_authoring_record(project, "characters", id);
+            auto& data = effective.at("data");
+            auto& profiles = data.at("profiles");
+            auto profile =
+                std::find_if(profiles.array_range().begin(), profiles.array_range().end(),
+                             [&](const auto& p) { return p.at("id") == profile_id; });
+            if (profile == profiles.array_range().end() ||
+                json_access::value_or(*profile, "kind", std::string("layered-2d")) != "model-3d")
+                throw Failure(4, "Humanoid overrides require a model-3d Character Profile.");
+            if (!gaze_override.is_null())
+                (*profile)["gaze"] = gaze_override;
+            if (!vrma_override.is_null()) {
+                auto& poses = profile->at("poses");
+                auto pose = std::find_if(poses.array_range().begin(), poses.array_range().end(),
+                                         [&](const auto& p) { return p.at("id") == pose_id; });
+                if (pose == poses.array_range().end())
+                    throw Failure(4, "Unknown Character Pose: " + pose_id);
+                for (const auto& [key, value] : vrma_override.object_range())
+                    (*pose)[key] = value;
+            }
+            auto& record = project.at("characters").at(id);
+            const bool inherited =
+                record.contains("archetype") && !record.at("archetype").is_null();
+            // Preserve archetype property inheritance in the private preview projection.
+            if (inherited)
+                record["archetypeOverrides"]["/data/profiles"] = profiles;
+            else
+                record["data"]["profiles"] = profiles;
+            if (!options.expression_weights.is_null()) {
+                auto& expressions = data.at("expressions");
+                auto expression =
+                    std::find_if(expressions.array_range().begin(), expressions.array_range().end(),
+                                 [&](const auto& item) {
+                                     return expression_id && item.at("id") == *expression_id;
+                                 });
+                if (expression == expressions.array_range().end())
+                    throw Failure(4, "Unknown Character Expression for humanoid audition.");
+                if (!expression->contains("profiles"))
+                    (*expression)["profiles"] = Json::array();
+                auto& mappings = expression->at("profiles");
+                if (mappings.is_null())
+                    mappings = Json::array();
+                auto mapping = std::find_if(
+                    mappings.array_range().begin(), mappings.array_range().end(),
+                    [&](const auto& item) { return item.at("profileId") == profile_id; });
+                if (mapping == mappings.array_range().end()) {
+                    mappings.push_back(Json::object({{"profileId", profile_id}, {"fadeMs", 0}}));
+                    mapping = std::prev(mappings.array_range().end());
                 }
-                auto& record = project.at("characters").at(id);
-                const bool inherited =
-                    record.contains("archetype") && !record.at("archetype").is_null();
-                // Preserve archetype property inheritance in the private preview projection.
+                (*mapping)["expressionWeights"] = options.expression_weights;
+                (*mapping)["fadeMs"] = 0;
                 if (inherited)
-                    record["archetypeOverrides"]["/data/profiles"] = profiles;
+                    record["archetypeOverrides"]["/data/expressions"] = expressions;
                 else
-                    record["data"]["profiles"] = profiles;
-                if (!options.expression_weights.is_null()) {
-                    auto& expressions = data.at("expressions");
-                    auto expression = std::ranges::find_if(expressions, [&](const auto& item) {
-                        return expression_id && item.at("id") == *expression_id;
-                    });
-                    if (expression == expressions.end())
-                        throw Failure(4, "Unknown Character Expression for humanoid audition.");
-                    auto& mappings = (*expression)["profiles"];
-                    if (mappings.is_null())
-                        mappings = Json::array();
-                    auto mapping = std::ranges::find_if(mappings, [&](const auto& item) {
-                        return item.at("profileId") == profile_id;
-                    });
-                    if (mapping == mappings.end()) {
-                        mappings.push_back({{"profileId", profile_id}, {"fadeMs", 0}});
-                        mapping = std::prev(mappings.end());
-                    }
-                    (*mapping)["expressionWeights"] = options.expression_weights;
-                    (*mapping)["fadeMs"] = 0;
-                    if (inherited)
-                        record["archetypeOverrides"]["/data/expressions"] = expressions;
-                    else
-                        record["data"]["expressions"] = expressions;
-                }
-            };
+                    record["data"]["expressions"] = expressions;
+            }
+        };
         // Static Character previews deliberately reuse the isolated Room
         // realization route. The synthetic cast is private to this prepared
         // document; neither the source records nor their proof are changed.
@@ -816,28 +833,31 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             std::string bootstrap = "character-preview-bootstrap";
             while (project["scripts"].contains(bootstrap))
                 bootstrap += "-preview";
-            project["scripts"][bootstrap] = {
-                {"id", bootstrap},
-                {"label", "Character preview bootstrap"},
-                {"data", {{"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}}}};
-            project["bootstrapModule"] = {{"$ref", {{"collection", "scripts"}, {"id", bootstrap}}}};
+            project["scripts"][bootstrap] = Json::object(
+                {{"id", bootstrap},
+                 {"label", "Character preview bootstrap"},
+                 {"data", Json::object({{"source", Json::object({{"kind", "inline-lua"},
+                                                                 {"source", "return {}"}})}})}});
+            project["bootstrapModule"] = Json::object(
+                {{"$ref", Json::object({{"collection", "scripts"}, {"id", bootstrap}})}});
             const auto effective =
                 effective_focused_authoring_record(project, "characters", options.id);
             const auto& data = effective.at("data");
             const auto& defaults = data.at("defaults");
             const auto profile_id =
-                options.character_profile.value_or(defaults.at("profileId").get<std::string>());
+                options.character_profile.value_or(defaults.at("profileId").as<std::string>());
             const auto& profiles = data.at("profiles");
-            const auto profile = std::ranges::find_if(
-                profiles, [&](const auto& item) { return item.at("id") == profile_id; });
-            if (profile == profiles.end())
+            const auto profile =
+                std::find_if(profiles.array_range().begin(), profiles.array_range().end(),
+                             [&](const auto& item) { return item.at("id") == profile_id; });
+            if (profile == profiles.array_range().end())
                 throw Failure(4, "Unknown Character Profile: " + profile_id);
             const auto pose_id =
-                options.character_pose.value_or(profile->at("defaultPoseId").get<std::string>());
+                options.character_pose.value_or(profile->at("defaultPoseId").as<std::string>());
             const auto expression_id = options.character_expression.value_or(
-                defaults.at("expressionId").get<std::string>());
+                defaults.at("expressionId").as<std::string>());
             const auto contains_id = [](const Json& values, const std::string& id) {
-                return std::ranges::any_of(values,
+                return std::ranges::any_of(values.array_range(),
                                            [&](const auto& item) { return item.at("id") == id; });
             };
             if (!contains_id(profile->at("poses"), pose_id))
@@ -847,28 +867,32 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (options.character_appearance &&
                 !contains_id(data.at("appearances"), *options.character_appearance))
                 throw Failure(4, "Unknown Character Appearance: " + *options.character_appearance);
-            const bool world = profile->value("kind", "layered-2d") == "model-3d";
+            const bool world =
+                json_access::value_or(*profile, "kind", std::string("layered-2d")) == "model-3d";
             if (!gaze_override.is_null() || !vrma_override.is_null() ||
                 !options.expression_weights.is_null())
                 override_character(options.id, profile_id, pose_id, expression_id);
             if (interactive && !world)
                 throw Failure(4, "Native Character audition requires a model-3d Profile.");
             if (options.character_idle &&
-                !contains_id(data.value("idles", Json::array()), *options.character_idle))
+                !contains_id((data.contains("idles") ? data.at("idles") : Json(Json::array())),
+                             *options.character_idle))
                 throw Failure(4, "Unknown Character Idle: " + *options.character_idle);
             if (options.character_gesture &&
-                !contains_id(data.value("gestures", Json::array()), *options.character_gesture))
+                !contains_id(
+                    (data.contains("gestures") ? data.at("gestures") : Json(Json::array())),
+                    *options.character_gesture))
                 throw Failure(4, "Unknown Character Gesture: " + *options.character_gesture);
-            Json camera, anchor{{"id", "actor-anchor"}};
+            Json camera, anchor = Json::object({{"id", "actor-anchor"}});
             if (world) {
-                const auto asset_id = profile->at("asset").at("$ref").at("id").get<std::string>();
+                const auto asset_id = profile->at("asset").at("$ref").at("id").as<std::string>();
                 const auto prepared = prepare_pinned_model_asset(
                     project.at("assets").at(asset_id).at("data"), staging.sources,
                     staging.revisions, "/assets/" + asset_id + "/data");
                 const auto& model = prepared.model;
                 std::optional<std::string> scene_name;
                 if (profile->contains("scene"))
-                    scene_name = profile->at("scene").get<std::string>();
+                    scene_name = profile->at("scene").as<std::string>();
                 const auto scene = core::resolve_model_scene(
                     prepared.binding_source, model.default_scene,
                     scene_name ? std::optional<std::string_view>{*scene_name} : std::nullopt);
@@ -881,9 +905,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 if (!pose || !pose.value().world_bounds)
                     throw Failure(4, "Character Model has no visible geometry.");
                 const auto& bounds = *pose.value().world_bounds;
-                const auto transform = profile->value("transform", Json::object());
-                const auto scale = transform.value("scale", std::array<double, 3>{1, 1, 1});
-                const auto position = transform.value("position", std::array<double, 3>{0, 0, 0});
+                const auto transform = (profile->contains("transform") ? profile->at("transform")
+                                                                       : Json(Json::object()));
+                const auto scale = transform.get_value_or<std::array<double, 3>>(
+                    "scale", std::array<double, 3>{1, 1, 1});
+                const auto position = transform.get_value_or<std::array<double, 3>>(
+                    "position", std::array<double, 3>{0, 0, 0});
                 // Fit a conservative sphere around the aligned Model origin,
                 // including rotation and nonuniform scale. Pose/Idle animation
                 // remains evaluated by the realizer, never baked into this fit.
@@ -895,70 +922,82 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 }
                 const auto distance = 3 * std::max(.001, std::sqrt(radius_squared)) *
                                       std::max(1.0, double(height) / width);
-                camera = {{"id", "camera"},
-                          {"transform",
-                           {{"position", {position[0], position[1], position[2] + distance}}}},
-                          {"camera",
-                           {{"projection", "perspective-3d"},
-                            {"fovDeg", 50},
-                            {"near", distance / 100},
-                            {"far", distance * 4}}}};
+                camera = Json::object(
+                    {{"id", "camera"},
+                     {"transform",
+                      Json::object({{"position", Json::array({position[0], position[1],
+                                                              position[2] + distance})}})},
+                     {"camera", Json::object({{"projection", "perspective-3d"},
+                                              {"fovDeg", 50},
+                                              {"near", distance / 100},
+                                              {"far", distance * 4}})}});
             } else {
-                camera = {{"id", "camera"},
-                          {"camera",
-                           {{"projection", "canvas-2d"},
-                            {"referenceSize", {reference.at("width"), reference.at("height")}}}}};
-                anchor["transform"] = {
-                    {"position",
-                     {reference.at("width").get<double>() / 2, reference.at("height"), 0}}};
+                camera = Json::object(
+                    {{"id", "camera"},
+                     {"camera",
+                      Json::object({{"projection", "canvas-2d"},
+                                    {"referenceSize", Json::array({reference.at("width"),
+                                                                   reference.at("height")})}})}});
+                anchor["transform"] =
+                    Json::object({{"position", Json::array({reference.at("width").as<double>() / 2,
+                                                            reference.at("height"), 0})}});
             }
-            Json cast{{"id", "preview-actor"},
-                      {"node", {"actor-anchor"}},
-                      {"character", {{"$ref", {{"collection", "characters"}, {"id", options.id}}}}},
-                      {"condition", {{"kind", "always"}}},
-                      {"profileId", profile_id},
-                      {"poseId", pose_id},
-                      {"expressionId", expression_id},
-                      {"visible", true}};
+            Json cast = Json::object(
+                {{"id", "preview-actor"},
+                 {"node", Json::array({"actor-anchor"})},
+                 {"character", Json::object({{"$ref", Json::object({{"collection", "characters"},
+                                                                    {"id", options.id}})}})},
+                 {"condition", Json::object({{"kind", "always"}})},
+                 {"profileId", profile_id},
+                 {"poseId", pose_id},
+                 {"expressionId", expression_id},
+                 {"visible", true}});
             if (options.character_appearance)
                 cast["appearanceId"] = *options.character_appearance;
             if (options.character_idle)
                 cast["idleId"] = *options.character_idle;
             const auto stage_id = options.id;
-            project["stages"][stage_id] = {{"id", stage_id},
-                                           {"label", "Character preview"},
-                                           {"data",
-                                            {{"kind", "stage"},
-                                             {"space", world ? "world-3d" : "canvas-2d"},
-                                             {"nodes", Json::array({camera, anchor})},
-                                             {"cast", Json::array({cast})}}}};
-            Json lifecycle{{"canEnter", {{"kind", "always"}}}, {"canLeave", {{"kind", "always"}}}};
+            project["stages"][stage_id] =
+                Json::object({{"id", stage_id},
+                              {"label", "Character preview"},
+                              {"data", Json::object({{"kind", "stage"},
+                                                     {"space", world ? "world-3d" : "canvas-2d"},
+                                                     {"nodes", Json::array({camera, anchor})},
+                                                     {"cast", Json::array({cast})}})}});
+            Json lifecycle = Json::object({{"canEnter", Json::object({{"kind", "always"}})},
+                                           {"canLeave", Json::object({{"kind", "always"}})}});
             for (const auto* field : {"beforeEnter", "afterEnter", "beforeLeave", "afterLeave",
                                       "onEnterRejected", "onLeaveRejected"})
                 lifecycle[field] = Json::array();
-            project["rooms"][options.id] = {
-                {"id", options.id},
-                {"label", "Character preview"},
-                {"traits", Json::array()},
-                {"localProperties", Json::array()},
-                {"data",
-                 {{"kind", "room"},
-                  {"displayName", "Character preview"},
-                  {"description",
-                   {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", ""}}}}},
-                  {"scriptHooks", Json::array()},
-                  {"exits", Json::array()},
-                  {"features", Json::array()},
-                  {"lifecycle", lifecycle},
-                  {"stages",
-                   Json::array(
-                       {{{"slotId", "preview"},
-                         {"stage", {{"$ref", {{"collection", "stages"}, {"id", stage_id}}}}}}})}}}};
+            project["rooms"][options.id] = Json::object(
+                {{"id", options.id},
+                 {"label", "Character preview"},
+                 {"traits", Json::array()},
+                 {"localProperties", Json::array()},
+                 {"data",
+                  Json::object(
+                      {{"kind", "room"},
+                       {"displayName", "Character preview"},
+                       {"description", Json::object({{"markup", "plain"},
+                                                     {"source", Json::object({{"kind", "inline"},
+                                                                              {"text", ""}})}})},
+                       {"scriptHooks", Json::array()},
+                       {"exits", Json::array()},
+                       {"features", Json::array()},
+                       {"lifecycle", lifecycle},
+                       {"stages",
+                        Json::array({Json::object(
+                            {{"slotId", "preview"},
+                             {"stage",
+                              Json::object({{"$ref", Json::object({{"collection", "stages"},
+                                                                   {"id", stage_id}})}})}})})}})}});
             // Character audition is independent of saved/initial world Location
             // or visibility. These values are private runtime initial state.
-            for (auto& [_, record] : project["characters"].items())
-                record["data"]["initialWorldState"] = {
-                    {"location", {{"kind", "unplaced"}}}, {"enabled", true}, {"visible", true}};
+            for (auto& record_entry : project["characters"].object_range())
+                record_entry.value()["data"]["initialWorldState"] =
+                    Json::object({{"location", Json::object({{"kind", "unplaced"}})},
+                                  {"enabled", true},
+                                  {"visible", true}});
         }
         std::optional<std::uint32_t> model_clip = options.model_clip;
         if (standalone_model) {
@@ -1011,15 +1050,18 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const double distance = radius * 3 * std::max(1.0, double(height) / width);
             const Json position =
                 Json::array({(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + distance});
-            const Json camera{{"id", "camera"},
-                              {"transform", {{"position", position}}},
-                              {"camera",
-                               {{"projection", "perspective-3d"},
-                                {"fovDeg", 50},
-                                {"near", distance / 100},
-                                {"far", distance * 3}}}};
-            Json object_node{{"id", "object"},
-                             {"model", {{"asset", {{"$ref", {{"id", options.id}}}}}}}};
+            const Json camera =
+                Json::object({{"id", "camera"},
+                              {"transform", Json::object({{"position", position}})},
+                              {"camera", Json::object({{"projection", "perspective-3d"},
+                                                       {"fovDeg", 50},
+                                                       {"near", distance / 100},
+                                                       {"far", distance * 3}})}});
+            Json object_node = Json::object(
+                {{"id", "object"},
+                 {"model",
+                  Json::object(
+                      {{"asset", Json::object({{"$ref", Json::object({{"id", options.id}})}})}})}});
             if (!gaze_override.is_null())
                 object_node["model"]["gaze"] = gaze_override;
             if (!vrma_override.is_null())
@@ -1030,20 +1072,19 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 if (!interactive || !options.model_scene ||
                     !options.model_preview_inputs.is_object())
                     throw Failure(4, "Model audition requires an interactive source-pinned scene.");
-                auto& attachment = object_node["model"];
+                auto& attachment = object_node.at("model");
                 const auto& inputs = options.model_preview_inputs;
-                for (const auto& [key, value] : inputs.items()) {
+                for (const auto& [key, value] : inputs.object_range()) {
                     if (key == "morphWeights" || key == "nodeVisibility") {
                         if (!value.is_object() ||
                             value.size() > (key == "morphWeights" ? 8192u : 512u))
                             throw Failure(4, "Invalid Model audition override map.");
-                        for (const auto& [selector, sample] : value.items())
+                        for (const auto& [selector, sample] : value.object_range())
                             if (selector.empty() || selector.size() > 1024 ||
                                 (key == "nodeVisibility"
-                                     ? !sample.is_boolean()
-                                     : !sample.is_number() ||
-                                           !std::isfinite(sample.get<double>()) ||
-                                           sample.get<double>() < -4 || sample.get<double>() > 4))
+                                     ? !sample.is_bool()
+                                     : !sample.is_number() || !std::isfinite(sample.as<double>()) ||
+                                           sample.as<double>() < -4 || sample.as<double>() > 4))
                                 throw Failure(4, "Invalid Model audition override.");
                         attachment[key] = value;
                     } else if (key == "layers") {
@@ -1056,9 +1097,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         throw Failure(4, "Unexpected Model audition input: " + key);
                 }
             }
-            project["stages"][local_id] = {
-                {"id", local_id},
-                {"data", {{"space", "world-3d"}, {"nodes", Json::array({camera, object_node})}}}};
+            project["stages"][local_id] = Json::object(
+                {{"id", local_id},
+                 {"data", Json::object({{"space", "world-3d"},
+                                        {"nodes", Json::array({camera, object_node})}})}});
         }
         if (options.subject == "stage") {
             auto& stage = project.at("stages").at(local_id).at("data");
@@ -1071,14 +1113,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             std::set<std::string> active_compositions;
             const auto visit = [&](const auto& self, const Json& nodes, Json path,
                                    Json instances) -> void {
-                for (const auto& node : nodes) {
+                for (const auto& node : nodes.array_range()) {
                     auto current = path;
                     current.push_back(node.at("id"));
                     if (node.contains("model"))
                         candidates.push_back({current, instances, std::nullopt});
                     if (node.contains("composition")) {
                         const auto id =
-                            node.at("composition").at("$ref").at("id").get<std::string>();
+                            node.at("composition").at("$ref").at("id").as<std::string>();
                         if (instances.size() >= core::max_stage_node_depth ||
                             !active_compositions.insert(id).second)
                             throw Failure(4, "Cyclic Composition in humanoid render target.");
@@ -1097,16 +1139,18 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (stage.contains("cast"))
                 for (std::size_t i = 0; i < stage.at("cast").size(); ++i) {
                     const auto& cast = stage.at("cast")[i];
-                    const auto id = cast.at("character").at("$ref").at("id").get<std::string>();
+                    const auto id = cast.at("character").at("$ref").at("id").as<std::string>();
                     const auto definition =
                         effective_focused_authoring_record(project, "characters", id);
                     const auto& data = definition.at("data");
-                    const auto profile = cast.value(
-                        "profileId", data.at("defaults").at("profileId").get<std::string>());
-                    if (std::ranges::any_of(data.at("profiles"), [&](const auto& item) {
-                            return item.at("id") == profile &&
-                                   item.value("kind", "layered-2d") == "model-3d";
-                        })) {
+                    const auto profile = json_access::value_or(
+                        cast, "profileId", data.at("defaults").at("profileId").as<std::string>());
+                    if (std::ranges::any_of(
+                            data.at("profiles").array_range(), [&](const auto& item) {
+                                return item.at("id") == profile &&
+                                       json_access::value_or(
+                                           item, "kind", std::string("layered-2d")) == "model-3d";
+                            })) {
                         stage_cast_room = !interactive;
                         candidates.push_back({cast.at("node"), Json::array(), i});
                     }
@@ -1130,8 +1174,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                      "occurrence; specify --target-node.");
                 const auto& candidate = candidates.front();
                 if (candidate.cast) {
-                    auto& cast = stage["cast"][*candidate.cast];
-                    const auto id = cast.at("character").at("$ref").at("id").get<std::string>();
+                    auto& cast = stage.at("cast").at(*candidate.cast);
+                    const auto id = cast.at("character").at("$ref").at("id").as<std::string>();
                     auto private_id = id + "-focused-override";
                     while (project["characters"].contains(private_id))
                         private_id += "-preview";
@@ -1142,24 +1186,26 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     const auto effective =
                         effective_focused_authoring_record(project, "characters", private_id);
                     const auto& data = effective.at("data");
-                    const auto profile_id = cast.value(
-                        "profileId", data.at("defaults").at("profileId").get<std::string>());
+                    const auto profile_id = json_access::value_or(
+                        cast, "profileId", data.at("defaults").at("profileId").as<std::string>());
                     const auto profile =
-                        std::ranges::find_if(data.at("profiles"), [&](const auto& item) {
-                            return item.at("id") == profile_id;
-                        });
+                        std::find_if(data.at("profiles").array_range().begin(),
+                                     data.at("profiles").array_range().end(),
+                                     [&](const auto& item) { return item.at("id") == profile_id; });
                     override_character(
                         private_id, profile_id,
-                        cast.value("poseId", profile->at("defaultPoseId").get<std::string>()));
+                        json_access::value_or(cast, "poseId",
+                                              profile->at("defaultPoseId").as<std::string>()));
                 } else {
                     const auto find_node = [](Json& nodes, const Json& path) -> Json& {
                         Json* node = nullptr;
                         auto* children = &nodes;
                         for (std::size_t i = 0; i < path.size(); ++i) {
                             const auto& id = path[i];
-                            auto found = std::ranges::find_if(
-                                *children, [&](const auto& item) { return item.at("id") == id; });
-                            if (found == children->end())
+                            auto found = std::find_if(
+                                children->array_range().begin(), children->array_range().end(),
+                                [&](const auto& item) { return item.at("id") == id; });
+                            if (found == children->array_range().end())
                                 throw Failure(4, "Humanoid override target no longer exists.");
                             node = &*found;
                             if (i + 1 < path.size())
@@ -1168,10 +1214,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         return *node;
                     };
                     auto* nodes = &stage.at("nodes");
-                    for (const auto& path : candidate.instances) {
+                    for (const auto& path : candidate.instances.array_range()) {
                         auto& instance = find_node(*nodes, path);
                         const auto id =
-                            instance.at("composition").at("$ref").at("id").get<std::string>();
+                            instance.at("composition").at("$ref").at("id").as<std::string>();
                         auto clone = id + "-focused-override";
                         while (project["compositions"].contains(clone))
                             clone += "-preview";
@@ -1179,7 +1225,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         record["id"] = clone;
                         project["compositions"][clone] = std::move(record);
                         instance["composition"]["$ref"]["id"] = clone;
-                        nodes = &project["compositions"][clone]["data"]["nodes"];
+                        nodes = &project.at("compositions").at(clone).at("data").at("nodes");
                     }
                     auto& attachment = find_node(*nodes, candidate.path).at("model");
                     if (!gaze_override.is_null())
@@ -1198,39 +1244,48 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 std::string bootstrap = "stage-preview-bootstrap";
                 while (project["scripts"].contains(bootstrap))
                     bootstrap += "-preview";
-                project["scripts"][bootstrap] = {
-                    {"id", bootstrap},
-                    {"label", "Stage preview bootstrap"},
-                    {"data", {{"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}}}};
-                project["bootstrapModule"] = {
-                    {"$ref", {{"collection", "scripts"}, {"id", bootstrap}}}};
-                Json lifecycle{{"canEnter", {{"kind", "always"}}},
-                               {"canLeave", {{"kind", "always"}}}};
+                project["scripts"][bootstrap] = Json::object(
+                    {{"id", bootstrap},
+                     {"label", "Stage preview bootstrap"},
+                     {"data",
+                      Json::object({{"source", Json::object({{"kind", "inline-lua"},
+                                                             {"source", "return {}"}})}})}});
+                project["bootstrapModule"] = Json::object(
+                    {{"$ref", Json::object({{"collection", "scripts"}, {"id", bootstrap}})}});
+                Json lifecycle = Json::object({{"canEnter", Json::object({{"kind", "always"}})},
+                                               {"canLeave", Json::object({{"kind", "always"}})}});
                 for (const auto* field : {"beforeEnter", "afterEnter", "beforeLeave", "afterLeave",
                                           "onEnterRejected", "onLeaveRejected"})
                     lifecycle[field] = Json::array();
-                project["rooms"][focused_room_id] = {
-                    {"id", focused_room_id},
-                    {"label", "Stage preview"},
-                    {"traits", Json::array()},
-                    {"localProperties", Json::array()},
-                    {"data",
-                     {{"kind", "room"},
-                      {"displayName", "Stage preview"},
-                      {"description",
-                       {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", ""}}}}},
-                      {"scriptHooks", Json::array()},
-                      {"exits", Json::array()},
-                      {"features", Json::array()},
-                      {"lifecycle", lifecycle},
-                      {"stages",
-                       Json::array(
-                           {{{"slotId", "preview"},
-                             {"stage",
-                              {{"$ref", {{"collection", "stages"}, {"id", local_id}}}}}}})}}}};
-                for (auto& [_, record] : project["characters"].items())
-                    record["data"]["initialWorldState"] = {
-                        {"location", {{"kind", "unplaced"}}}, {"enabled", true}, {"visible", true}};
+                project["rooms"][focused_room_id] = Json::object(
+                    {{"id", focused_room_id},
+                     {"label", "Stage preview"},
+                     {"traits", Json::array()},
+                     {"localProperties", Json::array()},
+                     {"data",
+                      Json::object(
+                          {{"kind", "room"},
+                           {"displayName", "Stage preview"},
+                           {"description",
+                            Json::object(
+                                {{"markup", "plain"},
+                                 {"source", Json::object({{"kind", "inline"}, {"text", ""}})}})},
+                           {"scriptHooks", Json::array()},
+                           {"exits", Json::array()},
+                           {"features", Json::array()},
+                           {"lifecycle", lifecycle},
+                           {"stages",
+                            Json::array({Json::object(
+                                {{"slotId", "preview"},
+                                 {"stage",
+                                  Json::object(
+                                      {{"$ref", Json::object({{"collection", "stages"},
+                                                              {"id", local_id}})}})}})})}})}});
+                for (auto& entry : project["characters"].object_range())
+                    entry.value()["data"]["initialWorldState"] =
+                        Json::object({{"location", Json::object({{"kind", "unplaced"}})},
+                                      {"enabled", true},
+                                      {"visible", true}});
                 if (options.camera) {
                     std::string_view path = *options.camera;
                     Json instances = Json::array();
@@ -1240,9 +1295,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         path.remove_prefix(split + 2);
                     }
                     const auto terminal = split_node_path(path);
-                    Json selected;
+                    Json selected = Json::null();
                     if (stage.contains("outputs")) {
-                        for (const auto& output : stage.at("outputs")) {
+                        for (const auto& output : stage.at("outputs").array_range()) {
                             const auto& address = output.at("camera");
                             if (address.at("terminal") != terminal ||
                                 address.at("compositionInstances") != instances)
@@ -1254,14 +1309,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         }
                     } else if (instances.empty() && terminal.size() == 1 &&
                                std::ranges::count_if(
-                                   stage.at("nodes"),
+                                   stage.at("nodes").array_range(),
                                    [](const auto& node) { return node.contains("camera"); }) == 1 &&
-                               std::ranges::any_of(stage.at("nodes"), [&](const auto& node) {
-                                   return node.contains("camera") && node.at("id") == terminal[0];
-                               })) {
-                        selected = {{"camera",
-                                     {{"compositionInstances", instances}, {"terminal", terminal}}},
-                                    {"target", {{"kind", "viewport"}}}};
+                               std::ranges::any_of(stage.at("nodes").array_range(),
+                                                   [&](const auto& node) {
+                                                       return node.contains("camera") &&
+                                                              node.at("id") == terminal[0];
+                                                   })) {
+                        selected = Json::object(
+                            {{"camera", Json::object({{"compositionInstances", instances},
+                                                      {"terminal", terminal}})},
+                             {"target", Json::object({{"kind", "viewport"}})}});
                     }
                     if (selected.is_null() || selected.at("target").at("kind") != "viewport")
                         throw Failure(4, "No unique authored viewport camera output: " +
@@ -1278,12 +1336,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             presentation_project["localization"]["assets"] = Json::object();
             presentation_project["localization"].erase("audioLocales");
             presentation_project["localization"]["defaultLocale"] = locale;
-            for (auto& [id, definition] : presentation_project["localization"]["locales"].items())
-                if (id != locale)
-                    definition["fontStack"] = Json::array();
+            for (auto& definition_entry :
+                 presentation_project["localization"]["locales"].object_range())
+                if (definition_entry.key() != locale)
+                    definition_entry.value()["fontStack"] = Json::array();
             // The synthetic entrypoint satisfies the compiled Project shape
             // but is never executed by the detached worker.
-            presentation_project["entrypoint"] = {{"kind", "room"}, {"id", focused_room_id}};
+            presentation_project["entrypoint"] =
+                Json::object({{"kind", "room"}, {"id", focused_room_id}});
             // The detached Room worker projects only the selected Room's
             // authored Stage stack; it never starts a gameplay Session.
             // Session mounts are not part of the focused resource closure.
@@ -1291,9 +1351,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             presentation_project["settings"]["titleScreen"]["titleImage"] = nullptr;
             presentation_project["settings"]["inventory"]["defaultLayout"] = nullptr;
             presentation_project["settings"]["interaction"]["defaultVerbMenuLayout"] = nullptr;
-            for (auto& [_, layout] :
-                 presentation_project["settings"]["ui"]["systemLayouts"].items())
-                layout = nullptr;
+            for (auto& layout :
+                 presentation_project["settings"]["ui"]["systemLayouts"].object_range())
+                layout.value() = nullptr;
             presentation_project["prefetchHints"] = Json::object();
         }
         auto resources = lower_static_authoring_resources(presentation_project);
@@ -1305,7 +1365,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // Keep all locale definitions for MessageRealizer fallback, but
         // retain only the admitted active font stack.
         compiled_localization["defaultLocale"] = physical_locale;
-        for (auto& definition : compiled_localization["locales"])
+        for (auto& definition : compiled_localization["locales"].array_range())
             if (definition.at("locale") != physical_locale)
                 definition["fontStack"] = Json::array();
         // Focused documents mount the effective Room stacks, not archetype templates.
@@ -1324,23 +1384,23 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             audition_path =
                 std::string(composition ? "/compositions/" : "/stages/") + local_id + "/data/nodes";
             for (std::size_t i = 0; i < path.size(); ++i) {
-                if (!path[i].is_string() || !core::StageNodeId::create(path[i].get<std::string>()))
+                if (!path[i].is_string() || !core::StageNodeId::create(path[i].as<std::string>()))
                     throw Failure(4, "Invalid Model audition node ID.");
-                audition_path += (i ? "/children/@" : "/@") + path[i].get<std::string>();
+                audition_path += (i ? "/children/@" : "/@") + path[i].as<std::string>();
             }
             audition_path += "/model";
             if (!audition.at("assetId").is_string() || !audition.at("sourceRevision").is_string() ||
                 (audition.contains("clip") && !audition.at("clip").is_string()) ||
                 (audition.contains("clip") == audition.contains("layers")))
                 throw Failure(4, "Invalid Model audition selectors.");
-            const auto asset = audition.at("assetId").get<std::string>();
+            const auto asset = audition.at("assetId").as<std::string>();
             const auto& assets = project.at("assets");
             if (!assets.contains(asset))
                 throw Failure(4, "Model audition Asset is unavailable.");
             const auto prepared = prepare_pinned_model_asset(
                 assets.at(asset).at("data"), staging.sources, staging.revisions, audition_path);
             if (prepared.binding_source.source_revision !=
-                audition.at("sourceRevision").get<std::string>())
+                audition.at("sourceRevision").as<std::string>())
                 throw Failure(4, "Model audition source revision changed.");
         }
         Json model_preview_fades = Json::array();
@@ -1355,8 +1415,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     authored["clips"] =
                         audition_initial_clips(options.model_audition.at("layers"), true);
                 else
-                    authored["clips"] = Json::array(
-                        {{{"clip", options.model_audition.at("clip")}, {"loopMode", "once"}}});
+                    authored["clips"] = Json::array({Json::object(
+                        {{"clip", options.model_audition.at("clip")}, {"loopMode", "once"}})});
                 audition_found = true;
             }
             // The normal pinned lowerer validates the selected clip against
@@ -1366,7 +1426,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             // asset preview. It never enters an authored record or binding.
             if (standalone_model && model_clip &&
                 path == "/stages/" + local_id + "/data/nodes/@object/model")
-                lowered["clips"] = Json::array({{{"clip", *model_clip}, {"loopMode", "once"}}});
+                lowered["clips"] =
+                    Json::array({Json::object({{"clip", *model_clip}, {"loopMode", "once"}})});
             const Json* audition_layers = nullptr;
             if (standalone_model && options.model_preview_inputs.contains("layers") &&
                 path == "/stages/" + local_id + "/data/nodes/@object/model")
@@ -1376,13 +1437,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 audition_layers = &options.model_audition.at("layers");
             if (audition_layers) {
                 const auto& layers = *audition_layers;
-                const auto clips = lowered.value("clips", Json::array());
+                const auto clips =
+                    (lowered.contains("clips") ? lowered.at("clips") : Json(Json::array()));
                 if (clips.size() != layers.size())
                     throw Failure(4, "Model audition layers were not fully resolved.");
                 for (std::size_t i = 0; i < layers.size(); ++i)
-                    model_preview_fades.push_back({{"layer", layers[i].at("layer")},
-                                                   {"clip", clips[i].at("clip")},
-                                                   {"fadeMs", layers[i].value("fadeMs", 0u)}});
+                    model_preview_fades.push_back(
+                        Json::object({{"layer", layers[i].at("layer")},
+                                      {"clip", clips[i].at("clip")},
+                                      {"fadeMs", json_access::value_or(layers[i], "fadeMs", 0u)}}));
             }
             return lowered;
         };
@@ -1391,44 +1454,50 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             throw Failure(4, "Model audition target is outside the focused owner.");
         const auto controller_source_reader =
             pinned_controller_source_reader(staging.sources, staging.revisions);
-        infer_stage_controller_resources(spatial, resources.at("scripts"), controller_source_reader,
-                                         project.value("inputActions", Json::object()));
+        infer_stage_controller_resources(
+            spatial, resources.at("scripts"), controller_source_reader,
+            (project.contains("inputActions") ? project.at("inputActions") : Json(Json::object())));
         lower_controller_model_catalogs(resources["assets"], spatial, model_lowerer);
-        Json room_model_catalog;
+        Json room_model_catalog = Json::null();
         std::optional<FocusedRoomSemantics> room_semantics;
         if (room && interactive && !character) {
             room_semantics = lower_focused_room_semantics(project, options.id, locale);
             std::set<std::string> characters, assets;
-            for (const auto& cast : room_semantics->world.at("cast"))
-                if (cast.at("visual").value("kind", "") == "model-3d")
-                    characters.insert(cast.at("characterId").get<std::string>());
+            for (const auto& cast : room_semantics->world.at("cast").array_range())
+                if (json_access::value_or(cast.at("visual"), "kind", std::string{}) == "model-3d")
+                    characters.insert(cast.at("characterId").as<std::string>());
             if (!characters.empty()) {
-                room_model_catalog = {{"characters", Json::array()}, {"assets", Json::array()}};
+                room_model_catalog =
+                    Json::object({{"characters", Json::array()}, {"assets", Json::array()}});
                 for (const auto& id : characters) {
                     auto definition = lower_focused_character_definition(project, messages, id);
-                    for (const auto& profile : definition.at("profiles"))
-                        if (profile.value("kind", "") == "model-3d")
-                            assets.insert(profile.at("asset").at("id").get<std::string>());
+                    for (const auto& profile : definition.at("profiles").array_range())
+                        if (json_access::value_or(profile, "kind", std::string("")) == "model-3d")
+                            assets.insert(profile.at("asset").at("id").as<std::string>());
                     room_model_catalog["characters"].push_back(std::move(definition));
                 }
-                for (auto& asset : resources["assets"]) {
-                    const auto id = asset.at("id").get<std::string>();
+                for (auto& asset : resources["assets"].array_range()) {
+                    const auto id = asset.at("id").as<std::string>();
                     if (!assets.contains(id))
                         continue;
                     if (!asset.contains("modelSpawn"))
                         asset["modelSpawn"] = model_lowerer(
-                            Json{{"asset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}},
-                                 {"_controllerSpawnCatalog", true}},
+                            Json::object(
+                                {{"asset",
+                                  Json::object({{"$ref", Json::object({{"collection", "assets"},
+                                                                       {"id", id}})}})},
+                                 {"_controllerSpawnCatalog", true}}),
                             "/assets/" + id + "/data");
                     room_model_catalog["assets"].push_back(asset);
                 }
             }
         }
-        const auto typed_catalog = core::editor::decode_focused_resource_catalog_text(
-            Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
+        const auto typed_catalog =
+            core::editor::decode_focused_resource_catalog_text(json_access::dump(
+                Json::object({{"assets", resources.at("assets")}, {"layouts", layouts}})));
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
-        Json initial_room_project;
+        Json initial_room_project = Json::null();
         std::optional<FocusedRoomExecution> room_execution;
         std::optional<Json> room_lua_project;
         if (room && interactive && !character) {
@@ -1453,32 +1522,34 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (animation) {
             const auto& authored = project.at("animations").at(options.id).at("data");
             const auto motion =
-                options.motion.value_or(authored.at("defaultMotionId").get<std::string>());
-            if (std::ranges::none_of(authored.at("motions"),
+                options.motion.value_or(authored.at("defaultMotionId").as<std::string>());
+            if (std::ranges::none_of(authored.at("motions").array_range(),
                                      [&](const auto& item) { return item.at("id") == motion; }))
                 throw Failure(4, "Unknown Animation motion: " + motion);
             // A detached Animation is a single ordinary Sprite on its authored canvas.
-            spatial["stages"] = Json::array(
-                {{{"id", options.id},
-                  {"space", "canvas-2d"},
-                  {"nodes",
-                   Json::array({{{"id", "preview-camera"},
-                                 {"camera",
-                                  {{"projection", "canvas-2d"},
-                                   {"referenceSize",
-                                    Json::array({reference.at("width"), reference.at("height")})},
-                                   {"parallaxReferenceDistance", 1000}}}},
-                                {{"id", "preview-sprite"},
-                                 {"bounds",
-                                  {{"x", 0},
-                                   {"y", 0},
-                                   {"width", reference.at("width")},
-                                   {"height", reference.at("height")}}},
-                                 {"visual",
-                                  {{"kind", "animation"},
-                                   {"animation", {{"kind", "animation"}, {"id", options.id}}},
-                                   {"motionId", motion},
-                                   {"playback", nullptr}}}}})}}});
+            spatial["stages"] = Json::array({Json::object(
+                {{"id", options.id},
+                 {"space", "canvas-2d"},
+                 {"nodes",
+                  Json::array(
+                      {Json::object(
+                           {{"id", "preview-camera"},
+                            {"camera",
+                             Json::object({{"projection", "canvas-2d"},
+                                           {"referenceSize", Json::array({reference.at("width"),
+                                                                          reference.at("height")})},
+                                           {"parallaxReferenceDistance", 1000}})}}),
+                       Json::object({{"id", "preview-sprite"},
+                                     {"bounds", Json::object({{"x", 0},
+                                                              {"y", 0},
+                                                              {"width", reference.at("width")},
+                                                              {"height", reference.at("height")}})},
+                                     {"visual", Json::object({{"kind", "animation"},
+                                                              {"animation",
+                                                               Json::object({{"kind", "animation"},
+                                                                             {"id", options.id}})},
+                                                              {"motionId", motion},
+                                                              {"playback", nullptr}})}})})}})});
         }
         if (text_style) {
             // A sample card is an ordinary Stage Text attachment. The selected
@@ -1502,93 +1573,103 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     selected == snapshot.localized_assets.end() ? id : selected->second;
                 const auto is_image = [&](const std::string& key) {
                     return project.contains("assets") && project.at("assets").contains(key) &&
-                           project.at("assets").at(key).at("data").value("kind", "") == "image";
+                           json_access::value_or(project.at("assets").at(key).at("data"), "kind",
+                                                 std::string{}) == "image";
                 };
                 if (!is_image(id) || !is_image(physical))
                     throw Failure(4, "Unadmitted focused Text Style icon Image Asset: " + id);
             }
-            const double w = reference.at("width").get<double>();
-            const double h = reference.at("height").get<double>();
-            spatial["stages"] = Json::array(
-                {{{"id", options.id},
-                  {"space", "canvas-2d"},
-                  {"nodes", Json::array({{{"id", "preview-camera"},
-                                          {"camera",
-                                           {{"projection", "canvas-2d"},
-                                            {"referenceSize", Json::array({w, h})},
-                                            {"parallaxReferenceDistance", 1000}}}},
-                                         {{"id", "preview-text"},
-                                          {"text",
-                                           {{"style", options.id},
-                                            {"content",
-                                             {{"markup", "active-text"},
-                                              {"source", {{"kind", "inline"}, {"text", sample}}}}},
-                                            {"bounds",
-                                             {{"x", w * 0.1},
-                                              {"y", h * 0.25},
-                                              {"width", w * 0.8},
-                                              {"height", h * 0.5}}},
-                                            {"alignment", "center"}}}}})}}});
+            const double w = reference.at("width").as<double>();
+            const double h = reference.at("height").as<double>();
+            spatial["stages"] = Json::array({Json::object(
+                {{"id", options.id},
+                 {"space", "canvas-2d"},
+                 {"nodes",
+                  Json::array(
+                      {Json::object(
+                           {{"id", "preview-camera"},
+                            {"camera", Json::object({{"projection", "canvas-2d"},
+                                                     {"referenceSize", Json::array({w, h})},
+                                                     {"parallaxReferenceDistance", 1000}})}}),
+                       Json::object(
+                           {{"id", "preview-text"},
+                            {"text",
+                             Json::object(
+                                 {{"style", options.id},
+                                  {"content",
+                                   Json::object({{"markup", "active-text"},
+                                                 {"source", Json::object({{"kind", "inline"},
+                                                                          {"text", sample}})}})},
+                                  {"bounds", Json::object({{"x", w * 0.1},
+                                                           {"y", h * 0.25},
+                                                           {"width", w * 0.8},
+                                                           {"height", h * 0.5}})},
+                                  {"alignment", "center"}})}})})}})});
         }
         Json effective_materials = Json::object();
         const authoring::AuthoringRecordResolver resolve =
             [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
-            const auto found = project.find(std::string(family));
-            if (found == project.end() || !found->contains(std::string(id)))
+            const auto* found = json_access::member(project, family);
+            if (!found || !found->contains(id))
                 return std::nullopt;
-            return found->at(std::string(id)).dump();
+            return json_access::dump(found->at(std::string(id)));
         };
-        const auto authored_materials = project.value("materials", Json::object());
-        for (const auto& [id, record] : authored_materials.items()) {
-            const auto material =
-                authoring::resolve_material(id, record.dump(), resolve, staging.sources);
+        const auto authored_materials =
+            (project.contains("materials") ? project.at("materials") : Json(Json::object()));
+        for (const auto& [id, record] : authored_materials.object_range()) {
+            const auto material = authoring::resolve_material(id, json_access::dump(record),
+                                                              resolve, staging.sources);
             if (!material.accepted)
                 throw Failure(4, "Cannot resolve focused Material: " + id);
-            effective_materials[id] = Json::parse(material.effective_json);
+            effective_materials[id] = json_access::parse(material.effective_json).value();
         }
         if (material_preview) {
             if (effective_materials.at(options.id).at("role") != "engine-3d")
                 throw Failure(4, "Material preview requires an Engine3D Material.");
             const bool cube = options.material_shape == "cube";
             const double distance = 4.0 * std::max(1.0, double(height) / width);
-            const Json camera{{"id", "preview-camera"},
-                              {"transform", {{"position", Json::array({0, 0, distance})}}},
-                              {"camera",
-                               {{"projection", "perspective-3d"},
-                                {"fovDeg", 40},
-                                {"near", 0.05},
-                                {"far", distance + 10}}}};
-            const Json mesh{
-                {"id", "preview-mesh"},
-                {"transform",
-                 {{"rotationDeg", cube ? Json::array({20, -30, 0}) : Json::array({0, 0, 0})}}},
-                {"mesh",
-                 {{"primitive", cube ? "box" : "plane"},
-                  {"size", Json::array({1.8, 1.8, 1.8})},
-                  {"castShadows", false},
-                  {"materialApplication",
-                   {{"material", {{"kind", "material"}, {"id", options.id}}},
-                    {"parameters", Json::array()},
-                    {"textures", Json::array()}}}}}};
-            const Json ambient{{"id", "preview-hemisphere"},
-                               {"light",
-                                {{"kind", "hemisphere"},
-                                 {"skyColor", "#b8d0ff"},
-                                 {"groundColor", "#38322e"},
-                                 {"intensity", 0.65}}}};
-            const Json key{
-                {"id", "preview-key"},
-                {"transform", {{"rotationDeg", Json::array({-35, -45, 0})}}},
-                {"light", {{"kind", "directional"}, {"color", "#fff6e8"}, {"intensity", 1.8}}}};
-            const Json rim{
-                {"id", "preview-rim"},
-                {"transform", {{"rotationDeg", Json::array({-20, 135, 0})}}},
-                {"light", {{"kind", "directional"}, {"color", "#d5e3ff"}, {"intensity", 0.8}}}};
-            spatial["stages"] =
-                Json::array({{{"id", options.id},
-                              {"space", "world-3d"},
-                              {"toneMapping", "aces"},
-                              {"nodes", Json::array({camera, mesh, ambient, key, rim})}}});
+            const Json camera = Json::object(
+                {{"id", "preview-camera"},
+                 {"transform", Json::object({{"position", Json::array({0, 0, distance})}})},
+                 {"camera", Json::object({{"projection", "perspective-3d"},
+                                          {"fovDeg", 40},
+                                          {"near", 0.05},
+                                          {"far", distance + 10}})}});
+            const Json mesh = Json::object(
+                {{"id", "preview-mesh"},
+                 {"transform", Json::object({{"rotationDeg", cube ? Json::array({20, -30, 0})
+                                                                  : Json::array({0, 0, 0})}})},
+                 {"mesh",
+                  Json::object({{"primitive", cube ? "box" : "plane"},
+                                {"size", Json::array({1.8, 1.8, 1.8})},
+                                {"castShadows", false},
+                                {"materialApplication",
+                                 Json::object({{"material", Json::object({{"kind", "material"},
+                                                                          {"id", options.id}})},
+                                               {"parameters", Json::array()},
+                                               {"textures", Json::array()}})}})}});
+            const Json ambient = Json::object({{"id", "preview-hemisphere"},
+                                               {"light", Json::object({{"kind", "hemisphere"},
+                                                                       {"skyColor", "#b8d0ff"},
+                                                                       {"groundColor", "#38322e"},
+                                                                       {"intensity", 0.65}})}});
+            const Json key = Json::object(
+                {{"id", "preview-key"},
+                 {"transform", Json::object({{"rotationDeg", Json::array({-35, -45, 0})}})},
+                 {"light",
+                  Json::object(
+                      {{"kind", "directional"}, {"color", "#fff6e8"}, {"intensity", 1.8}})}});
+            const Json rim = Json::object(
+                {{"id", "preview-rim"},
+                 {"transform", Json::object({{"rotationDeg", Json::array({-20, 135, 0})}})},
+                 {"light",
+                  Json::object(
+                      {{"kind", "directional"}, {"color", "#d5e3ff"}, {"intensity", 0.8}})}});
+            spatial["stages"] = Json::array(
+                {Json::object({{"id", options.id},
+                               {"space", "world-3d"},
+                               {"toneMapping", "aces"},
+                               {"nodes", Json::array({camera, mesh, ambient, key, rim})}})});
         }
         auto materials = native_runtime_material_metadata(project, effective_materials);
         check_cancelled(cancelled);
@@ -1603,10 +1684,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         } catch (const std::exception& error) {
             throw Failure(6, error.what());
         }
-        for (auto& [id, shader] : materials.at("shaders").items())
-            for (auto& [stage, value] : shader.at("stages").items()) {
-                auto& binary = value.at("compiled").at(options.shader_variant);
-                const auto logical = binary.at("runtimePath").get<std::string>();
+        for (auto& shader_entry : materials.at("shaders").object_range()) {
+            const auto& id = shader_entry.key();
+            auto& shader = shader_entry.value();
+            for (auto& value_entry : shader.at("stages").object_range()) {
+                const auto& stage = value_entry.key();
+                auto& binary = value_entry.value().at("compiled").at(options.shader_variant);
+                const auto logical = binary.at("runtimePath").as<std::string>();
                 if (logical.starts_with("system:/"))
                     continue;
                 if (!logical.starts_with("project:/"))
@@ -1627,22 +1711,25 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 binary["runtimePath"] = "project:/" + staged_path;
                 staging.stage_resource(
                     staged_path, bytes,
-                    {{"resourceId", "shader:" + id + ":" + stage + ":" + options.shader_variant},
-                     {"sourceKind", "shader-compiled-output"},
-                     {"kind", "shader-binary"},
-                     {"shaderId", id},
-                     {"shaderStage", stage},
-                     {"shaderVariant", options.shader_variant}});
+                    Json::object({{"resourceId",
+                                   "shader:" + id + ":" + stage + ":" + options.shader_variant},
+                                  {"sourceKind", "shader-compiled-output"},
+                                  {"kind", "shader-binary"},
+                                  {"shaderId", id},
+                                  {"shaderStage", stage},
+                                  {"shaderVariant", options.shader_variant}}));
             }
-        const Json environment{{"profile",
-                                {{"name", profile_name},
-                                 {"nativeResolution", {{"width", width}, {"height", height}}},
-                                 {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}}}},
-                               {"project",
-                                {{"referenceResolution", reference},
-                                 {"worldRasterPolicy", display.at("worldRasterPolicy")},
-                                 {"barColor", display.at("barColor")},
-                                 {"accessibility", settings.at("accessibility")}}}};
+        }
+        const Json environment = Json::object(
+            {{"profile",
+              Json::object(
+                  {{"name", profile_name},
+                   {"nativeResolution", Json::object({{"width", width}, {"height", height}})},
+                   {"scalePolicy", Json::object({{"ui", "inherit"}, {"text", "inherit"}})}})},
+             {"project", Json::object({{"referenceResolution", reference},
+                                       {"worldRasterPolicy", display.at("worldRasterPolicy")},
+                                       {"barColor", display.at("barColor")},
+                                       {"accessibility", settings.at("accessibility")}})}});
         std::map<std::string, std::string> asset_paths;
         std::map<std::string, core::AssetId> image_paths;
         core::CompositionAssetKinds kinds;
@@ -1657,29 +1744,29 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     image_paths.emplace("alias:" + alias, id);
             }
         }
-        for (auto& [_, material] : materials.at("materials").items())
-            for (auto& [texture_name, texture] : material.at("textures").items()) {
-                (void)texture_name;
+        for (auto& material_entry : materials.at("materials").object_range())
+            for (auto& texture_entry : material_entry.value().at("textures").object_range()) {
+                auto& texture = texture_entry.value();
                 if (!texture.contains("source"))
                     continue;
-                const auto source = texture.at("source").get<std::string>();
+                const auto source = texture.at("source").as<std::string>();
                 const auto image = image_paths.find(source);
                 if (image == image_paths.end())
                     throw Failure(4, "Unadmitted focused Material texture: " + source);
                 texture["source"] = "project:/" + asset_paths.at(image->second.text());
             }
-        Json cursors{{"defaultCursor", "none"},
-                     {"pointerCursor", "none"},
-                     {"hotspotCursor", "none"},
-                     {"named", Json::array()}};
+        Json cursors = Json::object({{"defaultCursor", "none"},
+                                     {"pointerCursor", "none"},
+                                     {"hotspotCursor", "none"},
+                                     {"named", Json::array()}});
         if (interactive && !character && (room || !layouts.empty())) {
             const auto& authored = settings.at("cursors");
             const auto& defaults = authored.at("defaults");
             const auto cursor_name = [](const Json& target) -> std::string {
                 if (target.at("kind") == "system")
-                    return target.at("cursor").get<std::string>();
+                    return target.at("cursor").as<std::string>();
                 if (target.at("kind") == "named")
-                    return target.at("id").get<std::string>();
+                    return target.at("id").as<std::string>();
                 return "none";
             };
             cursors["defaultCursor"] = cursor_name(defaults.at("default"));
@@ -1687,43 +1774,45 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             cursors["hotspotCursor"] = defaults.at("hotspot").at("kind") == "inherit"
                                            ? cursors.at("pointerCursor")
                                            : Json(cursor_name(defaults.at("hotspot")));
-            for (const auto& cursor : authored.at("named")) {
-                const auto id = cursor.at("image").at("$ref").at("id").get<std::string>();
+            for (const auto& cursor : authored.at("named").array_range()) {
+                const auto id = cursor.at("image").at("$ref").at("id").as<std::string>();
                 const auto& asset = project.at("assets").at(id).at("data");
                 if (asset.at("kind") != "image" || !asset.contains("imageMetadata") ||
                     asset.at("imageMetadata").is_null())
                     throw Failure(4, "Focused cursor Image Asset is invalid: " + id);
                 const auto& metadata = asset.at("imageMetadata");
-                cursors["named"].push_back({{"id", cursor.at("id")},
-                                            {"logicalPath", "project:/" + asset_paths.at(id)},
-                                            {"width", metadata.at("width")},
-                                            {"height", metadata.at("height")},
-                                            {"hotspotX", cursor.at("hotspotX")},
-                                            {"hotspotY", cursor.at("hotspotY")}});
+                cursors["named"].push_back(
+                    Json::object({{"id", cursor.at("id")},
+                                  {"logicalPath", "project:/" + asset_paths.at(id)},
+                                  {"width", metadata.at("width")},
+                                  {"height", metadata.at("height")},
+                                  {"hotspotX", cursor.at("hotspotX")},
+                                  {"hotspotY", cursor.at("hotspotY")}}));
             }
         }
         Json layout_documents = Json::array();
         const auto source_component = [&](const Json& source) -> Json {
             if (source.at("kind") == "inline")
                 return source;
-            const auto id = source.at("asset").at("id").get<std::string>();
-            return {{"kind", "asset"}, {"logicalPath", "project:/" + asset_paths.at(id)}};
+            const auto id = source.at("asset").at("id").as<std::string>();
+            return Json::object(
+                {{"kind", "asset"}, {"logicalPath", "project:/" + asset_paths.at(id)}});
         };
         std::set<std::string> script_paths;
         std::map<std::string, std::string> named_sources;
         if (pseudo)
-            for (const auto& message : localization.at("messages"))
+            for (const auto& [_, message] : localization.at("messages").object_range())
                 if (message.at("kind") == "named")
-                    named_sources.emplace(message.at("key").get<std::string>(),
-                                          message.at("source").get<std::string>());
-        for (const auto& layout : layouts) {
-            const auto id = layout.at("id").get<std::string>();
+                    named_sources.emplace(message.at("key").as<std::string>(),
+                                          message.at("source").as<std::string>());
+        for (const auto& layout : layouts.array_range()) {
+            const auto id = layout.at("id").as<std::string>();
             auto rml = source_component(layout.at("rml"));
             const auto& authored = project.at("layouts").at(id).at("data");
             // Live Layouts execute authored source, not the compiled message-ID
             // rewrite used by the isolated static runtime.
             if (interactive && rml.at("kind") == "inline") {
-                const auto text = authored.at("rml").at("sourceText").get<std::string>();
+                const auto text = authored.at("rml").at("sourceText").as<std::string>();
                 rml["text"] =
                     pseudo ? authoring::pseudo_localize_rml_messages(text, named_sources) : text;
             }
@@ -1734,8 +1823,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                       (character >= '0' && character <= '9') || character == '_' ||
                       character == '-'))
                     character = '_';
-            auto source_url =
-                rml.value("logicalPath", "project:/__noveltea_inline_layout_" + inline_id + ".rml");
+            auto source_url = json_access::value_or(
+                rml, "logicalPath", "project:/__noveltea_inline_layout_" + inline_id + ".rml");
             const auto companion_base = "records/layouts/" + id + "/layout.";
             if (!interactive && !rml.contains("logicalPath") &&
                 staging.revisions.contains(companion_base + "rml"))
@@ -1748,16 +1837,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 !staging.resource_paths.contains(companion_rcss)) {
                 staging.stage_resource_from_staged_source(
                     companion_rcss, companion_rcss,
-                    {{"resourceId", "source:" + companion_rcss},
-                     {"sourceKind", "project-source"},
-                     {"kind", "rcss"}},
+                    Json::object({{"resourceId", "source:" + companion_rcss},
+                                  {"sourceKind", "project-source"},
+                                  {"kind", "rcss"}}),
                     Limits{}.max_source_bytes);
             }
             auto layout_environment = environment;
             layout_environment["profile"]["scalePolicy"] = layout.at("scalePolicy");
             const auto& mount = layout.at("mount");
             const auto fragment = layout.at("kind") == "fragment";
-            layout_documents.push_back(
+            layout_documents.push_back(Json::object(
                 {{"schema", "noveltea.layout-preview"},
                  {"contentMode", "layout"},
                  {"layoutId", id},
@@ -1769,28 +1858,31 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                  {"script", layout.at("script")},
                  {"rml", std::move(rml)},
                  {"rcss", source_component(layout.at("rcss"))},
-                 {"lua", interactive ? Json{{"kind", "inline"},
-                                            {"text", authored.at("lua").at("sourceText")}}
-                                     : source_component(layout.at("lua"))},
+                 {"lua", interactive
+                             ? Json(Json::object({{"kind", "inline"},
+                                                  {"text", authored.at("lua").at("sourceText")}}))
+                             : source_component(layout.at("lua"))},
                  {"scalePolicy", layout.at("scalePolicy")},
-                 {"contract", layout.value("contract", Json{{"inputs", Json::array()},
-                                                            {"signals", Json::array()},
-                                                            {"state", nullptr}})},
-                 {"sampleState", interactive ? authored.at("sampleState") : Json::object()},
+                 {"contract", layout.contains("contract")
+                                  ? layout.at("contract")
+                                  : Json(Json::object({{"inputs", Json::array()},
+                                                       {"signals", Json::array()},
+                                                       {"state", nullptr}}))},
+                 {"sampleState", interactive ? authored.at("sampleState") : Json(Json::object())},
                  {"environment", std::move(layout_environment)},
                  {"cursors", cursors},
-                 {"shaderMaterials", materials}});
-            for (const auto& script : layout.at("dependencies").at("scripts")) {
-                const auto logical = script.get<std::string>();
+                 {"shaderMaterials", materials}}));
+            for (const auto& script : layout.at("dependencies").at("scripts").array_range()) {
+                const auto logical = script.as<std::string>();
                 if (!logical.starts_with("project:/"))
                     throw Failure(4, "Invalid focused Layout script path.");
                 script_paths.insert(logical.substr(9));
             }
         }
-        for (const auto& script : resources.at("scripts")) {
+        for (const auto& script : resources.at("scripts").array_range()) {
             const auto& source = script.at("source");
             if (source.at("kind") == "project-file") {
-                const auto logical = source.at("path").get<std::string>();
+                const auto logical = source.at("path").as<std::string>();
                 if (!logical.starts_with("project:/"))
                     throw Failure(4, "Invalid focused Script path.");
                 script_paths.insert(logical.substr(9));
@@ -1799,40 +1891,45 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         for (const auto& path : script_paths) {
             if (!staging.revisions.contains(path))
                 throw Failure(4, "Unpinned focused Layout script: " + path);
-            staging.stage_resource_from_staged_source(path, path,
-                                                      {{"resourceId", "source:" + path},
-                                                       {"sourceKind", "project-source"},
-                                                       {"kind", "lua"}},
-                                                      Limits{}.max_source_bytes);
+            staging.stage_resource_from_staged_source(
+                path, path,
+                Json::object({{"resourceId", "source:" + path},
+                              {"sourceKind", "project-source"},
+                              {"kind", "lua"}}),
+                Limits{}.max_source_bytes);
         }
         if (spatial.contains("stages")) {
             auto& stages = spatial.at("stages");
-            for (auto it = stages.begin(); it != stages.end();) {
-                const auto id = it->at("id").get<std::string>();
+            for (auto it = stages.array_range().begin(); it != stages.array_range().end();) {
+                const auto id = it->at("id").as<std::string>();
                 if (id.starts_with("archetype:") || (!room && id.starts_with("room:")))
                     it = stages.erase(it);
                 else
                     ++it;
             }
         }
-        Json data{{"schema", "noveltea.stage-preview"},
-                  {"environment", environment},
-                  {"stages", spatial.value("stages", Json::array())},
-                  {"compositions", spatial.value("compositions", Json::array())},
-                  {"motionTracks", spatial.value("motionTracks", Json::array())},
-                  {"mounts", Json::array({{{"slotId", local_id}, {"stageId", local_id}}})},
-                  {"animations", resources.at("animations")},
-                  {"layouts", std::move(layout_documents)},
-                  {"shaderMaterials", materials},
-                  {"sampleTimeMs", options.time_ms},
-                  {"localization", std::move(compiled_localization)}};
+        Json data = Json::object(
+            {{"schema", "noveltea.stage-preview"},
+             {"environment", environment},
+             {"stages", (spatial.contains("stages") ? spatial.at("stages") : Json(Json::array()))},
+             {"compositions", (spatial.contains("compositions") ? spatial.at("compositions")
+                                                                : Json(Json::array()))},
+             {"motionTracks", (spatial.contains("motionTracks") ? spatial.at("motionTracks")
+                                                                : Json(Json::array()))},
+             {"mounts", Json::array({Json::object({{"slotId", local_id}, {"stageId", local_id}})})},
+             {"animations", resources.at("animations")},
+             {"layouts", std::move(layout_documents)},
+             {"shaderMaterials", materials},
+             {"sampleTimeMs", options.time_ms},
+             {"localization", std::move(compiled_localization)}});
         if (snapshot.inline_stage_origin && !stage_cast_room)
             data["inlineStageRoom"] = snapshot.inline_stage_origin->room;
         if (standalone_model && !options.model_preview_inputs.is_null())
-            data["previewInputs"] = {{"modelLayers", std::move(model_preview_fades)}};
+            data["previewInputs"] = Json::object({{"modelLayers", std::move(model_preview_fades)}});
         else if (!audition_path.empty() && options.model_audition.contains("layers"))
-            data["previewInputs"] = {{"modelLayers", std::move(model_preview_fades)},
-                                     {"modelTarget", options.model_audition.at("nodePath")}};
+            data["previewInputs"] =
+                Json::object({{"modelLayers", std::move(model_preview_fades)},
+                              {"modelTarget", options.model_audition.at("nodePath")}});
         if (options.spring_bone_preview && !character)
             data["previewInputs"]["springBonePreview"] = *options.spring_bone_preview;
         if (project.contains("typography"))
@@ -1841,18 +1938,24 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data["textStylePlayback"] = true;
         if (!options.hotspot_focus.is_null() &&
             !options.hotspot_focus.at("selectedRegion").is_null())
-            data["hotspotFocus"] = {{"nodePath", options.hotspot_focus.at("nodePath")},
-                                    {"regionId", options.hotspot_focus.at("selectedRegion")}};
+            data["hotspotFocus"] =
+                Json::object({{"nodePath", options.hotspot_focus.at("nodePath")},
+                              {"regionId", options.hotspot_focus.at("selectedRegion")}});
         // Live execution resources are only projected for interactive spatial
         // documents which can actually mount Controllers. The
         // static CLI wire and neutral no-controller previews remain unchanged.
         const auto contains_controller = [](const auto& self, const Json& value) -> bool {
             if (value.is_object() && value.contains("controller"))
                 return true;
-            if (value.is_structured())
-                for (const auto& child : value)
+            if (value.is_array()) {
+                for (const auto& child : value.array_range())
                     if (self(self, child))
                         return true;
+            } else if (value.is_object()) {
+                for (const auto& entry : value.object_range())
+                    if (self(self, entry.value()))
+                        return true;
+            }
             return false;
         };
         const bool controller_preview =
@@ -1862,15 +1965,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const auto queries = lower_focused_controller_queries(
                 controller_query_project.empty() ? project : controller_query_project);
             Json cursor_names = Json::array();
-            for (const auto& cursor : settings.at("cursors").at("named"))
+            for (const auto& cursor : settings.at("cursors").at("named").array_range())
                 cursor_names.push_back(cursor.at("id"));
             auto material_interfaces = lower_focused_material_interfaces(presentation_project);
-            for (auto& interface : material_interfaces) {
-                const auto id = interface.at("id").get<std::string>();
+            for (auto& interface : material_interfaces.array_range()) {
+                const auto id = interface.at("id").as<std::string>();
                 if (interface.at("role") != "engine-3d" || !materials.at("materials").contains(id))
                     continue;
                 const auto& shader = materials.at("shaders").at(
-                    materials.at("materials").at(id).at("shader").get<std::string>());
+                    materials.at("materials").at(id).at("shader").as<std::string>());
                 interface["modelTextureChannels"] = Json::array();
                 for (const auto channel : core::model_texture_channels) {
                     const std::string name(core::model_texture_channel_name(channel));
@@ -1878,17 +1981,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         interface["modelTextureChannels"].push_back(name);
                 }
             }
-            data["controllerResources"] = {
-                {"assets", resources.at("assets")},
-                {"scripts", resources.at("scripts")},
-                {"layouts", layouts},
-                {"materialInterfaces", std::move(material_interfaces)},
-                {"variables", queries.at("variables")},
-                {"definitions", queries.at("definitions")},
-                {"properties", queries.at("properties")},
-                {"interactableLocations", queries.at("interactableLocations")},
-                {"characterLocations", queries.at("characterLocations")},
-                {"namedCursors", std::move(cursor_names)}};
+            data["controllerResources"] =
+                Json::object({{"assets", resources.at("assets")},
+                              {"scripts", resources.at("scripts")},
+                              {"layouts", layouts},
+                              {"materialInterfaces", std::move(material_interfaces)},
+                              {"variables", queries.at("variables")},
+                              {"definitions", queries.at("definitions")},
+                              {"properties", queries.at("properties")},
+                              {"interactableLocations", queries.at("interactableLocations")},
+                              {"characterLocations", queries.at("characterLocations")},
+                              {"namedCursors", std::move(cursor_names)}});
             if (project.contains("inputActions"))
                 data["controllerResources"]["inputActions"] = project.at("inputActions");
         }
@@ -1898,10 +2001,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 if (value.is_object() && value.contains("text") && value.at("text").is_object() &&
                     value.at("text").contains("content"))
                     return true;
-                if (value.is_structured())
-                    for (const auto& child : value)
+                if (value.is_array()) {
+                    for (const auto& child : value.array_range())
                         if (self(self, child))
                             return true;
+                } else if (value.is_object()) {
+                    for (const auto& entry : value.object_range())
+                        if (self(self, entry.value()))
+                            return true;
+                }
                 return false;
             };
             if (!controller_preview && !contains_text(contains_text, spatial)) {
@@ -1917,24 +2025,25 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!controller_preview)
                 data.erase("stages");
             data.erase("mounts");
-            auto inputs = Json::object();
-            for (const auto& [name, value] : options.inputs.items())
+            Json inputs = Json::object();
+            for (const auto& [name, value] : options.inputs.object_range())
                 inputs[name] = lower_spatial_composition_value(value);
-            data["compositionContext"] = {{"compositionId", options.id},
-                                          {"space", options.space},
-                                          {"inputs", std::move(inputs)}};
+            data["compositionContext"] = Json::object({{"compositionId", options.id},
+                                                       {"space", options.space},
+                                                       {"inputs", std::move(inputs)}});
         }
         if (standalone_layout || room)
             data["mounts"] = Json::array();
         if (room && spatial.contains("roomStageMounts") &&
             spatial.at("roomStageMounts").contains(focused_room_id)) {
             data["roomStageMounts"] = spatial.at("roomStageMounts");
-            for (const auto& mount : spatial.at("roomStageMounts").at(focused_room_id))
-                data["mounts"].push_back(
-                    {{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}});
+            for (const auto& mount :
+                 spatial.at("roomStageMounts").at(focused_room_id).array_range())
+                data["mounts"].push_back(Json::object(
+                    {{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}}));
         }
         auto typed = core::editor::decode_editor_stage_preview_document_text(
-            data.dump(), {}, composition, standalone_layout || room);
+            json_access::dump(data), {}, composition, standalone_layout || room);
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
         const auto* focused_stage =
@@ -1974,12 +2083,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 !std::holds_alternative<core::ViewportOutput>(stage.outputs[*selected].target))
                 throw Failure(4, "No unique authored viewport camera output: " + *options.camera);
             auto& stage_wires = data.at("stages");
-            const auto wire = std::ranges::find_if(stage_wires, [&](const auto& candidate) {
-                // Inline Stage decoding qualifies its identity with the Room,
-                // but the source wire retains the local authored identity.
-                return candidate.at("id") == local_id;
-            });
-            if (wire == stage_wires.end())
+            const auto wire =
+                std::find_if(stage_wires.array_range().begin(), stage_wires.array_range().end(),
+                             [&](const auto& candidate) {
+                                 // Inline Stage decoding qualifies its identity with the Room,
+                                 // but the source wire retains the local authored identity.
+                                 return candidate.at("id") == local_id;
+                             });
+            if (wire == stage_wires.array_range().end())
                 throw Failure(4, "Focused Stage wire is not present in the prepared definitions.");
             auto& stage_wire = *wire;
             if (stage_wire.contains("outputs")) {
@@ -1992,10 +2103,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 for (const auto& node : camera.terminal)
                     terminal.push_back(node.text());
                 stage_wire["outputs"] = Json::array(
-                    {{{"camera", {{"compositionInstances", Json::array()}, {"terminal", terminal}}},
-                      {"target", {{"kind", "viewport"}}}}});
+                    {Json::object({{"camera", Json::object({{"compositionInstances", Json::array()},
+                                                            {"terminal", terminal}})},
+                                   {"target", Json::object({{"kind", "viewport"}})}})});
             }
-            typed = core::editor::decode_editor_stage_preview_document_text(data.dump());
+            typed =
+                core::editor::decode_editor_stage_preview_document_text(json_access::dump(data));
             if (!typed)
                 throw Failure(4, diagnostic_message(typed.error()));
         }
@@ -2048,23 +2161,24 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             collect_masks(collect_masks, stage.nodes);
         for (const auto& [_, composition] : typed.value().definitions->compositions)
             collect_masks(collect_masks, composition.nodes);
-        for (const auto& asset : resources.at("assets")) {
+        for (const auto& asset : resources.at("assets").array_range()) {
             check_cancelled(cancelled);
-            const auto id = checked_id<core::AssetId>(asset.at("id").get<std::string>());
+            const auto id = checked_id<core::AssetId>(asset.at("id").as<std::string>());
             const auto kind = kinds.at(id);
-            const auto path = asset.at("path").get<std::string>();
+            const auto path = asset.at("path").as<std::string>();
             const auto selected = snapshot.localized_assets.find(id.text());
             const auto selected_id =
                 selected == snapshot.localized_assets.end() ? id.text() : selected->second;
             const auto& physical_asset = project.at("assets").at(selected_id).at("data");
             if (indexed_region_masks.contains(id) &&
-                (project.at("assets").at(id.text()).at("data").value("sampling", "linear") !=
-                     "nearest" ||
-                 physical_asset.value("sampling", "linear") != "nearest"))
+                (json_access::value_or(project.at("assets").at(id.text()).at("data"), "sampling",
+                                       std::string("linear")) != "nearest" ||
+                 json_access::value_or(physical_asset, "sampling", std::string("linear")) !=
+                     "nearest"))
                 throw Failure(4,
                               "Indexed Input Region mask requires Nearest sampling: " + id.text(),
                               "spatial.indexed_mask_requires_nearest");
-            const auto physical_path = physical_asset.at("source").at("path").get<std::string>();
+            const auto physical_path = physical_asset.at("source").at("path").as<std::string>();
             if (physical_asset.at("kind") != asset.at("kind") ||
                 !staging.revisions.contains(physical_path))
                 throw Failure(4, "Unpinned focused Asset: " + id.text());
@@ -2072,10 +2186,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 media_project["assets"][id.text()]["data"]["source"] = physical_asset.at("source");
                 continue;
             }
-            Json entry{{"resourceId", "asset:" + id.text()},
-                       {"sourceKind", "authoring-asset"},
-                       {"assetId", id.text()},
-                       {"kind", asset.at("kind")}};
+            Json entry = Json::object({{"resourceId", "asset:" + id.text()},
+                                       {"sourceKind", "authoring-asset"},
+                                       {"assetId", id.text()},
+                                       {"kind", asset.at("kind")}});
             if (kind == core::compiled::AssetKind::Model) {
                 const auto prepared =
                     prepare_pinned_model_asset(physical_asset, staging.sources, staging.revisions,
@@ -2093,28 +2207,30 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         const auto filename = fs::path(file.path).filename().generic_string();
                         staging.stage_resource(
                             file.path, bytes,
-                            {{"resourceId", "model-image:" + id.text() + ":" + filename},
-                             {"sourceKind", "prepared-model-image"},
-                             {"assetId", id.text()},
-                             {"kind", "model-image"}});
+                            Json::object(
+                                {{"resourceId", "model-image:" + id.text() + ":" + filename},
+                                 {"sourceKind", "prepared-model-image"},
+                                 {"assetId", id.text()},
+                                 {"kind", "model-image"}}));
                     }
                 }
                 continue;
             }
             if (kind == core::compiled::AssetKind::Image) {
-                entry["sampling"] = physical_asset.value("sampling", "linear");
+                entry["sampling"] =
+                    json_access::value_or(physical_asset, "sampling", std::string("linear"));
                 entry["retainAlphaCoverage"] = true;
                 if (explicit_region_masks.contains(id))
                     entry["retainRegionMaskCoverage"] = true;
             }
             staging.stage_resource_from_staged_source(path, physical_path, std::move(entry));
         }
-        for (const auto& [id, material] : materials.at("materials").items()) {
+        for (const auto& [id, material] : materials.at("materials").object_range()) {
             auto& dependencies = catalog[checked_id<core::MaterialId>(id)];
-            for (const auto& [_, texture] : material.at("textures").items()) {
+            for (const auto& [_, texture] : material.at("textures").object_range()) {
                 if (!texture.contains("source"))
                     continue;
-                const auto source = texture.at("source").get<std::string>();
+                const auto source = texture.at("source").as<std::string>();
                 const auto image = image_paths.find(source);
                 if (image == image_paths.end())
                     throw Failure(4, "Unadmitted focused Material texture: " + source);
@@ -2155,8 +2271,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (room) {
             std::vector<core::FeatureDependency> roots;
             if (interactive && !character) {
-                for (const auto& mount : data.at("mounts")) {
-                    const auto id = mount.at("stageId").get<std::string>();
+                for (const auto& mount : data.at("mounts").array_range()) {
+                    const auto id = mount.at("stageId").as<std::string>();
                     const auto stage =
                         core::resolve_focused_stage_identity(*typed.value().definitions, id);
                     if (!stage)
@@ -2179,22 +2295,23 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             for (const auto& resource : closure.value().resources)
                 if (const auto* id = std::get_if<core::AnimationId>(&resource))
                     animations.insert(id->text());
-            auto& catalog_animations = data["animations"];
+            auto& catalog_animations = data.at("animations");
             if (interactive && !character)
                 for (const auto& id : room_semantics->animation_ids)
-                    if (std::ranges::none_of(catalog_animations, [&](const auto& animation) {
-                            return animation.at("id") == id;
-                        }))
+                    if (std::ranges::none_of(
+                            catalog_animations.array_range(),
+                            [&](const auto& animation) { return animation.at("id") == id; }))
                         throw Failure(4, "Missing focused Room Animation: " + id);
-            for (auto it = catalog_animations.begin(); it != catalog_animations.end();)
-                if (!animations.contains(it->at("id").get<std::string>()))
+            for (auto it = catalog_animations.array_range().begin();
+                 it != catalog_animations.array_range().end();)
+                if (!animations.contains(it->at("id").as<std::string>()))
                     it = catalog_animations.erase(it);
                 else
                     ++it;
             if (media_project.contains("animations")) {
-                for (auto it = media_project["animations"].begin();
-                     it != media_project["animations"].end();)
-                    if (!animations.contains(it.key()))
+                for (auto it = media_project["animations"].object_range().begin();
+                     it != media_project["animations"].object_range().end();)
+                    if (!animations.contains(it->key()))
                         it = media_project["animations"].erase(it);
                     else
                         ++it;
@@ -2205,11 +2322,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // projected onto the existing focused preview's private stream
         // transport. This is the same encoded VP9/alpha representation
         // consumed by package playback and the editor presenter.
-        Json media{
-            {"fileEntries", Json::array()},
-            {"packageOptions", {{"fileEntries", Json::array()}, {"textEntries", Json::array()}}},
-            {"manifestPreview", {{"entryCount", 0}, {"assetCount", 0}}},
-            {"diagnostics", Json::array()}};
+        Json media = Json::object(
+            {{"fileEntries", Json::array()},
+             {"packageOptions",
+              Json::object({{"fileEntries", Json::array()}, {"textEntries", Json::array()}})},
+             {"manifestPreview", Json::object({{"entryCount", 0}, {"assetCount", 0}})},
+             {"diagnostics", Json::array()}});
         try {
             prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
                                          cancelled, root);
@@ -2221,30 +2339,31 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         } catch (const std::exception& error) {
             throw Failure(6, error.what());
         }
-        for (const auto& item : media.at("diagnostics")) {
-            core::Diagnostic warning{item.at("code").get<std::string>(),
-                                     item.at("message").get<std::string>()};
+        for (const auto& item : media.at("diagnostics").array_range()) {
+            core::Diagnostic warning{item.at("code").as<std::string>(),
+                                     item.at("message").as<std::string>()};
             warning.severity = core::ErrorSeverity::Warning;
             result.diagnostics.push_back(std::move(warning));
         }
-        for (const auto& manifest : media.at("packageOptions").at("textEntries")) {
-            const auto prepared = Json::parse(manifest.at("text").get<std::string>());
-            for (const auto& motion : prepared.at("motions")) {
-                const auto animation_id = motion.at("animationId").get<std::string>();
-                const auto motion_id = motion.at("motionId").get<std::string>();
-                const auto key = motion.at("contentHash").get<std::string>();
+        for (const auto& manifest : media.at("packageOptions").at("textEntries").array_range()) {
+            const auto prepared = json_access::parse(manifest.at("text").as<std::string>()).value();
+            for (const auto& motion : prepared.at("motions").array_range()) {
+                const auto animation_id = motion.at("animationId").as<std::string>();
+                const auto motion_id = motion.at("motionId").as<std::string>();
+                const auto key = motion.at("contentHash").as<std::string>();
                 const auto prefix = "prepared-video-" + key.substr(0, 16);
                 const auto stream_id = prefix + "-stream";
                 const auto& video = motion.at("browserVideo");
                 const auto stage_media = [&](const Json& entry, const std::string& id,
                                              const std::string& kind) {
-                    const auto found =
-                        std::ranges::find_if(media.at("fileEntries"), [&](const auto& file) {
+                    const auto found = std::find_if(
+                        media.at("fileEntries").array_range().begin(),
+                        media.at("fileEntries").array_range().end(), [&](const auto& file) {
                             return file.at("packagePath") == entry.at("path");
                         });
-                    if (found == media.at("fileEntries").end())
+                    if (found == media.at("fileEntries").array_range().end())
                         throw Failure(6, "Prepared media file entry is missing.");
-                    const auto path = fs::path(found->at("source").template get<std::string>());
+                    const auto path = fs::path(found->at("source").template as<std::string>());
                     const auto relative = path.lexically_relative(root);
                     if (relative.empty() || *relative.begin() == "..")
                         throw Failure(6, "Prepared media cache escaped the Project root.");
@@ -2253,31 +2372,35 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     if (Json(digest(bytes)) != found->at("expectedSha256"))
                         throw Failure(6, "Prepared media cache digest mismatch.");
                     staging.stage_resource(relative.generic_string(), bytes,
-                                           {{"resourceId", "asset:" + id},
-                                            {"sourceKind", "prepared-media"},
-                                            {"assetId", id},
-                                            {"kind", kind},
-                                            {"sampling", "linear"},
-                                            {"width", video.at("width")},
-                                            {"height", video.at("height")}});
+                                           Json::object({{"resourceId", "asset:" + id},
+                                                         {"sourceKind", "prepared-media"},
+                                                         {"assetId", id},
+                                                         {"kind", kind},
+                                                         {"sampling", "linear"},
+                                                         {"width", video.at("width")},
+                                                         {"height", video.at("height")}}));
                 };
                 stage_media(video, stream_id, "video");
                 if (motion.contains("alphaWebp"))
                     stage_media(motion.at("alphaWebp"), prefix + "-alpha", "video-alpha");
-                auto animation = std::ranges::find_if(data.at("animations"), [&](const auto& item) {
-                    return item.at("id") == Json(animation_id);
-                });
-                if (animation == data.at("animations").end())
+                auto animation =
+                    std::find_if(data.at("animations").array_range().begin(),
+                                 data.at("animations").array_range().end(), [&](const auto& item) {
+                                     return item.at("id") == Json(animation_id);
+                                 });
+                if (animation == data.at("animations").array_range().end())
                     throw Failure(70, "Prepared Animation is absent from the typed document.");
                 auto& motions = animation->at("motions");
-                auto target = std::ranges::find_if(
-                    motions, [&](const auto& item) { return item.at("id") == Json(motion_id); });
-                if (target == motions.end() || target->at("kind") != "video")
+                auto target = std::find_if(
+                    motions.array_range().begin(), motions.array_range().end(),
+                    [&](const auto& item) { return item.at("id") == Json(motion_id); });
+                if (target == motions.array_range().end() || target->at("kind") != "video")
                     throw Failure(70, "Prepared video motion does not match authored motion.");
                 Json frames = Json::array();
-                for (const auto& frame : motion.at("frames"))
-                    frames.push_back({{"image", {{"kind", "asset"}, {"id", stream_id}}},
-                                      {"durationMs", frame.at("durationMs")}});
+                for (const auto& frame : motion.at("frames").array_range())
+                    frames.push_back(Json::object(
+                        {{"image", Json::object({{"kind", "asset"}, {"id", stream_id}})},
+                         {"durationMs", frame.at("durationMs")}}));
                 target->erase("video");
                 target->erase("sourceRange");
                 (*target)["kind"] = "sprite-sequence";
@@ -2285,15 +2408,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
         }
         auto projected = core::editor::decode_editor_stage_preview_document_text(
-            data.dump(), {}, composition, standalone_layout || room);
+            json_access::dump(data), {}, composition, standalone_layout || room);
         if (!projected)
             throw Failure(4, diagnostic_message(projected.error()));
 
         if (standalone_layout) {
             const auto& documents = data.at("layouts");
-            const auto selected = std::ranges::find_if(
-                documents, [&](const auto& item) { return item.at("layoutId") == options.id; });
-            if (selected == documents.end())
+            const auto selected =
+                std::find_if(documents.array_range().begin(), documents.array_range().end(),
+                             [&](const auto& item) { return item.at("layoutId") == options.id; });
+            if (selected == documents.array_range().end())
                 throw Failure(4, "Focused Layout is absent from the typed document.");
             auto layout = *selected;
             if (!interactive) {
@@ -2302,8 +2426,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     layout["typography"] = data.at("typography");
                 layout["sampleTimeMs"] = options.time_ms;
             }
-            auto decoded =
-                core::editor::decode_editor_preview_document_text("layout-preview", layout.dump());
+            auto decoded = core::editor::decode_editor_preview_document_text(
+                "layout-preview", json_access::dump(layout));
             if (!decoded)
                 throw Failure(4, diagnostic_message(decoded.error()));
             data = std::move(layout);
@@ -2312,67 +2436,68 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             // A detached, inert compiled Character catalog supplies semantic
             // selection and model spawn bindings; no authored Lua is run.
             data.erase("roomStageMounts");
-            data["previewInputs"] = {
-                {"character",
-                 {{"characterId", options.id},
-                  {"project", std::move(initial_room_project)},
-                  {"gestureId",
-                   options.character_gesture ? Json(*options.character_gesture) : Json(nullptr)},
-                  {"speechPreviewLevel", options.character_speech_preview
-                                             ? Json(*options.character_speech_preview)
-                                             : Json(nullptr)}}}};
+            data["previewInputs"] = Json::object(
+                {{"character",
+                  Json::object(
+                      {{"characterId", options.id},
+                       {"project", std::move(initial_room_project)},
+                       {"gestureId", options.character_gesture ? Json(*options.character_gesture)
+                                                               : Json(nullptr)},
+                       {"speechPreviewLevel", options.character_speech_preview
+                                                  ? Json(*options.character_speech_preview)
+                                                  : Json(nullptr)}})}});
             if (options.spring_bone_preview)
                 data["previewInputs"]["springBonePreview"] = *options.spring_bone_preview;
             const auto decoded =
-                core::editor::decode_editor_stage_preview_document_text(data.dump());
+                core::editor::decode_editor_stage_preview_document_text(json_access::dump(data));
             if (!decoded)
                 throw Failure(4, diagnostic_message(decoded.error()));
         } else if (room && interactive) {
             auto& semantics = *room_semantics;
             auto& execution = *room_execution;
-            for (const auto& animation : data.at("animations")) {
-                if (!semantics.animation_ids.contains(animation.at("id").get<std::string>()))
+            for (const auto& animation : data.at("animations").array_range()) {
+                if (!semantics.animation_ids.contains(animation.at("id").as<std::string>()))
                     continue;
                 Json motions = Json::array();
-                for (const auto& motion : animation.at("motions")) {
+                for (const auto& motion : animation.at("motions").array_range()) {
                     Json frames = Json::array();
-                    for (const auto& frame : motion.at("frames"))
-                        frames.push_back({{"assetId", frame.at("image").at("id")},
-                                          {"durationMs", frame.at("durationMs")}});
-                    motions.push_back({{"id", motion.at("id")},
-                                       {"kind", "sprite-sequence"},
-                                       {"markers", motion.at("markers")},
-                                       {"frames", frames}});
+                    for (const auto& frame : motion.at("frames").array_range())
+                        frames.push_back(Json::object({{"assetId", frame.at("image").at("id")},
+                                                       {"durationMs", frame.at("durationMs")}}));
+                    motions.push_back(Json::object({{"id", motion.at("id")},
+                                                    {"kind", "sprite-sequence"},
+                                                    {"markers", motion.at("markers")},
+                                                    {"frames", frames}}));
                 }
                 semantics.world["animations"].push_back(
-                    {{"id", animation.at("id")},
-                     {"canvas", animation.at("canvas")},
-                     {"defaultMotionId", animation.at("defaultMotionId")},
-                     {"motions", motions}});
+                    Json::object({{"id", animation.at("id")},
+                                  {"canvas", animation.at("canvas")},
+                                  {"defaultMotionId", animation.at("defaultMotionId")},
+                                  {"motions", motions}}));
             }
             auto room_environment = data.at("environment");
             room_environment["profile"].erase("scalePolicy");
             auto room_layouts = data.at("layouts");
             if (room_lua_project)
-                for (auto& layout : room_layouts)
+                for (auto& layout : room_layouts.array_range())
                     layout["lua"]["text"] = room_lua_project->at("layouts")
-                                                .at(layout.at("layoutId").get<std::string>())
+                                                .at(layout.at("layoutId").as<std::string>())
                                                 .at("data")
                                                 .at("lua")
                                                 .at("sourceText");
             auto mounted_layouts = lower_focused_room_layout_mounts(
                 semantics.layout_mounts, room_layouts, execution.executable_rml_layouts);
-            Json room_document{{"schema", "noveltea.room-preview"},
-                               {"environment", room_environment},
-                               {"room", semantics.room},
-                               {"world", semantics.world},
-                               {"ui", semantics.ui},
-                               {"luaAdmission", execution.admission},
-                               {"queryState", execution.query_state},
-                               {"composition", execution.composition},
-                               {"layouts", mounted_layouts},
-                               {"cursors", cursors},
-                               {"shaderMaterials", materials}};
+            Json room_document = Json::object({{"schema", "noveltea.room-preview"},
+                                               {"environment", room_environment},
+                                               {"room", semantics.room},
+                                               {"world", semantics.world},
+                                               {"ui", semantics.ui},
+                                               {"luaAdmission", execution.admission},
+                                               {"queryState", execution.query_state},
+                                               {"composition", execution.composition},
+                                               {"layouts", mounted_layouts},
+                                               {"cursors", cursors},
+                                               {"shaderMaterials", materials}});
             if (!room_model_catalog.is_null())
                 room_document["modelCharacterCatalog"] = std::move(room_model_catalog);
             if (spatial.contains("roomStageMounts") &&
@@ -2389,35 +2514,37 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
             data = std::move(room_document);
         } else if (room)
-            data = Json{{"schema", "noveltea.room-preview"},
-                        {"room", {{"id", focused_room_id}}},
-                        {"staticProject", std::move(initial_room_project)},
-                        {"spatial", std::move(data)}};
-        const auto resource_revision = digest(staging.manifest.dump());
-        const auto document_revision = digest(Json{
-            {"sourceRevision", source_revision},
-            {"resourceRevision", resource_revision},
-            {"data", data}}.dump());
-        Json wire{{"protocol", "noveltea.focused-editor-document"},
-                  {"protocolVersion", core::editor::editor_runtime_protocol_version},
-                  {"requestId", options.request_id},
-                  {"applySequence", 1},
-                  {"projectInstanceId", source_revision},
-                  {"resourceStageGeneration", 1},
-                  {"kind", character && interactive          ? "character-preview"
-                           : room                            ? "room-preview"
-                           : standalone_layout               ? "layout-preview"
-                           : composition                     ? "composition-preview"
-                           : text_style                      ? "text-style-preview"
-                           : material_preview                ? "material-preview"
-                           : standalone_model && interactive ? "model-preview"
-                                                             : "stage-preview"},
-                  {"recordId", room ? focused_room_id : options.id},
-                  {"revision", document_revision},
-                  {"resourceRevision", resource_revision},
-                  {"resources", staging.manifest},
-                  {"data", std::move(data)}};
-        auto admitted = core::editor::decode_focused_editor_document_request_text(wire.dump());
+            data = Json::object({{"schema", "noveltea.room-preview"},
+                                 {"room", Json::object({{"id", focused_room_id}})},
+                                 {"staticProject", std::move(initial_room_project)},
+                                 {"spatial", std::move(data)}});
+        const auto resource_revision = digest(json_access::dump(staging.manifest));
+        const auto document_revision =
+            digest(json_access::dump(Json::object({{"sourceRevision", source_revision},
+                                                   {"resourceRevision", resource_revision},
+                                                   {"data", data}})));
+        Json wire =
+            Json::object({{"protocol", "noveltea.focused-editor-document"},
+                          {"protocolVersion", core::editor::editor_runtime_protocol_version},
+                          {"requestId", options.request_id},
+                          {"applySequence", 1},
+                          {"projectInstanceId", source_revision},
+                          {"resourceStageGeneration", 1},
+                          {"kind", character && interactive          ? "character-preview"
+                                   : room                            ? "room-preview"
+                                   : standalone_layout               ? "layout-preview"
+                                   : composition                     ? "composition-preview"
+                                   : text_style                      ? "text-style-preview"
+                                   : material_preview                ? "material-preview"
+                                   : standalone_model && interactive ? "model-preview"
+                                                                     : "stage-preview"},
+                          {"recordId", room ? focused_room_id : options.id},
+                          {"revision", document_revision},
+                          {"resourceRevision", resource_revision},
+                          {"resources", staging.manifest},
+                          {"data", std::move(data)}});
+        auto admitted =
+            core::editor::decode_focused_editor_document_request_text(json_access::dump(wire));
         if (!admitted)
             throw Failure(4, diagnostic_message(admitted.error()));
         check_cancelled(cancelled);
@@ -2455,10 +2582,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
     return result;
 }
 
-nlohmann::json prepare_editor_focused_working(std::string_view request_text)
+jsoncons::json prepare_editor_focused_working(std::string_view request_text)
 {
     try {
-        const auto request = Json::parse(request_text, nullptr, false);
+        const auto parsed = json_access::parse(request_text);
+        if (!parsed)
+            throw Failure(4, "Expected focused unsigned integer: expectedWorkingRevision");
+        const auto& request = *parsed;
         const auto object = [](const Json& owner, const char* key) -> const Json& {
             if (!owner.is_object() || !owner.contains(key) || !owner.at(key).is_object())
                 throw Failure(4, std::string("Expected focused object: ") + key);
@@ -2467,20 +2597,20 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         const auto string = [](const Json& owner, const char* key) {
             if (!owner.is_object() || !owner.contains(key) || !owner.at(key).is_string())
                 throw Failure(4, std::string("Expected focused string: ") + key);
-            return owner.at(key).get<std::string>();
+            return owner.at(key).as<std::string>();
         };
         const auto integer = [](const Json& owner, const char* key) {
-            if (!owner.is_object() || !owner.contains(key) || !owner.at(key).is_number_unsigned() ||
-                owner.at(key).get<std::uint64_t>() > 9'007'199'254'740'991ULL)
+            if (!owner.is_object() || !owner.contains(key) || !owner.at(key).is_uint64() ||
+                owner.at(key).as<std::uint64_t>() > 9'007'199'254'740'991ULL)
                 throw Failure(4, std::string("Expected focused unsigned integer: ") + key);
-            return owner.at(key).get<std::uint64_t>();
+            return owner.at(key).as<std::uint64_t>();
         };
         const auto strings = [&](const Json& owner, const char* key) {
             std::map<std::string, std::string> result;
-            for (const auto& [path, value] : object(owner, key).items()) {
+            for (const auto& [path, value] : object(owner, key).object_range()) {
                 if (!value.is_string())
                     throw Failure(4, std::string("Invalid focused source map: ") + key);
-                result.emplace(path, value.get<std::string>());
+                result.emplace(path, value.as<std::string>());
             }
             return result;
         };
@@ -2497,7 +2627,7 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         snapshot.graph_generation = integer(detached, "graphGeneration");
         if (*snapshot.graph_generation == 0)
             throw Failure(4, "Focused graph generation is missing.");
-        snapshot.project_json = object(detached, "project").dump();
+        snapshot.project_json = json_access::dump(object(detached, "project"));
         snapshot.source_revisions = strings(detached, "sourceRevisions");
         snapshot.text_overlays = strings(detached, "textOverlays");
         snapshot.shader_overlays = strings(detached, "shaderOverlays");
@@ -2505,10 +2635,10 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         snapshot.locale = string(detached, "locale");
         if (!detached.contains("owners") || !detached.at("owners").is_array())
             throw Failure(4, "Focused graph owners are missing.");
-        for (const auto& owner : detached.at("owners")) {
+        for (const auto& owner : detached.at("owners").array_range()) {
             if (!owner.is_string())
                 throw Failure(4, "Invalid focused graph owner.");
-            snapshot.owners.insert(owner.get<std::string>());
+            snapshot.owners.insert(owner.as<std::string>());
         }
         if (detached.contains("inlineStageOrigin")) {
             const auto& origin = object(detached, "inlineStageOrigin");
@@ -2561,10 +2691,10 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                 options.character_gesture = string(inputs, "gestureId");
             if (inputs.contains("speechPreviewLevel")) {
                 const auto& level = inputs.at("speechPreviewLevel");
-                if (!level.is_number() || !std::isfinite(level.get<double>()) ||
-                    level.get<double>() < 0 || level.get<double>() > 1)
+                if (!level.is_number() || !std::isfinite(level.as<double>()) ||
+                    level.as<double>() < 0 || level.as<double>() > 1)
                     throw Failure(4, "Invalid Character speech preview level.");
-                options.character_speech_preview = level.get<double>();
+                options.character_speech_preview = level.as<double>();
             }
         }
         if (options.subject == "material")
@@ -2593,10 +2723,10 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                 options.expression_weights = object(inputs, "expressionWeights");
                 if (options.expression_weights.size() > 8192)
                     throw Failure(4, "Too many VRM expression audition weights.");
-                for (const auto& [name, weight] : options.expression_weights.items())
+                for (const auto& [name, weight] : options.expression_weights.object_range())
                     if (name.empty() || name.size() > 1024 || !weight.is_number() ||
-                        !std::isfinite(weight.get<double>()) || weight.get<double>() < 0 ||
-                        weight.get<double>() > 1)
+                        !std::isfinite(weight.as<double>()) || weight.as<double>() < 0 ||
+                        weight.as<double>() > 1)
                         throw Failure(4, "Invalid VRM expression audition weight.");
             }
         }
@@ -2650,9 +2780,9 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         if (options.subject == "text-style" && inputs.contains("sampleText"))
             options.sample_text = string(inputs, "sampleText");
         if (options.subject == "text-style" && inputs.contains("playback")) {
-            if (!inputs.at("playback").is_boolean())
+            if (!inputs.at("playback").is_bool())
                 throw Failure(4, "Invalid focused Text Style playback preference.");
-            options.text_playback = inputs.at("playback").get<bool>();
+            options.text_playback = inputs.at("playback").as<bool>();
         }
         const auto& display = object(preview, "displayPreference");
         const auto mode = string(display, "mode");
@@ -2675,26 +2805,27 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
             const auto severity = diagnostic.severity == core::ErrorSeverity::Info      ? "info"
                                   : diagnostic.severity == core::ErrorSeverity::Warning ? "warning"
                                                                                         : "error";
-            diagnostics.push_back(
+            diagnostics.push_back(Json::object(
                 {{"code", diagnostic.code},
                  {"message", diagnostic.message},
                  {"path", diagnostic.json_pointer.empty() ? "/" : diagnostic.json_pointer},
-                 {"severity", severity}});
+                 {"severity", severity}}));
         }
         if (!prepared.prepared)
-            return {{"ok", false}, {"diagnostics", std::move(diagnostics)}};
-        return {{"ok", true},
-                {"workingRevision", expected},
-                {"admissionSourceRevision", admission_revision},
-                {"sourceRevision", prepared.prepared->source_revision},
-                {"document", prepared.prepared->request_wire},
-                {"diagnostics", std::move(diagnostics)}};
+            return Json::object({{"ok", false}, {"diagnostics", std::move(diagnostics)}});
+        return Json::object({{"ok", true},
+                             {"workingRevision", expected},
+                             {"admissionSourceRevision", admission_revision},
+                             {"sourceRevision", prepared.prepared->source_revision},
+                             {"document", prepared.prepared->request_wire},
+                             {"diagnostics", std::move(diagnostics)}});
     } catch (const std::exception& error) {
-        return {{"ok", false},
-                {"diagnostics", Json::array({{{"code", "focused.preparation.failed"},
-                                              {"message", error.what()},
-                                              {"path", "/"},
-                                              {"severity", "error"}}})}};
+        return Json::object(
+            {{"ok", false},
+             {"diagnostics", Json::array({Json::object({{"code", "focused.preparation.failed"},
+                                                        {"message", error.what()},
+                                                        {"path", "/"},
+                                                        {"severity", "error"}})})}});
     }
 }
 } // namespace noveltea::cli

@@ -1,6 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/rich_text.hpp"
@@ -324,17 +324,25 @@ TEST_CASE("duplicate RmlUi standard semantic aliases are rejected")
     }};
 
     for (const auto& [binding, type] : aliases) {
-        const nlohmann::json document = {
+        const jsoncons::json document = jsoncons::json::object({
             {"schema", "noveltea.shader-materials"},
             {"shaders",
-             {{"legacy_alias",
-               {{"stages", {{"fragment", {{"source", "project:/ok.fs.sc"}}}}},
-                {"uniforms", {{"u_value", {{"type", type}, {"binding", binding}}}}},
-                {"roles", {"rmlui-decorator"}},
-                {"role_bindings", nlohmann::json::object()}}}}},
-            {"materials", nlohmann::json::object()},
-        };
-        CHECK(has_code(noveltea::parse_shader_material_project_json(document.dump()),
+             jsoncons::json::object(
+                 {{"legacy_alias",
+                   jsoncons::json::object(
+                       {{"stages", jsoncons::json::object(
+                                       {{"fragment", jsoncons::json::object(
+                                                         {{"source", "project:/ok.fs.sc"}})}})},
+                        {"uniforms",
+                         jsoncons::json::object(
+                             {{"u_value",
+                               jsoncons::json::object({{"type", type}, {"binding", binding}})}})},
+                        {"roles", jsoncons::json::array({"rmlui-decorator"})},
+                        {"role_bindings", jsoncons::json::object()}})}})},
+            {"materials", jsoncons::json::object()},
+        });
+        CHECK(has_code(noveltea::parse_shader_material_project_json(
+                           noveltea::core::json_access::dump(document)),
                        MaterialDiagnosticCode::UnknownInputBinding));
     }
 }
@@ -392,28 +400,40 @@ TEST_CASE("role bindings parse")
 
 TEST_CASE("runtime shader roles reject noncanonical membership and binding shapes")
 {
-    const auto rejects = [](nlohmann::json roles, std::optional<nlohmann::json> bindings) {
-        nlohmann::json shader = {
-            {"stages", {{"fragment", {{"source", "project:/ok.fs.sc"}}}}},
+    const auto rejects = [](jsoncons::json roles, std::optional<jsoncons::json> bindings) {
+        jsoncons::json shader = jsoncons::json::object({
+            {"stages",
+             jsoncons::json::object(
+                 {{"fragment", jsoncons::json::object({{"source", "project:/ok.fs.sc"}})}})},
             {"roles", std::move(roles)},
-        };
+        });
         if (bindings)
             shader["role_bindings"] = std::move(*bindings);
-        const nlohmann::json document = {
+        const jsoncons::json document = jsoncons::json::object({
             {"schema", "noveltea.shader-materials"},
-            {"shaders", {{"soft_noise", std::move(shader)}}},
-            {"materials", nlohmann::json::object()},
-        };
-        return !noveltea::parse_shader_material_project_json(document.dump()).ok();
+            {"shaders", jsoncons::json::object({{"soft_noise", std::move(shader)}})},
+            {"materials", jsoncons::json::object()},
+        });
+        return !noveltea::parse_shader_material_project_json(
+                    noveltea::core::json_access::dump(document))
+                    .ok();
     };
 
-    CHECK(rejects({{"engine-2d", nlohmann::json::object()}}, nlohmann::json::object()));
-    CHECK(rejects({"engine-2d"}, std::nullopt));
-    CHECK(rejects({"engine-2d", "engine-2d"}, nlohmann::json::object()));
-    CHECK(rejects({"engine-2d"}, {{"active-text", {{"vertex", "soft_noise"}}}}));
-    CHECK(rejects({"engine-2d"}, {{"engine-2d", nlohmann::json::object()}}));
-    CHECK(rejects({"engine-2d"}, {{"engine-2d", {{"vertex", "bad.shader"}}}}));
-    CHECK(rejects({"engine-2d"}, {{"engine-2d", {{"geometry", "soft_noise"}}}}));
+    CHECK(rejects(jsoncons::json::object({{"engine-2d", jsoncons::json::object()}}),
+                  jsoncons::json::object()));
+    CHECK(rejects(jsoncons::json::array({"engine-2d"}), std::nullopt));
+    CHECK(rejects(jsoncons::json::array({"engine-2d", "engine-2d"}), jsoncons::json::object()));
+    CHECK(rejects(jsoncons::json::array({"engine-2d"}),
+                  jsoncons::json::object(
+                      {{"active-text", jsoncons::json::object({{"vertex", "soft_noise"}})}})));
+    CHECK(rejects(jsoncons::json::array({"engine-2d"}),
+                  jsoncons::json::object({{"engine-2d", jsoncons::json::object()}})));
+    CHECK(rejects(jsoncons::json::array({"engine-2d"}),
+                  jsoncons::json::object(
+                      {{"engine-2d", jsoncons::json::object({{"vertex", "bad.shader"}})}})));
+    CHECK(rejects(jsoncons::json::array({"engine-2d"}),
+                  jsoncons::json::object(
+                      {{"engine-2d", jsoncons::json::object({{"geometry", "soft_noise"}})}})));
 }
 
 TEST_CASE("parser reports schema and shader diagnostics")
@@ -477,27 +497,34 @@ TEST_CASE("parser reports schema and shader diagnostics")
 
 TEST_CASE("runtime shader compiled outputs reject every noncanonical shape")
 {
-    const auto rejects = [](nlohmann::json output) {
-        nlohmann::json document = {
+    const auto rejects = [](jsoncons::json output) {
+        jsoncons::json document = jsoncons::json::object({
             {"schema", "noveltea.shader-materials"},
             {"shaders",
-             {{"soft_noise",
-               {
-                   {"stages", {{"fragment", {{"compiled", {{"glsl-330", std::move(output)}}}}}}},
-                   {"roles", {"engine-2d"}},
-                   {"role_bindings", nlohmann::json::object()},
-               }}}},
-            {"materials", nlohmann::json::object()},
-        };
-        return has_code(noveltea::parse_shader_material_project_json(document.dump()),
+             jsoncons::json::object(
+                 {{"soft_noise",
+                   jsoncons::json::object({
+                       {"stages",
+                        jsoncons::json::object(
+                            {{"fragment",
+                              jsoncons::json::object(
+                                  {{"compiled", jsoncons::json::object(
+                                                    {{"glsl-330", std::move(output)}})}})}})},
+                       {"roles", jsoncons::json::array({"engine-2d"})},
+                       {"role_bindings", jsoncons::json::object()},
+                   })}})},
+            {"materials", jsoncons::json::object()},
+        });
+        return has_code(noveltea::parse_shader_material_project_json(
+                            noveltea::core::json_access::dump(document)),
                         MaterialDiagnosticCode::InvalidCompiledBinaryRef);
     };
 
-    const auto valid = nlohmann::json{
+    const auto valid = jsoncons::json(jsoncons::json::object({
         {"runtimePath", "project:/shaders/bgfx/glsl-330/soft_noise.fs.bin"},
         {"byteHash", "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
         {"byteSize", 1},
-    };
+    }));
     CHECK(rejects("project:/shaders/bgfx/glsl-330/soft_noise.fs.bin"));
     auto partial = valid;
     partial.erase("byteHash");
@@ -604,37 +631,43 @@ TEST_CASE("material validation reports refs values and roles")
 TEST_CASE("runtime Material manifest integers preserve the exact Shader range")
 {
     const auto document_for = [](std::int64_t value) {
-        return nlohmann::json{
+        return jsoncons::json(jsoncons::json::object({
             {"schema", "noveltea.shader-materials"},
             {"shaders",
-             {{"indexed",
-               {{"stages", {{"fragment", {{"source", "project:/indexed.fs.sc"}}}}},
-                {"uniforms", {{"u_index", {{"type", "int"}}}}},
-                {"roles", {"engine-2d"}},
-                {"role_bindings", nlohmann::json::object()}}}}},
+             jsoncons::json::object(
+                 {{"indexed",
+                   jsoncons::json::object(
+                       {{"stages",
+                         jsoncons::json::object(
+                             {{"fragment",
+                               jsoncons::json::object({{"source", "project:/indexed.fs.sc"}})}})},
+                        {"uniforms", jsoncons::json::object(
+                                         {{"u_index", jsoncons::json::object({{"type", "int"}})}})},
+                        {"roles", jsoncons::json::array({"engine-2d"})},
+                        {"role_bindings", jsoncons::json::object()}})}})},
             {"materials",
-             {{"indexed",
-               {{"role", "engine-2d"},
-                {"shader", "indexed"},
-                {"uniforms", {{"u_index", value}}}}}}},
-        };
+             jsoncons::json::object(
+                 {{"indexed", jsoncons::json::object(
+                                  {{"role", "engine-2d"},
+                                   {"shader", "indexed"},
+                                   {"uniforms", jsoncons::json::object({{"u_index", value}})}})}})},
+        }));
     };
 
     CHECK_FALSE(
-        has_code(noveltea::parse_shader_material_project_json(
-                     document_for(noveltea::core::compiled::material_int_exact_limit).dump()),
+        has_code(noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+                     document_for(noveltea::core::compiled::material_int_exact_limit))),
                  MaterialDiagnosticCode::InvalidUniformValue));
     CHECK_FALSE(
-        has_code(noveltea::parse_shader_material_project_json(
-                     document_for(-noveltea::core::compiled::material_int_exact_limit).dump()),
+        has_code(noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+                     document_for(-noveltea::core::compiled::material_int_exact_limit))),
                  MaterialDiagnosticCode::InvalidUniformValue));
-    CHECK(has_code(noveltea::parse_shader_material_project_json(
-                       document_for(noveltea::core::compiled::material_int_exact_limit + 1).dump()),
+    CHECK(has_code(noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+                       document_for(noveltea::core::compiled::material_int_exact_limit + 1))),
                    MaterialDiagnosticCode::InvalidUniformValue));
-    CHECK(
-        has_code(noveltea::parse_shader_material_project_json(
-                     document_for(-noveltea::core::compiled::material_int_exact_limit - 1).dump()),
-                 MaterialDiagnosticCode::InvalidUniformValue));
+    CHECK(has_code(noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+                       document_for(-noveltea::core::compiled::material_int_exact_limit - 1))),
+                   MaterialDiagnosticCode::InvalidUniformValue));
 }
 
 TEST_CASE("postprocess scope belongs to the effect occurrence and source texture is renderer-owned")
@@ -840,7 +873,7 @@ TEST_CASE("Material contract registry exposes stable V1 identities and renderer-
 TEST_CASE("Engine3D runtime material metadata enforces fixed ownership and pipeline fields")
 {
     using namespace noveltea;
-    auto document = nlohmann::json::parse(R"json({
+    auto document = noveltea::core::json_access::parse(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
         "model":{
@@ -853,13 +886,15 @@ TEST_CASE("Engine3D runtime material metadata enforces fixed ownership and pipel
       },
       "materials":{"model":{"role":"engine-3d","shader":"model",
                             "alphaMode":"mask","alphaCutoff":0.25,"doubleSided":true}}
-    })json");
+    })json")
+                        .value();
     const auto* preset = material_preset_contract("engine-3d-unlit");
     REQUIRE(preset);
     auto& shader = document["shaders"]["model"];
     shader["interface_contract"] = preset->contract_identity;
     shader["interface_fingerprint"] = preset->contract_fingerprint;
-    const auto parsed = parse_shader_material_project_json(document.dump());
+    const auto parsed =
+        parse_shader_material_project_json(noveltea::core::json_access::dump(document));
     REQUIRE(parsed.ok());
     REQUIRE(parsed.project->materials.size() == 1);
     CHECK(parsed.project->materials.front().alpha_mode == MaterialAlphaMode::Mask);
@@ -867,22 +902,27 @@ TEST_CASE("Engine3D runtime material metadata enforces fixed ownership and pipel
     CHECK(parsed.project->materials.front().double_sided);
     SECTION("rejects out-of-range and occupied sampler stages")
     {
-        shader["samplers"]["s_custom"] = {
-            {"type", "texture2d"}, {"stage", 15}, {"binding", nullptr}};
-        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+        shader["samplers"]["s_custom"] =
+            jsoncons::json::object({{"type", "texture2d"}, {"stage", 15}, {"binding", nullptr}});
+        CHECK_FALSE(
+            parse_shader_material_project_json(noveltea::core::json_access::dump(document)).ok());
         shader["samplers"]["s_custom"]["stage"] = 12;
-        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+        CHECK_FALSE(
+            parse_shader_material_project_json(noveltea::core::json_access::dump(document)).ok());
         shader["samplers"]["s_custom"]["stage"] = 5;
-        CHECK(parse_shader_material_project_json(document.dump()).ok());
+        CHECK(parse_shader_material_project_json(noveltea::core::json_access::dump(document)).ok());
     }
     SECTION("rejects disabled samplers and authored renderer uniforms")
     {
-        shader["samplers"]["s_shadowMap0"] = {
-            {"type", "texture2d"}, {"stage", 12}, {"binding", nullptr}};
-        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+        shader["samplers"]["s_shadowMap0"] =
+            jsoncons::json::object({{"type", "texture2d"}, {"stage", 12}, {"binding", nullptr}});
+        CHECK_FALSE(
+            parse_shader_material_project_json(noveltea::core::json_access::dump(document)).ok());
         shader["samplers"].erase("s_shadowMap0");
-        shader["uniforms"]["u_worldTransform"] = {{"type", "vec4"}, {"default", {1, 1, 1, 1}}};
-        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+        shader["uniforms"]["u_worldTransform"] = jsoncons::json::object(
+            {{"type", "vec4"}, {"default", jsoncons::json::array({1, 1, 1, 1})}});
+        CHECK_FALSE(
+            parse_shader_material_project_json(noveltea::core::json_access::dump(document)).ok());
     }
     SECTION("rejects pipeline fields on 2D materials")
     {
@@ -890,16 +930,17 @@ TEST_CASE("Engine3D runtime material metadata enforces fixed ownership and pipel
         REQUIRE(engine2d);
         shader["interface_contract"] = engine2d->contract_identity;
         shader["interface_fingerprint"] = engine2d->contract_fingerprint;
-        shader["roles"] = {"engine-2d"};
-        shader["samplers"] = nlohmann::json::object();
+        shader["roles"] = jsoncons::json::array({"engine-2d"});
+        shader["samplers"] = jsoncons::json::object();
         document["materials"]["model"]["role"] = "engine-2d";
-        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+        CHECK_FALSE(
+            parse_shader_material_project_json(noveltea::core::json_access::dump(document)).ok());
     }
 }
 
 TEST_CASE("packaged shader contract fingerprints must match the runtime registry")
 {
-    auto document = nlohmann::json::parse(R"json({
+    auto document = noveltea::core::json_access::parse(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
         "quad":{
@@ -914,32 +955,37 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
         }
       },
       "materials":{}
-    })json");
-    REQUIRE_FALSE(document.is_discarded());
-    CHECK(noveltea::parse_shader_material_project_json(document.dump()).ok());
+    })json")
+                        .value();
+
+    CHECK(noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document))
+              .ok());
 
     document["shaders"]["quad"]["interface_fingerprint"] =
         "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-    const auto stale = noveltea::parse_shader_material_project_json(document.dump());
+    const auto stale =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document));
     CHECK_FALSE(stale.ok());
     CHECK(has_code(stale, MaterialDiagnosticCode::InvalidSchema));
 
     document["shaders"]["quad"]["interface_fingerprint"] = "";
-    const auto empty_fingerprint = noveltea::parse_shader_material_project_json(document.dump());
+    const auto empty_fingerprint =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document));
     CHECK_FALSE(empty_fingerprint.ok());
     CHECK(has_code(empty_fingerprint, MaterialDiagnosticCode::MissingRequiredField));
 
     document["shaders"]["quad"]["interface_fingerprint"] =
         "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9";
     document["shaders"]["quad"]["interface_contract"] = "";
-    const auto empty_contract = noveltea::parse_shader_material_project_json(document.dump());
+    const auto empty_contract =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document));
     CHECK_FALSE(empty_contract.ok());
     CHECK(has_code(empty_contract, MaterialDiagnosticCode::MissingRequiredField));
 
     document["shaders"]["quad"]["interface_contract"] = "noveltea.material-preset:engine-2d:1";
     document["shaders"]["quad"]["interface_fingerprint"] = "sha256:ABC";
     const auto malformed_fingerprint =
-        noveltea::parse_shader_material_project_json(document.dump());
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document));
     CHECK_FALSE(malformed_fingerprint.ok());
     CHECK(has_code(malformed_fingerprint, MaterialDiagnosticCode::InvalidSchema));
 }

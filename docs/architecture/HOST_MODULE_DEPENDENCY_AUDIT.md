@@ -28,11 +28,11 @@ They are written to `build/<preset>/reports/module-dependency-inventory.txt`.
 | Target | Public NovelTea edges | Private compile/link ownership | Public contract |
 | --- | --- | --- | --- |
 | `noveltea_domain` | none | private `twink::math` for Reactive Driver solvers; `twink::evaluation` approved for the subsequent pure Motion Track migration | Immutable model, strong IDs, state/value contracts, Flow and presentation contracts |
-| `noveltea_content` | `noveltea_domain` | nlohmann-json and miniz headers | Package/model/bootstrap/shader contracts; named JSON codec/adapter headers remain explicit boundary APIs |
+| `noveltea_content` | `noveltea_domain` | jsoncons and miniz headers | Package/model/bootstrap/shader contracts; named JSON codec/adapter headers remain explicit boundary APIs |
 | `noveltea_runtime` | `noveltea_domain`, `noveltea_content` | none | Running-game/session execution, commands, ports, checkpoint and save-slot services |
 | `noveltea_presentation` | `noveltea_domain`, `noveltea_runtime` | none | Presentation projection, coordinator operations, mounted-Layout policy and system-layout services |
 | `noveltea_script_lua` | `noveltea_domain`, `noveltea_runtime` | Lua and sol2 | Lua implementation of runtime script ports and sol2 bindings over `runtime::RuntimeCapabilitySet` |
-| `noveltea_engine` | `noveltea_domain`, `noveltea_content`, `noveltea_runtime`, `noveltea_presentation` | SDL, bgfx/bimg/bx, RmlUi/RmlUi Lua/rmlui-bgfx, miniaudio, text libraries, `twink::evaluation` (transitive `twink::math`), ImGui when enabled, nlohmann-json, miniz headers, Lua/sol2 and `noveltea_script_lua` | Application lifecycle facade plus engine/tooling contracts |
+| `noveltea_engine` | `noveltea_domain`, `noveltea_content`, `noveltea_runtime`, `noveltea_presentation` | SDL, bgfx/bimg/bx, RmlUi/RmlUi Lua/rmlui-bgfx, miniaudio, text libraries, `twink::evaluation` (transitive `twink::math`), ImGui when enabled, jsoncons, miniz headers, Lua/sol2 and `noveltea_script_lua` | Application lifecycle facade plus engine/tooling contracts |
 
 All backend, JSON, Lua, and adapter dependencies owned privately by a static library appear in
 CMake's configured `INTERFACE_LINK_LIBRARIES` as `$<LINK_ONLY:...>` where final-link closure requires
@@ -58,7 +58,7 @@ does not own runtime execution.
 `public-header-probes` compiles:
 
 - every classified domain header without external backends;
-- the dependency-clean content consumer surface without nlohmann-json leakage;
+- the dependency-clean content consumer surface without jsoncons leakage;
 - every runtime header with fake ports and no Lua or host backend;
 - every presentation header without host backends;
 - every script header while Lua/sol2 remain private implementation requirements; and
@@ -78,9 +78,9 @@ fails configuration if the deleted public `noveltea/ui_runtime.hpp` reappears.
 | `noveltea_tooling_native` / bundled `noveltea` | Native tooling links only the engine-adjacent typed modules it needs; the scriptc CLI reaches those operations through its narrow static-host/C-ABI bridge. The retired `noveltea-editor-tool` frontend is no longer built or shipped. |
 | `noveltea-benchmark` | `noveltea_script_lua`, `noveltea_content`, JSON; measures only the Lua/content boundaries it exercises |
 | Domain/content/runtime/presentation/script tests | Link their owning modules plus only the adjacent typed dependencies and explicit boundary libraries used by fixtures |
-| Host/text/assets/tween tests | Link `noveltea_engine`; private-source access is limited to the owning engine subsystem under test |
-| Render backend tests | Link `noveltea_engine` and bgfx; own generated-shader staging only |
-| UI tests | Non-backend tests link only `noveltea_engine`; backend integration tests alone link RmlUi/rmlui-bgfx directly |
+| Host/text/assets/tween tests | Link `noveltea_engine`; JSON consumers declare jsoncons privately; private-source access is limited to the owning engine subsystem under test |
+| Render backend tests | Link `noveltea_engine`, bgfx, and jsoncons for explicit codec fixtures; own generated-shader staging only |
+| UI tests | Non-backend tests link `noveltea_engine` and jsoncons for explicit boundary fixtures; backend integration tests alone link RmlUi/rmlui-bgfx directly |
 | Readback verifiers | Standalone image verifiers link Catch2 only; capture is performed by the sandbox |
 
 The content test binary intentionally links standalone `miniz::miniz` because it has no bimg
@@ -107,7 +107,7 @@ exceptions.
 
 The final manual audit found:
 
-- no SDL, bgfx/bimg/bx, RmlUi, ImGui, miniaudio, Twink, text-backend, Lua/sol2, or nlohmann includes
+- no SDL, bgfx/bimg/bx, RmlUi, ImGui, miniaudio, Twink, text-backend, Lua/sol2, or jsoncons includes
   in runtime or presentation source/public-header trees;
 - no obsolete `engine` or `noveltea_core` target declaration or consumer edge;
 - no production use of the retired `script::CompiledRuntime`, `script::TypedRuntimeSession`, or

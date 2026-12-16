@@ -9,12 +9,11 @@
 
 namespace noveltea::core::compiled::wire::detail {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 const Json* field(const Json& value, std::string_view key)
 {
-    const auto it = value.find(key);
-    return it == value.end() ? nullptr : &*it;
+    return json_access::member(value, key);
 }
 
 float number(Decoder& decoder, const Json& value, const std::string& path)
@@ -49,9 +48,12 @@ Vec3 vector3(Decoder& decoder, const Json& value, const std::string& path)
         decoder.error(k_code_type, "Expected three spatial coordinates.", path);
         return {};
     }
-    return {number(decoder, value[0], pointer_index(path, 0)),
-            number(decoder, value[1], pointer_index(path, 1)),
-            number(decoder, value[2], pointer_index(path, 2))};
+    const auto* x_val = json_access::element(value, 0);
+    const auto* y_val = json_access::element(value, 1);
+    const auto* z_val = json_access::element(value, 2);
+    return {x_val ? number(decoder, *x_val, pointer_index(path, 0)) : 0.0f,
+            y_val ? number(decoder, *y_val, pointer_index(path, 1)) : 0.0f,
+            z_val ? number(decoder, *z_val, pointer_index(path, 2)) : 0.0f};
 }
 
 Rect rectangle(Decoder& decoder, const Json& value, const std::string& path)
@@ -388,7 +390,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             decoder.error(k_code_type, "Invalid Model Node override list size.", p);
         else
             for (std::size_t i = 0; i < overrides->size(); ++i) {
-                const auto& item = (*overrides)[i];
+                const auto* item_ptr = json_access::element(*overrides, i);
+                if (!item_ptr)
+                    continue;
+                const auto& item = *item_ptr;
                 const auto entry = pointer_index(p, i);
                 if (!decoder.object(item, entry,
                                     {"node", "position", "rotation", "scale", "additive"}))
@@ -408,11 +413,15 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         decoder.error(k_code_type, "Expected a Model quaternion.", rp);
                         continue;
                     }
+                    const auto* r0 = json_access::element(*rotation, 0);
+                    const auto* r1 = json_access::element(*rotation, 1);
+                    const auto* r2 = json_access::element(*rotation, 2);
+                    const auto* r3 = json_access::element(*rotation, 3);
                     transform.rotation =
-                        Quaternion{number(decoder, (*rotation)[0], pointer_index(rp, 0)),
-                                   number(decoder, (*rotation)[1], pointer_index(rp, 1)),
-                                   number(decoder, (*rotation)[2], pointer_index(rp, 2)),
-                                   number(decoder, (*rotation)[3], pointer_index(rp, 3))};
+                        Quaternion{r0 ? number(decoder, *r0, pointer_index(rp, 0)) : 0.0f,
+                                   r1 ? number(decoder, *r1, pointer_index(rp, 1)) : 0.0f,
+                                   r2 ? number(decoder, *r2, pointer_index(rp, 2)) : 0.0f,
+                                   r3 ? number(decoder, *r3, pointer_index(rp, 3)) : 0.0f};
                 }
                 if (const auto* scale = field(item, "scale"))
                     transform.scale = vector3(decoder, *scale, pointer_child(entry, "scale"));
@@ -428,7 +437,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             decoder.error(k_code_type, "Invalid Model texture list size.", p);
         else
             for (std::size_t i = 0; i < textures->size(); ++i) {
-                const auto& item = (*textures)[i];
+                const auto* item_ptr = json_access::element(*textures, i);
+                if (!item_ptr)
+                    continue;
+                const auto& item = *item_ptr;
                 const auto entry = pointer_index(p, i);
                 if (!decoder.object(item, entry, {"slot", "channel", "image"}))
                     continue;
@@ -457,7 +469,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             decoder.error(k_code_type, "Invalid Model material override list size.", p);
         else
             for (std::size_t i = 0; i < overrides->size(); ++i) {
-                const auto& item = (*overrides)[i];
+                const auto* item_ptr = json_access::element(*overrides, i);
+                if (!item_ptr)
+                    continue;
+                const auto& item = *item_ptr;
                 const auto entry = pointer_index(p, i);
                 if (!decoder.object(
                         item, entry,
@@ -535,7 +550,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         return channels;
                     }
                     for (std::size_t i = 0; i < items.size(); ++i) {
-                        const auto& item = items[i];
+                        const auto* item_ptr = json_access::element(items, i);
+                        if (!item_ptr)
+                            continue;
+                        const auto& item = *item_ptr;
                         const auto ep = pointer_index(mp, i);
                         if (!decoder.object(item, ep, {"node", "target"}))
                             continue;
@@ -562,8 +580,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     if (!keys->is_object())
                         decoder.error(k_code_type, "Invalid Model morph binding map.", kp);
                     else
-                        for (const auto& [name, items] : keys->items()) {
-                            auto targets = morph_channels(items, pointer_child(kp, name));
+                        for (const auto& entry : keys->object_range()) {
+                            const auto name = std::string(entry.key());
+                            auto targets = morph_channels(entry.value(), pointer_child(kp, name));
                             if (name.empty() || targets.empty() ||
                                 !std::ranges::includes(catalog.morph_channels, targets))
                                 decoder.error(k_code_number, "Invalid Model morph binding.",
@@ -578,10 +597,12 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         decoder.error(k_code_type, "Invalid Model Node parent table.", pp);
                     else {
                         catalog.parents.emplace(*node_count);
-                        for (std::uint32_t i = 0; i < *node_count; ++i)
-                            if (!(*parents)[i].is_null())
+                        for (std::uint32_t i = 0; i < *node_count; ++i) {
+                            const auto* parent = json_access::element(*parents, i);
+                            if (parent && !parent->is_null())
                                 (*catalog.parents)[i] = decoder.unsigned_integer<std::uint32_t>(
-                                    (*parents)[i], pointer_index(pp, i));
+                                    *parent, pointer_index(pp, i));
+                        }
                         for (std::uint32_t i = 0; i < *node_count; ++i)
                             if (!model_tracking_ancestry(catalog, i)) {
                                 decoder.error(k_code_number,
@@ -595,8 +616,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     decoder.error(k_code_type, "Invalid writableNodes list.", wp);
                 else {
                     for (std::size_t i = 0; i < writable_v->size(); ++i) {
-                        const auto idx = decoder.unsigned_integer<std::uint32_t>(
-                            (*writable_v)[i], pointer_index(wp, i));
+                        const auto* elem = json_access::element(*writable_v, i);
+                        const auto idx = elem ? decoder.unsigned_integer<std::uint32_t>(
+                                                    *elem, pointer_index(wp, i))
+                                              : std::nullopt;
                         if (!idx)
                             continue;
                         if (*idx >= *node_count || catalog.writable[*idx])
@@ -615,7 +638,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         return;
                     }
                     for (std::size_t i = 0; i < items.size(); ++i) {
-                        const auto& item = items[i];
+                        const auto* item_ptr = json_access::element(items, i);
+                        if (!item_ptr)
+                            continue;
+                        const auto& item = *item_ptr;
                         const auto ep = pointer_index(clp, i);
                         if (!decoder.object(item, ep,
                                             {"duration", "channels", "morphChannels",
@@ -666,7 +692,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                             decoder.error(k_code_type, "Invalid Model Clip channels list.", chp);
                         else {
                             for (std::size_t j = 0; j < ch_v->size(); ++j) {
-                                const auto& ch = (*ch_v)[j];
+                                const auto* ch_ptr = json_access::element(*ch_v, j);
+                                if (!ch_ptr)
+                                    continue;
+                                const auto& ch = *ch_ptr;
                                 const auto cjp = pointer_index(chp, j);
                                 if (!decoder.object(ch, cjp, {"node", "property"}))
                                     continue;
@@ -705,7 +734,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     if (!external->is_object())
                         decoder.error(k_code_type, "Invalid external Model Clip catalog.", xp);
                     else
-                        for (const auto& [key, items] : external->items()) {
+                        for (const auto& entry : external->object_range()) {
+                            const auto key = std::string(entry.key());
+                            const auto& items = entry.value();
                             const auto ep = pointer_child(xp, key);
                             const auto id = decoder.id<AssetId>(Json(key), ep);
                             if (id)
@@ -717,7 +748,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     if (!external->is_object())
                         decoder.error(k_code_type, "Invalid external Model Clip keys.", xp);
                     else
-                        for (const auto& [asset, keys] : external->items()) {
+                        for (const auto& [asset, keys] : external->object_range()) {
                             const auto ep = pointer_child(xp, asset);
                             const auto id = decoder.id<AssetId>(Json(asset), ep);
                             if (!id || !keys.is_object()) {
@@ -730,7 +761,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                                               ep);
                                 continue;
                             }
-                            for (const auto& [name, value] : keys.items()) {
+                            for (const auto& [name, value] : keys.object_range()) {
                                 const auto kp = pointer_child(ep, name);
                                 auto index = decoder.unsigned_integer<std::uint32_t>(value, kp);
                                 if (name.empty() || !index || *index >= clips->second.size())
@@ -780,7 +811,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             decoder.error(k_code_type, "Invalid initial Model clips list size.", p);
         else
             for (std::size_t i = 0; i < initial->size(); ++i) {
-                const auto& item = (*initial)[i];
+                const auto* item_ptr = json_access::element(*initial, i);
+                if (!item_ptr)
+                    continue;
+                const auto& item = *item_ptr;
                 const auto ep = pointer_index(p, i);
                 if (!decoder.object(item, ep,
                                     {"clip", "loopMode", "rate", "paused", "clock", "layer", "mode",
@@ -825,7 +859,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     else
                         req.layer = *layer;
                 }
-                if (item.contains("mode") || item.contains("weight") || item.contains("mask")) {
+                if (json_access::member(item, "mode") || json_access::member(item, "weight") ||
+                    json_access::member(item, "mask")) {
                     ModelLayerSettings settings;
                     if (const auto* mode = field(item, "mode"))
                         settings.mode = decoder
@@ -862,7 +897,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             if (!map_v->is_object())
                 decoder.error(k_code_type, "Expected Model key map object.", mp);
             else {
-                for (const auto& [k, v] : map_v->items()) {
+                for (const auto& entry : map_v->object_range()) {
+                    const auto k = std::string(entry.key());
+                    const auto& v = entry.value();
                     const auto idx =
                         decoder.unsigned_integer<std::uint32_t>(v, pointer_child(mp, k));
                     if (k.empty() || !idx || *idx >= limit)
@@ -889,7 +926,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             decoder.error(k_code_type, "Invalid Model node visibility list.", p);
         else
             for (std::size_t i = 0; i < visibility->size(); ++i) {
-                const auto& item = (*visibility)[i];
+                const auto* item_ptr = json_access::element(*visibility, i);
+                if (!item_ptr)
+                    continue;
+                const auto& item = *item_ptr;
                 const auto ep = pointer_index(p, i);
                 if (!decoder.object(item, ep, {"node", "visible"}))
                     continue;
@@ -909,8 +949,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
         if (!weights->is_object())
             decoder.error(k_code_type, "Invalid Model morph weights map.", p);
         else
-            for (const auto& [key, item] : weights->items()) {
-                auto weight = decoder.finite_number(item, pointer_child(p, key));
+            for (const auto& entry : weights->object_range()) {
+                const auto key = std::string(entry.key());
+                auto weight = decoder.finite_number(entry.value(), pointer_child(p, key));
                 if (key.empty() || !weight || *weight < -4 || *weight > 4)
                     decoder.error(k_code_number, "Invalid Model morph weight.",
                                   pointer_child(p, key));
@@ -923,8 +964,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
         if (!weights->is_object())
             decoder.error(k_code_type, "Invalid Model expression weights map.", p);
         else
-            for (const auto& [key, item] : weights->items()) {
-                const auto weight = decoder.finite_number(item, pointer_child(p, key));
+            for (const auto& entry : weights->object_range()) {
+                const auto key = std::string(entry.key());
+                const auto weight = decoder.finite_number(entry.value(), pointer_child(p, key));
                 if (key.empty() || !weight || *weight < 0 || *weight > 1)
                     decoder.error(k_code_number, "Invalid Model expression weight.",
                                   pointer_child(p, key));
@@ -953,9 +995,12 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
         if (!chains->is_array() || chains->size() > model_ik_chain_limit)
             decoder.error(k_code_type, "Invalid Model IK list size.", p);
         else
-            for (std::size_t i = 0; i < chains->size(); ++i)
-                if (auto chain = model_ik(decoder, (*chains)[i], pointer_index(p, i)))
+            for (std::size_t i = 0; i < chains->size(); ++i) {
+                const auto* elem = json_access::element(*chains, i);
+                if (auto chain =
+                        elem ? model_ik(decoder, *elem, pointer_index(p, i)) : std::nullopt)
                     result.ik.push_back(std::move(*chain));
+            }
     }
     return result;
 }
@@ -1054,9 +1099,13 @@ std::optional<Camera> camera(Decoder& decoder, const Json& value, const std::str
             const auto size_path = pointer_child(path, "referenceSize");
             if (!size->is_array() || size->size() != 2)
                 decoder.error(k_code_type, "Expected two reference dimensions.", size_path);
-            else
-                result.reference_size = {number(decoder, (*size)[0], pointer_index(size_path, 0)),
-                                         number(decoder, (*size)[1], pointer_index(size_path, 1))};
+            else {
+                const auto* s0 = json_access::element(*size, 0);
+                const auto* s1 = json_access::element(*size, 1);
+                result.reference_size = {
+                    s0 ? number(decoder, *s0, pointer_index(size_path, 0)) : 0.0f,
+                    s1 ? number(decoder, *s1, pointer_index(size_path, 1)) : 0.0f};
+            }
         }
         result.zoom = number_field(decoder, value, path, "zoom", result.zoom);
         result.parallax_reference_distance = number_field(
@@ -1132,9 +1181,9 @@ std::optional<ResolvedHotspotTarget> target(Decoder& decoder, const Json& value,
 std::optional<CompositionValue> composition_value(Decoder& decoder, const Json& value,
                                                   const std::string& path)
 {
-    if (value.is_boolean())
+    if (value.is_bool())
         return CompositionValue{*decoder.boolean(value, path)};
-    if (value.is_number_integer()) {
+    if (value.is_int64() || value.is_uint64()) {
         if (auto v = decoder.integer<std::int64_t>(value, path))
             return CompositionValue{*v};
     } else if (value.is_number()) {
@@ -1144,27 +1193,31 @@ std::optional<CompositionValue> composition_value(Decoder& decoder, const Json& 
         if (auto v = decoder.string(value, path))
             return CompositionValue{std::move(*v)};
     } else if (value.is_array() && value.size() == 2) {
-        return CompositionValue{Vec2{number(decoder, value[0], pointer_index(path, 0)),
-                                     number(decoder, value[1], pointer_index(path, 1))}};
+        const auto* v0 = json_access::element(value, 0);
+        const auto* v1 = json_access::element(value, 1);
+        return CompositionValue{Vec2{v0 ? number(decoder, *v0, pointer_index(path, 0)) : 0.0f,
+                                     v1 ? number(decoder, *v1, pointer_index(path, 1)) : 0.0f}};
     } else if (value.is_array() && value.size() == 3) {
         return CompositionValue{vector3(decoder, value, path)};
     } else if (value.is_object()) {
-        const auto* kind = decoder.member(value, "kind", path);
-        if (kind == nullptr)
+        const auto* kind_value = decoder.member(value, "kind", path);
+        const auto kind =
+            kind_value ? json_access::get<std::string_view>(*kind_value) : std::nullopt;
+        if (kind == std::nullopt && kind_value == nullptr)
             return std::nullopt;
-        if (*kind == "asset") {
+        if (kind && *kind == "asset") {
             if (auto id = decode_reference<AssetId>(decoder, value, path, "asset"))
                 return CompositionValue{*id};
-        } else if (*kind == "animation") {
+        } else if (kind && *kind == "animation") {
             if (auto id = decode_reference<AnimationId>(decoder, value, path, "animation"))
                 return CompositionValue{*id};
-        } else if (*kind == "material") {
+        } else if (kind && *kind == "material") {
             if (auto id = decode_reference<MaterialId>(decoder, value, path, "material"))
                 return CompositionValue{*id};
-        } else if (*kind == "motion-track") {
+        } else if (kind && *kind == "motion-track") {
             if (auto id = decode_reference<MotionTrackId>(decoder, value, path, "motion-track"))
                 return CompositionValue{*id};
-        } else if (*kind == "text-style") {
+        } else if (kind && *kind == "text-style") {
             if (auto id = decode_reference<TextStyleId>(decoder, value, path, "text-style"))
                 return CompositionValue{*id};
         }
@@ -1245,7 +1298,9 @@ CompositionContract composition_contract(Decoder& decoder, const Json& value,
         if (!declarations->is_object())
             decoder.error(k_code_type, "Expected Composition input declarations.", p);
         else
-            for (const auto& [name, declaration] : declarations->items()) {
+            for (const auto& entry : declarations->object_range()) {
+                const auto name = std::string(entry.key());
+                const auto& declaration = entry.value();
                 const auto ip = pointer_child(p, name);
                 if (!decoder.object(declaration, ip,
                                     {"type", "values", "allowedKinds", "allowedStyles", "default",
@@ -1278,14 +1333,18 @@ CompositionContract composition_contract(Decoder& decoder, const Json& value,
         if (!signals->is_object())
             decoder.error(k_code_type, "Expected Composition Signal declarations.", p);
         else
-            for (const auto& [name, fields] : signals->items()) {
+            for (const auto& entry : signals->object_range()) {
+                const auto name = std::string(entry.key());
+                const auto& fields = entry.value();
                 const auto sp = pointer_child(p, name);
                 if (!fields.is_object()) {
                     decoder.error(k_code_type, "Expected Composition Signal payload fields.", sp);
                     continue;
                 }
                 auto& signal = result.signals[name];
-                for (const auto& [key, type] : fields.items()) {
+                for (const auto& field_entry : fields.object_range()) {
+                    const auto key = std::string(field_entry.key());
+                    const auto& type = field_entry.value();
                     const auto fp = pointer_child(sp, key);
                     if (decoder.object(type, fp,
                                        {"type", "values", "allowedKinds", "allowedStyles"}))
@@ -1317,7 +1376,9 @@ std::optional<CompositionSignalEmission> composition_signal(Decoder& decoder, co
         decoder.error(k_code_type, "Expected a Composition Signal payload mapping.", pp);
         return std::nullopt;
     }
-    for (const auto& [key, source] : payload->items()) {
+    for (const auto& entry : payload->object_range()) {
+        const auto key = std::string(entry.key());
+        const auto& source = entry.value();
         const auto p = pointer_child(pp, key);
         if (!decoder.object(source, p, {"literal", "input"}))
             continue;
@@ -1520,14 +1581,19 @@ std::optional<DropSurface> drop_surface(Decoder& decoder, const Json& value,
             return std::nullopt;
         }
         for (std::size_t i = 0; i < polygon->size(); ++i) {
-            const auto& point = (*polygon)[i];
+            const auto* point_ptr = json_access::element(*polygon, i);
+            if (!point_ptr)
+                return std::nullopt;
+            const auto& point = *point_ptr;
             const auto ip = pointer_index(p, i);
             if (!point.is_array() || point.size() != 2) {
                 decoder.error(k_code_type, "Expected two UV coordinates.", ip);
                 return std::nullopt;
             }
-            region.polygon.push_back({number(decoder, point[0], pointer_index(ip, 0)),
-                                      number(decoder, point[1], pointer_index(ip, 1))});
+            const auto* p0 = json_access::element(point, 0);
+            const auto* p1 = json_access::element(point, 1);
+            region.polygon.push_back({p0 ? number(decoder, *p0, pointer_index(ip, 0)) : 0.0f,
+                                      p1 ? number(decoder, *p1, pointer_index(ip, 1)) : 0.0f});
         }
     }
     if (!canvas)
@@ -1550,8 +1616,12 @@ std::optional<DropSurface> drop_surface(Decoder& decoder, const Json& value,
                 decoder.error(k_code_type, "Expected painter order range.", op);
                 return std::nullopt;
             }
-            const auto low = decoder.integer<std::int32_t>((*order)[0], pointer_index(op, 0));
-            const auto high = decoder.integer<std::int32_t>((*order)[1], pointer_index(op, 1));
+            const auto* o0 = json_access::element(*order, 0);
+            const auto* o1 = json_access::element(*order, 1);
+            const auto low =
+                o0 ? decoder.integer<std::int32_t>(*o0, pointer_index(op, 0)) : std::nullopt;
+            const auto high =
+                o1 ? decoder.integer<std::int32_t>(*o1, pointer_index(op, 1)) : std::nullopt;
             if (!low || !high)
                 return std::nullopt;
             depth->painter_order = std::array<std::int32_t, 2>{*low, *high};
@@ -1562,8 +1632,11 @@ std::optional<DropSurface> drop_surface(Decoder& decoder, const Json& value,
                 decoder.error(k_code_type, "Expected zpos range.", zp);
                 return std::nullopt;
             }
-            depth->zpos = std::array<float, 2>{number(decoder, (*zpos)[0], pointer_index(zp, 0)),
-                                               number(decoder, (*zpos)[1], pointer_index(zp, 1))};
+            const auto* z0 = json_access::element(*zpos, 0);
+            const auto* z1 = json_access::element(*zpos, 1);
+            depth->zpos =
+                std::array<float, 2>{z0 ? number(decoder, *z0, pointer_index(zp, 0)) : 0.0f,
+                                     z1 ? number(decoder, *z1, pointer_index(zp, 1)) : 0.0f};
         }
     }
     return DropSurface{CanvasDropRegion{std::move(region), std::move(depth)}};
@@ -1615,7 +1688,9 @@ std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, cons
                 if (!inputs->is_object())
                     decoder.error(k_code_type, "Expected activity input declarations.", ip);
                 else
-                    for (const auto& [name, raw] : inputs->items()) {
+                    for (const auto& entry_item : inputs->object_range()) {
+                        const auto name = std::string(entry_item.key());
+                        const auto& raw = entry_item.value();
                         const auto entry = pointer_child(ip, name);
                         if (decoder.object(raw, entry,
                                            {"type", "values", "allowedKinds", "allowedStyles"}))
@@ -1628,7 +1703,9 @@ std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, cons
                 if (!outcomes->is_object())
                     decoder.error(k_code_type, "Expected named activity outcomes.", op);
                 else
-                    for (const auto& [name, raw] : outcomes->items()) {
+                    for (const auto& entry_item : outcomes->object_range()) {
+                        const auto name = std::string(entry_item.key());
+                        const auto& raw = entry_item.value();
                         const auto entry = pointer_child(op, name);
                         if (!decoder.object(raw, entry, {"payload"}))
                             continue;
@@ -1795,18 +1872,24 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         if (!values->is_object())
             decoder.error(k_code_type, "Expected Composition input overrides.", p);
         else
-            for (const auto& [name, raw] : values->items())
+            for (const auto& entry : values->object_range()) {
+                const auto name = std::string(entry.key());
+                const auto& raw = entry.value();
                 if (auto decoded = composition_value(decoder, raw, pointer_child(p, name)))
                     result.inputs.emplace(name, std::move(*decoded));
+            }
     }
     if (const auto* values = field(value, "bindings")) {
         const auto p = pointer_child(path, "bindings");
         if (!values->is_object())
             decoder.error(k_code_type, "Expected Composition input bindings.", p);
         else
-            for (const auto& [target, raw] : values->items())
+            for (const auto& entry : values->object_range()) {
+                const auto target = std::string(entry.key());
+                const auto& raw = entry.value();
                 if (auto decoded = decoder.string(raw, pointer_child(p, target), true))
                     result.bindings.emplace(target, std::move(*decoded));
+            }
     }
     if (const auto* motion = field(value, "motion")) {
         const auto p = pointer_child(path, "motion");
@@ -1848,8 +1931,10 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         if (const auto* item = field(value, "scrollPerSecond")) {
             const auto p = pointer_child(path, "scrollPerSecond");
             if (item->is_array() && item->size() == 2) {
-                visual.scroll_per_second = {number(decoder, (*item)[0], pointer_index(p, 0)),
-                                            number(decoder, (*item)[1], pointer_index(p, 1))};
+                const auto* s0 = json_access::element(*item, 0);
+                const auto* s1 = json_access::element(*item, 1);
+                visual.scroll_per_second = {s0 ? number(decoder, *s0, pointer_index(p, 0)) : 0.0f,
+                                            s1 ? number(decoder, *s1, pointer_index(p, 1)) : 0.0f};
             } else
                 decoder.error(k_code_type, "Expected two finite scroll components.", p);
         }
@@ -1980,15 +2065,20 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                         decoder.error(k_code_type, "Expected 3–128 polygon vertices.", pp);
                     } else if (points) {
                         for (std::size_t i = 0; i < points->size(); ++i) {
-                            const auto& point = (*points)[i];
+                            const auto* point_ptr = json_access::element(*points, i);
+                            if (!point_ptr)
+                                continue;
+                            const auto& point = *point_ptr;
                             const auto ip = pointer_index(pp, i);
                             if (!point.is_array() || point.size() != 2) {
                                 decoder.error(k_code_type, "Expected two UV coordinates.", ip);
                                 continue;
                             }
+                            const auto* p0 = json_access::element(point, 0);
+                            const auto* p1 = json_access::element(point, 1);
                             region.polygon.push_back(
-                                {number(decoder, point[0], pointer_index(ip, 0)),
-                                 number(decoder, point[1], pointer_index(ip, 1))});
+                                {p0 ? number(decoder, *p0, pointer_index(ip, 0)) : 0.0f,
+                                 p1 ? number(decoder, *p1, pointer_index(ip, 1)) : 0.0f});
                         }
                     }
                 } else if (shape == "normalized-rect") {
@@ -2090,7 +2180,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             decoder.error(k_code_type, "Expected at most 128 named Input Regions.", p);
         else
             for (std::size_t i = 0; i < items->size(); ++i)
-                decode_region(&(*items)[i], pointer_index(p, i), true);
+                if (const auto* elem = json_access::element(*items, i))
+                    decode_region(elem, pointer_index(p, i), true);
     }
     if (const auto* item = field(value, "layoutSurface")) {
         const auto p = pointer_child(path, "layoutSurface");
@@ -2295,8 +2386,10 @@ template<std::size_t N>
 std::array<double, N> motion_vector(Decoder& decoder, const Json& value, const std::string& path)
 {
     std::array<double, N> result{};
-    for (std::size_t i = 0; i < N; ++i)
-        result[i] = decoder.finite_number(value[i], pointer_index(path, i)).value_or(0);
+    for (std::size_t i = 0; i < N; ++i) {
+        const auto* elem = json_access::element(value, i);
+        result[i] = elem ? decoder.finite_number(*elem, pointer_index(path, i)).value_or(0) : 0;
+    }
     return result;
 }
 
@@ -2606,11 +2699,11 @@ std::optional<MotionTrack> motion_track(Decoder& decoder, const Json& value,
                 }
                 if (const auto* payload = field(marker, "payload")) {
                     const auto pp = pointer_child(p, "payload");
-                    if (payload->is_boolean())
+                    if (payload->is_bool())
                         result.payload = decoder.boolean(*payload, pp).value_or(false);
                     else if (payload->is_string())
                         result.payload = decoder.string(*payload, pp).value_or("");
-                    else if (payload->is_number_integer()) {
+                    else if (payload->is_int64() || payload->is_uint64()) {
                         const auto integer = json_access::get<std::int64_t>(*payload);
                         if (integer)
                             result.payload = *integer;
@@ -2757,12 +2850,12 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
 } // namespace
 
 std::optional<ModelGazeIntent>
-decode_model_gaze_intent(Decoder& decoder, const nlohmann::json& value, std::string_view path)
+decode_model_gaze_intent(Decoder& decoder, const jsoncons::json& value, std::string_view path)
 {
     return model_gaze(decoder, value, std::string(path), true);
 }
 
-std::optional<ModelIkIntent> decode_model_ik_intent(Decoder& decoder, const nlohmann::json& value,
+std::optional<ModelIkIntent> decode_model_ik_intent(Decoder& decoder, const jsoncons::json& value,
                                                     std::string_view path)
 {
     return model_ik(decoder, value, std::string(path));
@@ -2812,7 +2905,10 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         return result;
     };
     for (std::size_t i = 0; i < scenes->size(); ++i) {
-        const auto& wire = (*scenes)[i];
+        const auto* wire_ptr = json_access::element(*scenes, i);
+        if (!wire_ptr)
+            return invalid();
+        const auto& wire = *wire_ptr;
         const auto p = pointer_child(pointer_child(path, "scenes"), std::to_string(i));
         if (!decoder.object(wire, p,
                             {"name", "model", "roots", "nodeMaterials", "rootKeys", "textureKeys",
@@ -2841,7 +2937,7 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         if (!roots)
             return invalid();
         ModelSpawnScene scene{std::move(*name), std::move(*model), std::move(*roots), {}, {}, {}};
-        for (const auto& entry : *materials) {
+        for (const auto& entry : materials->array_range()) {
             const auto mp = pointer_child(p, "nodeMaterials");
             if (!decoder.object(entry, mp, {"node", "slots", "name", "mesh"}))
                 return invalid();
@@ -2877,7 +2973,9 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
             const auto* map = decoder.member(wire, key, p);
             if (!map || !map->is_object())
                 return false;
-            for (const auto& [name, raw] : map->items()) {
+            for (const auto& entry : map->object_range()) {
+                const auto name = std::string(entry.key());
+                const auto& raw = entry.value();
                 auto index = decoder.unsigned_integer<std::uint32_t>(raw, pointer_child(p, key));
                 if (name.empty() || !index ||
                     (nodes ? !scene.node_materials.contains(*index)
@@ -2893,12 +2991,13 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         if (!key_map("rootKeys", scene.root_keys, true) ||
             !key_map("textureKeys", scene.texture_keys, false))
             return invalid();
-        if (wire.contains("nodeBindings") && !key_map("nodeBindings", scene.node_bindings, true))
+        if (json_access::member(wire, "nodeBindings") &&
+            !key_map("nodeBindings", scene.node_bindings, true))
             return invalid();
         const auto* unlit = decoder.member(wire, "unlitMaterials", p);
         if (!unlit || !unlit->is_array())
             return invalid();
-        for (const auto& item : *unlit) {
+        for (const auto& item : unlit->array_range()) {
             const auto index =
                 decoder.unsigned_integer<std::uint32_t>(item, pointer_child(p, "unlitMaterials"));
             if (!index || !scene.unlit_materials.insert(*index).second ||
@@ -3185,7 +3284,9 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
             if (!values->is_object())
                 decoder.error(k_code_type, "Expected Room mount mapping.", root);
             else
-                for (const auto& [key, value] : values->items()) {
+                for (const auto& entry : values->object_range()) {
+                    const auto key = std::string(entry.key());
+                    const auto& value = entry.value();
                     const auto path = pointer_child(root, key);
                     auto room = decoder.id<RoomId>(key, path);
                     auto mounts = decoder.array<RoomStageMount>(
@@ -3229,7 +3330,9 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             }
                             std::optional<StageNodeId> camera;
                             if (const auto* camera_value = field(item, "camera")) {
-                                if (*camera_value != "inherit") {
+                                const auto camera_sv =
+                                    json_access::get<std::string_view>(*camera_value);
+                                if (!camera_sv || *camera_sv != "inherit") {
                                     camera = decoder.id<StageNodeId>(*camera_value,
                                                                      pointer_child(p, "camera"));
                                     if (!camera)
@@ -3367,7 +3470,9 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
             if (!values->is_object())
                 decoder.error(k_code_type, "Expected Room Drop Surface mapping.", root);
             else
-                for (const auto& [key, value] : values->items()) {
+                for (const auto& entry : values->object_range()) {
+                    const auto key = std::string(entry.key());
+                    const auto& value = entry.value();
                     const auto path = pointer_child(root, key);
                     const auto room = decoder.id<RoomId>(key, path);
                     auto claims = decoder.array<DropSurfaceClaim>(

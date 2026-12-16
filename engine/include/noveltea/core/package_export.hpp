@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 namespace noveltea::core {
 
@@ -66,20 +66,20 @@ struct PackageExportOptions {
     std::vector<PackageExportTextEntry> text_entries;
     std::filesystem::path shader_asset_root;
     std::vector<std::string> shader_variants;
-    std::optional<nlohmann::json> shader_material_metadata;
+    std::optional<jsoncons::json> shader_material_metadata;
     std::set<std::string> required_shader_binary_paths;
     std::set<std::string> required_seekable_paths;
     bool strip_shader_sources = true;
     bool include_checksums = true;
-    std::optional<nlohmann::json> display;
-    std::optional<nlohmann::json> accessibility;
-    std::optional<nlohmann::json> platform;
+    std::optional<jsoncons::json> display;
+    std::optional<jsoncons::json> accessibility;
+    std::optional<jsoncons::json> platform;
 };
 
 struct PackageExportResult {
     bool success = false;
     std::vector<PackageExportDiagnostic> diagnostics;
-    nlohmann::json manifest = nlohmann::json::object();
+    jsoncons::json manifest = jsoncons::json::object();
     std::size_t byte_count = 0;
     std::map<std::string, std::string> checksums;
 
@@ -88,11 +88,11 @@ struct PackageExportResult {
 
 class ProjectPackageWriter {
 public:
-    [[nodiscard]] static PackageExportResult write_to_file(const nlohmann::json& project,
+    [[nodiscard]] static PackageExportResult write_to_file(const jsoncons::json& project,
                                                            const std::filesystem::path& path,
                                                            const PackageExportOptions& options);
 
-    [[nodiscard]] static PackageExportResult write_to_memory(const nlohmann::json& project,
+    [[nodiscard]] static PackageExportResult write_to_memory(const jsoncons::json& project,
                                                              const PackageExportOptions& options,
                                                              std::vector<std::byte>& bytes);
 

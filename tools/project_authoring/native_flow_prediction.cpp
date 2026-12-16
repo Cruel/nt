@@ -1,4 +1,5 @@
 #include "native_flow_prediction.hpp"
+#include "noveltea/core/json_access.hpp"
 
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/text_content.hpp"
@@ -14,47 +15,51 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 const Json& array(const Json& value, std::string_view key)
 {
     static const Json empty = Json::array();
-    const auto found = value.is_object() ? value.find(std::string(key)) : value.end();
-    return found != value.end() && found->is_array() ? *found : empty;
+    const auto found = json_access::member(value, key);
+    return found != nullptr && found->is_array() ? *found : empty;
 }
 const Json& obj(const Json& value, std::string_view key)
 {
     static const Json empty = Json::object();
-    const auto found = value.is_object() ? value.find(std::string(key)) : value.end();
-    return found != value.end() && found->is_object() ? *found : empty;
+    const auto found = json_access::member(value, key);
+    return found != nullptr && found->is_object() ? *found : empty;
 }
 Json get(const Json& value, std::string_view key)
 {
     if (!value.is_object())
         return nullptr;
-    const auto it = value.find(std::string(key));
-    return it == value.end() ? Json(nullptr) : *it;
+    const auto* it = json_access::member(value, key);
+    return it == nullptr ? Json(nullptr) : *it;
 }
 std::string str(const Json& value, std::string_view key)
 {
     const auto field = get(value, key);
-    return field.is_string() ? field.get<std::string>() : std::string{};
+    return field.is_string() ? field.as<std::string>() : std::string{};
 }
 bool truthy(const Json& value) { return !value.is_null() && value != false; }
-Json ref(std::string_view kind, std::string_view id) { return {{"kind", kind}, {"id", id}}; }
+Json ref(std::string_view kind, std::string_view id)
+{
+    return Json::object({{"kind", kind}, {"id", id}});
+}
 Json point(std::string_view kind, std::string_view field, const Json& value)
 {
-    return {{"kind", kind}, {field, value}};
+    return Json::object({{"kind", kind}, {std::string(field), value}});
 }
 Json dialogue_point(const std::string& dialogue, const std::string& block, const std::string& stage,
                     std::string_view segment = {}, std::string_view edge = {},
                     std::size_t cursor = 0)
 {
-    Json result{{"kind", "dialogue-position"},
-                {"dialogue", ref("dialogue", dialogue)},
-                {"blockId", block},
-                {"stage", stage},
-                {"cursor", cursor}};
+    Json result = Json::object({{"kind", "dialogue-position"},
+                                {"dialogue", ref("dialogue", dialogue)},
+                                {"blockId", block},
+                                {"stage", stage},
+                                {"cursor", cursor}});
     if (!segment.empty())
         result["segmentId"] = segment;
     if (!edge.empty())
@@ -63,15 +68,15 @@ Json dialogue_point(const std::string& dialogue, const std::string& block, const
 }
 Json sequential(Json next = nullptr)
 {
-    return {{"kind", "sequential"}, {"successor", std::move(next)}};
+    return Json::object({{"kind", "sequential"}, {"successor", std::move(next)}});
 }
 
 Json summary(const Json& commands)
 {
     Json result = Json::array();
-    for (const auto& command : commands) {
+    for (const auto& command : commands.array_range()) {
         const auto kind = str(command, "kind");
-        Json entry{{"kind", ""}};
+        Json entry = Json::object({{"kind", ""}});
         if (command.contains("id"))
             entry["commandId"] = command.at("id");
         const auto copy = [&](std::string_view field) {
@@ -129,26 +134,27 @@ Json target_program(const Json& target)
 {
     const auto kind = str(target, "kind");
     if (kind == "scene" || kind == "dialogue" || kind == "room")
-        return Json::array(
-            {{{"kind", kind == "room" ? "enter-room" : "call-" + kind}, {kind, target.at(kind)}}});
+        return Json::array({Json::object(
+            {{"kind", kind == "room" ? "enter-room" : "call-" + kind}, {kind, target.at(kind)}})});
     return Json::array();
 }
 Json interaction_program(const Json& program)
 {
     Json result = summary(array(program, "instructions"));
     const auto flow = target_program(get(program, "completion"));
-    result.insert(result.end(), flow.begin(), flow.end());
+    for (const auto& item : flow.array_range())
+        result.push_back(item);
     return result;
 }
 void background_deps(Json& result, const Json& background)
 {
     for (const auto* kind : {"asset", "material"})
         if (truthy(get(background, kind)))
-            result.push_back({{"kind", kind}, {kind, background.at(kind)}});
+            result.push_back(Json::object({{"kind", kind}, {kind, background.at(kind)}}));
 }
 Json character_dependency(const Json& character, const Json& options = Json::object())
 {
-    Json result{{"kind", "character"}, {"character", character}};
+    Json result = Json::object({{"kind", "character"}, {"character", character}});
     for (const auto* key : {"profileId", "poseId", "expressionId", "appearanceId"})
         result[key] = get(options, key);
     return result;
@@ -158,15 +164,15 @@ using MessageIconIndex = std::map<core::MessageId, std::set<core::AssetId>>;
 MessageIconIndex message_icon_index(const Json& wire)
 {
     MessageIconIndex index;
-    for (const auto& catalog : array(obj(wire, "localization"), "catalogs"))
-        for (const auto& entry : array(catalog, "entries")) {
+    for (const auto& catalog : array(obj(wire, "localization"), "catalogs").array_range())
+        for (const auto& entry : array(catalog, "entries").array_range()) {
             std::set<core::AssetId> assets;
             core::append_rich_text_icon_assets(assets, str(entry, "value"));
-            for (const auto& node : array(obj(entry, "pattern"), "nodes"))
+            for (const auto& node : array(obj(entry, "pattern"), "nodes").array_range())
                 if (str(node, "kind") == "text")
                     core::append_rich_text_icon_assets(assets, str(node, "text"));
             if (!assets.empty()) {
-                auto& icons = index[entry.at("messageId").get<core::MessageId>()];
+                auto& icons = index[entry.at("messageId").as<core::MessageId>()];
                 icons.insert(assets.begin(), assets.end());
             }
         }
@@ -182,12 +188,12 @@ void text_icon_deps(Json& result, const MessageIconIndex& index, const Json& tex
     if (str(source, "kind") == "inline") {
         core::append_rich_text_icon_assets(assets, str(source, "text"));
     } else if (str(source, "kind") == "message") {
-        const auto found = index.find(source.at("id").get<core::MessageId>());
+        const auto found = index.find(source.at("id").as<core::MessageId>());
         if (found != index.end())
             assets = found->second;
     }
     for (const auto& id : assets)
-        result.push_back({{"kind", "asset"}, {"asset", ref("asset", id.text())}});
+        result.push_back(Json::object({{"kind", "asset"}, {"asset", ref("asset", id.text())}}));
 }
 Json scene_deps(const Json& instruction, const MessageIconIndex& index)
 {
@@ -201,19 +207,21 @@ Json scene_deps(const Json& instruction, const MessageIconIndex& index)
         result.push_back(character_dependency(instruction.at("character"), instruction));
     } else if (kind == "audio-cue" && truthy(get(instruction, "asset")) &&
                (str(instruction, "action") == "play" || str(instruction, "action") == "fade-in")) {
-        result.push_back({{"kind", "audio"},
-                          {"asset", instruction.at("asset")},
-                          {"purpose", instruction.at("purpose")}});
+        result.push_back(Json::object({{"kind", "audio"},
+                                       {"asset", instruction.at("asset")},
+                                       {"purpose", instruction.at("purpose")}}));
     } else if (kind == "set-layout" && str(instruction, "action") != "hide" &&
                truthy(get(instruction, "layout"))) {
-        result.push_back({{"kind", "layout"}, {"layout", instruction.at("layout")}});
+        result.push_back(Json::object({{"kind", "layout"}, {"layout", instruction.at("layout")}}));
     } else if (kind == "material-parameter") {
-        result.push_back({{"kind", "material"}, {"material", instruction.at("material")}});
+        result.push_back(
+            Json::object({{"kind", "material"}, {"material", instruction.at("material")}}));
     } else if (kind == "postprocess-effect" && str(instruction, "action") == "upsert" &&
                truthy(get(instruction, "material"))) {
-        result.push_back({{"kind", "material"}, {"material", instruction.at("material")}});
+        result.push_back(
+            Json::object({{"kind", "material"}, {"material", instruction.at("material")}}));
     } else if (kind == "transition-group") {
-        for (const auto& child : array(instruction, "children")) {
+        for (const auto& child : array(instruction, "children").array_range()) {
             const auto child_kind = str(child, "kind");
             if (child_kind == "set-background")
                 background_deps(result, child);
@@ -221,7 +229,8 @@ Json scene_deps(const Json& instruction, const MessageIconIndex& index)
                 result.push_back(character_dependency(child.at("character"), child));
             else if (child_kind == "set-layout" && str(child, "action") != "hide" &&
                      truthy(get(child, "layout")))
-                result.push_back({{"kind", "layout"}, {"layout", child.at("layout")}});
+                result.push_back(
+                    Json::object({{"kind", "layout"}, {"layout", child.at("layout")}}));
         }
     }
     return result;
@@ -230,18 +239,19 @@ Json scene_program(const Json& instruction)
 {
     const auto kind = str(instruction, "kind");
     if (kind == "call-scene" || kind == "start-detached-scene")
-        return Json::array({{{"kind", kind}, {"scene", instruction.at("scene")}}});
+        return Json::array({Json::object({{"kind", kind}, {"scene", instruction.at("scene")}})});
     if (kind == "call-dialogue")
-        return Json::array({{{"kind", kind}, {"dialogue", instruction.at("dialogue")}}});
+        return Json::array(
+            {Json::object({{"kind", kind}, {"dialogue", instruction.at("dialogue")}})});
     if (kind == "gameplay-effect-batch")
         return summary(array(instruction, "operations"));
     if (kind == "run-lua")
-        return Json::array({{{"kind", "opaque"}}});
+        return Json::array({Json::object({{"kind", "opaque"}})});
     if (kind == "runtime-world-transaction")
-        return Json::array({{{"kind", "invalidate-condition-facts"}}});
+        return Json::array({Json::object({{"kind", "invalidate-condition-facts"}})});
     if (kind == "directed-room-change" || kind == "navigation-attempt" ||
         kind == "call-interaction")
-        return Json::array({{{"kind", "invalidate-prediction-state"}}});
+        return Json::array({Json::object({{"kind", "invalidate-prediction-state"}})});
     return Json::array();
 }
 std::string scene_frontier(const Json& instruction)
@@ -253,23 +263,27 @@ std::string scene_frontier(const Json& instruction)
         kind == "wait-audio" || kind == "wait-layout-signal" || kind == "wait-composition-signal")
         return "strong-wait";
     if (kind == "wait-duration")
-        return instruction.value("durationMs", 0) <= 2000 ? "short-wait" : "strong-wait";
+        return json_access::value_or(instruction, "durationMs", 0) <= 2000 ? "short-wait"
+                                                                           : "strong-wait";
     if (kind == "show-text")
         return str(instruction, "wait") == "input" ? "strong-wait" : "normal";
     if (kind == "audio-cue")
-        return instruction.value("waitForCompletion", false) ? "strong-wait" : "normal";
+        return json_access::value_or(instruction, "waitForCompletion", false) ? "strong-wait"
+                                                                              : "normal";
     if (kind == "set-background" || kind == "actor-cue" || kind == "set-layout" ||
         kind == "material-parameter" || kind == "transition-group") {
-        if (!instruction.value("waitForCompletion", false))
+        if (!json_access::value_or(instruction, "waitForCompletion", false))
             return "normal";
-        return instruction.value("durationMs", 0) <= 2000 ? "short-wait" : "strong-wait";
+        return json_access::value_or(instruction, "durationMs", 0) <= 2000 ? "short-wait"
+                                                                           : "strong-wait";
     }
     if (kind == "stage-motion") {
-        if (str(instruction, "mode") == "once" && instruction.value("await", false))
+        if (str(instruction, "mode") == "once" &&
+            json_access::value_or(instruction, "await", false))
             return "strong-wait";
         return "normal";
     }
-    if (kind == "run-lua" && instruction.value("mayYield", false))
+    if (kind == "run-lua" && json_access::value_or(instruction, "mayYield", false))
         return "strong-wait";
     return "normal";
 }
@@ -278,18 +292,18 @@ Json initial_dialogue_deps(const Json& dialogue)
 {
     Json result = Json::array();
     if (truthy(get(dialogue, "layout")))
-        result.push_back({{"kind", "layout"}, {"layout", dialogue.at("layout")}});
-    for (const auto& slot : array(dialogue, "stageSlots")) {
+        result.push_back(Json::object({{"kind", "layout"}, {"layout", dialogue.at("layout")}}));
+    for (const auto& slot : array(dialogue, "stageSlots").array_range()) {
         const auto initial = get(slot, "initial");
-        if (initial.is_object() && initial.value("visible", false))
+        if (initial.is_object() && json_access::value_or(initial, "visible", false))
             result.push_back(character_dependency(initial.at("character"), initial));
     }
-    for (const auto& slot : array(dialogue, "mediaSlots")) {
+    for (const auto& slot : array(dialogue, "mediaSlots").array_range()) {
         const auto initial = get(slot, "initial");
-        if (!slot.value("visible", false) || !initial.is_object())
+        if (!json_access::value_or(slot, "visible", false) || !initial.is_object())
             continue;
         if (str(initial, "kind") == "image")
-            result.push_back({{"kind", "asset"}, {"asset", initial.at("asset")}});
+            result.push_back(Json::object({{"kind", "asset"}, {"asset", initial.at("asset")}}));
         else
             result.push_back(character_dependency(initial.at("character"), initial));
     }
@@ -303,16 +317,16 @@ Json stage_characters(const Json& dialogue, const std::string& slot_id)
         if (seen.insert(str(character, "id")).second)
             characters.push_back(character);
     };
-    for (const auto& slot : array(dialogue, "stageSlots")) {
+    for (const auto& slot : array(dialogue, "stageSlots").array_range()) {
         const auto initial = get(slot, "initial");
         if (str(slot, "id") == slot_id && initial.is_object())
             append(initial.at("character"));
     }
-    for (const auto& block : array(obj(dialogue, "program"), "blocks"))
+    for (const auto& block : array(obj(dialogue, "program"), "blocks").array_range())
         if (str(block, "kind") == "sequence")
-            for (const auto& segment : array(block, "segments"))
+            for (const auto& segment : array(block, "segments").array_range())
                 if (str(segment, "kind") == "line")
-                    for (const auto& cue : array(segment, "cues")) {
+                    for (const auto& cue : array(segment, "cues").array_range()) {
                         const auto mutation = obj(cue, "mutation");
                         if (str(cue, "kind") == "stage" && str(mutation, "slotId") == slot_id &&
                             truthy(get(mutation, "character"))) {
@@ -328,17 +342,18 @@ Json media_contents(const Json& dialogue, const std::string& slot_id)
     const auto append = [&](const Json& content) {
         if (!truthy(content))
             return;
-        if (std::find(contents.begin(), contents.end(), content) == contents.end())
+        if (std::find(contents.array_range().begin(), contents.array_range().end(), content) ==
+            contents.array_range().end())
             contents.push_back(content);
     };
-    for (const auto& slot : array(dialogue, "mediaSlots"))
+    for (const auto& slot : array(dialogue, "mediaSlots").array_range())
         if (str(slot, "id") == slot_id)
             append(get(slot, "initial"));
-    for (const auto& block : array(obj(dialogue, "program"), "blocks"))
+    for (const auto& block : array(obj(dialogue, "program"), "blocks").array_range())
         if (str(block, "kind") == "sequence")
-            for (const auto& segment : array(block, "segments"))
+            for (const auto& segment : array(block, "segments").array_range())
                 if (str(segment, "kind") == "line")
-                    for (const auto& cue : array(segment, "cues")) {
+                    for (const auto& cue : array(segment, "cues").array_range()) {
                         const auto mutation = obj(cue, "mutation");
                         if (str(cue, "kind") == "media" && str(mutation, "slotId") == slot_id)
                             append(get(mutation, "content"));
@@ -347,16 +362,16 @@ Json media_contents(const Json& dialogue, const std::string& slot_id)
 }
 bool contains_id(const Json& values, const std::string& id)
 {
-    return std::any_of(values.begin(), values.end(),
+    return std::any_of(values.array_range().begin(), values.array_range().end(),
                        [&](const Json& value) { return str(value, "id") == id; });
 }
 Json valid_character_deps(const Json& wire, const Json& character, const Json& options)
 {
     const auto& characters = array(obj(wire, "definitions"), "characters");
-    const auto it = std::find_if(characters.begin(), characters.end(), [&](const Json& candidate) {
-        return str(candidate, "id") == str(character, "id");
-    });
-    if (it == characters.end())
+    const auto it = std::find_if(
+        characters.array_range().begin(), characters.array_range().end(),
+        [&](const Json& candidate) { return str(candidate, "id") == str(character, "id"); });
+    if (it == characters.array_range().end())
         return Json::array({character_dependency(character, options)});
     for (const auto* key : {"expressionId", "appearanceId"}) {
         const auto id = str(options, key);
@@ -368,7 +383,7 @@ Json valid_character_deps(const Json& wire, const Json& character, const Json& o
     const auto profile = str(options, "profileId");
     const auto pose = str(options, "poseId");
     if (!profile.empty()) {
-        for (const auto& value : array(*it, "profiles"))
+        for (const auto& value : array(*it, "profiles").array_range())
             if (str(value, "id") == profile)
                 return pose.empty() || contains_id(array(value, "poses"), pose)
                            ? Json::array({character_dependency(character, options)})
@@ -377,7 +392,7 @@ Json valid_character_deps(const Json& wire, const Json& character, const Json& o
     }
     if (!pose.empty()) {
         Json result = Json::array();
-        for (const auto& value : array(*it, "profiles"))
+        for (const auto& value : array(*it, "profiles").array_range())
             if (contains_id(array(value, "poses"), pose)) {
                 Json qualified = options;
                 qualified["profileId"] = value.at("id");
@@ -399,8 +414,8 @@ Json cue_deps(const Json& wire, const Json& dialogue, const Json& block, const J
         if (!truthy(speaker))
             speaker = get(dialogue, "defaultSpeaker");
         if (truthy(speaker))
-            result.push_back(
-                character_dependency(speaker, {{"expressionId", get(cue, "expressionId")}}));
+            result.push_back(character_dependency(
+                speaker, Json::object({{"expressionId", get(cue, "expressionId")}})));
     } else if (kind == "stage" || kind == "media") {
         const auto& mutation = obj(cue, "mutation");
         const auto action = str(mutation, "action");
@@ -412,9 +427,10 @@ Json cue_deps(const Json& wire, const Json& dialogue, const Json& block, const J
                 characters.push_back(mutation.at("character"));
             else
                 characters = stage_characters(dialogue, str(mutation, "slotId"));
-            for (const auto& character : characters) {
+            for (const auto& character : characters.array_range()) {
                 const auto candidates = valid_character_deps(wire, character, mutation);
-                result.insert(result.end(), candidates.begin(), candidates.end());
+                for (const auto& item : candidates.array_range())
+                    result.push_back(item);
             }
         } else {
             Json contents = Json::array();
@@ -422,18 +438,21 @@ Json cue_deps(const Json& wire, const Json& dialogue, const Json& block, const J
                 contents.push_back(mutation.at("content"));
             else
                 contents = media_contents(dialogue, str(mutation, "slotId"));
-            for (const auto& content : contents) {
+            for (const auto& content : contents.array_range()) {
                 if (str(content, "kind") == "image")
-                    result.push_back({{"kind", "asset"}, {"asset", content.at("asset")}});
+                    result.push_back(
+                        Json::object({{"kind", "asset"}, {"asset", content.at("asset")}}));
                 else
                     result.push_back(character_dependency(content.at("character"), content));
             }
         }
     } else if (kind == "gesture") {
-        for (const auto& character : stage_characters(dialogue, str(cue, "slotId")))
+        const auto characters = stage_characters(dialogue, str(cue, "slotId"));
+        for (const auto& character : characters.array_range())
             result.push_back(character_dependency(character));
     } else if (kind == "voice" || kind == "sound-effect") {
-        result.push_back({{"kind", "audio"}, {"asset", cue.at("asset")}, {"purpose", kind}});
+        result.push_back(
+            Json::object({{"kind", "audio"}, {"asset", cue.at("asset")}, {"purpose", kind}}));
     }
     return result;
 }
@@ -441,22 +460,23 @@ std::string cue_frontier(const Json& cue)
 {
     const auto kind = str(cue, "kind");
     if (kind == "voice" || kind == "sound-effect" || kind == "gesture")
-        return cue.value("waitForCompletion", false) ? "strong-wait" : "normal";
-    if (kind == "camera" && obj(cue, "emphasis").value("waitForCompletion", false))
-        return obj(cue, "emphasis").value("durationMs", 0) <= 2000 ? "short-wait" : "strong-wait";
+        return json_access::value_or(cue, "waitForCompletion", false) ? "strong-wait" : "normal";
+    if (kind == "camera" && json_access::value_or(obj(cue, "emphasis"), "waitForCompletion", false))
+        return json_access::value_or(obj(cue, "emphasis"), "durationMs", 0) <= 2000 ? "short-wait"
+                                                                                    : "strong-wait";
     return "normal";
 }
 Json hint_target(const Json& target)
 {
     const auto kind = str(target, "kind");
-    Json result{{"kind", kind}};
+    Json result = Json::object({{"kind", kind}});
     result[kind] = ref(kind, str(obj(target, kind).at("$ref"), "id"));
     return result;
 }
 Json hint_point(const Json& source)
 {
     const auto kind = str(source, "kind");
-    Json point{{"kind", kind}};
+    Json point = Json::object({{"kind", kind}});
     const std::string field = kind.starts_with("scene-")      ? "scene"
                               : kind.starts_with("dialogue-") ? "dialogue"
                               : kind == "room-lifecycle"      ? "room"
@@ -498,7 +518,7 @@ StaticTruth static_truth(const Json& condition)
     }
     if (kind == "all" || kind == "any") {
         bool unknown = false;
-        for (const auto& child : array(condition, "conditions")) {
+        for (const auto& child : array(condition, "conditions").array_range()) {
             const auto value = static_truth(child);
             if ((kind == "all" && value == StaticTruth::No) ||
                 (kind == "any" && value == StaticTruth::Yes))
@@ -523,9 +543,10 @@ struct PredictionBuilder {
     explicit PredictionBuilder(const Json& value, const Json& authored_hints)
         : wire(value), hints(authored_hints), message_icons(message_icon_index(value))
     {
-        for (const auto& [_, hint] : hints.items())
+        for (const auto& [_, hint] : hints.object_range())
             if (str(obj(hint, "attachment"), "kind") == "point")
-                hinted_points.insert(hint_point(hint.at("attachment").at("point")).dump());
+                hinted_points.insert(
+                    json_access::dump(hint_point(hint.at("attachment").at("point"))));
     }
 
     std::size_t add(Json target, Json dependencies = Json::array(), Json program = Json::array(),
@@ -533,7 +554,7 @@ struct PredictionBuilder {
     {
         Json group_refs = Json::array();
         if (!dependencies.empty()) {
-            const std::string key = dependencies.dump();
+            const std::string key = json_access::dump(dependencies);
             auto it = group_by_key.find(key);
             if (it == group_by_key.end()) {
                 const auto index = dependency_groups.size();
@@ -542,16 +563,16 @@ struct PredictionBuilder {
             }
             group_refs.push_back(it->second);
         }
-        Json slice{{"point", target},
-                   {"dependencyGroups", std::move(group_refs)},
-                   {"conditionFalseSuccessor", nullptr},
-                   {"control", sequential()},
-                   {"frontier", std::move(frontier)},
-                   {"program", std::move(program)}};
+        Json slice = Json::object({{"point", target},
+                                   {"dependencyGroups", std::move(group_refs)},
+                                   {"conditionFalseSuccessor", nullptr},
+                                   {"control", sequential()},
+                                   {"frontier", std::move(frontier)},
+                                   {"program", std::move(program)}});
         if (truthy(condition))
             slice["condition"] = std::move(condition);
         const auto index = slices.size();
-        slice_by_point[target.dump()] = index;
+        slice_by_point[json_access::dump(target)] = index;
         slices.push_back(std::move(slice));
         return index;
     }
@@ -560,38 +581,39 @@ struct PredictionBuilder {
         if (!slices[index].contains("resumePoints"))
             slices[index]["resumePoints"] = Json::array();
         slices[index]["resumePoints"].push_back(target);
-        slice_by_point[target.dump()] = index;
+        slice_by_point[json_access::dump(target)] = index;
     }
     Json find(const Json& target) const
     {
-        const auto it = slice_by_point.find(target.dump());
+        const auto it = slice_by_point.find(json_access::dump(target));
         return it == slice_by_point.end() ? Json(nullptr) : Json(it->second);
     }
     void control(Json index, Json next)
     {
-        if (index.is_number_unsigned() || index.is_number_integer())
-            slices[index.get<std::size_t>()]["control"] = sequential(std::move(next));
+        if (index.is_uint64() || index.is_int64())
+            slices[index.as<std::size_t>()]["control"] = sequential(std::move(next));
     }
 
     void create_slices()
     {
         const auto& definitions = obj(wire, "definitions");
-        for (const auto& scene : array(definitions, "scenes")) {
+        for (const auto& scene : array(definitions, "scenes").array_range()) {
             const auto scene_ref = ref("scene", str(scene, "id"));
             Json deps = Json::array();
             const auto& stage = obj(scene, "stage");
             if (str(stage, "kind") == "staged-room")
-                deps.push_back({{"kind", "room"}, {"room", stage.at("room")}});
+                deps.push_back(Json::object({{"kind", "room"}, {"room", stage.at("room")}}));
             else if (str(stage, "kind") == "blank") {
                 background_deps(deps, obj(stage, "background"));
                 if (truthy(get(stage, "layout")))
-                    deps.push_back({{"kind", "layout"}, {"layout", stage.at("layout")}});
+                    deps.push_back(
+                        Json::object({{"kind", "layout"}, {"layout", stage.at("layout")}}));
             }
             add(point("scene-entry", "scene", scene_ref), std::move(deps));
             Json inert_run = nullptr;
-            for (const auto& event : array(obj(scene, "program"), "events")) {
-                const auto target =
-                    Json{{"kind", "scene-step"}, {"scene", scene_ref}, {"stepId", event.at("id")}};
+            for (const auto& event : array(obj(scene, "program"), "events").array_range()) {
+                const auto target = Json::object(
+                    {{"kind", "scene-step"}, {"scene", scene_ref}, {"stepId", event.at("id")}});
                 const auto& instruction = event.at("instruction");
                 auto dependencies = scene_deps(instruction, message_icons);
                 auto program = scene_program(instruction);
@@ -600,9 +622,9 @@ struct PredictionBuilder {
                                    str(instruction, "wait") == "immediate" &&
                                    dependencies.empty() && program.empty() &&
                                    !truthy(get(instruction, "condition")) && frontier == "normal" &&
-                                   !hinted_points.contains(target.dump());
+                                   !hinted_points.contains(json_access::dump(target));
                 if (inert && !inert_run.is_null()) {
-                    resume(inert_run.get<std::size_t>(), target);
+                    resume(inert_run.as<std::size_t>(), target);
                     continue;
                 }
                 const auto index = add(target, std::move(dependencies), std::move(program),
@@ -612,12 +634,12 @@ struct PredictionBuilder {
             add(point("scene-terminal", "scene", scene_ref));
         }
 
-        for (const auto& dialogue : array(definitions, "dialogues")) {
+        for (const auto& dialogue : array(definitions, "dialogues").array_range()) {
             const auto id = str(dialogue, "id");
             const auto dialogue_ref = ref("dialogue", id);
             add(point("dialogue-entry", "dialogue", dialogue_ref), initial_dialogue_deps(dialogue));
             const auto& program = obj(dialogue, "program");
-            for (const auto& block : array(program, "blocks")) {
+            for (const auto& block : array(program, "blocks").array_range()) {
                 const auto block_id = str(block, "id");
                 add(dialogue_point(id, block_id, "enter-block"));
                 if (str(block, "kind") == "choice") {
@@ -627,7 +649,7 @@ struct PredictionBuilder {
                 }
                 if (str(block, "kind") != "sequence")
                     continue;
-                for (const auto& segment : array(block, "segments")) {
+                for (const auto& segment : array(block, "segments").array_range()) {
                     const auto segment_id = str(segment, "id");
                     const auto kind = str(segment, "kind");
                     if (kind == "line") {
@@ -646,8 +668,8 @@ struct PredictionBuilder {
                             if (cursor < cues.size()) {
                                 const auto cue_dependencies =
                                     cue_deps(wire, dialogue, block, segment, cues[cursor]);
-                                deps.insert(deps.end(), cue_dependencies.begin(),
-                                            cue_dependencies.end());
+                                for (const auto& item : cue_dependencies.array_range())
+                                    deps.push_back(item);
                             }
                             add(dialogue_point(id, block_id, "present-segment", segment_id, {},
                                                cursor),
@@ -666,11 +688,11 @@ struct PredictionBuilder {
                         Json commands = Json::array();
                         std::string frontier = "normal";
                         if (kind == "call-scene")
-                            commands.push_back(
-                                {{"kind", "call-scene"}, {"scene", segment.at("scene")}});
+                            commands.push_back(Json::object(
+                                {{"kind", "call-scene"}, {"scene", segment.at("scene")}}));
                         else if (kind == "run-lua") {
-                            commands.push_back({{"kind", "opaque"}});
-                            if (segment.value("mayYield", false))
+                            commands.push_back(Json::object({{"kind", "opaque"}}));
+                            if (json_access::value_or(segment, "mayYield", false))
                                 frontier = "strong-wait";
                         } else if (kind == "handoff")
                             frontier = "strong-wait";
@@ -680,7 +702,7 @@ struct PredictionBuilder {
                     }
                 }
             }
-            for (const auto& edge : array(program, "edges")) {
+            for (const auto& edge : array(program, "edges").array_range()) {
                 const auto block = str(edge, "fromBlockId");
                 const auto edge_id = str(edge, "id");
                 add(dialogue_point(id, block, "follow-edge", {}, edge_id));
@@ -696,7 +718,7 @@ struct PredictionBuilder {
             add(point("dialogue-terminal", "dialogue", dialogue_ref));
         }
 
-        for (const auto& room : array(definitions, "rooms")) {
+        for (const auto& room : array(definitions, "rooms").array_range()) {
             for (const auto& [stage, hook] :
                  std::array<std::pair<std::string_view, std::string_view>, 5>{
                      {{"before-leave", "beforeLeave"},
@@ -706,31 +728,32 @@ struct PredictionBuilder {
                       {"after-enter", "afterEnter"}}}) {
                 Json deps = Json::array();
                 if (stage == "presentation")
-                    deps.push_back({{"kind", "room"}, {"room", ref("room", str(room, "id"))}});
+                    deps.push_back(
+                        Json::object({{"kind", "room"}, {"room", ref("room", str(room, "id"))}}));
                 Json commands =
                     hook.empty() ? Json::array() : summary(array(obj(room, "lifecycle"), hook));
-                for (const auto& script_hook : array(room, "scriptHooks"))
+                for (const auto& script_hook : array(room, "scriptHooks").array_range())
                     if (!hook.empty() && str(script_hook, "hook") == stage) {
-                        commands.push_back({{"kind", "opaque"}});
+                        commands.push_back(Json::object({{"kind", "opaque"}}));
                         break;
                     }
-                add({{"kind", "room-lifecycle"},
-                     {"room", ref("room", str(room, "id"))},
-                     {"stage", stage}},
+                add(Json::object({{"kind", "room-lifecycle"},
+                                  {"room", ref("room", str(room, "id"))},
+                                  {"stage", stage}}),
                     std::move(deps), std::move(commands));
             }
         }
-        for (const auto& interaction : array(definitions, "interactions"))
-            for (const auto& rule : array(interaction, "rules"))
-                add({{"kind", "interaction-rule"},
-                     {"interaction", ref("interaction", str(interaction, "id"))},
-                     {"ruleId", rule.at("id")}},
+        for (const auto& interaction : array(definitions, "interactions").array_range())
+            for (const auto& rule : array(interaction, "rules").array_range())
+                add(Json::object({{"kind", "interaction-rule"},
+                                  {"interaction", ref("interaction", str(interaction, "id"))},
+                                  {"ruleId", rule.at("id")}}),
                     Json::array(), interaction_program(rule.at("program")), get(rule, "guard"));
-        for (const auto& verb : array(definitions, "verbs"))
+        for (const auto& verb : array(definitions, "verbs").array_range())
             add(point("verb-default", "verb", ref("verb", str(verb, "id"))), Json::array(),
                 interaction_program(verb.at("defaultProgram")), get(verb, "availability"));
         if (truthy(get(wire, "undefinedInteractionProgram")))
-            add({{"kind", "undefined-interaction"}}, Json::array(),
+            add(Json::object({{"kind", "undefined-interaction"}}), Json::array(),
                 interaction_program(wire.at("undefinedInteractionProgram")));
         std::set<std::string> resident_layout_ids;
         for (const auto* field : {"defaultVerbMenuLayout", "defaultLayout"}) {
@@ -741,7 +764,7 @@ struct PredictionBuilder {
             if (truthy(layout))
                 resident_layout_ids.insert(str(layout, "id"));
         }
-        for (const auto& [_, hint] : hints.items())
+        for (const auto& [_, hint] : hints.object_range())
             if (str(obj(hint, "attachment"), "kind") == "point" &&
                 str(obj(obj(hint, "attachment"), "point"), "kind") == "resident-layout")
                 resident_layout_ids.insert(
@@ -749,30 +772,30 @@ struct PredictionBuilder {
         for (const auto& id : resident_layout_ids) {
             const auto layout = ref("layout", id);
             add(point("resident-layout", "layout", layout),
-                Json::array({{{"kind", "layout"}, {"layout", layout}}}));
+                Json::array({Json::object({{"kind", "layout"}, {"layout", layout}})}));
         }
     }
 
     void connect()
     {
         const auto& definitions = obj(wire, "definitions");
-        for (const auto& scene : array(definitions, "scenes")) {
+        for (const auto& scene : array(definitions, "scenes").array_range()) {
             const auto scene_ref = ref("scene", str(scene, "id"));
             const auto terminal_point = point("scene-terminal", "scene", scene_ref);
             const Json terminal = find(terminal_point);
             const auto& events = array(obj(scene, "program"), "events");
             const auto step = [&](const Json& event) {
-                return Json{
-                    {"kind", "scene-step"}, {"scene", scene_ref}, {"stepId", event.at("id")}};
+                return Json::object(
+                    {{"kind", "scene-step"}, {"scene", scene_ref}, {"stepId", event.at("id")}});
             };
-            const Json first = events.empty() ? terminal : find(step(events.front()));
+            const Json first = events.empty() ? terminal : find(step(events.at(0)));
             control(find(point("scene-entry", "scene", scene_ref)), first);
             for (std::size_t i = 0; i < events.size(); ++i) {
                 const auto& event = events[i];
                 const auto& instruction = event.at("instruction");
                 const auto target = step(event);
                 const Json index = find(target);
-                if (index.is_null() || slices[index.get<std::size_t>()].at("point") != target)
+                if (index.is_null() || slices[index.as<std::size_t>()].at("point") != target)
                     continue;
                 Json next = terminal;
                 for (std::size_t j = i + 1; j < events.size(); ++j) {
@@ -782,48 +805,49 @@ struct PredictionBuilder {
                         break;
                     }
                 }
-                const auto at = index.get<std::size_t>();
+                const auto at = index.as<std::size_t>();
                 slices[at]["conditionFalseSuccessor"] =
                     truthy(get(instruction, "condition")) ? next : Json(nullptr);
                 const auto kind = str(instruction, "kind");
                 if (kind == "conditional-branch") {
                     Json branches = Json::array();
-                    for (const auto& branch : array(instruction, "branches")) {
+                    for (const auto& branch : array(instruction, "branches").array_range()) {
                         const Json branch_target =
-                            find({{"kind", "scene-step"},
-                                  {"scene", scene_ref},
-                                  {"stepId", branch.at("targetInstructionId")}});
+                            find(Json::object({{"kind", "scene-step"},
+                                               {"scene", scene_ref},
+                                               {"stepId", branch.at("targetInstructionId")}}));
                         if (!branch_target.is_null())
-                            branches.push_back(
-                                {{"condition", branch.at("condition")}, {"target", branch_target}});
+                            branches.push_back(Json::object({{"condition", branch.at("condition")},
+                                                             {"target", branch_target}}));
                     }
                     const Json fallback =
-                        find({{"kind", "scene-step"},
-                              {"scene", scene_ref},
-                              {"stepId", instruction.at("fallbackInstructionId")}});
+                        find(Json::object({{"kind", "scene-step"},
+                                           {"scene", scene_ref},
+                                           {"stepId", instruction.at("fallbackInstructionId")}}));
                     if (!fallback.is_null())
-                        slices[at]["control"] = {
-                            {"kind", "branch"}, {"branches", branches}, {"fallback", fallback}};
+                        slices[at]["control"] = Json::object(
+                            {{"kind", "branch"}, {"branches", branches}, {"fallback", fallback}});
                 } else if (kind == "choice") {
                     Json options = Json::array();
-                    for (const auto& option : array(instruction, "options")) {
+                    for (const auto& option : array(instruction, "options").array_range()) {
                         const Json option_target =
-                            find({{"kind", "scene-step"},
-                                  {"scene", scene_ref},
-                                  {"stepId", option.at("targetInstructionId")}});
+                            find(Json::object({{"kind", "scene-step"},
+                                               {"scene", scene_ref},
+                                               {"stepId", option.at("targetInstructionId")}}));
                         if (option_target.is_null())
                             continue;
                         Json programs = Json::array();
-                        for (const auto& effect : array(option, "effects"))
+                        for (const auto& effect : array(option, "effects").array_range())
                             programs.push_back(summary(Json::array({effect})));
-                        Json choice{{"optionId", option.at("id")},
-                                    {"programs", programs},
-                                    {"target", option_target}};
+                        Json choice = Json::object({{"optionId", option.at("id")},
+                                                    {"programs", programs},
+                                                    {"target", option_target}});
                         if (truthy(get(option, "condition")))
                             choice["condition"] = option.at("condition");
                         options.push_back(std::move(choice));
                     }
-                    slices[at]["control"] = {{"kind", "choice"}, {"options", options}};
+                    slices[at]["control"] =
+                        Json::object({{"kind", "choice"}, {"options", options}});
                 } else {
                     control(index, next);
                 }
@@ -837,7 +861,7 @@ struct PredictionBuilder {
                             find(point("dialogue-entry", "dialogue", ending.at("dialogue"))));
             }
         }
-        for (const auto& dialogue : array(definitions, "dialogues")) {
+        for (const auto& dialogue : array(definitions, "dialogues").array_range()) {
             const auto id = str(dialogue, "id");
             const auto dp = [&](const std::string& block, const std::string& stage,
                                 std::string_view segment = {}, std::string_view edge = {},
@@ -856,12 +880,12 @@ struct PredictionBuilder {
                 const auto block_id = str(block, "id");
                 if (next_index < segments.size())
                     return dp(block_id, "present-segment", str(segments[next_index], "id"));
-                for (const auto& edge : edges)
+                for (const auto& edge : edges.array_range())
                     if (str(edge, "kind") == "next" && str(edge, "fromBlockId") == block_id)
                         return dp(block_id, "follow-edge", {}, str(edge, "id"));
                 return terminal;
             };
-            for (const auto& block : blocks) {
+            for (const auto& block : blocks.array_range()) {
                 const auto block_id = str(block, "id");
                 const auto block_entry = dp(block_id, "enter-block");
                 if (block_entry.is_null())
@@ -876,7 +900,7 @@ struct PredictionBuilder {
                     control(block_entry, choice);
                     if (!choice.is_null()) {
                         Json options = Json::array();
-                        for (const auto& edge : edges) {
+                        for (const auto& edge : edges.array_range()) {
                             if (str(edge, "kind") != "choice" ||
                                 str(edge, "fromBlockId") != block_id)
                                 continue;
@@ -884,15 +908,15 @@ struct PredictionBuilder {
                                 dp(block_id, "apply-choice-effects", {}, str(edge, "id"));
                             if (target.is_null())
                                 continue;
-                            Json item{{"optionId", edge.at("id")},
-                                      {"programs", Json::array()},
-                                      {"target", target}};
+                            Json item = Json::object({{"optionId", edge.at("id")},
+                                                      {"programs", Json::array()},
+                                                      {"target", target}});
                             if (truthy(get(edge, "condition")))
                                 item["condition"] = edge.at("condition");
                             options.push_back(std::move(item));
                         }
-                        slices[choice.get<std::size_t>()]["control"] = {
-                            {"kind", "choice"}, {"options", std::move(options)}};
+                        slices[choice.as<std::size_t>()]["control"] =
+                            Json::object({{"kind", "choice"}, {"options", std::move(options)}});
                     }
                     continue;
                 }
@@ -909,7 +933,7 @@ struct PredictionBuilder {
                             const Json index = dp(block_id, "present-segment", sid, {}, cursor);
                             if (index.is_null())
                                 continue;
-                            slices[index.get<std::size_t>()]["conditionFalseSuccessor"] =
+                            slices[index.as<std::size_t>()]["conditionFalseSuccessor"] =
                                 cursor == 0 ? next : Json(nullptr);
                             control(index,
                                     cursor < cues.size()
@@ -924,12 +948,12 @@ struct PredictionBuilder {
                     } else {
                         const Json index = dp(block_id, "present-segment", sid);
                         if (!index.is_null())
-                            slices[index.get<std::size_t>()]["conditionFalseSuccessor"] = next;
+                            slices[index.as<std::size_t>()]["conditionFalseSuccessor"] = next;
                         control(index, next);
                     }
                 }
             }
-            for (const auto& edge : edges) {
+            for (const auto& edge : edges.array_range()) {
                 const auto block_id = str(edge, "fromBlockId");
                 const auto eid = str(edge, "id");
                 if (str(edge, "kind") == "choice") {
@@ -945,7 +969,7 @@ struct PredictionBuilder {
                         target_exists ? dp(str(edge, "toBlockId"), "enter-block") : Json(nullptr));
             }
             if (!terminal.is_null())
-                slices[terminal.get<std::size_t>()]["program"] =
+                slices[terminal.as<std::size_t>()]["program"] =
                     target_program(get(dialogue, "completion"));
         }
     }
@@ -954,10 +978,10 @@ struct PredictionBuilder {
     {
         std::vector<std::size_t> result;
         for (const auto* stage : {"before-enter", "presentation", "after-enter"}) {
-            const auto index =
-                find({{"kind", "room-lifecycle"}, {"room", ref("room", room)}, {"stage", stage}});
+            const auto index = find(Json::object(
+                {{"kind", "room-lifecycle"}, {"room", ref("room", room)}, {"stage", stage}}));
             if (!index.is_null())
-                result.push_back(index.get<std::size_t>());
+                result.push_back(index.as<std::size_t>());
         }
         return result;
     }
@@ -970,14 +994,14 @@ struct PredictionBuilder {
             const auto index = find(
                 point(kind == "scene" ? "scene-entry" : "dialogue-entry", kind, target.at(kind)));
             if (!index.is_null())
-                return {index.get<std::size_t>()};
+                return {index.as<std::size_t>()};
         }
         return {};
     }
     std::vector<std::size_t> entry_path_roots(const std::string& room) const
     {
         std::vector<std::size_t> result;
-        for (const auto& [_, hint] : hints.items()) {
+        for (const auto& [_, hint] : hints.object_range()) {
             const auto& attachment = obj(hint, "attachment");
             if (str(attachment, "kind") != "room" || str(attachment, "scope") != "entry-path" ||
                 str(obj(attachment, "room").at("$ref"), "id") != room)
@@ -990,7 +1014,7 @@ struct PredictionBuilder {
     std::vector<std::size_t> program_roots(const Json& program) const
     {
         std::vector<std::size_t> result;
-        for (const auto& command : program) {
+        for (const auto& command : program.array_range()) {
             const auto kind = str(command, "kind");
             if (kind == "call-scene" || kind == "start-detached-scene" || kind == "call-dialogue") {
                 const auto& field = kind == "call-dialogue" ? "dialogue" : "scene";
@@ -999,7 +1023,7 @@ struct PredictionBuilder {
                           command.at(field));
                 const auto index = find(target);
                 if (!index.is_null())
-                    result.push_back(index.get<std::size_t>());
+                    result.push_back(index.as<std::size_t>());
             } else if (kind == "enter-room") {
                 const auto room = str(get(command, "room"), "id");
                 auto roots = room_entry_roots(room);
@@ -1027,34 +1051,34 @@ struct PredictionBuilder {
         if (kind == "sequential") {
             const auto value = get(control, "successor");
             return value.is_null() ? std::vector<std::size_t>{}
-                                   : std::vector<std::size_t>{value.get<std::size_t>()};
+                                   : std::vector<std::size_t>{value.as<std::size_t>()};
         }
         std::vector<std::size_t> result;
         if (kind == "choice") {
-            for (const auto& option : array(control, "options")) {
+            for (const auto& option : array(control, "options").array_range()) {
                 if (truthy(get(option, "condition")) &&
                     static_truth(option.at("condition")) == StaticTruth::No)
                     continue;
-                for (const auto& program : array(option, "programs")) {
+                for (const auto& program : array(option, "programs").array_range()) {
                     const auto nested = program_roots(program);
                     result.insert(result.end(), nested.begin(), nested.end());
                 }
-                result.push_back(option.at("target").get<std::size_t>());
+                result.push_back(option.at("target").as<std::size_t>());
             }
         } else if (kind == "branch") {
             bool fallthrough = true;
-            for (const auto& branch : array(control, "branches")) {
+            for (const auto& branch : array(control, "branches").array_range()) {
                 const auto truth = static_truth(branch.at("condition"));
                 if (truth == StaticTruth::No)
                     continue;
-                result.push_back(branch.at("target").get<std::size_t>());
+                result.push_back(branch.at("target").as<std::size_t>());
                 if (truth == StaticTruth::Yes) {
                     fallthrough = false;
                     break;
                 }
             }
             if (fallthrough)
-                result.push_back(control.at("fallback").get<std::size_t>());
+                result.push_back(control.at("fallback").as<std::size_t>());
         }
         return result;
     }
@@ -1081,7 +1105,7 @@ struct PredictionBuilder {
                                                            : StaticTruth::Yes;
             if (truth != StaticTruth::No) {
                 result.push_back(index);
-                for (const auto& [_, hint] : hints.items()) {
+                for (const auto& [_, hint] : hints.object_range()) {
                     const auto& attachment = obj(hint, "attachment");
                     if (str(attachment, "kind") != "point")
                         continue;
@@ -1094,14 +1118,14 @@ struct PredictionBuilder {
             }
             const auto fallback = get(slice, "conditionFalseSuccessor");
             if (!fallback.is_null() && truth != StaticTruth::Yes)
-                pending.push_back(fallback.get<std::size_t>());
+                pending.push_back(fallback.as<std::size_t>());
         }
         return result;
     }
     Json supplemental_hints() const
     {
         std::vector<Json> ordered;
-        for (const auto& [_, hint] : hints.items())
+        for (const auto& [_, hint] : hints.object_range())
             ordered.push_back(hint);
         std::sort(ordered.begin(), ordered.end(),
                   [](const Json& a, const Json& b) { return str(a, "id") < str(b, "id"); });
@@ -1114,24 +1138,25 @@ struct PredictionBuilder {
                 const auto slice = find(hint_point(attachment.at("point")));
                 if (slice.is_null())
                     continue;
-                resolved = {{"kind", "point"}, {"slice", slice}};
+                resolved = Json::object({{"kind", "point"}, {"slice", slice}});
             } else {
-                resolved = {{"kind", "room"},
-                            {"room", ref("room", str(obj(attachment, "room").at("$ref"), "id"))},
-                            {"scope", attachment.at("scope")}};
+                resolved = Json::object(
+                    {{"kind", "room"},
+                     {"room", ref("room", str(obj(attachment, "room").at("$ref"), "id"))},
+                     {"scope", attachment.at("scope")}});
             }
-            result.push_back({{"id", hint.at("id")},
-                              {"target", target},
-                              {"potentialExpansionSlices", expansion(target)},
-                              {"attachment", std::move(resolved)}});
+            result.push_back(Json::object({{"id", hint.at("id")},
+                                           {"target", target},
+                                           {"potentialExpansionSlices", expansion(target)},
+                                           {"attachment", std::move(resolved)}}));
         }
         return result;
     }
 };
 } // namespace
 
-std::optional<nlohmann::json> compile_native_flow_prediction(const nlohmann::json& wire,
-                                                             const nlohmann::json& hints)
+std::optional<jsoncons::json> compile_native_flow_prediction(const jsoncons::json& wire,
+                                                             const jsoncons::json& hints)
 {
     const auto& definitions = obj(wire, "definitions");
     if (array(definitions, "scenes").empty() && array(definitions, "dialogues").empty() &&
@@ -1141,8 +1166,8 @@ std::optional<nlohmann::json> compile_native_flow_prediction(const nlohmann::jso
     builder.create_slices();
     builder.connect();
     Json supplemental = builder.supplemental_hints();
-    return Json{{"dependencyGroups", std::move(builder.dependency_groups)},
-                {"supplementalHints", std::move(supplemental)},
-                {"slices", std::move(builder.slices)}};
+    return Json(Json::object({{"dependencyGroups", std::move(builder.dependency_groups)},
+                              {"supplementalHints", std::move(supplemental)},
+                              {"slices", std::move(builder.slices)}}));
 }
 } // namespace noveltea::cli

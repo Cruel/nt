@@ -29,17 +29,6 @@ add_library(noveltea_domain STATIC ${NOVELTEA_DOMAIN_FILES})
 noveltea_configure_internal_module(noveltea_domain)
 target_link_libraries(noveltea_domain PRIVATE twink::math twink::evaluation FastFloat::fast_float)
 
-find_package(nlohmann_json CONFIG QUIET)
-if(NOT TARGET nlohmann_json::nlohmann_json)
-    include(FetchContent)
-    noveltea_fetchcontent_declare(
-        nlohmann_json
-        URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
-        URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    )
-    FetchContent_MakeAvailable(nlohmann_json)
-endif()
 noveltea_module_sources(NOVELTEA_CONTENT_FILES noveltea_content)
 add_library(noveltea_content STATIC ${NOVELTEA_CONTENT_FILES})
 noveltea_configure_internal_module(noveltea_content)
@@ -47,11 +36,8 @@ target_link_libraries(noveltea_content
     PUBLIC
         noveltea_domain
     PRIVATE
-        nlohmann_json::nlohmann_json
+        noveltea_jsoncons
         miniz::miniz
-)
-target_compile_definitions(noveltea_content PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
 )
 
 noveltea_module_sources(NOVELTEA_RUNTIME_FILES noveltea_runtime)
@@ -187,12 +173,11 @@ target_link_libraries(noveltea_engine
         noveltea_script_lua
         Lua::Lua
         sol2::sol2
-        nlohmann_json::nlohmann_json
+        noveltea_jsoncons
         PNG::PNG
         FastFloat::fast_float
         twink::evaluation
 )
-target_compile_definitions(noveltea_engine PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 include(NovelTeaAudio)
 include(NovelTeaVideo)
 noveltea_provide_miniaudio(MINIAUDIO_INCLUDE_DIRS)

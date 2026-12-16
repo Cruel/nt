@@ -11,7 +11,7 @@
 #include <memory>
 #include <string>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 namespace noveltea::script::test {
 namespace {
@@ -33,11 +33,13 @@ core::CompiledProject load_project(bool reciprocal = false)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     if (reciprocal) {
         document["definitions"]["maps"][0]["connections"][0]["exits"].push_back(
-            {{"exitId", "south-exit"}, {"room", {{"kind", "room"}, {"id", "hall"}}}});
+            jsoncons::json::object(
+                {{"exitId", "south-exit"},
+                 {"room", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})}}));
     }
     auto decoded = core::decode_compiled_project(document, "typed-map-test");
     REQUIRE(decoded);

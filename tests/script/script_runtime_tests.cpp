@@ -10,7 +10,7 @@
 #include "frozen_wall_clock.hpp"
 
 #include <lua.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <sol/sol.hpp>
 
 #include <fstream>
@@ -34,7 +34,7 @@ template<class Command> bool is_runtime_command(const runtime::DeferredRuntimeCo
 }
 
 core::CompiledProject load_compiled_fixture(std::string_view filename,
-                                            const std::function<void(nlohmann::json&)>& amend = {})
+                                            const std::function<void(jsoncons::json&)>& amend = {})
 {
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
@@ -42,8 +42,8 @@ core::CompiledProject load_compiled_fixture(std::string_view filename,
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(source, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
+    auto document = noveltea::core::json_access::parse(source).value();
+
     if (amend)
         amend(document);
     auto decoded = core::decode_compiled_project(document, std::string(filename));
@@ -61,16 +61,18 @@ load_script_project_with_modules(std::initializer_list<std::pair<std::string, st
         std::string(NOVELTEA_SOURCE_DIR) +
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
-    auto document = nlohmann::json::parse(input, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
-    document["resources"]["scripts"] = nlohmann::json::array();
-    for (auto& room : document["definitions"]["rooms"])
-        room["scriptHooks"] = nlohmann::json::array();
+    auto document = noveltea::core::json_access::parse(input).value();
+
+    document["resources"]["scripts"] = jsoncons::json::array();
+    for (auto& room : (document["definitions"]["rooms"]).array_range())
+        room["scriptHooks"] = jsoncons::json::array();
     for (const auto& [id, source] : modules) {
-        document["resources"]["scripts"].push_back(
-            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", source}}}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", id},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", source}})}}));
     }
-    document["bootstrapModule"] = {{"kind", "script"}, {"id", std::move(bootstrap_module)}};
+    document["bootstrapModule"] =
+        jsoncons::json::object({{"kind", "script"}, {"id", std::move(bootstrap_module)}});
     auto decoded = core::decode_compiled_project(document, "script-module-test");
     REQUIRE(decoded);
     return std::move(decoded).value();
@@ -84,27 +86,30 @@ core::CompiledProject load_script_project_with_room_hook(
         std::string(NOVELTEA_SOURCE_DIR) +
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
-    auto document = nlohmann::json::parse(input, nullptr, false);
-    REQUIRE_FALSE(document.is_discarded());
-    document["resources"]["scripts"] = nlohmann::json::array();
+    auto document = noveltea::core::json_access::parse(input).value();
+
+    document["resources"]["scripts"] = jsoncons::json::array();
     for (const auto& [id, source] : modules) {
-        document["resources"]["scripts"].push_back(
-            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", source}}}});
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", id},
+             {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", source}})}}));
     }
     bool found_room = false;
-    for (auto& room : document["definitions"]["rooms"]) {
+    for (auto& room : (document["definitions"]["rooms"]).array_range()) {
         if (room["id"] != room_id)
             continue;
-        room["scriptHooks"] = nlohmann::json::array();
-        room["scriptHooks"].push_back({{"hook", hook},
-                                       {"handler",
-                                        {{"module", {{"kind", "script"}, {"id", handler_module}}},
-                                         {"export", handler_export}}}});
+        room["scriptHooks"] = jsoncons::json::array();
+        room["scriptHooks"].push_back(jsoncons::json::object(
+            {{"hook", hook},
+             {"handler",
+              jsoncons::json::object(
+                  {{"module", jsoncons::json::object({{"kind", "script"}, {"id", handler_module}})},
+                   {"export", handler_export}})}}));
         found_room = true;
         break;
     }
     REQUIRE(found_room);
-    document["bootstrapModule"] = {{"kind", "script"}, {"id", "bootstrap"}};
+    document["bootstrapModule"] = jsoncons::json::object({{"kind", "script"}, {"id", "bootstrap"}});
     auto decoded = core::decode_compiled_project(document, "script-hook-test");
     REQUIRE(decoded);
     return std::move(decoded).value();
@@ -259,12 +264,13 @@ TEST_CASE("Data Assets load fresh Lua trees in gameplay and Layout environments"
         R"({"name":"tea","nested":{"count":3},"slots":[null,false,2],"missing":null,"":true})");
     REQUIRE(fixture.runtime.initialize({&fixture.sources}));
     const auto project = load_compiled_fixture("scene-program.json", [](auto& document) {
-        document["resources"]["assets"].push_back({{"id", "catalog"},
-                                                   {"kind", "data"},
-                                                   {"path", "data/Catalog.JSON"},
-                                                   {"aliases", nlohmann::json::array()}});
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "catalog"},
+                                    {"kind", "data"},
+                                    {"path", "data/Catalog.JSON"},
+                                    {"aliases", jsoncons::json::array()}}));
         document["resources"]["layouts"][0]["dependencies"]["data"] =
-            nlohmann::json::array({{{"kind", "asset"}, {"id", "catalog"}}});
+            jsoncons::json::array({jsoncons::json::object({{"kind", "asset"}, {"id", "catalog"}})});
     });
     REQUIRE(project.layouts()[0].dependencies.data.size() == 1);
     REQUIRE(fixture.runtime.prepare_project_modules(project));
@@ -737,9 +743,9 @@ TEST_CASE("ScriptRuntime realizes compiler-lowered managed Message references")
 {
     RuntimeFixture fixture;
     REQUIRE(fixture.runtime.initialize({&fixture.sources}));
-    const auto project = load_compiled_fixture("scene-program.json", [](nlohmann::json& document) {
+    const auto project = load_compiled_fixture("scene-program.json", [](jsoncons::json& document) {
         document["localization"]["catalogs"][1]["entries"].push_back(
-            {{"messageId", 0}, {"value", "Moneda"}});
+            jsoncons::json::object({{"messageId", 0}, {"value", "Moneda"}}));
     });
     REQUIRE(fixture.runtime.prepare_project_modules(project));
 
@@ -829,13 +835,13 @@ TEST_CASE("ScriptRuntime synchronizes detached locale catalogs with runtime resi
 {
     RuntimeFixture fixture;
     REQUIRE(fixture.runtime.initialize({&fixture.sources}));
-    auto resident = load_compiled_fixture("scene-program.json", [](nlohmann::json& document) {
+    auto resident = load_compiled_fixture("scene-program.json", [](jsoncons::json& document) {
         // A resident detached catalog still has its reloadable package path.
-        for (auto& locale : document["localization"]["locales"])
+        for (auto& locale : (document["localization"]["locales"]).array_range())
             if (locale["locale"] == "es")
                 locale["catalogPath"] = "localization/es.json";
         document["localization"]["catalogs"][1]["entries"].push_back(
-            {{"messageId", 0}, {"value", "Moneda"}});
+            jsoncons::json::object({{"messageId", 0}, {"value", "Moneda"}}));
     });
     auto source_only = resident;
     source_only.retain_runtime_localization_catalogs("en");
@@ -865,9 +871,9 @@ TEST_CASE("Inline locale catalogs remain resident for later profile locale selec
 {
     RuntimeFixture fixture;
     REQUIRE(fixture.runtime.initialize({&fixture.sources}));
-    auto project = load_compiled_fixture("scene-program.json", [](nlohmann::json& document) {
+    auto project = load_compiled_fixture("scene-program.json", [](jsoncons::json& document) {
         document["localization"]["catalogs"][1]["entries"].push_back(
-            {{"messageId", 0}, {"value", "Moneda"}});
+            jsoncons::json::object({{"messageId", 0}, {"value", "Moneda"}}));
     });
     project.retain_runtime_localization_catalogs("en");
     REQUIRE(project.find_localization_catalog("es") != nullptr);
@@ -882,9 +888,9 @@ TEST_CASE("Text.msg_ref realizes only typed Message references returned by admit
 {
     RuntimeFixture fixture;
     REQUIRE(fixture.runtime.initialize({&fixture.sources}));
-    auto project = load_compiled_fixture("scene-program.json", [](nlohmann::json& document) {
+    auto project = load_compiled_fixture("scene-program.json", [](jsoncons::json& document) {
         document["localization"]["catalogs"][1]["entries"].push_back(
-            {{"messageId", 0}, {"value", "Moneda"}});
+            jsoncons::json::object({{"messageId", 0}, {"value", "Moneda"}}));
     });
     REQUIRE(fixture.runtime.prepare_project_modules(project));
     fixture.runtime.set_runtime_locale("es");

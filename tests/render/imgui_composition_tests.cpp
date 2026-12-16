@@ -23,7 +23,7 @@
 
 #include <bgfx/bgfx.h>
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1599,7 +1599,7 @@ TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admiss
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(input.good());
-    auto project = core::decode_compiled_project(nlohmann::json::parse(input));
+    auto project = core::decode_compiled_project(noveltea::core::json_access::parse(input).value());
     REQUIRE(project);
     const std::string variant = fixture.renderer.active_shader_variant();
     auto materials = make_builtin_active_text_material_project();

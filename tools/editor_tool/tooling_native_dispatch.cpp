@@ -1,7 +1,8 @@
 #include "tooling_daemon_broker.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "tooling_native_c.h"
 
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 
 #include <cerrno>
 #include <cstddef>
@@ -26,6 +27,8 @@
 #endif
 
 namespace {
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 using NativeOperation = std::uint64_t (*)(const std::uint8_t*, std::uint64_t, std::uint8_t*,
                                           std::uint64_t);
@@ -36,7 +39,7 @@ constexpr std::size_t project_authority_response_capacity = 16 * 1024 * 1024;
 std::uint64_t terminal_size_json(const std::uint8_t*, std::uint64_t, std::uint8_t* response,
                                  std::uint64_t response_capacity)
 {
-    nlohmann::json result = {{"columns", nullptr}, {"rows", nullptr}};
+    Json result = Json::object({{"columns", nullptr}, {"rows", nullptr}});
 #if defined(_WIN32)
     CONSOLE_SCREEN_BUFFER_INFO info{};
     const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -53,7 +56,7 @@ std::uint64_t terminal_size_json(const std::uint8_t*, std::uint64_t, std::uint8_
         result["rows"] = static_cast<std::uint64_t>(size.ws_row);
     }
 #endif
-    const auto text = result.dump();
+    const auto text = json_access::dump(result);
     const auto required = static_cast<std::uint64_t>(text.size());
     if (response != nullptr && response_capacity >= required && required != 0)
         std::memcpy(response, text.data(), text.size());
@@ -124,10 +127,10 @@ bool daemon_project_authority_observation(const std::uint8_t* request_bytes,
 {
     if (request_bytes == nullptr || request_size == 0)
         return false;
-    const auto request = nlohmann::json::parse(
-        std::string_view(reinterpret_cast<const char*>(request_bytes), request_size), nullptr,
-        false);
-    return request.is_object() && request.value("action", std::string{}) == "serve-project-observe";
+    const auto request = json_access::parse(
+        std::string_view(reinterpret_cast<const char*>(request_bytes), request_size));
+    return request && request->is_object() &&
+           json_access::value_or(*request, "action", std::string{}) == "serve-project-observe";
 }
 
 std::filesystem::path filesystem_path_from_utf8(std::string_view value)
@@ -401,12 +404,11 @@ extern "C" void noveltea_tooling_invoke_to_file(const std::uint8_t* operation_by
     if (capture_output && operation != "daemon") {
         const auto captured = invoke_captured(native_operation, request_bytes, request_size,
                                               operation == "native-project-commands");
-        const auto envelope = nlohmann::json{{"captureOk", captured.ok},
-                                             {"captureError", captured.error},
-                                             {"response", captured.response},
-                                             {"stdout", captured.stdout_text},
-                                             {"stderr", captured.stderr_text}}
-                                  .dump();
+        const auto envelope = json_access::dump(Json::object({{"captureOk", captured.ok},
+                                                              {"captureError", captured.error},
+                                                              {"response", captured.response},
+                                                              {"stdout", captured.stdout_text},
+                                                              {"stderr", captured.stderr_text}}));
         write_text(response_path, envelope);
         return;
     }

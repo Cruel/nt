@@ -7,7 +7,7 @@
 #include <noveltea/text/text.hpp>
 #include <noveltea/core/fingerprint.hpp>
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -47,25 +47,27 @@
 #endif
 
 namespace {
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
-std::string string_value(const nlohmann::json& object, const char* key)
+std::string string_value(const Json& object, const char* key)
 {
-    const auto found = object.find(key);
-    return found != object.end() && found->is_string() ? found->get<std::string>() : std::string{};
+    const auto* found = json_access::member(object, key);
+    return found && found->is_string() ? found->as<std::string>() : std::string{};
 }
 
-bool bool_value(const nlohmann::json& object, const char* key)
+bool bool_value(const Json& object, const char* key)
 {
-    const auto found = object.find(key);
-    return found != object.end() && found->is_boolean() && found->get<bool>();
+    const auto* found = json_access::member(object, key);
+    return found && found->is_bool() && found->as<bool>();
 }
 
-nlohmann::json failure(std::string message)
+Json failure(std::string message)
 {
-    return {{"ok", false},
-            {"success", false},
-            {"error", std::move(message)},
-            {"diagnostics", nlohmann::json::array()}};
+    return Json::object({{"ok", false},
+                         {"success", false},
+                         {"error", std::move(message)},
+                         {"diagnostics", Json::array()}});
 }
 
 struct FontCoverageFingerprint;
@@ -218,7 +220,7 @@ compute_locale_fingerprint_impl(const noveltea::tooling::FontCoverageLocaleInput
     return hasher.finish();
 }
 
-std::string compute_locale_fingerprint_json(const nlohmann::json& locale)
+std::string compute_locale_fingerprint_json(const Json& locale)
 {
     noveltea::core::Xxh3Hasher hasher;
     hash_str(hasher, "font-coverage-locale");
@@ -226,45 +228,45 @@ std::string compute_locale_fingerprint_json(const nlohmann::json& locale)
     hash_u64(hasher, bool_value(locale, "supported") ? 1u : 0u);
     hash_u64(hasher, bool_value(locale, "hasActiveText") ? 1u : 0u);
     std::vector<std::string> default_fonts;
-    if (const auto fonts = locale.find("fonts"); fonts != locale.end() && fonts->is_array())
-        for (const auto& font : *fonts)
+    if (const auto* fonts = json_access::member(locale, "fonts"); fonts && fonts->is_array())
+        for (const auto& font : fonts->array_range())
             if (font.is_string())
-                default_fonts.push_back(font.get<std::string>());
+                default_fonts.push_back(font.as<std::string>());
     hash_strings(hasher, default_fonts);
-    const auto messages = locale.find("messages");
-    if (messages == locale.end() || !messages->is_array()) {
+    const auto* messages = json_access::member(locale, "messages");
+    if (!messages || !messages->is_array()) {
         hash_u64(hasher, 0u);
         return hasher.finish();
     }
     std::size_t object_count = 0;
-    for (const auto& message : *messages)
+    for (const auto& message : messages->array_range())
         if (message.is_object())
             ++object_count;
     hash_u64(hasher, static_cast<std::uint64_t>(object_count));
-    for (const auto& message : *messages) {
+    for (const auto& message : messages->array_range()) {
         if (!message.is_object())
             continue;
         hash_str(hasher, string_value(message, "messageId"));
         hash_str(hasher, string_value(message, "sourcePath"));
         hash_str(hasher, string_value(message, "text"));
-        if (const auto fonts = message.find("fonts"); fonts != message.end() && fonts->is_array()) {
+        if (const auto* fonts = json_access::member(message, "fonts"); fonts && fonts->is_array()) {
             std::vector<std::string> message_fonts;
             message_fonts.reserve(fonts->size());
-            for (const auto& font : *fonts)
+            for (const auto& font : fonts->array_range())
                 if (font.is_string())
-                    message_fonts.push_back(font.get<std::string>());
+                    message_fonts.push_back(font.as<std::string>());
             hash_strings(hasher, message_fonts);
         } else {
             hash_strings(hasher, default_fonts);
         }
-        hash_f32(hasher, message.value("fontSize", 24.0f));
-        hash_f32(hasher, message.value("letterSpacing", 0.0f));
-        if (const auto features = message.find("openTypeFeatures");
-            features != message.end() && features->is_object()) {
+        hash_f32(hasher, json_access::value_or(message, "fontSize", 24.0f));
+        hash_f32(hasher, json_access::value_or(message, "letterSpacing", 0.0f));
+        if (const auto* features = json_access::member(message, "openTypeFeatures");
+            features && features->is_object()) {
             std::map<std::string, std::uint32_t> sorted;
-            for (const auto& [tag, value] : features->items())
-                if (value.is_number_unsigned())
-                    sorted.emplace(tag, value.get<std::uint32_t>());
+            for (const auto& [tag, value] : features->object_range())
+                if (value.is_uint64())
+                    sorted.emplace(tag, value.as<std::uint32_t>());
             hash_u64(hasher, static_cast<std::uint64_t>(sorted.size()));
             for (const auto& [tag, value] : sorted) {
                 hash_str(hasher, tag);
@@ -720,27 +722,26 @@ font_coverage_fingerprint(const FontCoverageFileSource& source, std::string logi
     return fingerprint;
 }
 
-std::set<std::string> locale_font_sources(const nlohmann::json& locale)
+std::set<std::string> locale_font_sources(const Json& locale)
 {
     std::set<std::string> paths{std::string(noveltea::kSystemFontAsset)};
-    const auto append = [&](const nlohmann::json& object) {
-        if (const auto fonts = object.find("fonts"); fonts != object.end() && fonts->is_array())
-            for (const auto& font : *fonts)
+    const auto append = [&](const Json& object) {
+        if (const auto* fonts = json_access::member(object, "fonts"); fonts && fonts->is_array())
+            for (const auto& font : fonts->array_range())
                 if (font.is_string())
-                    paths.insert(font.get<std::string>());
+                    paths.insert(font.as<std::string>());
     };
     append(locale);
-    if (const auto messages = locale.find("messages");
-        messages != locale.end() && messages->is_array())
-        for (const auto& message : *messages)
+    if (const auto* messages = json_access::member(locale, "messages");
+        messages && messages->is_array())
+        for (const auto& message : messages->array_range())
             if (message.is_object())
                 append(message);
     return paths;
 }
 
 std::vector<FontCoverageFingerprint>
-font_coverage_fingerprints(const nlohmann::json& request,
-                           const std::map<std::string, std::string>* revisions,
+font_coverage_fingerprints(const Json& request, const std::map<std::string, std::string>* revisions,
                            noveltea::tooling::FontCoverageSourceProofs* proofs)
 {
     const auto project_root = string_value(request, "projectRoot");
@@ -750,9 +751,9 @@ font_coverage_fingerprints(const nlohmann::json& request,
                                  : std::filesystem::path(configured_system_root);
     FontCoverageFileSource source{.project_root = project_root, .system_root = system_root};
     std::set<std::string> logical_paths{std::string(noveltea::kSystemFontAsset)};
-    if (const auto locales = request.find("locales");
-        locales != request.end() && locales->is_array()) {
-        for (const auto& locale : *locales) {
+    if (const auto* locales = json_access::member(request, "locales");
+        locales && locales->is_array()) {
+        for (const auto& locale : locales->array_range()) {
             if (!locale.is_object())
                 continue;
             const auto paths = locale_font_sources(locale);
@@ -766,17 +767,15 @@ font_coverage_fingerprints(const nlohmann::json& request,
     return fingerprints;
 }
 
-nlohmann::json
-validate_font_coverage_request(const nlohmann::json& request,
-                               const std::vector<FontCoverageFingerprint>* proven_fonts = nullptr,
-                               ShapeCache* pending_shapes = nullptr,
-                               std::size_t* executed_shapes = nullptr,
-                               std::size_t* reused_shapes = nullptr)
+Json validate_font_coverage_request(
+    const Json& request, const std::vector<FontCoverageFingerprint>* proven_fonts = nullptr,
+    ShapeCache* pending_shapes = nullptr, std::size_t* executed_shapes = nullptr,
+    std::size_t* reused_shapes = nullptr)
 {
     const auto project_root = string_value(request, "projectRoot");
     const auto configured_system_root = string_value(request, "systemRoot");
-    const auto locales = request.find("locales");
-    if (project_root.empty() || locales == request.end() || !locales->is_array())
+    const auto* locales = json_access::member(request, "locales");
+    if (project_root.empty() || !locales || !locales->is_array())
         return failure("Font coverage requires projectRoot and locales.");
 
     const auto system_root = configured_system_root.empty()
@@ -803,7 +802,7 @@ validate_font_coverage_request(const nlohmann::json& request,
                        "'. Check that the system font assets are available.");
     engine.set_default_font_family(system_handle);
 
-    nlohmann::json diagnostics = nlohmann::json::array();
+    Json diagnostics = Json::array();
     // Different locales frequently share the same font stack. A family only
     // depends on its font source, not the locale requesting it; reuse the
     // loaded FreeType/HarfBuzz faces within this coverage request.
@@ -816,20 +815,20 @@ validate_font_coverage_request(const nlohmann::json& request,
     using FindingKey = std::tuple<std::string, std::string, std::string, std::vector<std::string>,
                                   std::string, bool>;
     std::map<FindingKey, std::map<std::string, std::size_t>> finding_indices;
-    for (const auto& locale_request : *locales) {
+    for (const auto& locale_request : locales->array_range()) {
         if (!locale_request.is_object())
             continue;
         const auto locale = string_value(locale_request, "locale");
         if (locale.empty())
             continue;
 
-        const auto load_stack = [&](const nlohmann::json& fonts) {
+        const auto load_stack = [&](const Json& fonts) {
             std::vector<std::string> aliases;
             std::vector<std::string> effective_stack;
-            for (const auto& font : fonts) {
+            for (const auto& font : fonts.array_range()) {
                 if (!font.is_string())
                     continue;
-                const auto logical_path = font.get<std::string>();
+                const auto logical_path = font.as<std::string>();
                 if (logical_path == noveltea::kSystemFontAsset) {
                     if (std::find(aliases.begin(), aliases.end(), noveltea::kSystemFontAlias) ==
                         aliases.end()) {
@@ -862,12 +861,13 @@ validate_font_coverage_request(const nlohmann::json& request,
             }
             return std::pair{std::move(aliases), std::move(effective_stack)};
         };
-        const auto default_fonts = locale_request.value("fonts", nlohmann::json::array());
+        const auto default_fonts =
+            (locale_request.contains("fonts") ? locale_request.at("fonts") : Json(Json::array()));
 
-        const auto messages = locale_request.find("messages");
-        if (messages == locale_request.end() || !messages->is_array())
+        const auto* messages = json_access::member(locale_request, "messages");
+        if (!messages || !messages->is_array())
             continue;
-        for (const auto& message : *messages) {
+        for (const auto& message : messages->array_range()) {
             if (!message.is_object())
                 continue;
             const auto message_id = string_value(message, "messageId");
@@ -876,14 +876,14 @@ validate_font_coverage_request(const nlohmann::json& request,
             if (text.empty())
                 continue;
 
-            const auto fonts = message.value("fonts", default_fonts);
+            const auto fonts = (message.contains("fonts") ? message.at("fonts") : default_fonts);
             if (!fonts.is_array())
                 return failure("Font coverage message fonts must be an array.");
             const auto [aliases, effective_stack] = load_stack(fonts);
-            const auto size = message.value("fontSize", 24.0f);
-            const auto spacing = message.value("letterSpacing", 0.0f);
-            const auto features =
-                message.value("openTypeFeatures", std::map<std::string, std::uint32_t>{});
+            const auto size = json_access::value_or(message, "fontSize", 24.0f);
+            const auto spacing = json_access::value_or(message, "letterSpacing", 0.0f);
+            const auto features = message.get_value_or<std::map<std::string, std::uint32_t>>(
+                "openTypeFeatures", std::map<std::string, std::uint32_t>{});
             std::vector<noveltea::OpenTypeFeature> shaping_features;
             for (const auto& [tag, value] : features)
                 shaping_features.push_back({tag, value});
@@ -909,7 +909,7 @@ validate_font_coverage_request(const nlohmann::json& request,
             };
             const CoverageKey coverage_key{
                 locale, effective_stack, text, size,
-                nlohmann::json::array({style_signature, spacing, features}).dump()};
+                json_access::dump(Json::array({style_signature, spacing, features}))};
             auto shaped = shaped_text_cache.find(coverage_key);
             if (shaped == shaped_text_cache.end()) {
                 std::string retained_key;
@@ -974,10 +974,10 @@ validate_font_coverage_request(const nlohmann::json& request,
                 const auto [position, inserted] = clusters.try_emplace(gap, diagnostics.size());
                 if (!inserted) {
                     auto& count = diagnostics.at(position->second).at("occurrenceCount");
-                    count = count.get<std::size_t>() + occurrences;
+                    count = count.as<std::size_t>() + occurrences;
                     continue;
                 }
-                auto diagnostic = nlohmann::json::object({
+                Json diagnostic = Json::object({
                     {"code", "localization.font_coverage"},
                     {"severity", supported ? "error" : "warning"},
                     {"path", source_path},
@@ -992,7 +992,7 @@ validate_font_coverage_request(const nlohmann::json& request,
                 if (!style.empty()) {
                     diagnostic["textStyle"] = style;
                     diagnostic["message"] =
-                        diagnostic.at("message").get<std::string>() + " Text Style: " + style + ".";
+                        diagnostic.at("message").as<std::string>() + " Text Style: " + style + ".";
                 }
                 diagnostics.push_back(std::move(diagnostic));
             }
@@ -1000,17 +1000,17 @@ validate_font_coverage_request(const nlohmann::json& request,
     }
     if (source.source_drifted)
         return failure("Font sources changed during coverage validation.");
-    for (auto& diagnostic : diagnostics) {
-        const auto count = diagnostic.at("occurrenceCount").get<std::size_t>();
+    for (auto& diagnostic : diagnostics.array_range()) {
+        const auto count = diagnostic.at("occurrenceCount").as<std::size_t>();
         if (count > 1)
-            diagnostic["message"] = diagnostic.at("message").get<std::string>() + " (" +
+            diagnostic["message"] = diagnostic.at("message").as<std::string>() + " (" +
                                     std::to_string(count) + " occurrences).";
     }
-    return {
-        {"ok", true}, {"success", diagnostics.empty()}, {"diagnostics", std::move(diagnostics)}};
+    return Json::object(
+        {{"ok", true}, {"success", diagnostics.empty()}, {"diagnostics", std::move(diagnostics)}});
 }
 
-nlohmann::json validate_font_coverage_structured_misses(
+Json validate_font_coverage_structured_misses(
     const std::filesystem::path& project_root,
     const std::vector<const noveltea::tooling::FontCoverageLocaleInput*>& locales,
     const std::vector<FontCoverageFingerprint>* proven_fonts, ShapeCache* pending_shapes,
@@ -1040,7 +1040,7 @@ nlohmann::json validate_font_coverage_structured_misses(
                        "'. Check that the system font assets are available.");
     engine.set_default_font_family(system_handle);
 
-    nlohmann::json diagnostics = nlohmann::json::array();
+    Json diagnostics = Json::array();
     std::map<std::string, std::optional<std::string>> shared_font_aliases;
     std::map<std::string_view, std::string_view> proven_by_path;
     if (proven_fonts)
@@ -1236,10 +1236,10 @@ nlohmann::json validate_font_coverage_structured_misses(
                 const auto [position, inserted] = clusters.try_emplace(gap, diagnostics.size());
                 if (!inserted) {
                     auto& count = diagnostics.at(position->second).at("occurrenceCount");
-                    count = count.get<std::size_t>() + occurrences;
+                    count = count.as<std::size_t>() + occurrences;
                     continue;
                 }
-                auto diagnostic = nlohmann::json::object({
+                Json diagnostic = Json::object({
                     {"code", "localization.font_coverage"},
                     {"severity", locale_input.supported ? "error" : "warning"},
                     {"path", message.source_path},
@@ -1253,7 +1253,7 @@ nlohmann::json validate_font_coverage_structured_misses(
                 });
                 if (!spec.text_style.empty()) {
                     diagnostic["textStyle"] = spec.text_style;
-                    diagnostic["message"] = diagnostic.at("message").get<std::string>() +
+                    diagnostic["message"] = diagnostic.at("message").as<std::string>() +
                                             " Text Style: " + spec.text_style + ".";
                 }
                 diagnostics.push_back(std::move(diagnostic));
@@ -1262,14 +1262,14 @@ nlohmann::json validate_font_coverage_structured_misses(
     }
     if (source.source_drifted)
         return failure("Font sources changed during coverage validation.");
-    for (auto& diagnostic : diagnostics) {
-        const auto count = diagnostic.at("occurrenceCount").get<std::size_t>();
+    for (auto& diagnostic : diagnostics.array_range()) {
+        const auto count = diagnostic.at("occurrenceCount").as<std::size_t>();
         if (count > 1)
-            diagnostic["message"] = diagnostic.at("message").get<std::string>() + " (" +
+            diagnostic["message"] = diagnostic.at("message").as<std::string>() + " (" +
                                     std::to_string(count) + " occurrences).";
     }
-    return {
-        {"ok", true}, {"success", diagnostics.empty()}, {"diagnostics", std::move(diagnostics)}};
+    return Json::object(
+        {{"ok", true}, {"success", diagnostics.empty()}, {"diagnostics", std::move(diagnostics)}});
 }
 
 } // namespace
@@ -1309,22 +1309,23 @@ std::uint64_t retained_font_system_sources_generation()
 #endif
 }
 
-nlohmann::json font_coverage_ledger_json()
+Json font_coverage_ledger_json()
 {
     std::lock_guard lock(font_coverage_cache_mutex);
-    nlohmann::json result = nlohmann::json::array();
+    Json result = Json::array();
     for (const auto* entries : {&font_coverage_cache, &font_coverage_failures})
         for (const auto& entry : *entries) {
-            nlohmann::json fingerprints = nlohmann::json::array();
+            Json fingerprints = Json::array();
             for (const auto& fingerprint : entry.fingerprints)
-                fingerprints.push_back({{"path", fingerprint.logical_path},
-                                        {"revision", fingerprint.exact_content_revision},
-                                        {"error", fingerprint.error}});
-            result.push_back({{"request", entry.request},
-                              {"fingerprints", std::move(fingerprints)},
-                              {"exitCode", entry.exit_code},
-                              {"response", entry.response_json},
-                              {"failure", entries == &font_coverage_failures}});
+                fingerprints.push_back(
+                    Json::object({{"path", fingerprint.logical_path},
+                                  {"revision", fingerprint.exact_content_revision},
+                                  {"error", fingerprint.error}}));
+            result.push_back(Json::object({{"request", entry.request},
+                                           {"fingerprints", std::move(fingerprints)},
+                                           {"exitCode", entry.exit_code},
+                                           {"response", entry.response_json},
+                                           {"failure", entries == &font_coverage_failures}}));
         }
     // Persist a bounded subset of individual shaping proofs as well. A
     // changed locale projection can reuse these without trusting old Message
@@ -1346,23 +1347,23 @@ nlohmann::json font_coverage_ledger_json()
         const auto& [key, shape] = *entry;
         const auto request_key =
             std::string(shape_ledger_prefix) + key + ":" + std::to_string(shape.text_bytes);
-        const auto response = nlohmann::json(shape.gaps).dump();
+        const auto response = json_access::dump(Json(shape.gaps));
         if (bytes + request_key.size() + response.size() > shape_ledger_byte_limit)
             continue;
-        result.push_back({{"request", request_key},
-                          {"fingerprints", nlohmann::json::array()},
-                          {"exitCode", 0},
-                          {"response", response},
-                          {"failure", false}});
+        result.push_back(Json::object({{"request", request_key},
+                                       {"fingerprints", Json::array()},
+                                       {"exitCode", 0},
+                                       {"response", response},
+                                       {"failure", false}}));
         ++shapes;
         bytes += request_key.size() + response.size();
     }
     return result;
 }
 
-std::string font_coverage_ledger() { return font_coverage_ledger_json().dump(); }
+std::string font_coverage_ledger() { return json_access::dump(font_coverage_ledger_json()); }
 
-bool restore_font_coverage_ledger_json(const nlohmann::json& value)
+bool restore_font_coverage_ledger_json(const Json& value)
 {
     try {
         if (!value.is_array() || value.size() > 72 + shape_ledger_limit)
@@ -1370,17 +1371,26 @@ bool restore_font_coverage_ledger_json(const nlohmann::json& value)
         std::vector<FontCoverageCacheEntry> successes, failures;
         RetainedShapeCache shapes;
         std::size_t shape_bytes = 0;
-        for (const auto& item : value) {
-            if (!item.is_object() || item.size() != 5 || !item.at("request").is_string() ||
-                !item.at("fingerprints").is_array() || !item.at("exitCode").is_number_integer() ||
-                !item.at("response").is_string() || !item.at("failure").is_boolean())
+        for (const auto& item : value.array_range()) {
+            if (!item.is_object() || item.size() != 5 || !item.contains("request") ||
+                !item.contains("fingerprints") || !item.contains("exitCode") ||
+                !item.contains("response") || !item.contains("failure") ||
+                !item.at("request").is_string() || !item.at("fingerprints").is_array() ||
+                !item.at("exitCode").is_int64() || !item.at("response").is_string() ||
+                !item.at("failure").is_bool())
                 return false;
             FontCoverageCacheEntry entry;
-            entry.request = item.at("request").get<std::string>();
-            entry.exit_code = item.at("exitCode").get<int>();
-            entry.response_json = item.at("response").get<std::string>();
-            const auto response = nlohmann::json::parse(entry.response_json);
-            const bool failure = item.at("failure").get<bool>();
+            entry.request = item.at("request").as<std::string>();
+            const auto exit_code = json_access::member_as<int>(item, "exitCode");
+            if (!exit_code)
+                return false;
+            entry.exit_code = *exit_code;
+            entry.response_json = item.at("response").as<std::string>();
+            const auto parsed_response = json_access::parse(entry.response_json);
+            if (!parsed_response)
+                return false;
+            const auto& response = *parsed_response;
+            const bool failure = item.at("failure").as<bool>();
             if (entry.request.starts_with(shape_ledger_prefix)) {
                 const auto rest =
                     std::string_view(entry.request).substr(shape_ledger_prefix.size());
@@ -1402,12 +1412,12 @@ bool restore_font_coverage_ledger_json(const nlohmann::json& value)
                 ClusterCounts gaps;
                 std::map<std::string, std::size_t> indices;
                 std::size_t occurrences = 0;
-                for (const auto& gap_item : response) {
+                for (const auto& gap_item : response.array_range()) {
                     if (!gap_item.is_array() || gap_item.size() != 2 || !gap_item[0].is_string() ||
-                        !gap_item[1].is_number_unsigned())
+                        !gap_item[1].is_uint64())
                         return false;
-                    const auto gap = gap_item[0].get<std::string>();
-                    const auto count = gap_item[1].get<std::size_t>();
+                    const auto gap = gap_item[0].as<std::string>();
+                    const auto count = gap_item[1].as<std::size_t>();
                     // A shaping result cannot contain more nonempty cluster
                     // occurrences than source bytes. Bound untrusted ledger counts.
                     if (count == 0 || count > text_bytes || occurrences > text_bytes - count)
@@ -1437,29 +1447,32 @@ bool restore_font_coverage_ledger_json(const nlohmann::json& value)
                            std::string_view(entry.request).substr(locale_ledger_prefix.size())));
             if (!valid_key)
                 return false;
-            const auto& diagnostics = failure ? response.at("diagnostics") : response;
-            if ((failure && (!response.is_object() || !response.at("ok").is_boolean() ||
+            if ((failure && (!response.is_object() || !response.contains("ok") ||
+                             !response.contains("diagnostics") || !response.at("ok").is_bool() ||
                              entry.exit_code == 0)) ||
-                (!failure && entry.exit_code != 0) || !diagnostics.is_array() ||
-                diagnostics.size() > 10000)
+                (!failure && entry.exit_code != 0))
                 return false;
-            for (const auto& diagnostic : diagnostics) {
+            const auto& diagnostics = failure ? response.at("diagnostics") : response;
+            if (!diagnostics.is_array() || diagnostics.size() > 10000)
+                return false;
+            for (const auto& diagnostic : diagnostics.array_range()) {
                 if (!diagnostic.is_object() ||
-                    !diagnostic.value("code", nlohmann::json()).is_string() ||
-                    !diagnostic.value("severity", nlohmann::json()).is_string() ||
-                    !diagnostic.value("message", nlohmann::json()).is_string() ||
-                    !diagnostic.value("path", nlohmann::json()).is_string())
+                    !json_access::member_as<std::string>(diagnostic, "code") ||
+                    !json_access::member_as<std::string>(diagnostic, "severity") ||
+                    !json_access::member_as<std::string>(diagnostic, "message") ||
+                    !json_access::member_as<std::string>(diagnostic, "path"))
                     return false;
             }
-            for (const auto& fingerprint : item.at("fingerprints")) {
+            for (const auto& fingerprint : item.at("fingerprints").array_range()) {
                 if (!fingerprint.is_object() || fingerprint.size() != 3 ||
-                    !fingerprint.at("path").is_string() ||
+                    !fingerprint.contains("path") || !fingerprint.contains("revision") ||
+                    !fingerprint.contains("error") || !fingerprint.at("path").is_string() ||
                     !fingerprint.at("revision").is_string() || !fingerprint.at("error").is_string())
                     return false;
                 FontCoverageFingerprint restored;
-                restored.logical_path = fingerprint.at("path").get<std::string>();
-                restored.exact_content_revision = fingerprint.at("revision").get<std::string>();
-                restored.error = fingerprint.at("error").get<std::string>();
+                restored.logical_path = fingerprint.at("path").as<std::string>();
+                restored.exact_content_revision = fingerprint.at("revision").as<std::string>();
+                restored.error = fingerprint.at("error").as<std::string>();
                 entry.fingerprints.push_back(std::move(restored));
             }
             (failure ? failures : successes).push_back(std::move(entry));
@@ -1478,27 +1491,27 @@ bool restore_font_coverage_ledger_json(const nlohmann::json& value)
 bool restore_font_coverage_ledger(std::string_view snapshot)
 {
     try {
-        return restore_font_coverage_ledger_json(nlohmann::json::parse(snapshot));
+        const auto parsed = json_access::parse(snapshot);
+        return parsed && restore_font_coverage_ledger_json(*parsed);
     } catch (...) {
         return false;
     }
 }
 
-nlohmann::json validate_font_coverage_structured(
+Json validate_font_coverage_structured(
     const std::filesystem::path& project_root, const FontCoverageProjection& projection,
     const std::map<std::string, std::string>* observed_project_revisions,
     FontCoverageSourceProofs& proofs,
     const std::function<const FontCoverageProjection*()>& materialize_on_miss)
 {
     if (projection.locales.empty())
-        return {{"ok", true},
-                {"success", true},
-                {"diagnostics", nlohmann::json::array()},
-                {"work",
-                 {{"executedLocales", 0},
-                  {"reusedLocales", 0},
-                  {"executedShapes", 0},
-                  {"reusedShapes", 0}}}};
+        return Json::object({{"ok", true},
+                             {"success", true},
+                             {"diagnostics", Json::array()},
+                             {"work", Json::object({{"executedLocales", 0},
+                                                    {"reusedLocales", 0},
+                                                    {"executedShapes", 0},
+                                                    {"reusedShapes", 0}})}});
 
     const auto root_string = project_root.string();
     const auto system_root = default_system_root();
@@ -1538,9 +1551,9 @@ nlohmann::json validate_font_coverage_structured(
         if (!font_coverage_failures.empty()) {
             for (const auto& cached : font_coverage_failures)
                 if (cached.request == failure_key && cached.fingerprints == whole_fonts) {
-                    auto response = nlohmann::json::parse(cached.response_json);
-                    response["work"] = {{"executedLocales", 0},
-                                        {"reusedLocales", projection.locales.size()}};
+                    auto response = json_access::parse(cached.response_json).value();
+                    response["work"] = Json::object(
+                        {{"executedLocales", 0}, {"reusedLocales", projection.locales.size()}});
                     return response;
                 }
         }
@@ -1549,7 +1562,7 @@ nlohmann::json validate_font_coverage_structured(
     struct LocaleResult {
         std::string key;
         std::vector<FontCoverageFingerprint> fingerprints;
-        nlohmann::json diagnostics = nlohmann::json::array();
+        Json diagnostics = Json::array();
         bool retained = false;
         bool eligible = false;
     };
@@ -1575,7 +1588,7 @@ nlohmann::json validate_font_coverage_structured(
             if (item.eligible) {
                 for (const auto& cached : font_coverage_cache)
                     if (cached.request == item.key && cached.fingerprints == item.fingerprints) {
-                        item.diagnostics = nlohmann::json::parse(cached.response_json);
+                        item.diagnostics = json_access::parse(cached.response_json).value();
                         item.retained = true;
                         break;
                     }
@@ -1607,33 +1620,35 @@ nlohmann::json validate_font_coverage_structured(
             misses.push_back(&active_projection->locales[idx]);
         const auto fresh = validate_font_coverage_structured_misses(
             project_root, misses, &whole_fonts, &pending_shapes, &executed_shapes, &reused_shapes);
-        if (!fresh.value("ok", false)) {
+        if (!json_access::value_or(fresh, "ok", false)) {
             auto response = fresh;
-            response["work"] = {{"executedLocales", executed},
-                                {"reusedLocales", active_projection->locales.size() - executed}};
+            response["work"] =
+                Json::object({{"executedLocales", executed},
+                              {"reusedLocales", active_projection->locales.size() - executed}});
             if (whole_proven &&
-                fresh.value("error", std::string{})
+                json_access::value_or(fresh, "error", std::string{})
                     .starts_with("Font coverage could not load the safe system fallback font") &&
                 capture_whole_fonts(*active_projection) == whole_fonts) {
                 std::scoped_lock lock(font_coverage_cache_mutex);
                 if (font_coverage_failures.size() == 8)
                     font_coverage_failures.erase(font_coverage_failures.begin());
-                font_coverage_failures.push_back({failure_key, whole_fonts, 1, fresh.dump()});
+                font_coverage_failures.push_back(
+                    {failure_key, whole_fonts, 1, json_access::dump(fresh)});
             }
             return response;
         }
         for (const auto idx : miss_indices) {
             auto& item = results[idx];
             const auto& locale = active_projection->locales[idx].locale;
-            for (const auto& diagnostic : fresh.at("diagnostics"))
-                if (diagnostic.value("locale", std::string{}) == locale)
+            for (const auto& diagnostic : fresh.at("diagnostics").array_range())
+                if (json_access::value_or(diagnostic, "locale", std::string{}) == locale)
                     item.diagnostics.push_back(diagnostic);
         }
     }
 
-    auto diagnostics = nlohmann::json::array();
+    Json diagnostics = Json::array();
     for (const auto& item : results)
-        for (const auto& diagnostic : item.diagnostics)
+        for (const auto& diagnostic : item.diagnostics.array_range())
             diagnostics.push_back(diagnostic);
 
     const auto after = capture_whole_fonts(*active_projection);
@@ -1651,17 +1666,16 @@ nlohmann::json validate_font_coverage_structured(
                 if (font_coverage_cache.size() == 64)
                     font_coverage_cache.erase(font_coverage_cache.begin());
                 font_coverage_cache.push_back(
-                    {item.key, item.fingerprints, 0, item.diagnostics.dump()});
+                    {item.key, item.fingerprints, 0, json_access::dump(item.diagnostics)});
             }
     }
-    return {{"ok", true},
-            {"success", diagnostics.empty()},
-            {"diagnostics", std::move(diagnostics)},
-            {"work",
-             {{"executedLocales", executed},
-              {"reusedLocales", results.size() - executed},
-              {"executedShapes", executed_shapes},
-              {"reusedShapes", reused_shapes}}}};
+    return Json::object({{"ok", true},
+                         {"success", diagnostics.empty()},
+                         {"diagnostics", std::move(diagnostics)},
+                         {"work", Json::object({{"executedLocales", executed},
+                                                {"reusedLocales", results.size() - executed},
+                                                {"executedShapes", executed_shapes},
+                                                {"reusedShapes", reused_shapes}})}});
 }
 
 NativeOperationResult validate_font_coverage(std::string_view request_json)
@@ -1675,39 +1689,43 @@ validate_font_coverage(std::string_view request_json,
                        const std::map<std::string, std::string>* observed_project_revisions,
                        FontCoverageSourceProofs& proofs)
 {
-    const auto request = request_json.empty() ? nlohmann::json::object()
-                                              : nlohmann::json::parse(request_json, nullptr, false);
-    if (request.is_discarded() || !request.is_object())
+    const auto request = request_json.empty()
+                             ? Json(Json::object())
+                             : json_access::parse(request_json).value_or(Json::null());
+    if (!request.is_object())
         return {.exit_code = 1,
-                .response_json = failure("Malformed font coverage request JSON.").dump()};
+                .response_json =
+                    json_access::dump(failure("Malformed font coverage request JSON."))};
     if (!request.contains("locales") || !request.at("locales").is_array() ||
         request.at("locales").empty()) {
         auto response = validate_font_coverage_request(request);
-        return {.exit_code = response.value("ok", false) ? 0 : 1, .response_json = response.dump()};
+        return {.exit_code = json_access::value_or(response, "ok", false) ? 0 : 1,
+                .response_json = json_access::dump(response)};
     }
     struct LocaleResult {
         std::string key;
         std::vector<FontCoverageFingerprint> fingerprints;
-        nlohmann::json diagnostics = nlohmann::json::array();
+        Json diagnostics = Json::array();
         bool retained = false;
         bool eligible = false;
     };
     std::vector<LocaleResult> results;
     results.reserve(request.at("locales").size());
-    auto misses = nlohmann::json::array();
+    Json misses = Json::array();
     std::set<std::string> locales;
     bool duplicate_locale = false;
-    for (const auto& locale : request.at("locales")) {
+    for (const auto& locale : request.at("locales").array_range()) {
         if (!locale.is_object() || string_value(locale, "locale").empty()) {
             auto response = validate_font_coverage_request(request);
-            return {.exit_code = response.value("ok", false) ? 0 : 1,
-                    .response_json = response.dump()};
+            return {.exit_code = json_access::value_or(response, "ok", false) ? 0 : 1,
+                    .response_json = json_access::dump(response)};
         }
         duplicate_locale |= !locales.insert(string_value(locale, "locale")).second;
     }
     if (duplicate_locale) {
         auto response = validate_font_coverage_request(request);
-        return {.exit_code = response.value("ok", false) ? 0 : 1, .response_json = response.dump()};
+        return {.exit_code = json_access::value_or(response, "ok", false) ? 0 : 1,
+                .response_json = json_access::dump(response)};
     }
     // Unlike a transient read failure, an absent fallback font is a stable
     // physical fact until the next exact path check observes its creation.
@@ -1718,7 +1736,7 @@ validate_font_coverage(std::string_view request_json,
         }))
         return {.exit_code = 1,
                 .response_json =
-                    failure("Font sources changed during coverage validation.").dump()};
+                    json_access::dump(failure("Font sources changed during coverage validation."))};
     const bool whole_proven =
         std::all_of(whole_fonts.begin(), whole_fonts.end(), [](const auto& value) {
             return value.error.empty() && !value.source_identity.empty() &&
@@ -1727,20 +1745,21 @@ validate_font_coverage(std::string_view request_json,
 
     const auto project_root = string_value(request, "projectRoot");
     const auto system_root = string_value(request, "systemRoot");
-    auto request_header = nlohmann::json::object();
-    auto extra_header_json = nlohmann::json::object();
-    for (auto field = request.begin(); field != request.end(); ++field)
-        if (field.key() != "locales") {
-            request_header[field.key()] = field.value();
-            if (field.key() != "projectRoot" && field.key() != "systemRoot")
-                extra_header_json[field.key()] = field.value();
+    Json request_header = Json::object();
+    Json extra_header_json = Json::object();
+    for (auto field = request.object_range().begin(); field != request.object_range().end();
+         ++field)
+        if (field->key() != "locales") {
+            request_header[field->key()] = field->value();
+            if (field->key() != "projectRoot" && field->key() != "systemRoot")
+                extra_header_json[field->key()] = field->value();
         }
     const std::string extra_header =
-        extra_header_json.empty() ? std::string{} : extra_header_json.dump();
+        extra_header_json.empty() ? std::string{} : json_access::dump(extra_header_json);
 
     std::vector<std::string> locale_fingerprints;
     locale_fingerprints.reserve(request.at("locales").size());
-    for (const auto& locale : request.at("locales"))
+    for (const auto& locale : request.at("locales").array_range())
         locale_fingerprints.push_back(compute_locale_fingerprint_json(locale));
     const auto failure_key =
         compute_failure_cache_key(project_root, system_root, extra_header, locale_fingerprints);
@@ -1749,10 +1768,11 @@ validate_font_coverage(std::string_view request_json,
         if (!font_coverage_failures.empty()) {
             for (const auto& cached : font_coverage_failures)
                 if (cached.request == failure_key && cached.fingerprints == whole_fonts) {
-                    auto response = nlohmann::json::parse(cached.response_json);
-                    response["work"] = {{"executedLocales", 0},
-                                        {"reusedLocales", request.at("locales").size()}};
-                    return {.exit_code = cached.exit_code, .response_json = response.dump()};
+                    auto response = json_access::parse(cached.response_json).value();
+                    response["work"] = Json::object(
+                        {{"executedLocales", 0}, {"reusedLocales", request.at("locales").size()}});
+                    return {.exit_code = cached.exit_code,
+                            .response_json = json_access::dump(response)};
                 }
         }
     }
@@ -1778,7 +1798,7 @@ validate_font_coverage(std::string_view request_json,
             std::scoped_lock lock(font_coverage_cache_mutex);
             for (const auto& cached : font_coverage_cache)
                 if (cached.request == item.key && cached.fingerprints == item.fingerprints) {
-                    item.diagnostics = nlohmann::json::parse(cached.response_json);
+                    item.diagnostics = json_access::parse(cached.response_json).value();
                     item.retained = true;
                     break;
                 }
@@ -1795,35 +1815,38 @@ validate_font_coverage(std::string_view request_json,
         missing_request["locales"] = misses;
         const auto fresh = validate_font_coverage_request(
             missing_request, &whole_fonts, &pending_shapes, &executed_shapes, &reused_shapes);
-        if (!fresh.value("ok", false)) {
+        if (!json_access::value_or(fresh, "ok", false)) {
             auto response = fresh;
-            response["work"] = {{"executedLocales", executed},
-                                {"reusedLocales", request.at("locales").size() - executed}};
+            response["work"] =
+                Json::object({{"executedLocales", executed},
+                              {"reusedLocales", request.at("locales").size() - executed}});
             if (whole_proven &&
-                fresh.value("error", std::string{})
+                json_access::value_or(fresh, "error", std::string{})
                     .starts_with("Font coverage could not load the safe system fallback font") &&
                 font_coverage_fingerprints(request, observed_project_revisions, &proofs) ==
                     whole_fonts) {
                 std::scoped_lock lock(font_coverage_cache_mutex);
                 if (font_coverage_failures.size() == 8)
                     font_coverage_failures.erase(font_coverage_failures.begin());
-                font_coverage_failures.push_back({failure_key, whole_fonts, 1, fresh.dump()});
+                font_coverage_failures.push_back(
+                    {failure_key, whole_fonts, 1, json_access::dump(fresh)});
             }
-            return {.exit_code = 1, .response_json = response.dump()};
+            return {.exit_code = 1, .response_json = json_access::dump(response)};
         }
         for (std::size_t index = 0; index < results.size(); ++index) {
             auto& item = results[index];
             if (item.retained)
                 continue;
             const auto& locale = request.at("locales")[index];
-            for (const auto& diagnostic : fresh.at("diagnostics"))
-                if (diagnostic.value("locale", std::string{}) == string_value(locale, "locale"))
+            for (const auto& diagnostic : fresh.at("diagnostics").array_range())
+                if (json_access::value_or(diagnostic, "locale", std::string{}) ==
+                    string_value(locale, "locale"))
                     item.diagnostics.push_back(diagnostic);
         }
     }
-    auto diagnostics = nlohmann::json::array();
+    Json diagnostics = Json::array();
     for (const auto& item : results)
-        for (const auto& diagnostic : item.diagnostics)
+        for (const auto& diagnostic : item.diagnostics.array_range())
             diagnostics.push_back(diagnostic);
     // Recheck even retained entries after the complete response assembly;
     // source generation proof at the public boundary separately protects
@@ -1835,7 +1858,7 @@ validate_font_coverage(std::string_view request_json,
             [](const auto& left, const auto& right) { return left.same_physical_capture(right); }))
         return {.exit_code = 1,
                 .response_json =
-                    failure("Font sources changed during coverage validation.").dump()};
+                    json_access::dump(failure("Font sources changed during coverage validation."))};
     {
         std::scoped_lock lock(font_coverage_cache_mutex);
         merge_pending_shapes_locked(pending_shapes);
@@ -1844,18 +1867,18 @@ validate_font_coverage(std::string_view request_json,
                 if (font_coverage_cache.size() == 64)
                     font_coverage_cache.erase(font_coverage_cache.begin());
                 font_coverage_cache.push_back(
-                    {item.key, item.fingerprints, 0, item.diagnostics.dump()});
+                    {item.key, item.fingerprints, 0, json_access::dump(item.diagnostics)});
             }
     }
-    nlohmann::json response{{"ok", true},
-                            {"success", diagnostics.empty()},
-                            {"diagnostics", std::move(diagnostics)},
-                            {"work",
-                             {{"executedLocales", executed},
-                              {"reusedLocales", results.size() - executed},
-                              {"executedShapes", executed_shapes},
-                              {"reusedShapes", reused_shapes}}}};
-    return {.exit_code = 0, .response_json = response.dump()};
+    Json response =
+        Json::object({{"ok", true},
+                      {"success", diagnostics.empty()},
+                      {"diagnostics", std::move(diagnostics)},
+                      {"work", Json::object({{"executedLocales", executed},
+                                             {"reusedLocales", results.size() - executed},
+                                             {"executedShapes", executed_shapes},
+                                             {"reusedShapes", reused_shapes}})}});
+    return {.exit_code = 0, .response_json = json_access::dump(response)};
 }
 
 } // namespace noveltea::tooling

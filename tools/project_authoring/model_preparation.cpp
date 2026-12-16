@@ -3,13 +3,13 @@
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
+#include <noveltea/core/json_access.hpp>
 #include <noveltea/core/utf8_validation.hpp>
 
 #include <cgltf.h>
 #include <bimg/decode.h>
 #include <bx/allocator.h>
 #include <png.h>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -961,7 +961,7 @@ void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparati
     }
 }
 
-using Json = nlohmann::json;
+using Json = jsoncons::json;
 
 const Json empty_object = Json::object();
 const Json empty_array = Json::array();
@@ -975,23 +975,23 @@ const Json& object(const Json& value)
 const Json& member(const Json& value, const char* key)
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    require(found != obj.end(), std::string("Missing VRM field: ") + key);
+    const auto* found = json_access::member(obj, key);
+    require(found != nullptr, std::string("Missing VRM field: ") + key);
     return *found;
 }
 
 const Json& optional_object(const Json& value, const char* key)
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    return found == obj.end() ? empty_object : object(*found);
+    const auto* found = json_access::member(obj, key);
+    return !found ? empty_object : object(*found);
 }
 
 const Json& optional_array(const Json& value, const char* key)
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    if (found == obj.end())
+    const auto* found = json_access::member(obj, key);
+    if (!found)
         return empty_array;
     require(found->is_array(), std::string("Expected VRM array: ") + key);
     return *found;
@@ -999,9 +999,9 @@ const Json& optional_array(const Json& value, const char* key)
 
 std::uint32_t json_index(const Json& value, std::size_t count)
 {
-    require(value.is_number_integer() && value >= 0 && value < count,
-            "VRM index is outside the source catalogue.");
-    return value.get<std::uint32_t>();
+    const auto index = json_access::get<std::uint32_t>(value);
+    require(index && *index < count, "VRM index is outside the source catalogue.");
+    return *index;
 }
 
 std::uint32_t json_index(const Json& value, const char* key, std::size_t count)
@@ -1012,36 +1012,38 @@ std::uint32_t json_index(const Json& value, const char* key, std::size_t count)
 std::string json_string(const Json& value, const char* key, std::string fallback = {})
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    if (found == obj.end())
+    const auto* found = json_access::member(obj, key);
+    if (!found)
         return fallback;
-    require(found->is_string(), std::string("Expected VRM string: ") + key);
-    return found->get<std::string>();
+    const auto text = json_access::get<std::string>(*found);
+    require(text.has_value(), std::string("Expected VRM string: ") + key);
+    return *text;
 }
 
 bool json_bool(const Json& value, const char* key, bool fallback = false)
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    if (found == obj.end())
+    const auto* found = json_access::member(obj, key);
+    if (!found)
         return fallback;
-    require(found->is_boolean(), std::string("Expected VRM boolean: ") + key);
-    return found->get<bool>();
+    const auto boolean = json_access::get<bool>(*found);
+    require(boolean.has_value(), std::string("Expected VRM boolean: ") + key);
+    return *boolean;
 }
 
 float json_number(const Json& value)
 {
-    require(value.is_number(), "Expected a VRM number.");
-    const auto result = value.get<float>();
-    require(std::isfinite(result), "Non-finite VRM number.");
-    return result;
+    const auto result = json_access::get<float>(value);
+    require(result.has_value(), "Expected a VRM number.");
+    require(std::isfinite(*result), "Non-finite VRM number.");
+    return *result;
 }
 
 float json_number(const Json& value, const char* key, float fallback)
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    return found == obj.end() ? fallback : json_number(*found);
+    const auto* found = json_access::member(obj, key);
+    return !found ? fallback : json_number(*found);
 }
 
 template<std::size_t N> std::array<float, N> json_vector(const Json& value)
@@ -1049,15 +1051,15 @@ template<std::size_t N> std::array<float, N> json_vector(const Json& value)
     require(value.is_array() && value.size() == N, "Invalid VRM vector width.");
     std::array<float, N> result{};
     for (std::size_t i = 0; i < N; ++i)
-        result[i] = json_number(value[i]);
+        result[i] = json_number(*json_access::element(value, i));
     return result;
 }
 
 Vec3 json_vec3(const Json& value, const char* key, Vec3 fallback = {})
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    if (found == obj.end())
+    const auto* found = json_access::member(obj, key);
+    if (!found)
         return fallback;
     const auto v = json_vector<3>(*found);
     return {v[0], v[1], v[2]};
@@ -1066,8 +1068,8 @@ Vec3 json_vec3(const Json& value, const char* key, Vec3 fallback = {})
 Vec2 json_vec2(const Json& value, const char* key, Vec2 fallback = {})
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    if (found == obj.end())
+    const auto* found = json_access::member(obj, key);
+    if (!found)
         return fallback;
     const auto v = json_vector<2>(*found);
     return {v[0], v[1]};
@@ -1078,11 +1080,12 @@ Enum json_enum(const Json& value, const char* key, const std::array<std::string_
                Enum fallback)
 {
     const auto& obj = object(value);
-    const auto found = obj.find(key);
-    if (found == obj.end())
+    const auto* found = json_access::member(obj, key);
+    if (!found)
         return fallback;
-    require(found->is_string(), std::string("Expected VRM enum: ") + key);
-    const auto entry = std::ranges::find(names, found->get<std::string>());
+    const auto text = json_access::get<std::string_view>(*found);
+    require(text.has_value(), std::string("Expected VRM enum: ") + key);
+    const auto entry = std::ranges::find(names, *text);
     require(entry != names.end(), std::string("Invalid VRM enum: ") + key);
     return static_cast<Enum>(entry - names.begin());
 }
@@ -1105,10 +1108,10 @@ void require_version(const Json& value)
 Json extension_json(const cgltf_extension& extension)
 {
     require(extension.data != nullptr, "Missing VRM extension payload.");
-    auto result = Json::parse(extension.data, nullptr, false);
-    object(result);
-    require_version(result);
-    return result;
+    auto result = json_access::parse(extension.data);
+    require(result && result->is_object(), "VRM extension expected an object.");
+    require_version(*result);
+    return std::move(*result);
 }
 
 const cgltf_extension* root_extension(const cgltf_data& data, std::string_view key)
@@ -1126,19 +1129,19 @@ PreparedModelTextureSlot mtoon_texture(const cgltf_data& data, const Json& value
     slot.image = index_of(data.images, texture.image);
     if (texture.sampler)
         set_sampler(slot, *texture.sampler);
-    const Json* texcoord = value.contains("texCoord") ? &value.at("texCoord") : nullptr;
+    const Json* texcoord = json_access::member(value, "texCoord");
     const auto& extensions = optional_object(value, "extensions");
     if (extensions.contains("KHR_texture_transform")) {
-        const auto& transform = object(extensions.at("KHR_texture_transform"));
+        const auto& transform = object(member(extensions, "KHR_texture_transform"));
         if (transform.contains("texCoord"))
-            texcoord = &transform.at("texCoord");
+            texcoord = json_access::member(transform, "texCoord");
         const auto offset = json_vec2(transform, "offset");
         const auto scale = json_vec2(transform, "scale", {1, 1});
         slot.offset = {offset.x, offset.y};
         slot.scale = {scale.x, scale.y};
         slot.rotation = json_number(transform, "rotation", 0);
     }
-    require(!texcoord || (texcoord->is_number_integer() && *texcoord == 0),
+    require(!texcoord || json_access::get<std::uint32_t>(*texcoord) == 0,
             "MToon textures require TEXCOORD_0.");
     return slot;
 }
@@ -1148,11 +1151,11 @@ PreparedModelMToon prepare_mtoon(const cgltf_data& data, const Json& source, std
     PreparedModelMToon result;
     result.transparent_with_z_write = json_bool(source, "transparentWithZWrite");
     if (source.contains("renderQueueOffsetNumber")) {
-        const auto& value = source.at("renderQueueOffsetNumber");
-        require(value.is_number_integer() && value >= (result.transparent_with_z_write ? 0 : -9) &&
-                    value <= (result.transparent_with_z_write ? 9 : 0),
+        const auto offset = json_access::member_as<std::int32_t>(source, "renderQueueOffsetNumber");
+        require(offset && *offset >= (result.transparent_with_z_write ? 0 : -9) &&
+                    *offset <= (result.transparent_with_z_write ? 9 : 0),
                 "MToon renderQueueOffsetNumber is outside the ZWrite range.");
-        result.render_queue_offset = value.get<std::int32_t>();
+        result.render_queue_offset = *offset;
     }
     result.shade_color = json_vec3(source, "shadeColorFactor", result.shade_color);
     result.shading_shift = json_number(source, "shadingShiftFactor", result.shading_shift);
@@ -1180,10 +1183,10 @@ PreparedModelMToon prepare_mtoon(const cgltf_data& data, const Json& source, std
     for (std::size_t i = 0; i < keys.size(); ++i)
         if (source.contains(keys[i]))
             result.*PreparedModelMToon::texture_members[i] =
-                mtoon_texture(data, source.at(keys[i]), slots);
+                mtoon_texture(data, member(source, keys[i]), slots);
     if (source.contains("shadingShiftTexture"))
         result.shading_shift_texture_scale =
-            json_number(source.at("shadingShiftTexture"), "scale", 1);
+            json_number(member(source, "shadingShiftTexture"), "scale", 1);
     return result;
 }
 
@@ -1489,8 +1492,8 @@ PreparedHumanoidRig prepare_humanoid(const cgltf_data& data, const ModelPreparat
                                      const Json& source)
 {
     const auto& bones = object(member(member(source, "humanoid"), "humanBones"));
-    for (const auto& [key, value] : bones.items()) {
-        (void)value;
+    for (const auto& entry : bones.object_range()) {
+        const auto& key = entry.key();
         require(key == "extras" || key == "extensions" ||
                     std::ranges::find(humanoid_bone_names, key) != humanoid_bone_names.end(),
                 "Unknown VRM humanoid bone.");
@@ -1498,8 +1501,8 @@ PreparedHumanoidRig prepare_humanoid(const cgltf_data& data, const ModelPreparat
     PreparedHumanoidRig rig;
     std::set<std::uint32_t> mapped;
     for (const auto bone_name : humanoid_bone_names) {
-        const auto entry = bones.find(std::string(bone_name));
-        if (entry == bones.end())
+        const auto* entry = json_access::member(bones, bone_name);
+        if (!entry)
             continue;
         const auto node = json_index(*entry, "node", data.nodes_count);
         require(mapped.insert(node).second, "VRM humanoid maps multiple bones to one node.");
@@ -1541,15 +1544,15 @@ template<class Visitor> void visit_expressions(const Json& source, Visitor visit
     const auto& expressions = optional_object(source, "expressions");
     for (const auto* group : {"preset", "custom"}) {
         const auto& entries = optional_object(expressions, group);
-        for (auto it = entries.begin(); it != entries.end(); ++it) {
-            const auto& key = it.key();
+        for (const auto& entry : entries.object_range()) {
+            const auto& key = entry.key();
             if (key == "extensions" || key == "extras")
                 continue;
             const bool preset =
                 std::ranges::find(expression_presets, key) != expression_presets.end();
             require(!key.empty() && preset == (std::string_view(group) == "preset"),
                     "VRM expression name is not valid in its preset/custom group.");
-            visit(key, object(it.value()));
+            visit(key, object(entry.value()));
         }
     }
 }
@@ -1573,13 +1576,15 @@ PreparedVrmMeta prepare_meta(const cgltf_data& data, const Json& source)
     result.allow_political_or_religious_usage = json_bool(source, "allowPoliticalOrReligiousUsage");
     result.allow_antisocial_or_hate_usage = json_bool(source, "allowAntisocialOrHateUsage");
     result.allow_redistribution = json_bool(source, "allowRedistribution");
-    for (const auto& value : optional_array(source, "authors")) {
-        require(value.is_string(), "VRM meta author must be a string.");
-        result.authors.push_back(value.get<std::string>());
+    for (const auto& value : optional_array(source, "authors").array_range()) {
+        const auto text = json_access::get<std::string>(value);
+        require(text.has_value(), "VRM meta author must be a string.");
+        result.authors.push_back(*text);
     }
-    for (const auto& value : optional_array(source, "references")) {
-        require(value.is_string(), "VRM meta reference must be a string.");
-        result.references.push_back(value.get<std::string>());
+    for (const auto& value : optional_array(source, "references").array_range()) {
+        const auto text = json_access::get<std::string>(value);
+        require(text.has_value(), "VRM meta reference must be a string.");
+        result.references.push_back(*text);
     }
     if (source.contains("thumbnailImage"))
         result.thumbnail_image = json_index(source, "thumbnailImage", data.images_count);
@@ -1599,7 +1604,7 @@ PreparedVrmExpression prepare_expression(const cgltf_data& data, const Json& sou
         json_enum(source, "overrideLookAt", overrides, ModelExpressionOverride::None);
     expression.override_mouth =
         json_enum(source, "overrideMouth", overrides, ModelExpressionOverride::None);
-    for (const auto& bind : optional_array(source, "morphTargetBinds")) {
+    for (const auto& bind : optional_array(source, "morphTargetBinds").array_range()) {
         const auto node = json_index(bind, "node", data.nodes_count);
         const auto* mesh = data.nodes[node].mesh;
         require(mesh && mesh->primitives_count,
@@ -1608,7 +1613,7 @@ PreparedVrmExpression prepare_expression(const cgltf_data& data, const Json& sou
             {node, json_index(bind, "index", mesh->primitives[0].targets_count),
              json_number(member(bind, "weight"))});
     }
-    for (const auto& bind : optional_array(source, "materialColorBinds")) {
+    for (const auto& bind : optional_array(source, "materialColorBinds").array_range()) {
         constexpr std::array<std::string_view, 6> types{
             "color", "emissionColor", "shadeColor", "matcapColor", "rimColor", "outlineColor"};
         member(bind, "type");
@@ -1617,7 +1622,7 @@ PreparedVrmExpression prepare_expression(const cgltf_data& data, const Json& sou
              json_enum(bind, "type", types, ModelExpressionColor::Color),
              json_vector<4>(member(bind, "targetValue"))});
     }
-    for (const auto& bind : optional_array(source, "textureTransformBinds"))
+    for (const auto& bind : optional_array(source, "textureTransformBinds").array_range())
         expression.texture_binds.push_back({json_index(bind, "material", data.materials_count),
                                             json_vec2(bind, "scale", {1, 1}),
                                             json_vec2(bind, "offset")});
@@ -1634,7 +1639,7 @@ void prepare_vrm(const cgltf_data& data, ModelPreparation& output, const Json& s
                 "Duplicate VRM expression.");
     });
     if (source.contains("lookAt")) {
-        const auto& authored = object(source.at("lookAt"));
+        const auto& authored = object(member(source, "lookAt"));
         auto& look = vrm.look_at.emplace();
         look.offset_from_head = json_vec3(authored, "offsetFromHeadBone");
         look.type =
@@ -1676,14 +1681,14 @@ void prepare_constraints(const cgltf_data& data, ModelPreparation& output)
         const Json* value = nullptr;
         if (constraints.contains("roll")) {
             constraint.type = ModelConstraintType::Roll;
-            value = &constraints.at("roll");
+            value = &member(constraints, "roll");
             member(*value, "rollAxis");
             constraint.axis =
                 json_enum(*value, "rollAxis", std::array<std::string_view, 3>{"X", "Y", "Z"},
                           ModelConstraintAxis::PositiveX);
         } else if (constraints.contains("aim")) {
             constraint.type = ModelConstraintType::Aim;
-            value = &constraints.at("aim");
+            value = &member(constraints, "aim");
             member(*value, "aimAxis");
             constraint.axis =
                 json_enum(*value, "aimAxis",
@@ -1692,7 +1697,7 @@ void prepare_constraints(const cgltf_data& data, ModelPreparation& output)
                           ModelConstraintAxis::PositiveX);
         } else {
             constraint.type = ModelConstraintType::Rotation;
-            value = &constraints.at("rotation");
+            value = &member(constraints, "rotation");
         }
         constraint.source = json_index(*value, "source", data.nodes_count);
         constraint.weight = json_number(*value, "weight", 1);
@@ -1706,7 +1711,7 @@ std::vector<std::uint32_t> json_indices(const Json& source, const char* key, std
     const auto& values = optional_array(source, key);
     require(values.size() <= count, "VRM index list exceeds its catalogue.");
     std::set<std::uint32_t> unique;
-    for (const auto& value : values) {
+    for (const auto& value : values.array_range()) {
         const auto index = json_index(value, count);
         require(unique.insert(index).second, "Duplicate VRM index.");
         result.push_back(index);
@@ -1722,7 +1727,7 @@ PreparedSpringCollider prepare_collider(const cgltf_data& data, const Json& sour
     const bool extended = extensions.contains("VRMC_springBone_extended_collider");
     const Json* shape = nullptr;
     if (extended) {
-        const auto& extension = object(extensions.at("VRMC_springBone_extended_collider"));
+        const auto& extension = object(member(extensions, "VRMC_springBone_extended_collider"));
         require_version(extension);
         shape = &object(member(extension, "shape"));
     } else {
@@ -1734,15 +1739,15 @@ PreparedSpringCollider prepare_collider(const cgltf_data& data, const Json& sour
             "VRM collider must select exactly one shape.");
     const Json* value = nullptr;
     if (shape->contains("sphere")) {
-        value = &object(shape->at("sphere"));
+        value = &object(member(*shape, "sphere"));
     } else if (shape->contains("capsule")) {
         collider.type = ModelSpringColliderType::Capsule;
-        value = &object(shape->at("capsule"));
+        value = &object(member(*shape, "capsule"));
         collider.tail = json_vec3(*value, "tail");
     } else {
         require(extended, "Plane collider requires VRMC_springBone_extended_collider.");
         collider.type = ModelSpringColliderType::Plane;
-        value = &object(shape->at("plane"));
+        value = &object(member(*shape, "plane"));
         collider.normal = json_vec3(*value, "normal", {0, 0, 1});
         const auto length = std::hypot(collider.normal.x, collider.normal.y, collider.normal.z);
         require(std::abs(length - 1) <= 1e-3f, "VRM plane collider normal must be normalized.");
@@ -1767,13 +1772,13 @@ void prepare_springs(const cgltf_data& data, ModelPreparation& output, const Jso
     budget(groups.size() <= model_limits::spring_collider_groups,
            "VRM collider group budget exceeded.");
     budget(springs.size() <= model_limits::springs, "VRM spring budget exceeded.");
-    for (const auto& collider : colliders)
+    for (const auto& collider : colliders.array_range())
         bones.colliders.push_back(prepare_collider(data, collider));
-    for (const auto& group : groups)
+    for (const auto& group : groups.array_range())
         bones.collider_groups.push_back(
             {json_string(group, "name"), json_indices(group, "colliders", bones.colliders.size())});
     std::size_t joint_count = 0, pair_count = 0;
-    for (const auto& source_spring : springs) {
+    for (const auto& source_spring : springs.array_range()) {
         PreparedSpring spring;
         spring.name = json_string(source_spring, "name");
         if (source_spring.contains("center"))
@@ -1788,7 +1793,7 @@ void prepare_springs(const cgltf_data& data, ModelPreparation& output, const Jso
             budget(pair_count <= model_limits::spring_interactions,
                    "VRM expanded joint/collider pair budget exceeded.");
         }
-        for (const auto& value : joints) {
+        for (const auto& value : joints.array_range()) {
             spring.joints.push_back(
                 {json_index(value, "node", data.nodes_count), json_number(value, "hitRadius", 0),
                  json_number(value, "stiffness", 1), json_number(value, "gravityPower", 0),
@@ -1818,7 +1823,7 @@ VrmaChannels prepare_vrma(const cgltf_data& data, ModelPreparation& output, cons
                 "VRMA expression nodes must be distinct from bone and other expression nodes.");
     });
     if (source.contains("lookAt")) {
-        channels.look_at = json_index(source.at("lookAt"), "node", data.nodes_count);
+        channels.look_at = json_index(member(source, "lookAt"), "node", data.nodes_count);
         require(!channels.bones.contains(*channels.look_at) &&
                     !channels.expressions.contains(*channels.look_at),
                 "VRMA look-at node must be distinct from bone and expression nodes.");
@@ -2451,7 +2456,7 @@ core::DiagnosticResult<ModelPreparation> prepare_model_source(const fs::path& so
         return Output::success(prepare(source, boundary));
     } catch (const Failure& failure) {
         return Output::failure(failure.diagnostic.with_context(path_text(source)));
-    } catch (const Json::exception& error) {
+    } catch (const jsoncons::json_exception& error) {
         return Output::failure(
             {"model.invalid_source", error.what(), core::ErrorSeverity::Error, path_text(source)});
     } catch (const std::exception& error) {

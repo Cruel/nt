@@ -1,4 +1,5 @@
 #include "native_authoring_programs.hpp"
+#include <noveltea/core/json_access.hpp>
 
 #include "native_authoring_messages.hpp"
 #include "native_authoring_shared.hpp"
@@ -13,15 +14,16 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = core::json_access;
 
 const Json& object(const Json& source, std::string_view key)
 {
     static const Json empty = Json::object();
     if (!source.is_object())
         return empty;
-    const auto it = source.find(std::string(key));
-    return it != source.end() && it->is_object() ? *it : empty;
+    const auto* it = json_access::member(source, key);
+    return it && it->is_object() ? *it : empty;
 }
 
 const Json& array(const Json& source, std::string_view key)
@@ -29,22 +31,22 @@ const Json& array(const Json& source, std::string_view key)
     static const Json empty = Json::array();
     if (!source.is_object())
         return empty;
-    const auto it = source.find(std::string(key));
-    return it != source.end() && it->is_array() ? *it : empty;
+    const auto* it = json_access::member(source, key);
+    return it && it->is_array() ? *it : empty;
 }
 
 Json optional(const Json& source, std::string_view key)
 {
     if (!source.is_object())
         return nullptr;
-    const auto it = source.find(std::string(key));
-    return it != source.end() ? *it : Json(nullptr);
+    const auto* it = json_access::member(source, key);
+    return it ? *it : Json(nullptr);
 }
 
 std::string str(const Json& source, std::string_view key)
 {
     const auto value = optional(source, key);
-    return value.is_string() ? value.get<std::string>() : "";
+    return value.is_string() ? value.as<std::string>() : "";
 }
 
 std::string escape(std::string_view source)
@@ -67,14 +69,14 @@ Json ref(const Json& source, std::string_view kind)
         return nullptr;
     if (!object(source, "$ref").contains("id"))
         throw std::runtime_error("Expected normalized " + std::string(kind) + " reference.");
-    return {{"kind", kind}, {"id", source.at("$ref").at("id")}};
+    return Json::object({{"kind", kind}, {"id", source.at("$ref").at("id")}});
 }
 
 Json references(const Json& source)
 {
     if (source.is_array()) {
         Json result = Json::array();
-        for (const auto& item : source)
+        for (const auto& item : source.array_range())
             result.push_back(references(item));
         return result;
     }
@@ -102,7 +104,7 @@ Json references(const Json& source)
                                  "'.");
     }
     Json result = Json::object();
-    for (const auto& [key, value] : source.items())
+    for (const auto& [key, value] : source.object_range())
         result[key] = references(value);
     return result;
 }
@@ -124,18 +126,18 @@ Json condition(const Json& source)
 {
     const auto kind = str(source, "kind");
     if (kind == "always")
-        return {{"kind", kind}};
+        return Json::object({{"kind", kind}});
     if (kind == "profile-unlocked" || kind == "profile-property")
         return source;
     if (kind == "lua-predicate")
         return fields(source, {"kind", "source"});
     if (kind == "not")
-        return {{"kind", kind}, {"condition", condition(source.at("condition"))}};
+        return Json::object({{"kind", kind}, {"condition", condition(source.at("condition"))}});
     if (kind == "all" || kind == "any") {
         Json children = Json::array();
-        for (const auto& item : array(source, "conditions"))
+        for (const auto& item : array(source, "conditions").array_range())
             children.push_back(condition(item));
-        return {{"kind", kind}, {"conditions", children}};
+        return Json::object({{"kind", kind}, {"conditions", children}});
     }
     if (kind == "variable-comparison") {
         auto result = fields(source, {"operator", "value"});
@@ -177,7 +179,8 @@ Json inventory_operand(const Json& source)
     if (kind == "owner-inventory")
         return fields(source, {"kind", "owner", "inventoryId"});
     if (kind == "inventory")
-        return {{"kind", kind}, {"inventory", inventory_reference(source.at("inventory"))}};
+        return Json::object(
+            {{"kind", kind}, {"inventory", inventory_reference(source.at("inventory"))}});
     throw std::runtime_error("Unsupported Inventory operand '" + kind + "'.");
 }
 
@@ -185,11 +188,12 @@ Json location(const Json& source)
 {
     const auto kind = str(source, "kind");
     if (kind == "unplaced")
-        return {{"kind", kind}};
+        return Json::object({{"kind", kind}});
     if (kind == "room")
-        return {{"kind", kind}, {"room", references(source.at("room"))}};
+        return Json::object({{"kind", kind}, {"room", references(source.at("room"))}});
     if (kind == "inventory")
-        return {{"kind", kind}, {"inventory", inventory_operand(source.at("inventory"))}};
+        return Json::object(
+            {{"kind", kind}, {"inventory", inventory_operand(source.at("inventory"))}});
     throw std::runtime_error("Unsupported Location operand '" + kind + "'.");
 }
 
@@ -207,7 +211,7 @@ Json commands(const Json& project, const NativeMessageProjection& messages, cons
               const std::string& path)
 {
     Json output = Json::array();
-    for (const auto& command : source) {
+    for (const auto& command : source.array_range()) {
         const auto command_path = path + "/@" + escape(str(command, "id"));
         try {
             output.push_back(lower_gameplay_command(project, messages, command, command_path));
@@ -223,19 +227,19 @@ Json commands(const Json& project, const NativeMessageProjection& messages, cons
 
 Json material_application(const Json& source)
 {
-    Json result{{"material", ref(optional(source, "material"), "material")}};
+    Json result = Json::object({{"material", ref(optional(source, "material"), "material")}});
     Json parameters = Json::array();
-    for (const auto& [name, value] : object(source, "parameters").items()) {
-        Json parameter{{"name", name}, {"type", value.at("type")}};
+    for (const auto& [name, value] : object(source, "parameters").object_range()) {
+        Json parameter = Json::object({{"name", name}, {"type", value.at("type")}});
         auto source_value = value.at("source");
         if (str(source_value, "kind") == "literal") {
             if (source_value.at("value").is_null())
                 throw std::runtime_error("Material literal cannot be null.");
             auto literal = source_value.at("value");
             if (str(value, "type") == "color" && literal.is_array() && literal.size() == 4)
-                literal = {
-                    {"r", literal[0]}, {"g", literal[1]}, {"b", literal[2]}, {"a", literal[3]}};
-            source_value["value"] = {{"type", value.at("type")}, {"value", literal}};
+                literal = Json::object(
+                    {{"r", literal[0]}, {"g", literal[1]}, {"b", literal[2]}, {"a", literal[3]}});
+            source_value["value"] = Json::object({{"type", value.at("type")}, {"value", literal}});
         }
         parameter["source"] = source_value;
         parameters.push_back(std::move(parameter));
@@ -243,8 +247,9 @@ Json material_application(const Json& source)
     if (!parameters.empty())
         result["materialParameters"] = std::move(parameters);
     Json textures = Json::array();
-    for (const auto& [name, value] : object(source, "textures").items())
-        textures.push_back({{"name", name}, {"source", ref(value.at("source"), "asset")}});
+    for (const auto& [name, value] : object(source, "textures").object_range())
+        textures.push_back(
+            Json::object({{"name", name}, {"source", ref(value.at("source"), "asset")}}));
     if (!textures.empty())
         result["materialTextures"] = std::move(textures);
     return result;
@@ -266,25 +271,27 @@ Json scene_terminal(const Json& source)
     if (kind == "continue-dialogue")
         return fields(source, {"kind", "dialogue"});
     if (kind == "release-to-exploration" || kind == "complete-game")
-        return {{"kind", kind}};
+        return Json::object({{"kind", kind}});
     throw std::runtime_error("Unsupported Scene terminal '" + kind + "'.");
 }
 
 Json transition_child(const Json& source)
 {
     const auto type = str(source, "type");
-    Json result{{"id", source.at("id")}, {"kind", type}};
+    Json result = Json::object({{"id", source.at("id")}, {"kind", type}});
     if (type == "clear-background")
         return result;
     if (type == "set-background") {
-        result.update(fields(source, {"asset", "color", "fit"}));
-        result.update(material_application(optional(source, "materialApplication")));
+        result.merge_or_update(static_cast<const Json&>(fields(source, {"asset", "color", "fit"})));
+        result.merge_or_update(static_cast<const Json&>(
+            material_application(optional(source, "materialApplication"))));
     } else if (type == "actor-cue") {
-        result.update(
+        result.merge_or_update(static_cast<const Json&>(
             fields(source, {"slotId", "character", "action", "profileId", "poseId", "expressionId",
-                            "appearanceId", "position", "offset", "scale"}));
+                            "appearanceId", "position", "offset", "scale"})));
     } else if (type == "set-layout") {
-        result.update(fields(source, {"layout", "action", "scaleOverrides", "slot"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(source, {"layout", "action", "scaleOverrides", "slot"})));
         result["plane"] = "world-overlay";
     } else {
         throw std::runtime_error("Unsupported Scene transition child '" + type + "'.");
@@ -296,11 +303,12 @@ Json world_location(const Json& source)
 {
     const auto kind = str(source, "kind");
     if (kind == "room")
-        return {{"kind", kind}, {"room", ref(source.at("room"), "room")}};
+        return Json::object({{"kind", kind}, {"room", ref(source.at("room"), "room")}});
     if (kind == "inventory")
-        return {{"kind", kind}, {"inventory", inventory_reference(source.at("inventory"))}};
+        return Json::object(
+            {{"kind", kind}, {"inventory", inventory_reference(source.at("inventory"))}});
     if (kind == "unplaced")
-        return {{"kind", kind}};
+        return Json::object({{"kind", kind}});
     throw std::runtime_error("Unsupported world transaction Location '" + kind + "'.");
 }
 
@@ -332,16 +340,16 @@ Json typed_parameter(const Json& interfaces, const Json& source)
     if (value.is_null())
         throw std::runtime_error("Scene Material parameter value cannot be null.");
     std::string type;
-    const std::string id = object(source.at("material"), "$ref").at("id").get<std::string>();
+    const std::string id = object(source.at("material"), "$ref").at("id").as<std::string>();
     // The native shared-definition lowerer already resolved inherited Material
     // presets and custom shader interfaces. Use its authoritative result.
-    for (const auto& material : interfaces)
+    for (const auto& material : interfaces.array_range())
         if (str(material, "id") == id)
-            for (const auto& parameter : array(material, "parameters"))
+            for (const auto& parameter : array(material, "parameters").array_range())
                 if (str(parameter, "name") == str(source, "parameter"))
                     type = str(parameter, "type");
     if (type.empty()) {
-        if (value.is_boolean())
+        if (value.is_bool())
             type = "bool";
         else if (value.is_number())
             type = "float";
@@ -352,43 +360,49 @@ Json typed_parameter(const Json& interfaces, const Json& source)
     }
     Json normalized = value;
     if (type == "color" && value.is_array() && value.size() == 4)
-        normalized = {{"r", value[0]}, {"g", value[1]}, {"b", value[2]}, {"a", value[3]}};
-    return {{"type", type}, {"value", normalized}};
+        normalized =
+            Json::object({{"r", value[0]}, {"g", value[1]}, {"b", value[2]}, {"a", value[3]}});
+    return Json::object({{"type", type}, {"value", normalized}});
 }
 
 Json scene_step(const Json& project, const NativeMessageProjection& messages,
                 const Json& material_interfaces, const Json& step, const std::string& path)
 {
     const auto type = str(step, "type");
-    Json result{{"id", step.at("id")}, {"kind", type}};
+    Json result = Json::object({{"id", step.at("id")}, {"kind", type}});
     if (step.contains("condition"))
         result["condition"] = condition(step.at("condition"));
     if (type == "set-background") {
-        result.update(fields(step, {"owner", "asset", "color", "fit", "transition", "durationMs",
-                                    "waitForCompletion", "skippable"}));
-        result.update(material_application(optional(step, "materialApplication")));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"owner", "asset", "color", "fit", "transition", "durationMs",
+                          "waitForCompletion", "skippable"})));
+        result.merge_or_update(
+            static_cast<const Json&>(material_application(optional(step, "materialApplication"))));
     } else if (type == "actor-cue") {
-        result.update(fields(step, {"owner", "slotId", "character", "action", "profileId", "poseId",
-                                    "expressionId", "appearanceId", "position", "offset", "scale",
-                                    "transition", "durationMs", "waitForCompletion", "skippable"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"owner", "slotId", "character", "action", "profileId", "poseId",
+                          "expressionId", "appearanceId", "position", "offset", "scale",
+                          "transition", "durationMs", "waitForCompletion", "skippable"})));
     } else if (type == "call-scene" || type == "start-detached-scene") {
-        result.update(fields(step, {"scene", "inputs", "owner", "autosaveSafePoint"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"scene", "inputs", "owner", "autosaveSafePoint"})));
     } else if (type == "call-dialogue") {
-        result.update(fields(step, {"dialogue", "startBlockId", "autosaveSafePoint"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"dialogue", "startBlockId", "autosaveSafePoint"})));
     } else if (type == "resume-dialogue") {
-        result.update(fields(step, {"autosaveSafePoint"}));
+        result.merge_or_update(static_cast<const Json&>(fields(step, {"autosaveSafePoint"})));
     } else if (type == "show-text") {
-        result.update(
-            fields(step, {"speaker", "wait", "autosaveSafePoint", "seenTracking", "seenKey"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"speaker", "wait", "autosaveSafePoint", "seenTracking", "seenKey"})));
         result["text"] = compiled_text(project, messages, step.at("text"), path + "/text");
     } else if (type == "audio-cue") {
-        result.update(fields(
+        result.merge_or_update(static_cast<const Json&>(fields(
             step, {"owner", "asset", "purpose", "action", "lifetime", "pausePolicy", "gain", "pan",
                    "panSource", "fadeMs", "waitForCompletion", "causality", "synchronized",
-                   "skipBehavior", "instanceId", "replacementGroup", "startMs", "loopRange"}));
+                   "skipBehavior", "instanceId", "replacementGroup", "startMs", "loopRange"})));
         if (step.contains("speaker") && !step.at("speaker").is_null())
-            result.update(fields(step, {"speaker"}));
-        if (!step.value("speechSync", true))
+            result.merge_or_update(static_cast<const Json&>(fields(step, {"speaker"})));
+        if (!json_access::value_or(step, "speechSync", true))
             result["speechSync"] = false;
         if (step.contains("duck")) {
             if (str(step, "purpose") != "voice")
@@ -398,35 +412,38 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         }
     } else if (type == "audio-filter") {
         result["owner"] = step.at("owner");
-        result.update(lower_audio_filter_fields(step));
+        result.merge_or_update(static_cast<const Json&>(lower_audio_filter_fields(step)));
     } else if (type == "set-variable") {
         result["kind"] = "gameplay-effect-batch";
-        result["operations"] = Json::array({{{"id", step.at("id")},
-                                             {"kind", "set-global-property"},
-                                             {"property", ref(step.at("variable"), "property")},
-                                             {"value", step.at("value")}}});
+        result["operations"] =
+            Json::array({Json::object({{"id", step.at("id")},
+                                       {"kind", "set-global-property"},
+                                       {"property", ref(step.at("variable"), "property")},
+                                       {"value", step.at("value")}})});
     } else if (type == "gameplay-effect-batch") {
         result["operations"] =
             commands(project, messages, array(step, "operations"), path + "/operations");
     } else if (type == "runtime-world-transaction") {
         Json operations = Json::array();
-        for (const auto& operation : array(step, "operations"))
+        for (const auto& operation : array(step, "operations").array_range())
             operations.push_back(world_operation(operation));
         result["operations"] = std::move(operations);
     } else if (type == "directed-room-change" || type == "navigation-attempt") {
-        result.update(fields(step, {"room", "exitId"}));
+        result.merge_or_update(static_cast<const Json&>(fields(step, {"room", "exitId"})));
     } else if (type == "call-interaction") {
         result["verb"] = ref(step.at("verb"), "verb");
         Json bindings = Json::array();
-        for (const auto& binding : array(step, "bindings")) {
+        for (const auto& binding : array(step, "bindings").array_range()) {
             Json subject = references(binding.at("subject"));
             if (str(subject, "kind") == "feature")
                 subject["feature"] = references(binding.at("subject").at("feature"));
-            bindings.push_back({{"slotId", binding.at("slotId")}, {"subject", subject}});
+            bindings.push_back(
+                Json::object({{"slotId", binding.at("slotId")}, {"subject", subject}}));
         }
         result["bindings"] = std::move(bindings);
     } else if (type == "run-lua") {
-        result.update(fields(step, {"source", "mayYield", "autosaveSafePoint"}));
+        result.merge_or_update(
+            static_cast<const Json&>(fields(step, {"source", "mayYield", "autosaveSafePoint"})));
     } else if (type == "wait") {
         const auto kind = str(step, "waitKind");
         const std::set<std::string> kinds = {"duration",          "input", "condition",
@@ -435,8 +452,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         if (!kinds.contains(kind))
             throw std::runtime_error("Unsupported Scene wait '" + kind + "'.");
         result["kind"] = "wait-" + kind;
-        result.update(
-            fields(step, {"durationMs", "eventId", "owner", "slot", "signalId", "skippable"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"durationMs", "eventId", "owner", "slot", "signalId", "skippable"})));
         if (kind == "condition")
             result["waitCondition"] = condition(step.at("waitCondition"));
         if (kind != "duration")
@@ -450,10 +467,10 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                 result.erase(field);
     } else if (type == "conditional-branch") {
         Json branches = Json::array();
-        for (const auto& branch : array(step, "branches"))
-            branches.push_back({{"id", branch.at("id")},
-                                {"condition", condition(branch.at("condition"))},
-                                {"targetInstructionId", branch.at("targetStepId")}});
+        for (const auto& branch : array(step, "branches").array_range())
+            branches.push_back(Json::object({{"id", branch.at("id")},
+                                             {"condition", condition(branch.at("condition"))},
+                                             {"targetInstructionId", branch.at("targetStepId")}}));
         result["branches"] = std::move(branches);
         result["fallbackInstructionId"] = step.at("fallbackStepId");
     } else if (type == "choice") {
@@ -462,59 +479,68 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                 ? Json(nullptr)
                 : compiled_text(project, messages, step.at("prompt"), path + "/prompt");
         Json options = Json::array();
-        for (const auto& option : array(step, "options")) {
+        for (const auto& option : array(step, "options").array_range()) {
             const auto option_path = path + "/options/@" + escape(str(option, "id"));
-            Json output{{"id", option.at("id")},
-                        {"label", compiled_text(project, messages, option.at("label"),
-                                                option_path + "/label")},
-                        {"effects", commands(project, messages, array(option, "effects"),
-                                             option_path + "/effects")},
-                        {"targetInstructionId", option.at("targetStepId")}};
+            Json output = Json::object(
+                {{"id", option.at("id")},
+                 {"label",
+                  compiled_text(project, messages, option.at("label"), option_path + "/label")},
+                 {"effects",
+                  commands(project, messages, array(option, "effects"), option_path + "/effects")},
+                 {"targetInstructionId", option.at("targetStepId")}});
             if (option.contains("condition"))
                 output["condition"] = condition(option.at("condition"));
-            output.update(fields(option, {"seenTracking", "seenKey"}));
+            output.merge_or_update(
+                static_cast<const Json&>(fields(option, {"seenTracking", "seenKey"})));
             options.push_back(std::move(output));
         }
         result["options"] = std::move(options);
         result["autosaveSafePoint"] = step.at("autosaveSafePoint");
     } else if (type == "set-layout") {
-        result.update(fields(step, {"owner", "layout", "action", "scaleOverrides", "slot",
-                                    "transition", "durationMs", "waitForCompletion", "skippable"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"owner", "layout", "action", "scaleOverrides", "slot", "transition",
+                          "durationMs", "waitForCompletion", "skippable"})));
     } else if (type == "mount-stage") {
-        result.update(fields(step, {"owner", "slotId", "stage", "order", "bounds", "visible",
-                                    "admitsInput", "duringModalActivity"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"owner", "slotId", "stage", "order", "bounds", "visible", "admitsInput",
+                          "duringModalActivity"})));
     } else if (type == "unmount-stage") {
-        result.update(fields(step, {"owner", "slotId"}));
+        result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "slotId"})));
     } else if (type == "run-stage-activity") {
-        result.update(
-            fields(step, {"stage", "bounds", "inputs", "outcomes", "onCancel", "onFault"}));
-        for (auto& branch : result.at("outcomes")) {
-            branch["targetInstructionId"] = branch.at("targetStepId");
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"stage", "bounds", "inputs", "outcomes", "onCancel", "onFault"})));
+        for (auto& entry : result.at("outcomes").object_range()) {
+            auto& branch = entry.value();
+            branch["targetInstructionId"] = Json(branch.at("targetStepId"));
             branch.erase("targetStepId");
         }
     } else if (type == "material-parameter") {
-        result.update(
+        result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "target", "material", "parameter", "transition", "durationMs",
-                          "easing", "clock", "waitForCompletion", "skippable"}));
+                          "easing", "clock", "waitForCompletion", "skippable"})));
         result["value"] = typed_parameter(material_interfaces, step);
     } else if (type == "postprocess-effect") {
-        result.update(fields(step, {"owner", "action", "instanceId", "scope", "order", "clock"}));
-        result.update(material_application(optional(step, "materialApplication")));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"owner", "action", "instanceId", "scope", "order", "clock"})));
+        result.merge_or_update(
+            static_cast<const Json&>(material_application(optional(step, "materialApplication"))));
     } else if (type == "model-playback") {
-        result.update(fields(
+        result.merge_or_update(static_cast<const Json&>(fields(
             step, {"owner",  "target",    "action",      "clip",        "loopMode",
                    "clock",  "rate",      "paused",      "replace",     "seconds",
                    "node",   "transform", "additive",    "layer",       "mode",
                    "weight", "mask",      "morphTarget", "morphWeight", "visible",
-                   "fadeMs", "gaze",      "ik",          "expression",  "expressionWeight"}));
+                   "fadeMs", "gaze",      "ik",          "expression",  "expressionWeight"})));
         if (step.contains("clipAsset"))
             result["clipAsset"] = ref(step.at("clipAsset"), "asset");
-        if (result.value("fadeMs", 0u) == 0)
+        if (json_access::value_or(result, "fadeMs", 0u) == 0)
             result.erase("fadeMs");
     } else if (type == "set-stage-light") {
-        result.update(fields(step, {"owner", "target", "patch"}));
+        result.merge_or_update(
+            static_cast<const Json&>(fields(step, {"owner", "target", "patch"})));
     } else if (type == "set-composition-inputs") {
-        result.update(fields(step, {"owner", "target", "set", "clear", "resetAll"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"owner", "target", "set", "clear", "resetAll"})));
         if (!result.contains("set"))
             result["set"] = Json::object();
         if (!result.contains("clear"))
@@ -532,9 +558,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             const auto track_kind = str(value, "kind");
             if (track_kind == "record") {
                 const auto& ref = object(value.at("track"), "$ref");
-                return {{"kind", "record"}, {"id", str(ref, "id")}};
+                return Json::object({{"kind", "record"}, {"id", str(ref, "id")}});
             }
-            return {{"kind", "inline"}, {"id", str(value, "id")}};
+            return Json::object({{"kind", "inline"}, {"id", str(value, "id")}});
         };
         if (mode == "ambient") {
             result["action"] = step.at("action");
@@ -552,11 +578,11 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                 step.contains("playbackRate") ? step.at("playbackRate") : Json(1);
         }
     } else if (type == "transition-group") {
-        result.update(
-            fields(step, {"owner", "durationMs", "color", "waitForCompletion", "skippable"}));
+        result.merge_or_update(static_cast<const Json&>(
+            fields(step, {"owner", "durationMs", "color", "waitForCompletion", "skippable"})));
         result["transitionKind"] = step.at("transitionKind");
         Json children = Json::array();
-        for (const auto& child : array(step, "children"))
+        for (const auto& child : array(step, "children").array_range())
             children.push_back(transition_child(child));
         result["children"] = std::move(children);
     } else {
@@ -574,24 +600,26 @@ void validate_actor_cue(const Json& characters, const Json& cue, const std::stri
         throw std::runtime_error("at " + path + "/character: Unknown Character '" + id + "'.");
     const Json authored_profile = optional(cue, "profileId");
     const auto profile_id = authored_profile.is_string()
-                                ? authored_profile.get<std::string>()
+                                ? authored_profile.as<std::string>()
                                 : str(object(character, "defaults"), "profileId");
     const auto& profiles = array(character, "profiles");
-    const auto profile = std::find_if(profiles.begin(), profiles.end(), [&](const Json& item) {
-        return str(item, "id") == profile_id;
-    });
+    const auto profile =
+        std::find_if(profiles.array_range().begin(), profiles.array_range().end(),
+                     [&](const Json& item) { return str(item, "id") == profile_id; });
     const auto pose_id = str(cue, "poseId");
     if (!pose_id.empty()) {
-        const auto& poses =
-            profile != profiles.end() ? array(*profile, "poses") : array(Json::object(), "poses");
-        if (std::none_of(poses.begin(), poses.end(),
+        const auto& poses = profile != profiles.array_range().end()
+                                ? array(*profile, "poses")
+                                : array(Json::object(), "poses");
+        if (std::none_of(poses.array_range().begin(), poses.array_range().end(),
                          [&](const Json& item) { return str(item, "id") == pose_id; }))
             throw std::runtime_error("at " + path + "/poseId: Pose '" + pose_id +
                                      "' does not exist on Character '" + id + "'.");
     }
     const auto expression_id = str(cue, "expressionId");
     if (!expression_id.empty() &&
-        std::none_of(array(character, "expressions").begin(), array(character, "expressions").end(),
+        std::none_of(array(character, "expressions").array_range().begin(),
+                     array(character, "expressions").array_range().end(),
                      [&](const Json& item) { return str(item, "id") == expression_id; }))
         throw std::runtime_error("at " + path + "/expressionId: Expression '" + expression_id +
                                  "' does not exist on Character '" + id + "'.");
@@ -601,11 +629,12 @@ void lower_room(const Json& project, const NativeMessageProjection& messages, co
                 Json& target, const std::string& path)
 {
     const auto& authored_exits = array(source, "exits");
-    for (auto& exit : target["exits"]) {
+    for (auto& exit : target.at("exits").array_range()) {
         const auto id = str(exit, "id");
-        auto found = std::find_if(authored_exits.begin(), authored_exits.end(),
-                                  [&](const Json& item) { return str(item, "id") == id; });
-        if (found != authored_exits.end())
+        auto found =
+            std::find_if(authored_exits.array_range().begin(), authored_exits.array_range().end(),
+                         [&](const Json& item) { return str(item, "id") == id; });
+        if (found != authored_exits.array_range().end())
             exit["onRejected"] = commands(project, messages, array(*found, "onRejected"),
                                           path + "/exits/@" + escape(id) + "/onRejected");
     }
@@ -684,7 +713,7 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
         result["property"] = ref(command.at("variable"), "property");
     } else if (kind == "set-property" || kind == "unset-property") {
         result.erase("propertyId");
-        result["property"] = {{"kind", "property"}, {"id", command.at("propertyId")}};
+        result["property"] = Json::object({{"kind", "property"}, {"id", command.at("propertyId")}});
     } else if (kind == "create-room" || kind == "create-character") {
         if (kind == "create-character")
             result["location"] = location(command.at("location"));
@@ -738,7 +767,7 @@ Json lower_room_scene_programs(const Json& project, const NativeMessageProjectio
     const auto& authored = messages.lowered_project;
     const Json material_interfaces = shared.at("resources").at("materialInterfaces");
     const auto& characters = object(authored, "characters");
-    for (auto& room : shared["definitions"]["rooms"]) {
+    for (auto& room : shared.at("definitions").at("rooms").array_range()) {
         const auto id = str(room, "id");
         try {
             const auto data = effective_room_authoring_data(authored, id, false);
@@ -749,7 +778,7 @@ Json lower_room_scene_programs(const Json& project, const NativeMessageProjectio
             throw std::runtime_error("at /rooms/" + escape(id) + "/data: " + error.what());
         }
     }
-    for (auto& archetype : shared["archetypes"]) {
+    for (auto& archetype : shared.at("archetypes").array_range()) {
         if (str(archetype, "instanceKind") != "room")
             continue;
         const auto id = str(archetype, "id");
@@ -764,7 +793,7 @@ Json lower_room_scene_programs(const Json& project, const NativeMessageProjectio
                                      "/configuration: " + error.what());
         }
     }
-    for (auto& scene : shared["definitions"]["scenes"]) {
+    for (auto& scene : shared.at("definitions").at("scenes").array_range()) {
         const auto id = str(scene, "id");
         const auto& data = object(object(authored.at("scenes"), id), "data");
         if (data.empty())
@@ -772,38 +801,38 @@ Json lower_room_scene_programs(const Json& project, const NativeMessageProjectio
                                      "/data: Validated Scene data is missing.");
         const auto root = "/scenes/" + escape(id) + "/data/events";
         std::set<std::string> executable;
-        for (const auto& step : array(data, "events"))
-            if (str(step, "type") != "comment" && step.value("enabled", true))
+        for (const auto& step : array(data, "events").array_range())
+            if (str(step, "type") != "comment" && json_access::value_or(step, "enabled", true))
                 executable.insert(str(step, "id"));
-        for (const auto& step : array(data, "events")) {
-            if (str(step, "type") == "comment" || !step.value("enabled", true))
+        for (const auto& step : array(data, "events").array_range()) {
+            if (str(step, "type") == "comment" || !json_access::value_or(step, "enabled", true))
                 continue;
             const auto kind = str(step, "type");
             Json targets = Json::array();
             if (kind == "conditional-branch") {
-                for (const auto& branch : array(step, "branches"))
+                for (const auto& branch : array(step, "branches").array_range())
                     targets.push_back(branch.at("targetStepId"));
                 targets.push_back(step.at("fallbackStepId"));
             } else if (kind == "choice") {
-                for (const auto& option : array(step, "options"))
+                for (const auto& option : array(step, "options").array_range())
                     targets.push_back(option.at("targetStepId"));
             }
-            for (const auto& target : targets)
-                if (!executable.contains(target.get<std::string>()))
+            for (const auto& target : targets.array_range())
+                if (!executable.contains(target.as<std::string>()))
                     throw std::runtime_error("at " + root + "/@" + escape(str(step, "id")) +
-                                             ": Scene target '" + target.get<std::string>() +
+                                             ": Scene target '" + target.as<std::string>() +
                                              "' is not executable.");
         }
         Json events = Json::array();
-        for (const auto& step : array(data, "events")) {
-            if (str(step, "type") == "comment" || !step.value("enabled", true))
+        for (const auto& step : array(data, "events").array_range()) {
+            if (str(step, "type") == "comment" || !json_access::value_or(step, "enabled", true))
                 continue;
             const auto path = root + "/@" + escape(str(step, "id"));
             try {
                 if (str(step, "type") == "actor-cue")
                     validate_actor_cue(characters, step, path);
                 if (str(step, "type") == "transition-group")
-                    for (const auto& child : array(step, "children"))
+                    for (const auto& child : array(step, "children").array_range())
                         if (str(child, "type") == "actor-cue")
                             validate_actor_cue(characters, child,
                                                path + "/children/@" + escape(str(child, "id")));
@@ -811,8 +840,9 @@ Json lower_room_scene_programs(const Json& project, const NativeMessageProjectio
                     const auto dialogue_id = str(object(step.at("dialogue"), "$ref"), "id");
                     const auto& dialogue =
                         object(object(authored.at("dialogues"), dialogue_id), "data");
-                    if (std::none_of(array(dialogue, "blocks").begin(),
-                                     array(dialogue, "blocks").end(), [&](const Json& block) {
+                    if (std::none_of(array(dialogue, "blocks").array_range().begin(),
+                                     array(dialogue, "blocks").array_range().end(),
+                                     [&](const Json& block) {
                                          return str(block, "id") == str(step, "startBlockId");
                                      }))
                         throw std::runtime_error("at " + path + "/startBlockId: Dialogue block '" +
@@ -820,20 +850,21 @@ Json lower_room_scene_programs(const Json& project, const NativeMessageProjectio
                                                  "' does not exist in Dialogue '" + dialogue_id +
                                                  "'.");
                 }
-                events.push_back({{"id", step.at("id")},
+                events.push_back(
+                    Json::object({{"id", step.at("id")},
                                   {"timeline", step.at("timeline")},
                                   {"completionDependencies", step.at("completionDependencies")},
                                   {"instruction", scene_step(project, messages, material_interfaces,
-                                                             step, path)}});
+                                                             step, path)}}));
                 if (step.contains("blockRollback"))
-                    events.back()["blockRollback"] = step.at("blockRollback");
+                    events.at(events.size() - 1)["blockRollback"] = step.at("blockRollback");
             } catch (const std::exception& error) {
                 if (std::string_view(error.what()).starts_with("at /"))
                     throw;
                 throw std::runtime_error("at " + path + ": " + error.what());
             }
         }
-        scene["program"] = {{"events", std::move(events)}};
+        scene["program"] = Json::object({{"events", std::move(events)}});
         scene["terminal"] = scene_terminal(data.at("terminal"));
     }
     return shared;

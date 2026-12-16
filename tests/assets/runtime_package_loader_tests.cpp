@@ -6,7 +6,7 @@
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/script/script_runtime.hpp"
 
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <array>
 #include <algorithm>
@@ -46,9 +46,12 @@ assets::AssetBytes bytes(std::string_view value)
     return assets::AssetBytes(value.begin(), value.end());
 }
 
-assets::AssetBytes json_bytes(const nlohmann::json& value) { return bytes(value.dump()); }
+assets::AssetBytes json_bytes(const jsoncons::json& value)
+{
+    return bytes(noveltea::core::json_access::dump(value));
+}
 
-nlohmann::json minimal_gameplay()
+jsoncons::json minimal_gameplay()
 {
     const std::string path = std::string(NOVELTEA_SOURCE_DIR) +
                              "/editor/src/renderer/test/fixtures/compiled-project-golden/"
@@ -57,12 +60,12 @@ nlohmann::json minimal_gameplay()
     REQUIRE(file.good());
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
-    auto value = nlohmann::json::parse(text, nullptr, false);
-    REQUIRE_FALSE(value.is_discarded());
+    auto value = noveltea::core::json_access::parse(text).value();
+
     return value;
 }
 
-nlohmann::json runtime_manifest(const nlohmann::json& gameplay,
+jsoncons::json runtime_manifest(const jsoncons::json& gameplay,
                                 std::span<const std::pair<std::string, std::uint64_t>> entries)
 {
     auto decoded = core::decode_compiled_project(gameplay, "game");
@@ -70,41 +73,44 @@ nlohmann::json runtime_manifest(const nlohmann::json& gameplay,
     const auto& project = *decoded.value_if();
     const auto& settings = project.settings();
 
-    nlohmann::json package_entries = nlohmann::json::array();
+    jsoncons::json package_entries = jsoncons::json::array();
     for (const auto& [path, size] : entries)
-        package_entries.push_back({{"path", path}, {"size", size}});
+        package_entries.push_back(jsoncons::json::object({{"path", path}, {"size", size}}));
     if (std::none_of(entries.begin(), entries.end(),
                      [](const auto& entry) { return entry.first == "licenses/index.json"; }))
-        package_entries.push_back(
-            {{"path", "licenses/index.json"}, {"size", empty_project_notice_index.size()}});
+        package_entries.push_back(jsoncons::json::object(
+            {{"path", "licenses/index.json"}, {"size", empty_project_notice_index.size()}}));
 
-    return {
+    return jsoncons::json::object({
         {"format", "noveltea.runtime-package"},
         {"runtime_api_version", noveltea::core::player_runtime_api_version},
         {"kind", "runtime"},
         {"created_by", "runtime-package-loader-test"},
-        {"project", {{"name", project.identity().name}, {"version", project.identity().version}}},
+        {"project", jsoncons::json::object({{"name", project.identity().name},
+                                            {"version", project.identity().version}})},
         {"display",
-         {{"reference_resolution",
-           {{"width", settings.display.reference_resolution.width},
-            {"height", settings.display.reference_resolution.height}}},
-          {"world_raster_policy",
-           settings.display.world_raster_policy == core::compiled::WorldRasterPolicy::Native
-               ? "native"
-               : "capped"},
-          {"bar_color", settings.display.bar_color}}},
+         jsoncons::json::object(
+             {{"reference_resolution",
+               jsoncons::json::object({{"width", settings.display.reference_resolution.width},
+                                       {"height", settings.display.reference_resolution.height}})},
+              {"world_raster_policy",
+               settings.display.world_raster_policy == core::compiled::WorldRasterPolicy::Native
+                   ? "native"
+                   : "capped"},
+              {"bar_color", settings.display.bar_color}})},
         {"accessibility",
-         {{"ui_scale",
-           {{"enabled", settings.accessibility.ui_scale.enabled},
-            {"minimum", settings.accessibility.ui_scale.minimum},
-            {"maximum", settings.accessibility.ui_scale.maximum}}},
-          {"text_scale",
-           {{"enabled", settings.accessibility.text_scale.enabled},
-            {"minimum", settings.accessibility.text_scale.minimum},
-            {"maximum", settings.accessibility.text_scale.maximum}}}}},
-        {"shader_variants", nlohmann::json::array()},
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", settings.accessibility.ui_scale.enabled},
+                                       {"minimum", settings.accessibility.ui_scale.minimum},
+                                       {"maximum", settings.accessibility.ui_scale.maximum}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", settings.accessibility.text_scale.enabled},
+                                       {"minimum", settings.accessibility.text_scale.minimum},
+                                       {"maximum", settings.accessibility.text_scale.maximum}})}})},
+        {"shader_variants", jsoncons::json::array()},
         {"entries", std::move(package_entries)},
-    };
+    });
 }
 
 assets::AssetBytes make_zip(std::span<const ZipFixtureEntry> entries)
@@ -226,18 +232,18 @@ TEST_CASE("runtime package retains only source plus the negotiated startup local
           "[assets][localization][residency-matrix]")
 {
     auto gameplay = minimal_gameplay();
-    auto locale = gameplay["localization"]["locales"].front();
+    auto locale = (gameplay["localization"]["locales"]).at(0);
     locale["catalogPath"] = "localization/es.json";
     locale["displayName"] = "español";
     locale["locale"] = "es";
     locale["nativeName"] = "español";
     gameplay["localization"]["locales"].push_back(std::move(locale));
 
-    auto catalog = gameplay["localization"]["catalogs"].front();
+    auto catalog = (gameplay["localization"]["catalogs"]).at(0);
     catalog["locale"] = "es";
-    for (auto& entry : catalog["entries"])
+    for (auto& entry : (catalog["entries"]).array_range())
         if (entry.contains("value"))
-            entry["value"] = "ES " + entry["value"].get<std::string>();
+            entry["value"] = "ES " + entry["value"].as<std::string>();
     const auto gameplay_bytes = json_bytes(gameplay);
     const auto catalog_bytes = json_bytes(catalog);
     const std::array declared = {
@@ -274,10 +280,11 @@ TEST_CASE("runtime package retains only source plus the negotiated startup local
 TEST_CASE("packaged JSON data Assets load through the native Lua Asset boundary", "[assets][data]")
 {
     auto gameplay = minimal_gameplay();
-    gameplay["resources"]["assets"].push_back({{"id", "catalog"},
-                                               {"kind", "data"},
-                                               {"path", "data/catalog.json"},
-                                               {"aliases", nlohmann::json::array()}});
+    gameplay["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "catalog"},
+                                {"kind", "data"},
+                                {"path", "data/catalog.json"},
+                                {"aliases", jsoncons::json::array()}}));
     const auto gameplay_bytes = json_bytes(gameplay);
     const auto catalog = bytes(R"({"name":"packaged","slots":[null,7]})");
     const std::array declared = {
@@ -310,34 +317,42 @@ TEST_CASE("packaged JSON data Assets load through the native Lua Asset boundary"
 TEST_CASE("loose compiled Project admits prepared video motions for Play")
 {
     auto gameplay = minimal_gameplay();
-    gameplay["resources"]["assets"].push_back({{"id", "video-source"},
-                                               {"kind", "video"},
-                                               {"path", "assets/video/source.mov"},
-                                               {"aliases", nlohmann::json::array()}});
-    gameplay["resources"]["animations"] = nlohmann::json::array({
-        {{"id", "video-animation"},
-         {"canvas", {{"width", 320}, {"height", 180}}},
-         {"defaultMotionId", "idle"},
-         {"motions", nlohmann::json::array({{{"id", "idle"},
-                                             {"kind", "video"},
-                                             {"video", {{"kind", "asset"}, {"id", "video-source"}}},
-                                             {"sourceRange", {{"startMs", 100}, {"endMs", 1100}}},
-                                             {"markers", nlohmann::json::array()}}})}},
+    gameplay["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "video-source"},
+                                {"kind", "video"},
+                                {"path", "assets/video/source.mov"},
+                                {"aliases", jsoncons::json::array()}}));
+    gameplay["resources"]["animations"] = jsoncons::json::array({
+        jsoncons::json::object(
+            {{"id", "video-animation"},
+             {"canvas", jsoncons::json::object({{"width", 320}, {"height", 180}})},
+             {"defaultMotionId", "idle"},
+             {"motions",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "idle"},
+                   {"kind", "video"},
+                   {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video-source"}})},
+                   {"sourceRange", jsoncons::json::object({{"startMs", 100}, {"endMs", 1100}})},
+                   {"markers", jsoncons::json::array()}})})}}),
     });
     const auto media_path = "assets/.prepared-media/video-animation/idle/a/opaque.webm";
-    nlohmann::json catalog = {
+    jsoncons::json catalog = jsoncons::json::object({
         {"schema", "noveltea.private.prepared-media"},
         {"version", 1},
         {"motions",
-         nlohmann::json::array({
-             {{"animationId", "video-animation"},
-              {"motionId", "idle"},
-              {"representation", "opaque-vp9-webm"},
-              {"contentHash", std::string(64, 'a')},
-              {"browserVideo", {{"path", media_path}, {"width", 320}, {"height", 180}}},
-              {"frames", nlohmann::json::array({{{"durationMs", 500}}, {{"durationMs", 500}}})}},
+         jsoncons::json::array({
+             jsoncons::json::object(
+                 {{"animationId", "video-animation"},
+                  {"motionId", "idle"},
+                  {"representation", "opaque-vp9-webm"},
+                  {"contentHash", std::string(64, 'a')},
+                  {"browserVideo",
+                   jsoncons::json::object({{"path", media_path}, {"width", 320}, {"height", 180}})},
+                  {"frames",
+                   jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}}),
+                                          jsoncons::json::object({{"durationMs", 500}})})}}),
          })},
-    };
+    });
     auto source = std::make_shared<assets::MemoryAssetSource>();
     source->add("project:/game", json_bytes(gameplay));
     source->add("project:/assets/video/source.mov", bytes("original"));
@@ -367,43 +382,56 @@ TEST_CASE("loose compiled project strips shader sources before runtime package a
     // Editor Play mounts authored shader metadata beside the loose compiled project; the runtime
     // package boundary must receive only the compiled stage payloads.
     auto gameplay = minimal_gameplay();
-    nlohmann::json shader_materials = {
+    jsoncons::json shader_materials = jsoncons::json::object({
         {"schema", "noveltea.shader-materials"},
         {"shaders",
-         {{"custom",
-           {{"display_name", "Custom"},
-            {"interface_contract", "noveltea.material-preset:engine-2d:1"},
-            {"interface_fingerprint",
-             "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
-            {"stages",
-             {{"vertex",
-               {{"source_text", "void main() {}"},
-                {"compiled",
-                 {{"glsl-330",
-                   {{"runtimePath", "project:/shaders/derived/glsl-330/custom.vs.bin"},
-                    {"byteHash",
-                     "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
-                    {"byteSize", 1}}}}}}},
-              {"fragment",
-               {{"source_text", "void main() {}"},
-                {"compiled",
-                 {{"glsl-330",
-                   {{"runtimePath", "project:/shaders/derived/glsl-330/custom.fs.bin"},
-                    {"byteHash",
-                     "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
-                    {"byteSize", 1}}}}}}}}},
-            {"uniforms", nlohmann::json::object()},
-            {"samplers", nlohmann::json::object()},
-            {"roles", nlohmann::json::array({"engine-2d"})},
-            {"role_bindings", nlohmann::json::object()}}}}},
+         jsoncons::json::object(
+             {{"custom",
+               jsoncons::json::object(
+                   {{"display_name", "Custom"},
+                    {"interface_contract", "noveltea.material-preset:engine-2d:1"},
+                    {"interface_fingerprint",
+                     "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
+                    {"stages",
+                     jsoncons::json::object(
+                         {{"vertex",
+                           jsoncons::json::object(
+                               {{"source_text", "void main() {}"},
+                                {"compiled",
+                                 jsoncons::json::object(
+                                     {{"glsl-330",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "project:/shaders/derived/glsl-330/custom.vs.bin"},
+                                            {"byteHash", "sha256:"
+                                                         "00000000000000000000000000000000000000000"
+                                                         "00000000000000000000000"},
+                                            {"byteSize", 1}})}})}})},
+                          {"fragment",
+                           jsoncons::json::object(
+                               {{"source_text", "void main() {}"},
+                                {"compiled",
+                                 jsoncons::json::object(
+                                     {{"glsl-330",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "project:/shaders/derived/glsl-330/custom.fs.bin"},
+                                            {"byteHash", "sha256:"
+                                                         "00000000000000000000000000000000000000000"
+                                                         "00000000000000000000000"},
+                                            {"byteSize", 1}})}})}})}})},
+                    {"uniforms", jsoncons::json::object()},
+                    {"samplers", jsoncons::json::object()},
+                    {"roles", jsoncons::json::array({"engine-2d"})},
+                    {"role_bindings", jsoncons::json::object()}})}})},
         {"materials",
-         {{"preview",
-           {{"display_name", "Preview"},
-            {"role", "engine-2d"},
-            {"shader", "custom"},
-            {"uniforms", nlohmann::json::object()},
-            {"textures", nlohmann::json::object()}}}}},
-    };
+         jsoncons::json::object(
+             {{"preview", jsoncons::json::object({{"display_name", "Preview"},
+                                                  {"role", "engine-2d"},
+                                                  {"shader", "custom"},
+                                                  {"uniforms", jsoncons::json::object()},
+                                                  {"textures", jsoncons::json::object()}})}})},
+    });
 
     auto source = std::make_shared<assets::MemoryAssetSource>();
     source->add("project:/game", json_bytes(gameplay));
@@ -430,69 +458,106 @@ TEST_CASE("loose compiled project strips shader sources before runtime package a
 TEST_CASE("loose compiled project infers shader variants only from project binaries")
 {
     auto gameplay = minimal_gameplay();
-    nlohmann::json shader_materials = {
+    jsoncons::json shader_materials = jsoncons::json::object({
         {"schema", "noveltea.shader-materials"},
         {"shaders",
-         {{"preset",
-           {{"display_name", "Preset"},
-            {"interface_contract", "noveltea.material-preset:engine-2d:1"},
-            {"interface_fingerprint",
-             "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
-            {"stages",
-             {{"vertex",
-               {{"compiled",
-                 {{"glsl-330", {{"runtimePath", "system:/shaders/bgfx/glsl-330/quad.vs.bin"}}},
-                  {"essl-300", {{"runtimePath", "system:/shaders/bgfx/essl-300/quad.vs.bin"}}},
-                  {"metal", {{"runtimePath", "system:/shaders/bgfx/metal/quad.vs.bin"}}}}}}},
-              {"fragment",
-               {{"compiled",
-                 {{"glsl-330", {{"runtimePath", "system:/shaders/bgfx/glsl-330/quad.fs.bin"}}},
-                  {"essl-300", {{"runtimePath", "system:/shaders/bgfx/essl-300/quad.fs.bin"}}},
-                  {"metal", {{"runtimePath", "system:/shaders/bgfx/metal/quad.fs.bin"}}}}}}}}},
-            {"uniforms", nlohmann::json::object()},
-            {"samplers", nlohmann::json::object()},
-            {"roles", nlohmann::json::array({"engine-2d"})},
-            {"role_bindings", nlohmann::json::object()}}},
-          {"custom",
-           {{"display_name", "Custom"},
-            {"interface_contract", "noveltea.material-preset:engine-2d:1"},
-            {"interface_fingerprint",
-             "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
-            {"stages",
-             {{"vertex",
-               {{"compiled",
-                 {{"essl-300",
-                   {{"runtimePath", "project:/shaders/derived/essl-300/custom.vs.bin"},
-                    {"byteHash",
-                     "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
-                    {"byteSize", 1}}}}}}},
-              {"fragment",
-               {{"compiled",
-                 {{"essl-300",
-                   {{"runtimePath", "project:/shaders/derived/essl-300/custom.fs.bin"},
-                    {"byteHash",
-                     "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
-                    {"byteSize", 1}}}}}}}}},
-            {"uniforms", nlohmann::json::object()},
-            {"samplers", nlohmann::json::object()},
-            {"roles", nlohmann::json::array({"engine-2d"})},
-            {"role_bindings", nlohmann::json::object()}}}}},
+         jsoncons::json::object(
+             {{"preset",
+               jsoncons::json::object(
+                   {{"display_name", "Preset"},
+                    {"interface_contract", "noveltea.material-preset:engine-2d:1"},
+                    {"interface_fingerprint",
+                     "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
+                    {"stages",
+                     jsoncons::json::object(
+                         {{"vertex",
+                           jsoncons::json::object(
+                               {{"compiled",
+                                 jsoncons::json::object(
+                                     {{"glsl-330",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/glsl-330/quad.vs.bin"}})},
+                                      {"essl-300",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/essl-300/quad.vs.bin"}})},
+                                      {"metal",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/metal/quad.vs.bin"}})}})}})},
+                          {"fragment",
+                           jsoncons::json::object(
+                               {{"compiled",
+                                 jsoncons::json::object(
+                                     {{"glsl-330",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/glsl-330/quad.fs.bin"}})},
+                                      {"essl-300",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/essl-300/quad.fs.bin"}})},
+                                      {"metal",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "system:/shaders/bgfx/metal/quad.fs.bin"}})}})}})}})},
+                    {"uniforms", jsoncons::json::object()},
+                    {"samplers", jsoncons::json::object()},
+                    {"roles", jsoncons::json::array({"engine-2d"})},
+                    {"role_bindings", jsoncons::json::object()}})},
+              {"custom",
+               jsoncons::json::object(
+                   {{"display_name", "Custom"},
+                    {"interface_contract", "noveltea.material-preset:engine-2d:1"},
+                    {"interface_fingerprint",
+                     "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
+                    {"stages",
+                     jsoncons::json::object(
+                         {{"vertex",
+                           jsoncons::json::object(
+                               {{"compiled",
+                                 jsoncons::json::object(
+                                     {{"essl-300",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "project:/shaders/derived/essl-300/custom.vs.bin"},
+                                            {"byteHash", "sha256:"
+                                                         "00000000000000000000000000000000000000000"
+                                                         "00000000000000000000000"},
+                                            {"byteSize", 1}})}})}})},
+                          {"fragment",
+                           jsoncons::json::object(
+                               {{"compiled",
+                                 jsoncons::json::object(
+                                     {{"essl-300",
+                                       jsoncons::json::object(
+                                           {{"runtimePath",
+                                             "project:/shaders/derived/essl-300/custom.fs.bin"},
+                                            {"byteHash", "sha256:"
+                                                         "00000000000000000000000000000000000000000"
+                                                         "00000000000000000000000"},
+                                            {"byteSize", 1}})}})}})}})},
+                    {"uniforms", jsoncons::json::object()},
+                    {"samplers", jsoncons::json::object()},
+                    {"roles", jsoncons::json::array({"engine-2d"})},
+                    {"role_bindings", jsoncons::json::object()}})}})},
         {"materials",
-         {{"preset",
-           {{"display_name", "Preset"},
-            {"role", "engine-2d"},
-            {"shader", "preset"},
-            {"uniforms", nlohmann::json::object()},
-            {"textures", nlohmann::json::object()}}},
-          {"custom",
-           {{"display_name", "Custom"},
-            {"role", "engine-2d"},
-            {"shader", "custom"},
-            {"uniforms", nlohmann::json::object()},
-            {"textures", nlohmann::json::object()}}}}},
-    };
+         jsoncons::json::object(
+             {{"preset", jsoncons::json::object({{"display_name", "Preset"},
+                                                 {"role", "engine-2d"},
+                                                 {"shader", "preset"},
+                                                 {"uniforms", jsoncons::json::object()},
+                                                 {"textures", jsoncons::json::object()}})},
+              {"custom", jsoncons::json::object({{"display_name", "Custom"},
+                                                 {"role", "engine-2d"},
+                                                 {"shader", "custom"},
+                                                 {"uniforms", jsoncons::json::object()},
+                                                 {"textures", jsoncons::json::object()}})}})},
+    });
 
-    shader_materials["shaders"]["custom-copy"] = shader_materials["shaders"]["custom"];
+    shader_materials["shaders"]["custom-copy"] =
+        jsoncons::json(shader_materials.at("shaders").at("custom"));
 
     auto source = std::make_shared<assets::MemoryAssetSource>();
     source->add("project:/game", json_bytes(gameplay));
@@ -515,12 +580,12 @@ TEST_CASE("loose compiled project infers shader variants only from project binar
 TEST_CASE("loose compiled project includes locale catalog paths in its synthetic package")
 {
     auto gameplay = minimal_gameplay();
-    gameplay["localization"]["locales"].front()["catalogPath"] = "localization/en.json";
+    (gameplay["localization"]["locales"]).at(0)["catalogPath"] = "localization/en.json";
 
     auto source = std::make_shared<assets::MemoryAssetSource>();
     source->add("project:/game", json_bytes(gameplay));
     source->add("project:/localization/en.json",
-                json_bytes(gameplay["localization"]["catalogs"].front()));
+                json_bytes((gameplay["localization"]["catalogs"]).at(0)));
     assets::AssetManager manager;
     manager.mount("project", source);
 
@@ -538,13 +603,13 @@ TEST_CASE("loose compiled project includes locale catalog paths in its synthetic
 TEST_CASE("loose compiled project propagates the negotiated startup locale")
 {
     auto gameplay = minimal_gameplay();
-    auto locale = gameplay["localization"]["locales"].front();
+    auto locale = (gameplay["localization"]["locales"]).at(0);
     locale["displayName"] = "español";
     locale["locale"] = "es";
     locale["nativeName"] = "español";
     gameplay["localization"]["locales"].push_back(std::move(locale));
 
-    auto catalog = gameplay["localization"]["catalogs"].front();
+    auto catalog = (gameplay["localization"]["catalogs"]).at(0);
     catalog["locale"] = "es";
     gameplay["localization"]["catalogs"].push_back(std::move(catalog));
 
@@ -562,36 +627,40 @@ TEST_CASE("runtime package accepts detached locale-specific plural branches",
           "[assets][localization][residency-matrix]")
 {
     auto gameplay = minimal_gameplay();
-    auto& source_entry = gameplay["localization"]["catalogs"].front()["entries"].front();
+    auto& source_entry = ((gameplay["localization"]["catalogs"]).at(0)["entries"]).at(0);
 
-    source_entry["arguments"] =
-        nlohmann::json::array({{{"name", "count"}, {"type", "plural-number"}}});
-    source_entry["pattern"] = {
-        {"root", 0},
-        {"nodes", nlohmann::json::array(
-                      {{{"kind", "plural"},
-                        {"argument", "count"},
-                        {"cases", nlohmann::json::array({{{"key", "one"}, {"node", 1}},
-                                                         {{"key", "other"}, {"node", 2}}})}},
-                       {{"kind", "text"}, {"text", "One"}},
-                       {{"kind", "text"}, {"text", "Many"}}})}};
-    auto locale = gameplay["localization"]["locales"].front();
+    source_entry["arguments"] = jsoncons::json::array(
+        {jsoncons::json::object({{"name", "count"}, {"type", "plural-number"}})});
+    source_entry["pattern"] = jsoncons::json::object(
+        {{"root", 0},
+         {"nodes",
+          jsoncons::json::array(
+              {jsoncons::json::object(
+                   {{"kind", "plural"},
+                    {"argument", "count"},
+                    {"cases", jsoncons::json::array(
+                                  {jsoncons::json::object({{"key", "one"}, {"node", 1}}),
+                                   jsoncons::json::object({{"key", "other"}, {"node", 2}})})}}),
+               jsoncons::json::object({{"kind", "text"}, {"text", "One"}}),
+               jsoncons::json::object({{"kind", "text"}, {"text", "Many"}})})}});
+    auto locale = (gameplay["localization"]["locales"]).at(0);
     locale["catalogPath"] = "localization/ja.json";
     locale["displayName"] = "日本語";
     locale["locale"] = "ja";
-    locale["pluralCategories"] = nlohmann::json::array({"other"});
-    locale["pluralRules"] = nlohmann::json::array();
+    locale["pluralCategories"] = jsoncons::json::array({"other"});
+    locale["pluralRules"] = jsoncons::json::array();
     locale["nativeName"] = "日本語";
     gameplay["localization"]["locales"].push_back(std::move(locale));
 
-    auto catalog = gameplay["localization"]["catalogs"].front();
+    auto catalog = (gameplay["localization"]["catalogs"]).at(0);
     catalog["locale"] = "ja";
-    for (auto& entry : catalog["entries"])
+    for (auto& entry : (catalog["entries"]).array_range())
         if (entry.contains("value"))
-            entry["value"] = "ES " + entry["value"].get<std::string>();
-    auto& pattern = catalog["entries"].front()["pattern"];
-    pattern["nodes"][0]["cases"] = nlohmann::json::array({{{"key", "other"}, {"node", 1}}});
-    pattern["nodes"].erase(2);
+            entry["value"] = "ES " + entry["value"].as<std::string>();
+    auto& pattern = (catalog["entries"]).at(0)["pattern"];
+    pattern["nodes"][0]["cases"] =
+        jsoncons::json::array({jsoncons::json::object({{"key", "other"}, {"node", 1}})});
+    pattern["nodes"].erase(pattern["nodes"].array_range().begin() + 2);
     pattern["nodes"][1]["text"] = "個";
     const auto gameplay_bytes = json_bytes(gameplay);
     const auto catalog_bytes = json_bytes(catalog);
@@ -732,14 +801,15 @@ TEST_CASE("runtime package validates Project distribution notice index and origi
     const std::string notice_path = "licenses/support/licenses/NOTICE.md";
     const auto hash =
         "sha256:" + core::sha256_hex(std::as_bytes(std::span(notice.data(), notice.size())));
-    const auto index = nlohmann::json{
+    const auto index = jsoncons::json(jsoncons::json::object({
         {"schema", "noveltea.project-notices"},
-        {"notices", nlohmann::json::array({{{"path", notice_path},
-                                            {"source", "support/licenses/NOTICE.md"},
-                                            {"displayName", "Author"},
-                                            {"contentHash", hash}}})},
-    };
-    const auto run = [&](nlohmann::json catalog, std::string_view notice_text, bool include_index,
+        {"notices",
+         jsoncons::json::array({jsoncons::json::object({{"path", notice_path},
+                                                        {"source", "support/licenses/NOTICE.md"},
+                                                        {"displayName", "Author"},
+                                                        {"contentHash", hash}})})},
+    }));
+    const auto run = [&](jsoncons::json catalog, std::string_view notice_text, bool include_index,
                          bool include_notice, bool extra_notice) {
         std::vector<ZipFixtureEntry> files = {{"game", gameplay_bytes, MZ_BEST_COMPRESSION}};
         std::vector<std::pair<std::string, std::uint64_t>> declared = {
@@ -792,7 +862,7 @@ TEST_CASE("runtime package validates Project distribution notice index and origi
     malformed["schema"] = 42;
     CHECK_FALSE(run(malformed, notice, true, true, false));
     malformed = index;
-    malformed["notices"] = nlohmann::json::array();
+    malformed["notices"] = jsoncons::json::array();
     for (int i = 0; i < 513; ++i)
         malformed["notices"].push_back(index["notices"][0]);
     CHECK_FALSE(run(malformed, notice, true, true, false));

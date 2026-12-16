@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include "core/compiled_project_wire.hpp"
 #include "../support/json_test_utils.hpp"
 
@@ -8,7 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <array>
 #include <charconv>
@@ -22,13 +23,13 @@
 namespace noveltea::core::compiled::wire {
 namespace {
 
-nlohmann::json fixture(std::string_view name)
+jsoncons::json fixture(std::string_view name)
 {
     const std::string path = std::string(NOVELTEA_SOURCE_DIR) +
                              "/editor/src/renderer/test/fixtures/compiled-project-golden/" +
                              std::string(name) + ".json";
     std::ifstream stream(path);
-    return nlohmann::json::parse(stream, nullptr, false);
+    return noveltea::core::json_access::parse(stream).value();
 }
 
 bool has_code(const Diagnostics& diagnostics, std::string_view code)
@@ -44,7 +45,7 @@ const Diagnostic* find_code(const Diagnostics& diagnostics, std::string_view cod
     return iterator == diagnostics.end() ? nullptr : &*iterator;
 }
 
-nlohmann::json* path_member(nlohmann::json& root, std::initializer_list<std::string_view> path)
+jsoncons::json* path_member(jsoncons::json& root, std::initializer_list<std::string_view> path)
 {
     auto* current = &root;
     for (const auto part : path) {
@@ -63,21 +64,22 @@ nlohmann::json* path_member(nlohmann::json& root, std::initializer_list<std::str
     return current;
 }
 
-nlohmann::json* room_stage_node(nlohmann::json& root, std::string_view room, std::string_view node)
+jsoncons::json* room_stage_node(jsoncons::json& root, std::string_view room, std::string_view node)
 {
     auto* stage =
         test_support::json_object_by_id(root["stages"], "room:" + std::string(room) + ":default");
     return stage ? test_support::json_object_by_id((*stage)["nodes"], node) : nullptr;
 }
 
-std::pair<nlohmann::json*, std::size_t> property_by_id(nlohmann::json& root, std::string_view id)
+std::pair<jsoncons::json*, std::size_t> property_by_id(jsoncons::json& root, std::string_view id)
 {
     auto* properties = path_member(root, {"properties"});
     if (properties == nullptr || !properties->is_array())
         return {nullptr, 0};
     for (std::size_t index = 0; index < properties->size(); ++index) {
         auto* property = json_access::element(*properties, index);
-        if (property != nullptr && property->is_object() && property->value("id", "") == id)
+        if (property != nullptr && property->is_object() &&
+            noveltea::core::json_access::value_or(*(property), "id", std::string("")) == id)
             return {property, index};
     }
     return {nullptr, 0};
@@ -93,7 +95,7 @@ TEST_CASE("compiled project shared decoder consumes every golden boundary")
          {"minimal", "comprehensive", "trait-properties-localization", "resources", "scene-program",
           "dialogue-program", "interaction-program"}) {
         auto document = fixture(name);
-        REQUIRE_FALSE(document.is_discarded());
+
         const auto original = document;
         auto result = decode_shared_project(document, std::string(name) + ".json");
         INFO(name);
@@ -106,18 +108,19 @@ TEST_CASE("compiled project shared decoder consumes every golden boundary")
 TEST_CASE("compiled audio loop metadata is optional, ordered and audio-only", "[audio]")
 {
     auto document = fixture("minimal");
-    nlohmann::json audio = {{"id", "theme"},
-                            {"kind", "audio"},
-                            {"path", "assets/audio/theme.ogg"},
-                            {"aliases", nlohmann::json::array()}};
+    jsoncons::json audio = jsoncons::json::object({{"id", "theme"},
+                                                   {"kind", "audio"},
+                                                   {"path", "assets/audio/theme.ogg"},
+                                                   {"aliases", jsoncons::json::array()}});
     document["resources"]["assets"].push_back(audio);
     const auto id = AssetId::create("theme").value();
     const auto baseline = decode_compiled_project(document);
     REQUIRE(baseline);
     REQUIRE(baseline.value().find_asset(id));
     CHECK_FALSE(baseline.value().find_asset(id)->audio_loop);
-    auto& record = document["resources"]["assets"].back();
-    record["audioLoop"] = {{"startMs", 125}, {"endMs", 1500}};
+    auto& record =
+        (document["resources"]["assets"]).at((document["resources"]["assets"]).size() - 1);
+    record["audioLoop"] = jsoncons::json::object({{"startMs", 125}, {"endMs", 1500}});
     const auto decoded = decode_compiled_project(document);
     REQUIRE(decoded);
     REQUIRE(decoded.value().find_asset(id));
@@ -152,7 +155,7 @@ TEST_CASE("compiled Scene audio timing fields decode strictly", "[audio]")
         event["purpose"] = "music";
         event["instanceId"] = "theme";
         event["waitForCompletion"] = false;
-        event["loopRange"] = {{"startMs", 500}, {"endMs", 1500}};
+        event["loopRange"] = jsoncons::json::object({{"startMs", 500}, {"endMs", 1500}});
         decoded = decode_shared_project(document, "cue-timing.json");
         REQUIRE(decoded);
         const auto& cue =
@@ -200,12 +203,15 @@ TEST_CASE("Compiled speaker synchronization decodes defaults, attribution and bo
 {
     auto wire = fixture("scene-program");
     auto& profile = wire["definitions"]["characters"][0]["profiles"][0];
-    profile["animationClips"] = nlohmann::json::parse(R"([
+    profile["animationClips"] = noveltea::core::json_access::parse(R"([
         {"id":"talk","clock":"gameplay",
          "frames":[{"durationMs":100,"layers":[{"layerId":"body","visible":true}]}]}
-    ])");
+    ])")
+                                    .value();
     auto& automatic = profile["automaticAnimations"];
-    automatic = {{"blink", nullptr}, {"speaking", {{"clipId", "talk"}, {"role", "body"}}}};
+    automatic = jsoncons::json::object(
+        {{"blink", nullptr},
+         {"speaking", jsoncons::json::object({{"clipId", "talk"}, {"role", "body"}})}});
     auto& speaking = automatic["speaking"];
     auto& cue = wire["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
     cue["startMs"] = 125;
@@ -233,7 +239,7 @@ TEST_CASE("Compiled speaker synchronization decodes defaults, attribution and bo
     check(SpeechSyncMode::Auto, .04, false, true);
     speaking["syncMode"] = "voice";
     speaking["voiceThreshold"] = .1;
-    cue["speaker"] = {{"kind", "character"}, {"id", "hero"}};
+    cue["speaker"] = jsoncons::json::object({{"kind", "character"}, {"id", "hero"}});
     cue["speechSync"] = false;
     check(SpeechSyncMode::Voice, .1, true, false);
     speaking["voiceThreshold"] = .004;
@@ -251,11 +257,14 @@ TEST_CASE("compiled profile declarations validate typed defaults and references 
     REQUIRE(baseline);
     CHECK(baseline.value().profile_declarations().allow_multiple);
     CHECK(baseline.value().profile_declarations().unlocks.empty());
-    document["profiles"] = {{"allowMultiple", false}};
-    document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
-    document["profileProperties"] = {
-        {"count",
-         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    document["profiles"] = jsoncons::json::object({{"allowMultiple", false}});
+    document["unlocks"] =
+        jsoncons::json::object({{"ending", jsoncons::json::object({{"kind", "ending"}})}});
+    document["profileProperties"] =
+        jsoncons::json::object({{"count", jsoncons::json::object({{"type", "integer"},
+                                                                  {"nullable", false},
+                                                                  {"hasDefault", true},
+                                                                  {"defaultValue", 0}})}});
     const auto decoded = decode_compiled_project(document);
     REQUIRE(decoded);
     const auto& declarations = decoded.value().profile_declarations();
@@ -270,7 +279,8 @@ TEST_CASE("compiled profile declarations validate typed defaults and references 
         auto asset = fixture("resources")["resources"]["assets"][0];
         asset["id"] = "gallery-audio";
         document["resources"]["assets"].push_back(asset);
-        document["unlocks"]["ending"]["asset"] = {{"kind", "asset"}, {"id", "gallery-audio"}};
+        document["unlocks"]["ending"]["asset"] =
+            jsoncons::json::object({{"kind", "asset"}, {"id", "gallery-audio"}});
         const auto with_asset = decode_compiled_project(document);
         REQUIRE(with_asset);
         const auto* graph = with_asset.value().feature_contract();
@@ -294,14 +304,16 @@ TEST_CASE("compiled profile declarations validate typed defaults and references 
     }
     SECTION("unknown asset")
     {
-        document["unlocks"]["ending"]["asset"] = {{"kind", "asset"}, {"id", "missing"}};
+        document["unlocks"]["ending"]["asset"] =
+            jsoncons::json::object({{"kind", "asset"}, {"id", "missing"}});
         const auto invalid = decode_compiled_project(document);
         REQUIRE_FALSE(invalid);
         CHECK(has_code(invalid.error(), "compiled_project.unresolved_asset"));
     }
     SECTION("unknown Message")
     {
-        document["unlocks"]["ending"]["title"] = {{"kind", "message"}, {"id", 999999}};
+        document["unlocks"]["ending"]["title"] =
+            jsoncons::json::object({{"kind", "message"}, {"id", 999999}});
         const auto invalid = decode_compiled_project(document);
         REQUIRE_FALSE(invalid);
         CHECK(has_code(invalid.error(), "compiled_project.unresolved_message"));
@@ -321,8 +333,10 @@ TEST_CASE(
     const auto baseline = decode_compiled_project(document);
     REQUIRE(baseline);
     CHECK(baseline.value().input_actions().size() == builtin_input_actions().size());
-    document["inputActions"] = {
-        {"move_left", {{"keyboard", {"a", "left"}}, {"gamepad", {"gamepad_dpad_left"}}}}};
+    document["inputActions"] = jsoncons::json::object(
+        {{"move_left",
+          jsoncons::json::object({{"keyboard", jsoncons::json::array({"a", "left"})},
+                                  {"gamepad", jsoncons::json::array({"gamepad_dpad_left"})}})}});
     const auto decoded = decode_compiled_project(document);
     REQUIRE(decoded);
     const auto& catalog = decoded.value().input_actions();
@@ -336,32 +350,33 @@ TEST_CASE(
     CHECK(decoded.value().save_contract() == baseline.value().save_contract());
     SECTION("reserved action ID")
     {
-        document["inputActions"]["continue"] = nlohmann::json::object();
+        document["inputActions"]["continue"] = jsoncons::json::object();
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("reserved F10")
     {
-        document["inputActions"]["move_left"]["keyboard"] = {"f10"};
+        document["inputActions"]["move_left"]["keyboard"] = jsoncons::json::array({"f10"});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("wheel cannot be held")
     {
-        document["inputActions"]["move_left"]["keyboard"] = {"wheel_up"};
+        document["inputActions"]["move_left"]["keyboard"] = jsoncons::json::array({"wheel_up"});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("duplicate binding")
     {
-        document["inputActions"]["move_left"]["keyboard"] = {"a", "a"};
+        document["inputActions"]["move_left"]["keyboard"] = jsoncons::json::array({"a", "a"});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("same-tier default conflict")
     {
-        document["inputActions"]["move_right"] = {{"keyboard", {"a"}}};
+        document["inputActions"]["move_right"] =
+            jsoncons::json::object({{"keyboard", jsoncons::json::array({"a"})}});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("essential default conflict")
     {
-        document["inputActions"]["move_left"]["keyboard"] = {"escape"};
+        document["inputActions"]["move_left"]["keyboard"] = jsoncons::json::array({"escape"});
         CHECK_FALSE(decode_compiled_project(document));
     }
 }
@@ -369,7 +384,7 @@ TEST_CASE(
 TEST_CASE("compiled typography wire decodes strictly and resolves effective styles", "[typography]")
 {
     auto document = fixture("minimal");
-    document["typography"] = nlohmann::json::parse(R"({
+    document["typography"] = noveltea::core::json_access::parse(R"({
       "defaultStyle":"child","fallbackFontStack":["sys"],"fontFamilies":{},
       "styles":{
         "base":{"fontFamily":"sys","size":40,"color":"#1234ab","openTypeFeatures":{"kern":1},
@@ -377,7 +392,8 @@ TEST_CASE("compiled typography wire decodes strictly and resolves effective styl
         "child":{"extends":"base","size":32,"openTypeFeatures":{"liga":0},
                  "localeOverrides":{"en":{"sizeScale":0.75}}}
       }
-    })");
+    })")
+                                 .value();
     const auto result = decode_compiled_project(document);
     REQUIRE(result);
     const auto effective =
@@ -418,14 +434,14 @@ TEST_CASE("compiled project rejects retired text settings and Asset-based locale
     auto document = fixture("minimal");
     SECTION("legacy Project settings")
     {
-        document["settings"]["text"] = {{"defaultFont", nullptr},
-                                        {"fontStack", nlohmann::json::array()}};
+        document["settings"]["text"] = jsoncons::json::object(
+            {{"defaultFont", nullptr}, {"fontStack", jsoncons::json::array()}});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("legacy locale Asset reference")
     {
         document["localization"]["locales"][0]["fontStack"] =
-            nlohmann::json::array({{{"kind", "asset"}, {"id", "missing"}}});
+            jsoncons::json::array({jsoncons::json::object({{"kind", "asset"}, {"id", "missing"}})});
         CHECK_FALSE(decode_compiled_project(document));
     }
 }
@@ -433,15 +449,18 @@ TEST_CASE("compiled project rejects retired text settings and Asset-based locale
 TEST_CASE("compiled spatial wire preserves mounts and derives optional features", "[spatial]")
 {
     auto document = fixture("minimal");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"world","space":"world-3d","nodes":[
         {"id":"cam","camera":{"projection":"perspective-3d","fovDeg":50}},
         {"id":"box","mesh":{"primitive":"box","size":[1,2,3]},
          "inputRegion":{"shape":"bounds"}}
       ]}
-    ])");
-    document["roomStageMounts"] = nlohmann::json::parse(
-        R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    ])")
+                             .value();
+    document["roomStageMounts"] =
+        noveltea::core::json_access::parse(
+            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})")
+            .value();
     auto project = decode_compiled_project(document);
     REQUIRE(project);
     REQUIRE(project.value().spatial());
@@ -454,9 +473,10 @@ TEST_CASE("compiled spatial wire preserves mounts and derives optional features"
     CHECK(mesh.size == Vec3{1, 2, 3});
     CHECK(std::holds_alternative<InputBox>(
         std::get<InputRegion>(stage.nodes[1].attachments.back()).shape));
-    document["compositions"] = nlohmann::json::parse(R"([
+    document["compositions"] = noveltea::core::json_access::parse(R"([
       {"id":"cycle","nodes":[{"id":"self","composition":{"kind":"composition","id":"cycle"}}]}
-    ])");
+    ])")
+                                   .value();
     project = decode_compiled_project(document);
     REQUIRE_FALSE(project);
     CHECK(has_code(project.error(), "spatial.composition_cycle"));
@@ -471,14 +491,16 @@ TEST_CASE("Compiled inline Stage identities are confined to their owning Room mo
           "[spatial][inline-stage]")
 {
     auto document = fixture("minimal");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"room:start:foreground","space":"canvas-2d","nodes":[
         {"id":"camera","camera":{"projection":"canvas-2d"}}
       ]}
-    ])");
-    document["roomStageMounts"] = nlohmann::json::parse(R"({
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
       "start":[{"slotId":"foreground","stage":{"kind":"stage","id":"room:start:foreground"}}]
-    })");
+    })")
+                                      .value();
     SECTION("owned room-local Stage")
     {
         auto project = decode_compiled_project(document);
@@ -505,7 +527,8 @@ TEST_CASE("Compiled inline Stage identities are confined to their owning Room mo
     }
     SECTION("wrong room")
     {
-        document["roomStageMounts"]["other"] = document["roomStageMounts"]["start"];
+        document["roomStageMounts"]["other"] =
+            jsoncons::json(document.at("roomStageMounts").at("start"));
         auto result = decode_compiled_project(document);
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "spatial.invalid_inline_stage_owner"));
@@ -558,7 +581,7 @@ TEST_CASE("Stage slot claims derive one semantic placement and Interactable occu
     auto document = fixture("comprehensive");
     auto* stage = test_support::json_object_by_id(document["stages"], "room:start:default");
     REQUIRE(stage);
-    *stage = nlohmann::json::parse(R"(
+    *stage = noveltea::core::json_access::parse(R"(
       {"id":"room:start:default","space":"canvas-2d","nodes":[
         {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1000,1000],
           "zoom":1.1,"containment":{"x":0,"y":0,"width":1000,"height":1000}}},
@@ -567,13 +590,15 @@ TEST_CASE("Stage slot claims derive one semantic placement and Interactable occu
          "bounds":{"x":0,"y":0,"width":200,"height":200},"painterOrder":10,
          "canvasLayout":{"layout":{"kind":"layout","id":"hud-inline"},"mode":"bounds","order":1024}}
       ]}
-    )");
-    document["roomStageMounts"]["start"] = nlohmann::json::parse(R"(
+    )")
+                 .value();
+    document["roomStageMounts"]["start"] = noveltea::core::json_access::parse(R"(
       [{"slotId":"default","stage":{"kind":"stage","id":"room:start:default"},
         "slotClaims":[{"node":["key-slot"],"placementId":"key-placement","occupants":[
           {"id":"key","interactable":{"kind":"interactable","id":"key"},"condition":{"kind":"always"}}
         ]}]}]
-    )");
+    )")
+                                               .value();
     SECTION("derive from Stage")
     {
         auto decoded = decode_compiled_project(document);
@@ -612,7 +637,7 @@ TEST_CASE("Stage-owned backdrop decodes a solid color, raster crop and camera co
           "[spatial][inline-stage]")
 {
     auto document = fixture("comprehensive");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"backdrop","space":"canvas-2d","nodes":[
         {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080],
           "containment":{"x":0,"y":0,"width":1920,"height":1080}}},
@@ -623,11 +648,14 @@ TEST_CASE("Stage-owned backdrop decodes a solid color, raster crop and camera co
           "inputRegions":[{"id":"region","shape":"bounds","sampleVisualAlpha":true,
             "cursor":{"kind":"system","cursor":"pointer"}}]}
       ]}
-    ])");
-    for (const auto& room : document["definitions"]["rooms"])
-        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    ])")
+                             .value();
+    for (const auto& room : (document["definitions"]["rooms"]).array_range())
+        document["roomStageMounts"][room["id"].as<std::string>()] = jsoncons::json::array();
     document["roomStageMounts"]["start"] =
-        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"backdrop"}}])");
+        noveltea::core::json_access::parse(
+            R"([{"slotId":"probe","stage":{"kind":"stage","id":"backdrop"}}])")
+            .value();
 
     SECTION("decode")
     {
@@ -654,8 +682,9 @@ TEST_CASE("Stage-owned backdrop decodes a solid color, raster crop and camera co
         node.erase("sourceUv");
         auto& region = node["inputRegions"][0];
         region["shape"] = "rect";
-        region["rect"] = {{"x", 192}, {"y", 216}, {"width", 576}, {"height", 216}};
-        region["highlight"] = {{"kind", "default"}};
+        region["rect"] =
+            jsoncons::json::object({{"x", 192}, {"y", 216}, {"width", 576}, {"height", 216}});
+        region["highlight"] = jsoncons::json::object({{"kind", "default"}});
         auto project = decode_compiled_project(document);
         REQUIRE(project);
         const auto& stage =
@@ -679,7 +708,7 @@ TEST_CASE("Named planar Input Regions decode normalized geometry without replaci
           "[spatial][input-region]")
 {
     auto document = fixture("minimal");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"cam","camera":{"projection":"canvas-2d"}},
         {"id":"visual","bounds":{"x":10,"y":20,"width":100,"height":50},
@@ -690,11 +719,14 @@ TEST_CASE("Named planar Input Regions decode normalized geometry without replaci
            {"id":"old-rect","shape":"rect","rect":{"x":10,"y":20,"width":10,"height":10}}
          ]}
       ]}
-    ])");
-    for (const auto& room : document["definitions"]["rooms"])
-        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    ])")
+                             .value();
+    for (const auto& room : (document["definitions"]["rooms"]).array_range())
+        document["roomStageMounts"][room["id"].as<std::string>()] = jsoncons::json::array();
     document["roomStageMounts"]["start"] =
-        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+        noveltea::core::json_access::parse(
+            R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])")
+            .value();
 
     auto project = decode_compiled_project(document);
     REQUIRE(project);
@@ -717,13 +749,15 @@ TEST_CASE("Named planar Input Regions decode normalized geometry without replaci
     SECTION("out of range UV") { regions[0]["polygon"][1][0] = 1.1; }
     SECTION("self intersecting polygon")
     {
-        regions[0]["polygon"] = nlohmann::json::parse("[[0,0],[1,1],[0,1],[1,0]]");
+        regions[0]["polygon"] =
+            noveltea::core::json_access::parse("[[0,0],[1,1],[0,1],[1,0]]").value();
     }
     SECTION("negative tolerance") { regions[0]["hitTolerance"] = -1; }
-    SECTION("wrong geometry") { regions[0]["minimum"] = {0, 0, 0}; }
+    SECTION("wrong geometry") { regions[0]["minimum"] = jsoncons::json::array({0, 0, 0}); }
     SECTION("mixed singular and plural")
     {
-        document["stages"][0]["nodes"][1]["inputRegion"] = {{"shape", "bounds"}};
+        document["stages"][0]["nodes"][1]["inputRegion"] =
+            jsoncons::json::object({{"shape", "bounds"}});
     }
     CHECK_FALSE(decode_compiled_project(document));
 }
@@ -733,11 +767,11 @@ TEST_CASE("Indexed Input Regions require distinct nonzero keys and Nearest asset
 {
     auto document = fixture("minimal");
     const auto resources = fixture("resources");
-    auto image = resources["resources"]["assets"][4];
+    auto image = jsoncons::json(resources["resources"]["assets"][4]);
     REQUIRE(image["kind"] == "image");
     image["sampling"] = "nearest";
     document["resources"]["assets"].push_back(image);
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"cam","camera":{"projection":"canvas-2d"}},
         {"id":"visual","bounds":{"x":0,"y":0,"width":100,"height":100},
@@ -748,11 +782,14 @@ TEST_CASE("Indexed Input Regions require distinct nonzero keys and Nearest asset
             "alphaMask":{"kind":"asset","id":"image-main"}}
          ]}
       ]}
-    ])");
-    for (const auto& room : document["definitions"]["rooms"])
-        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    ])")
+                             .value();
+    for (const auto& room : (document["definitions"]["rooms"]).array_range())
+        document["roomStageMounts"][room["id"].as<std::string>()] = jsoncons::json::array();
     document["roomStageMounts"]["start"] =
-        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+        noveltea::core::json_access::parse(
+            R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])")
+            .value();
 
     auto project = decode_compiled_project(document);
     REQUIRE(project);
@@ -794,7 +831,7 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
     REQUIRE(image["kind"] == "image");
     image["sampling"] = "nearest";
     document["resources"]["assets"].push_back(image);
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"cam","camera":{"projection":"canvas-2d"}},
         {"id":"visual","bounds":{"x":0,"y":0,"width":100,"height":100},
@@ -808,11 +845,14 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
             "highlight":{"kind":"default"}}
          ]}
       ]}
-    ])");
-    for (const auto& room : document["definitions"]["rooms"])
-        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    ])")
+                             .value();
+    for (const auto& room : (document["definitions"]["rooms"]).array_range())
+        document["roomStageMounts"][room["id"].as<std::string>()] = jsoncons::json::array();
     document["roomStageMounts"]["start"] =
-        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+        noveltea::core::json_access::parse(
+            R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])")
+            .value();
 
     auto project = decode_compiled_project(document);
     REQUIRE(project);
@@ -835,7 +875,9 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
     SECTION("polygon highlight preserves mask identity")
     {
         node["inputRegions"][0]["shape"] = "polygon";
-        node["inputRegions"][0]["polygon"] = {{0, 0}, {1, 0}, {0, 1}};
+        node["inputRegions"][0]["polygon"] =
+            jsoncons::json::array({jsoncons::json::array({0, 0}), jsoncons::json::array({1, 0}),
+                                   jsoncons::json::array({0, 1})});
         const auto polygon = decode_compiled_project(document);
         REQUIRE(polygon);
         CHECK(polygon.value().feature_contract()->package_inclusion().region_highlight_masks ==
@@ -881,7 +923,7 @@ TEST_CASE(
     "[character][model]")
 {
     auto document = fixture("scene-program");
-    document["resources"]["assets"].push_back(nlohmann::json::parse(R"({
+    document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
       "id":"hero-model","kind":"model","path":"assets/.prepared-models/hero-model/model.ntpm",
       "aliases":[],
       "modelSpawn":{
@@ -902,9 +944,10 @@ TEST_CASE(
           }
         }]
       }
-    })"));
+    })")
+                                                  .value());
     auto& hero = document["definitions"]["characters"][0];
-    hero["profiles"].push_back(nlohmann::json::parse(R"({
+    hero["profiles"].push_back(noveltea::core::json_access::parse(R"({
       "id":"world","kind":"model-3d","asset":{"kind":"asset","id":"hero-model"},
       "scene":"Scene","roots":["Root"],"layerMasks":{"face":["Root"]},
       "defaultPoseId":"idle","poses":[{"id":"idle","clip":"Idle","morphWeights":{"Smile":0.5}}],
@@ -913,9 +956,12 @@ TEST_CASE(
           "morphWeights":{"Smile":1}},
         "speaking":{"clip":"Idle","layerMask":"face"}
       }
-    })"));
-    hero["expressions"][0]["profiles"].push_back(nlohmann::json::parse(
-        R"({"profileId":"world","morphWeights":{"Smile":0.25},"fadeMs":100})"));
+    })")
+                                   .value());
+    hero["expressions"][0]["profiles"].push_back(
+        noveltea::core::json_access::parse(
+            R"({"profileId":"world","morphWeights":{"Smile":0.25},"fadeMs":100})")
+            .value());
     const auto decoded = decode_compiled_project(document);
     if (!decoded)
         for (const auto& diagnostic : decoded.error())
@@ -940,14 +986,15 @@ TEST_CASE(
     CHECK(profile.poses.front().model->rate == 1);
     REQUIRE(character->expressions.front().profiles.back().model);
     CHECK(character->expressions.front().profiles.back().model->fade_ms == 100);
-    auto& wire_profile = hero["profiles"].back();
+    auto& wire_profile = (hero["profiles"]).at((hero["profiles"]).size() - 1);
     SECTION("Mixed blink targets")
     {
         wire_profile["automaticAnimations"]["blink"]["clip"] = "Idle";
     }
     SECTION("Unknown expression morph")
     {
-        hero["expressions"][0]["profiles"].back()["morphWeights"]["Missing"] = 1;
+        (hero["expressions"][0]["profiles"])
+            .at((hero["expressions"][0]["profiles"]).size() - 1)["morphWeights"]["Missing"] = 1;
     }
     SECTION("Invalid speech mask")
     {
@@ -955,7 +1002,7 @@ TEST_CASE(
     }
     SECTION("Layered fields in a Model Profile")
     {
-        wire_profile["layers"] = nlohmann::json::array();
+        wire_profile["layers"] = jsoncons::json::array();
     }
     CHECK_FALSE(decode_compiled_project(document));
 }
@@ -965,17 +1012,18 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
 {
     auto document = fixture("minimal");
     document["resources"]["assets"].push_back(
-        {{"id", "model-prop"},
-         {"kind", "model"},
-         {"path", "assets/.prepared-models/model-prop/model.ntpm"},
-         {"aliases", nlohmann::json::array()}});
-    document["resources"]["assets"].push_back({{"id", "model-image"},
-                                               {"kind", "image"},
-                                               {"path", "assets/images/prop.png"},
-                                               {"aliases", nlohmann::json::array()},
-                                               {"sampling", "nearest"},
-                                               {"width", 1},
-                                               {"height", 1}});
+        jsoncons::json::object({{"id", "model-prop"},
+                                {"kind", "model"},
+                                {"path", "assets/.prepared-models/model-prop/model.ntpm"},
+                                {"aliases", jsoncons::json::array()}}));
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "model-image"},
+                                {"kind", "image"},
+                                {"path", "assets/images/prop.png"},
+                                {"aliases", jsoncons::json::array()},
+                                {"sampling", "nearest"},
+                                {"width", 1},
+                                {"height", 1}}));
     auto raw_model = document;
     raw_model["resources"]["assets"][document["resources"]["assets"].size() - 2]["path"] =
         "assets/prop.glb";
@@ -983,7 +1031,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     auto unused = decode_compiled_project(document);
     REQUIRE(unused);
     CHECK_FALSE(unused.value().required_features().contains("model-3d"));
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"world","space":"world-3d","nodes":[
         {"id":"prop","model":{"asset":{"kind":"asset","id":"model-prop"},"scene":1,
           "roots":[2],"rootTransformMode":"stage-owned","ozzClipCount":0,
@@ -993,10 +1041,12 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
          "inputRegion":{"shape":"box","minimum":[0,0,0],"maximum":[1,1,1]}},
         {"id":"cam","camera":{"projection":"perspective-3d"}}
       ]}
-    ])");
-    document["roomStageMounts"] = nlohmann::json::parse(R"({
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
       "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
-    })");
+    })")
+                                      .value();
     auto project = decode_compiled_project(document);
     if (!project)
         for (const auto& error : project.error())
@@ -1019,7 +1069,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     SECTION("Spawn morph membership must cover the full scene catalog")
     {
         auto& asset = document["resources"]["assets"][document["resources"]["assets"].size() - 2];
-        asset["modelSpawn"] = nlohmann::json::parse(R"({
+        asset["modelSpawn"] = noveltea::core::json_access::parse(R"({
           "sourceRevision":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "defaultScene":0,"scenes":[{
             "name":"main","roots":[0,1],
@@ -1033,7 +1083,8 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
             "nodeMaterials":[{"node":0,"slots":[],"mesh":0},{"node":1,"slots":[],"mesh":1}],
             "rootKeys":{"head":0,"lashes":1},"textureKeys":{},"unlitMaterials":[]
           }]
-        })");
+        })")
+                                  .value();
         REQUIRE(decode_compiled_project(document));
         auto& nodes = asset["modelSpawn"]["scenes"][0]["nodeMaterials"];
         nodes[1].erase("mesh");
@@ -1047,18 +1098,19 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     {
         auto& attachment = raw["model"];
         attachment["ozzClipCount"] = 1;
-        attachment["playbackCatalog"] = nlohmann::json::parse(R"({
+        attachment["playbackCatalog"] = noveltea::core::json_access::parse(R"({
           "nodeCount":4,"writableNodes":[3],
           "morphChannels":[{"node":3,"target":0}],
           "morphKeys":{"blink":[{"node":3,"target":0}]},
           "clips":[{"duration":1,"channels":[],
                     "morphChannels":[{"node":3,"target":0}]}]
-        })");
+        })")
+                                            .value();
         auto morph = decode_compiled_project(document);
         REQUIRE(morph);
         CHECK(morph.value().required_features() == std::set<std::string>{"model-3d", "spatial-3d"});
         attachment["playbackCatalog"]["clips"][0]["channels"].push_back(
-            {{"node", 3}, {"property", "translation"}});
+            jsoncons::json::object({{"node", 3}, {"property", "translation"}}));
         auto mixed = decode_compiled_project(document);
         REQUIRE(mixed);
         CHECK(mixed.value().required_features() ==
@@ -1066,16 +1118,16 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     }
     SECTION("An unmounted static subtree requires every evaluator in its Asset")
     {
-        document["roomStageMounts"]["start"] = nlohmann::json::array();
+        document["roomStageMounts"]["start"] = jsoncons::json::array();
         raw["model"]["ozzClipCount"] = 1;
-        raw["model"]["excludedClips"] = {0};
+        raw["model"]["excludedClips"] = jsoncons::json::array({0});
         auto mixed = decode_compiled_project(document);
         REQUIRE(mixed);
         CHECK(mixed.value().required_features() ==
               std::set<std::string>{"model-3d", "model-3d-ozz", "spatial-3d"});
         CHECK(mixed.value().feature_contract()->missing_compiled_features(
                   {"model-3d", "spatial-3d"}) == std::set<std::string>{"model-3d-ozz"});
-        raw["model"]["excludedClips"] = {1};
+        raw["model"]["excludedClips"] = jsoncons::json::array({1});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("Reject missing and inconsistent Asset metadata")
@@ -1085,13 +1137,14 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         copy["model"]["ozzClipCount"] = 1;
         document["stages"][0]["nodes"].push_back(copy);
         CHECK_FALSE(decode_compiled_project(document));
-        document["stages"][0]["nodes"].erase(2);
+        (document["stages"][0]["nodes"])
+            .erase((document["stages"][0]["nodes"]).array_range().begin() + (2));
         document["stages"][0]["nodes"][0]["model"].erase("ozzClipCount");
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("Conflicting drawable")
     {
-        raw["mesh"] = {{"primitive", "box"}};
+        raw["mesh"] = jsoncons::json::object({{"primitive", "box"}});
         const auto rejected = decode_compiled_project(document);
         REQUIRE_FALSE(rejected);
         CHECK(has_code(rejected.error(), "model.drawable_conflict"));
@@ -1106,22 +1159,26 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     SECTION("Reject retired matrix override shape")
     {
         raw["model"]["nodeOverrides"][0].erase("position");
-        raw["model"]["nodeOverrides"][0]["local"] = {1, 0, 0, 0, 0, 1, 0, 0,
-                                                     0, 0, 1, 0, 4, 5, 6, 1};
+        raw["model"]["nodeOverrides"][0]["local"] =
+            jsoncons::json::array({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 5, 6, 1});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("Model Motion Track targets bind to writable imported nodes")
     {
-        raw["model"]["nodeKeys"] = {{"door-binding", 3}, {"Door", 3}, {"Root", 2}};
+        raw["model"]["nodeKeys"] =
+            jsoncons::json::object({{"door-binding", 3}, {"Door", 3}, {"Root", 2}});
         raw["model"]["playbackCatalog"] =
-            nlohmann::json::parse(R"({"nodeCount":4,"writableNodes":[3],"clips":[]})");
-        raw["motion"] =
-            nlohmann::json::parse(R"({"track":{"kind":"motion-track","id":"open-door"}})");
-        document["motionTracks"] = nlohmann::json::parse(R"([
+            noveltea::core::json_access::parse(R"({"nodeCount":4,"writableNodes":[3],"clips":[]})")
+                .value();
+        raw["motion"] = noveltea::core::json_access::parse(
+                            R"({"track":{"kind":"motion-track","id":"open-door"}})")
+                            .value();
+        document["motionTracks"] = noveltea::core::json_access::parse(R"([
           {"id":"open-door","durationMs":1000,"root":{"type":"keyframes",
            "durationMs":1000,"target":"self","modelNode":"door-binding","property":"position",
            "frames":[{"timeMs":0,"value":[0,0,0]},{"timeMs":1000,"value":[1,0,0]}]}}
-        ])");
+        ])")
+                                       .value();
         const auto bound = decode_compiled_project(document);
         if (!bound)
             for (const auto& error : bound.error())
@@ -1137,12 +1194,17 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     }
     SECTION("Compiled Model node identities are asset-global")
     {
-        raw["model"]["roots"] = {599};
+        raw["model"]["roots"] = jsoncons::json::array({599});
         raw["model"]["nodeOverrides"][0]["node"] = 600;
-        raw["model"]["nodeKeys"] = {{"door", 600}, {"root", 599}};
+        raw["model"]["nodeKeys"] = jsoncons::json::object({{"door", 600}, {"root", 599}});
         raw["model"]["playbackCatalog"] =
-            nlohmann::json::parse(R"({"nodeCount":601,"writableNodes":[600],"clips":[]})");
-        raw["model"]["playbackCatalog"]["nodeParents"][600] = 599;
+            noveltea::core::json_access::parse(
+                R"({"nodeCount":601,"writableNodes":[600],"clips":[]})")
+                .value();
+        auto node_parents = jsoncons::json::array();
+        node_parents.resize(601, jsoncons::json(nullptr));
+        node_parents[600] = 599;
+        raw["model"]["playbackCatalog"]["nodeParents"] = std::move(node_parents);
         raw["inputRegion"]["modelNode"] = "door";
         const auto decoded = decode_compiled_project(document);
         if (!decoded)
@@ -1154,9 +1216,11 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     }
     SECTION("Tracked regions resolve explicit geometry and reject ambient ancestors")
     {
-        raw["model"]["nodeKeys"] = {{"handle", 3}, {"root", 2}};
-        raw["model"]["playbackCatalog"] = nlohmann::json::parse(
-            R"({"nodeCount":4,"writableNodes":[3],"nodeParents":[null,null,null,2],"clips":[]})");
+        raw["model"]["nodeKeys"] = jsoncons::json::object({{"handle", 3}, {"root", 2}});
+        raw["model"]["playbackCatalog"] =
+            noveltea::core::json_access::parse(
+                R"({"nodeCount":4,"writableNodes":[3],"nodeParents":[null,null,null,2],"clips":[]})")
+                .value();
         raw["inputRegion"]["modelNode"] = "handle";
         const auto tracked = decode_compiled_project(document);
         REQUIRE(tracked);
@@ -1172,9 +1236,12 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         CHECK_FALSE(decode_compiled_project(document));
         raw["model"]["playbackCatalog"]["nodeParents"][2] = nullptr;
         raw["model"]["ozzClipCount"] = 1;
-        raw["model"]["playbackCatalog"]["clips"] = nlohmann::json::parse(
-            R"([{"duration":2,"channels":[{"node":3,"property":"translation"}]}])");
-        raw["model"]["clips"] = nlohmann::json::parse(R"([{"clip":0,"clock":"ambient"}])");
+        raw["model"]["playbackCatalog"]["clips"] =
+            noveltea::core::json_access::parse(
+                R"([{"duration":2,"channels":[{"node":3,"property":"translation"}]}])")
+                .value();
+        raw["model"]["clips"] =
+            noveltea::core::json_access::parse(R"([{"clip":0,"clock":"ambient"}])").value();
         const auto rejected = decode_compiled_project(document);
         REQUIRE_FALSE(rejected);
         CHECK(has_code(rejected.error(), "model.ambient_tracked_region"));
@@ -1185,7 +1252,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     }
     SECTION("Duplicate roots")
     {
-        raw["model"]["roots"] = {2, 2};
+        raw["model"]["roots"] = jsoncons::json::array({2, 2});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("Wrong asset kind")
@@ -1212,12 +1279,13 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     }
     SECTION("Composition expanded into Canvas")
     {
-        document["compositions"] = nlohmann::json::array(
-            {{{"id", "model-composition"}, {"nodes", nlohmann::json::array({raw})}}});
-        document["stages"][0]["nodes"] = nlohmann::json::parse(R"([
+        document["compositions"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "model-composition"}, {"nodes", jsoncons::json::array({raw})}})});
+        document["stages"][0]["nodes"] = noveltea::core::json_access::parse(R"([
           {"id":"instance","composition":{"kind":"composition","id":"model-composition"}},
           {"id":"cam","camera":{"projection":"perspective-3d"}}
-        ])");
+        ])")
+                                             .value();
         REQUIRE(decode_compiled_project(document));
         document["stages"][0]["space"] = "canvas-2d";
         document["stages"][0]["nodes"][1]["camera"]["projection"] = "canvas-2d";
@@ -1229,16 +1297,18 @@ TEST_CASE("Compiled World3D lighting validates kind bounds and expanded space",
           "[spatial][lighting]")
 {
     auto document = fixture("minimal");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"world","space":"world-3d","toneMapping":"reinhard","nodes":[
         {"id":"cam","camera":{"projection":"perspective-3d"}},
         {"id":"box","mesh":{"primitive":"box","castShadows":false,"receiveShadows":false}},
         {"id":"lamp","light":{"kind":"spot","castShadows":true,"range":20,"innerConeAngleDeg":15}}
       ]}
-    ])");
-    document["roomStageMounts"] = nlohmann::json::parse(R"({
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
       "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
-    })");
+    })")
+                                      .value();
     auto decoded = decode_compiled_project(document);
     REQUIRE(decoded);
     const auto& stage = decoded.value().spatial()->stages.at(StageId::create("world").value());
@@ -1264,19 +1334,23 @@ TEST_CASE("Compiled World3D lighting validates kind bounds and expanded space",
     {
         document["stages"][0]["space"] = "canvas-2d";
         document["stages"][0]["nodes"] =
-            nlohmann::json::parse(R"([{"id":"cam","camera":{"projection":"canvas-2d"}}])");
+            noveltea::core::json_access::parse(
+                R"([{"id":"cam","camera":{"projection":"canvas-2d"}}])")
+                .value();
     }
     SECTION("Canvas composition with Light")
     {
         document["stages"][0]["space"] = "canvas-2d";
         document["stages"][0].erase("toneMapping");
-        document["stages"][0]["nodes"] = nlohmann::json::parse(R"([
+        document["stages"][0]["nodes"] = noveltea::core::json_access::parse(R"([
             {"id":"cam","camera":{"projection":"canvas-2d"}},
             {"id":"instance","composition":{"kind":"composition","id":"lighting"}}
-        ])");
-        document["compositions"] = nlohmann::json::parse(R"([
+        ])")
+                                             .value();
+        document["compositions"] = noveltea::core::json_access::parse(R"([
             {"id":"lighting","nodes":[{"id":"lamp","light":{"kind":"hemisphere"}}]}
-        ])");
+        ])")
+                                       .value();
     }
     CHECK_FALSE(decode_compiled_project(document));
 }
@@ -1284,15 +1358,17 @@ TEST_CASE("Compiled World3D lighting validates kind bounds and expanded space",
 TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "[spatial]")
 {
     auto document = fixture("minimal");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"world","space":"world-3d","nodes":[
         {"id":"cam","camera":{"projection":"perspective-3d","fovDeg":50}},
         {"id":"box","mesh":{"primitive":"box"}}
       ]}
-    ])");
-    document["roomStageMounts"] = nlohmann::json::parse(R"({
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
       "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
-    })");
+    })")
+                                      .value();
     const auto stage_id = StageId::create("world").value();
     const auto room_id = RoomId::create("start").value();
     auto project = decode_compiled_project(document);
@@ -1326,7 +1402,7 @@ TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "
     }
     SECTION("a distinct alias cannot duplicate a continuous Stage")
     {
-        auto mount = document["roomStageMounts"]["start"][0];
+        auto mount = jsoncons::json(document["roomStageMounts"]["start"][0]);
         mount["slotId"] = "second";
         document["roomStageMounts"]["start"].push_back(mount);
         project = decode_compiled_project(document);
@@ -1352,21 +1428,24 @@ TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "
 TEST_CASE("Compiled Room region bindings require unique neutral occurrence addresses", "[spatial]")
 {
     auto document = fixture("minimal");
-    document["stages"] = nlohmann::json::parse(R"([
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"cam","camera":{"projection":"canvas-2d"}},
         {"id":"panel","composition":{"kind":"composition","id":"panel"}}
       ]}
-    ])");
-    document["compositions"] = nlohmann::json::parse(R"([
+    ])")
+                             .value();
+    document["compositions"] = noveltea::core::json_access::parse(R"([
       {"id":"panel","nodes":[{"id":"leaf","bounds":{"x":0,"y":0,"width":10,"height":10},
         "inputRegions":[{"id":"touch","shape":"bounds"}]}]}
-    ])");
-    document["roomStageMounts"] = nlohmann::json::parse(R"({
+    ])")
+                                   .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
       "start":[{"slotId":"main","stage":{"kind":"stage","id":"canvas"},"regionBindings":[
         {"node":{"compositionInstances":[["panel"]],"terminal":["leaf"]},"regionId":"touch","target":{"kind":"none"}}
       ]}]
-    })");
+    })")
+                                      .value();
     const auto accepted = decode_compiled_project(document);
     REQUIRE(accepted);
     const auto room = RoomId::create("start").value();
@@ -1374,7 +1453,7 @@ TEST_CASE("Compiled Room region bindings require unique neutral occurrence addre
         accepted.value().spatial()->room_mounts.find(room)->second.front().region_bindings.size() ==
         1);
     auto& bindings = document["roomStageMounts"]["start"][0]["regionBindings"];
-    SECTION("duplicate address") { bindings.push_back(bindings.front()); }
+    SECTION("duplicate address") { bindings.push_back((bindings).at(0)); }
     SECTION("missing region") { bindings[0]["regionId"] = "missing"; }
     SECTION("missing Composition occurrence")
     {
@@ -1382,7 +1461,7 @@ TEST_CASE("Compiled Room region bindings require unique neutral occurrence addre
     }
     SECTION("missing exit")
     {
-        bindings[0]["target"] = {{"kind", "exit"}, {"exitId", "missing"}};
+        bindings[0]["target"] = jsoncons::json::object({{"kind", "exit"}, {"exitId", "missing"}});
         const auto rejected = decode_compiled_project(document);
         REQUIRE_FALSE(rejected);
         CHECK(has_code(rejected.error(), "spatial.invalid_region_target"));
@@ -1396,23 +1475,27 @@ TEST_CASE("Compiled Room region bindings require unique neutral occurrence addre
 TEST_CASE("Compiled Composition contracts decode and reject private overrides", "[spatial]")
 {
     auto document = fixture("minimal");
-    document["compositions"] = nlohmann::json::parse(R"([
+    document["compositions"] = noveltea::core::json_access::parse(R"([
       {"id":"component","inputs":{"offset":{"type":"vec3","default":[1,2,0]},
          "shown":{"type":"boolean","default":true}},
        "signals":{"selected":{"shown":{"type":"boolean"}}},
        "nodes":[{"id":"body","bindings":{"transform.position":"offset","visible":"shown"},
           "inputRegion":{"shape":"bounds","signal":{"name":"selected",
              "payload":{"shown":{"input":"shown"}}}}}]}
-    ])");
-    document["stages"] = nlohmann::json::parse(R"([
+    ])")
+                                   .value();
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
          {"id":"mount","composition":{"kind":"composition","id":"component"},
           "inputs":{"shown":false}}]}
-    ])");
-    for (const auto& room : document["definitions"]["rooms"])
-        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    ])")
+                             .value();
+    for (const auto& room : (document["definitions"]["rooms"]).array_range())
+        document["roomStageMounts"][room["id"].as<std::string>()] = jsoncons::json::array();
     document["roomStageMounts"]["start"] =
-        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+        noveltea::core::json_access::parse(
+            R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])")
+            .value();
 
     auto project = decode_compiled_project(document);
     REQUIRE(project);
@@ -1427,8 +1510,8 @@ TEST_CASE("Compiled Composition contracts decode and reject private overrides", 
     }));
     // Wire record order is not a semantic constraint. The domain sorts IDs,
     // but errors still identify the actual offending wire array position.
-    document["stages"].push_back(
-        {{"id", "before"}, {"space", "canvas-2d"}, {"nodes", nlohmann::json::array()}});
+    document["stages"].push_back(jsoncons::json::object(
+        {{"id", "before"}, {"space", "canvas-2d"}, {"nodes", jsoncons::json::array()}}));
     project = decode_compiled_project(document);
     REQUIRE_FALSE(project);
     CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
@@ -1436,7 +1519,8 @@ TEST_CASE("Compiled Composition contracts decode and reject private overrides", 
     }));
     document["stages"][0]["nodes"][0]["inputs"].erase("body.visible");
     document["compositions"][0]["inputs"]["shown"]["default"] = "not a boolean";
-    document["compositions"].push_back({{"id", "before"}, {"nodes", nlohmann::json::array()}});
+    document["compositions"].push_back(
+        jsoncons::json::object({{"id", "before"}, {"nodes", jsoncons::json::array()}}));
     project = decode_compiled_project(document);
     REQUIRE_FALSE(project);
     CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
@@ -1448,21 +1532,23 @@ TEST_CASE("Compiled Controller resources reject absent and wrong-kind dependenci
           "[spatial][stage][controller]")
 {
     auto document = fixture("resources");
-    const auto controller_stage = nlohmann::json::parse(R"([
+    const auto controller_stage = noveltea::core::json_access::parse(R"([
       {"id":"controller-stage","space":"canvas-2d","nodes":[{"id":"root",
        "controller":{"script":{"kind":"script","id":"inline-module"},
          "dependencies":{"assets":[{"kind":"asset","id":"binary-blob"}]},
          "inferredDependencies":{"assets":[{"kind":"asset","id":"image-main"}],
                                   "audio":[{"kind":"asset","id":"audio-voice"}]},
          "requiresSpatial3D":true}}]}
-    ])");
-    document["stages"].push_back(controller_stage.front());
+    ])")
+                                      .value();
+    document["stages"].push_back((controller_stage).at(0));
     auto project = decode_compiled_project(document);
     REQUIRE(project);
     CHECK(project.value().required_features().contains("spatial-3d"));
     const auto& graph = *project.value().feature_contract();
     CHECK(graph.package_inclusion().resources.contains(AssetId::create("binary-blob").value()));
-    auto& controller = document["stages"].back()["nodes"][0]["controller"];
+    auto& controller =
+        (document["stages"]).at((document["stages"]).size() - 1)["nodes"][0]["controller"];
     SECTION("Unknown script module") { controller["script"]["id"] = "missing-module"; }
     SECTION("Unknown inferred image")
     {
@@ -1483,13 +1569,14 @@ TEST_CASE("Compiled Controller resources reject absent and wrong-kind dependenci
     SECTION("Missing explicit Stage dependency")
     {
         controller["dependencies"]["stages"] =
-            nlohmann::json::parse(R"([{"kind":"stage","id":"absent-stage"}])");
+            noveltea::core::json_access::parse(R"([{"kind":"stage","id":"absent-stage"}])").value();
     }
     SECTION("Duplicate activity owners")
     {
-        controller["activityContract"] = nlohmann::json::parse(R"({"outcomes":{"complete":{}}})");
-        document["stages"].back()["nodes"].push_back(
-            {{"id", "second"}, {"controller", controller}});
+        controller["activityContract"] =
+            noveltea::core::json_access::parse(R"({"outcomes":{"complete":{}}})").value();
+        document["stages"][document["stages"].size() - 1]["nodes"].push_back(
+            jsoncons::json::object({{"id", "second"}, {"controller", controller}}));
     }
     CHECK_FALSE(decode_compiled_project(document));
 }
@@ -1497,7 +1584,7 @@ TEST_CASE("Compiled Controller resources reject absent and wrong-kind dependenci
 TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly", "[spatial]")
 {
     auto document = fixture("minimal");
-    const auto track = nlohmann::json::parse(R"({
+    const auto track = noveltea::core::json_access::parse(R"({
       "id":"bob","durationMs":1000,"loop":"ping-pong","blend":"additive",
       "markers":[{"timeMs":500,"name":"middle","payload":true},
                  {"timeMs":501,"name":"integer","payload":9007199254740993},
@@ -1505,22 +1592,27 @@ TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly
                  {"timeMs":503,"name":"fraction","payload":1.25}],
       "root":{"type":"keyframes","durationMs":1000,"target":"self",
         "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
-        {"timeMs":1000,"value":[0,4,0]}]}})");
-    document["motionTracks"] = nlohmann::json::array({track});
-    document["stages"] = nlohmann::json::parse(R"([
+        {"timeMs":1000,"value":[0,4,0]}]}})")
+                           .value();
+    document["motionTracks"] = jsoncons::json::array({track});
+    document["stages"] = noveltea::core::json_access::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[{"id":"body"}]}
-    ])");
-    for (const auto& room : document["definitions"]["rooms"])
-        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    ])")
+                             .value();
+    for (const auto& room : document["definitions"]["rooms"].array_range())
+        document["roomStageMounts"][room["id"].as<std::string>()] = jsoncons::json::array();
     document["roomStageMounts"]["start"] =
-        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+        noveltea::core::json_access::parse(
+            R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])")
+            .value();
 
     auto inline_track = track;
-    inline_track["root"]["target"] = nlohmann::json::array({"body"});
-    document["stages"][0]["motionTracks"] = nlohmann::json::array({inline_track});
+    inline_track["root"]["target"] = jsoncons::json::array({"body"});
+    document["stages"][0]["motionTracks"] = jsoncons::json::array({inline_track});
     document["compositions"] =
-        nlohmann::json::parse(R"([{"id":"component","nodes":[{"id":"body"}]}])");
-    document["compositions"][0]["motionTracks"] = nlohmann::json::array({inline_track});
+        noveltea::core::json_access::parse(R"([{"id":"component","nodes":[{"id":"body"}]}])")
+            .value();
+    document["compositions"][0]["motionTracks"] = jsoncons::json::array({inline_track});
     auto project = decode_compiled_project(document);
     REQUIRE(project);
     REQUIRE(project.value().spatial());
@@ -1550,7 +1642,7 @@ TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly
     REQUIRE_FALSE(invalid);
     CHECK(has_code(invalid.error(), "motion.invalid_keyframes"));
     document["motionTracks"][0] = track;
-    document["stages"][0]["motionTracks"][0]["root"]["target"] = nlohmann::json::array({"missing"});
+    document["stages"][0]["motionTracks"][0]["root"]["target"] = jsoncons::json::array({"missing"});
     invalid = decode_compiled_project(document);
     REQUIRE_FALSE(invalid);
     CHECK(has_code(invalid.error(), "motion.missing_target"));
@@ -1566,26 +1658,30 @@ TEST_CASE("compiled Material integers preserve the exact float-backed ABI bounda
     const auto project_with_int = [](std::int64_t value) {
         auto document = fixture("scene-program");
         auto& interfaces = document["resources"]["materialInterfaces"];
-        auto material = std::ranges::find_if(interfaces, [](const auto& entry) {
-            return entry["id"] == "scene-postprocess-material";
-        });
-        REQUIRE(material != interfaces.end());
-        (*material)["parameters"].push_back(
-            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}});
+        auto material = std::ranges::find_if(
+            interfaces.array_range().begin(), interfaces.array_range().end(),
+            [](const auto& entry) { return entry["id"] == "scene-postprocess-material"; });
+        REQUIRE((material != interfaces.array_range().end()));
+        (*material)["parameters"].push_back(jsoncons::json::object(
+            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}}));
 
         auto& scenes = document["definitions"]["scenes"];
-        auto scene = std::ranges::find_if(
-            scenes, [](const auto& entry) { return entry["id"] == "opening"; });
-        REQUIRE(scene != scenes.end());
+        auto scene =
+            std::ranges::find_if(scenes.array_range().begin(), scenes.array_range().end(),
+                                 [](const auto& entry) { return entry["id"] == "opening"; });
+        REQUIRE((scene != scenes.array_range().end()));
         auto& events = (*scene)["program"]["events"];
-        auto event = std::ranges::find_if(events, [](const auto& entry) {
-            return entry["instruction"]["id"] == "postprocess-add";
-        });
-        REQUIRE(event != events.end());
-        (*event)["instruction"]["materialParameters"].push_back(
+        auto event = std::ranges::find_if(
+            events.array_range().begin(), events.array_range().end(),
+            [](const auto& entry) { return entry["instruction"]["id"] == "postprocess-add"; });
+        REQUIRE((event != events.array_range().end()));
+        (*event)["instruction"]["materialParameters"].push_back(jsoncons::json::object(
             {{"name", "u_index"},
              {"type", "int"},
-             {"source", {{"kind", "literal"}, {"value", {{"type", "int"}, {"value", value}}}}}});
+             {"source",
+              jsoncons::json::object(
+                  {{"kind", "literal"},
+                   {"value", jsoncons::json::object({{"type", "int"}, {"value", value}})}})}}));
         return document;
     };
 
@@ -1600,7 +1696,7 @@ TEST_CASE("compiled Material integers preserve the exact float-backed ABI bounda
 TEST_CASE("compiled project settings require the current interaction presentation contract")
 {
     auto document = fixture("minimal");
-    REQUIRE_FALSE(document.is_discarded());
+
     REQUIRE(document["settings"].erase("interaction") == 1);
 
     auto result = decode_compiled_project(document, "missing-interaction-settings.json");
@@ -1611,25 +1707,27 @@ TEST_CASE("Room Transition Material declarations retain their author sampler dep
           "[room-navigation][transition-material]")
 {
     auto document = fixture("minimal");
-    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
-                                               {"id", "rule"},
-                                               {"kind", "image"},
-                                               {"path", "assets/rule.png"},
-                                               {"sampling", "linear"},
-                                               {"width", 2},
-                                               {"height", 1}});
-    document["resources"]["materialInterfaces"].push_back(
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"id", "rule"},
+                                {"kind", "image"},
+                                {"path", "assets/rule.png"},
+                                {"sampling", "linear"},
+                                {"width", 2},
+                                {"height", 1}}));
+    document["resources"]["materialInterfaces"].push_back(jsoncons::json::object(
         {{"id", "wipe"},
          {"role", "transition"},
-         {"parameters", nlohmann::json::array()},
-         {"textureAssets", {{{"kind", "asset"}, {"id", "rule"}}}}});
-    document["settings"]["roomNavigationTransition"] = {
-        {"kind", "material"},
-        {"durationMs", 300},
-        {"color", nullptr},
-        {"skippable", true},
-        {"material", {{"kind", "material"}, {"id", "wipe"}}},
-        {"easing", "ease-in-out"}};
+         {"parameters", jsoncons::json::array()},
+         {"textureAssets",
+          jsoncons::json::array({jsoncons::json::object({{"kind", "asset"}, {"id", "rule"}})})}}));
+    document["settings"]["roomNavigationTransition"] = jsoncons::json::object(
+        {{"kind", "material"},
+         {"durationMs", 300},
+         {"color", nullptr},
+         {"skippable", true},
+         {"material", jsoncons::json::object({{"kind", "material"}, {"id", "wipe"}})},
+         {"easing", "ease-in-out"}});
     const auto project = decode_compiled_project(document);
     if (!project)
         for (const auto& issue : project.error())
@@ -1760,7 +1858,7 @@ TEST_CASE("compiled project Message localization boundary is canonical and close
     {
         auto document = fixture("comprehensive");
         document["localization"]["catalogs"][1]["entries"].push_back(
-            {{"messageId", 99}, {"value", "Unknown"}});
+            jsoncons::json::object({{"messageId", 99}, {"value", "Unknown"}}));
         const auto result = decode_compiled_project(document, "unknown-target-message.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.unresolved_message"));
@@ -1770,7 +1868,7 @@ TEST_CASE("compiled project Message localization boundary is canonical and close
     {
         auto document = fixture("comprehensive");
         document["localization"]["catalogs"].push_back(
-            {{"locale", "de"}, {"entries", nlohmann::json::array()}});
+            jsoncons::json::object({{"locale", "de"}, {"entries", jsoncons::json::array()}}));
         const auto result = decode_compiled_project(document, "undeclared-catalog-locale.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.unresolved_localization"));
@@ -1807,20 +1905,20 @@ TEST_CASE("compiled project Interactable Instance boundary is strict within the 
     SECTION("retired Item top-level collections are not aliases")
     {
         auto document = fixture("minimal");
-        document["definitions"]["itemDefinitions"] = nlohmann::json::array();
+        document["definitions"]["itemDefinitions"] = jsoncons::json::array();
         auto item_definitions = decode_shared_project(document, "retired-item-definitions.json");
         REQUIRE_FALSE(item_definitions);
 
         document = fixture("minimal");
-        document["itemStacks"] = nlohmann::json::array();
+        document["itemStacks"] = jsoncons::json::array();
         auto item_stacks = decode_shared_project(document, "retired-item-stacks.json");
         REQUIRE_FALSE(item_stacks);
     }
     SECTION("definition-owned mutable state is not accepted")
     {
-        auto document = fixture("minimal");
-        document["definitions"]["interactables"][0]["initialState"] = {{"enabled", true},
-                                                                       {"visible", true}};
+        auto document = fixture("comprehensive");
+        document["definitions"]["interactables"][0]["initialState"] =
+            jsoncons::json::object({{"enabled", true}, {"visible", true}});
         auto result = decode_shared_project(document, "retired-interactable-initial-state.json");
         REQUIRE_FALSE(result);
     }
@@ -1830,13 +1928,13 @@ TEST_CASE("compiled Scene boundary rejects the superseded same-version wire shap
 {
     auto document = fixture("scene-program");
     auto& scene = document["definitions"]["scenes"][1];
-    const auto stage = scene["stage"];
-    const auto events = scene["program"]["events"];
+    const auto stage = jsoncons::json(scene["stage"]);
+    const auto events = jsoncons::json(scene["program"]["events"]);
     scene.erase("stage");
     scene["defaultBackground"] = stage["background"];
     scene["defaultLayout"] = stage["layout"];
-    scene["program"] = {{"instructions", nlohmann::json::array()}};
-    for (const auto& event : events)
+    scene["program"] = jsoncons::json::object({{"instructions", jsoncons::json::array()}});
+    for (const auto& event : events.array_range())
         scene["program"]["instructions"].push_back(event["instruction"]);
 
     const auto result = decode_shared_project(document, "stale-scene-wire.json");
@@ -1849,7 +1947,7 @@ TEST_CASE("compiled Scene boundary rejects the retired continuation field at the
     auto document = fixture("scene-program");
     auto& scene = document["definitions"]["scenes"][1];
     scene.erase("terminal");
-    scene["continuation"] = {{"kind", "end"}};
+    scene["continuation"] = jsoncons::json::object({{"kind", "end"}});
 
     const auto result = decode_shared_project(document, "retired-scene-continuation.json");
     REQUIRE_FALSE(result);
@@ -1876,35 +1974,37 @@ TEST_CASE("compiled Scene boundary rejects detached targets that await foregroun
     REQUIRE(closing["id"] == "closing");
     REQUIRE(opening["id"] == "opening");
 
-    closing["program"]["events"] = nlohmann::json::array(
-        {{{"id", "await-background"},
-          {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 100}}},
-          {"completionDependencies", nlohmann::json::array()},
-          {"instruction",
-           {{"id", "await-background"},
-            {"kind", "set-background"},
-            {"owner", "invocation"},
-            {"asset", nullptr},
-            {"material", nullptr},
-            {"color", "#000000"},
-            {"fit", "cover"},
-            {"transition", "fade"},
-            {"durationMs", 100},
-            {"waitForCompletion", true},
-            {"skippable", true}}}}});
-    closing["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
-    opening["program"]["events"] = nlohmann::json::array(
-        {{{"id", "detached"},
-          {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-          {"completionDependencies", nlohmann::json::array()},
-          {"instruction",
-           {{"id", "detached"},
-            {"kind", "start-detached-scene"},
-            {"autosaveSafePoint", false},
-            {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-            {"inputs", nlohmann::json::array()},
-            {"owner", "flow"}}}}});
-    opening["terminal"] = {{"kind", "complete-game"}};
+    closing["program"]["events"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "await-background"},
+         {"timeline",
+          jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 100}})},
+         {"completionDependencies", jsoncons::json::array()},
+         {"instruction", jsoncons::json::object({{"id", "await-background"},
+                                                 {"kind", "set-background"},
+                                                 {"owner", "invocation"},
+                                                 {"asset", nullptr},
+                                                 {"material", nullptr},
+                                                 {"color", "#000000"},
+                                                 {"fit", "cover"},
+                                                 {"transition", "fade"},
+                                                 {"durationMs", 100},
+                                                 {"waitForCompletion", true},
+                                                 {"skippable", true}})}})});
+    closing["terminal"] = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
+    opening["program"]["events"] = jsoncons::json::array({jsoncons::json::object(
+        {{"id", "detached"},
+         {"timeline",
+          jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+         {"completionDependencies", jsoncons::json::array()},
+         {"instruction",
+          jsoncons::json::object(
+              {{"id", "detached"},
+               {"kind", "start-detached-scene"},
+               {"autosaveSafePoint", false},
+               {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+               {"inputs", jsoncons::json::array()},
+               {"owner", "flow"}})}})});
+    opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
 
     auto result = noveltea::core::decode_compiled_project(document, "unsafe-detached-scene.json");
     REQUIRE_FALSE(result);
@@ -1917,27 +2017,32 @@ TEST_CASE("compiled Scene boundary rejects detached targets that await foregroun
         auto& directed_opening = directed["definitions"]["scenes"][1];
         REQUIRE(directed_closing["id"] == "closing");
         REQUIRE(directed_opening["id"] == "opening");
-        directed_closing["program"]["events"] = nlohmann::json::array(
-            {{{"id", "change-room"},
-              {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-              {"completionDependencies", nlohmann::json::array()},
-              {"instruction",
-               {{"id", "change-room"},
-                {"kind", "directed-room-change"},
-                {"room", {{"kind", "room"}, {"id", "hall"}}}}}}});
-        directed_closing["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
-        directed_opening["program"]["events"] = nlohmann::json::array(
-            {{{"id", "detached"},
-              {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
-              {"completionDependencies", nlohmann::json::array()},
-              {"instruction",
-               {{"id", "detached"},
-                {"kind", "start-detached-scene"},
-                {"autosaveSafePoint", false},
-                {"scene", {{"kind", "scene"}, {"id", "closing"}}},
-                {"inputs", nlohmann::json::array()},
-                {"owner", "flow"}}}}});
-        directed_opening["terminal"] = {{"kind", "complete-game"}};
+        directed_closing["program"]["events"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "change-room"},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+             {"completionDependencies", jsoncons::json::array()},
+             {"instruction",
+              jsoncons::json::object(
+                  {{"id", "change-room"},
+                   {"kind", "directed-room-change"},
+                   {"room", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})}})}})});
+        directed_closing["terminal"] =
+            jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
+        directed_opening["program"]["events"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "detached"},
+             {"timeline",
+              jsoncons::json::object({{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+             {"completionDependencies", jsoncons::json::array()},
+             {"instruction",
+              jsoncons::json::object(
+                  {{"id", "detached"},
+                   {"kind", "start-detached-scene"},
+                   {"autosaveSafePoint", false},
+                   {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "closing"}})},
+                   {"inputs", jsoncons::json::array()},
+                   {"owner", "flow"}})}})});
+        directed_opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
 
         auto directed_result =
             noveltea::core::decode_compiled_project(directed, "unsafe-detached-room-change.json");
@@ -2136,20 +2241,31 @@ TEST_CASE("compiled project decoder retains specialized programs and scoped nest
         auto* selectors =
             path_member(document, {"definitions", "verbs", "4", "slots", "0", "selectors"});
         REQUIRE(selectors != nullptr);
-        *selectors = nlohmann::json::array(
-            {{{"kind", "any-subject"}},
-             {{"kind", "family"}, {"family", "interactable"}},
-             {{"kind", "trait"}, {"trait", {{"kind", "trait"}, {"id", "feature-enabled"}}}},
-             {{"kind", "interactable-definition"},
-              {"interactableDefinition", {{"kind", "interactable-definition"}, {"id", "key"}}}},
-             {{"kind", "interactable-feature"},
-              {"interactableDefinition", {{"kind", "interactable-definition"}, {"id", "key"}}},
-              {"featureId", "surface"}},
-             {{"kind", "qualified-pattern"}, {"family", "interactable"}, {"pattern", "key*"}},
-             {{"kind", "exact"},
-              {"subject",
-               {{"kind", "interactable"},
-                {"interactable", {{"kind", "interactable"}, {"id", "key"}}}}}}});
+        *selectors = jsoncons::json::array(
+            {jsoncons::json::object({{"kind", "any-subject"}}),
+             jsoncons::json::object({{"kind", "family"}, {"family", "interactable"}}),
+             jsoncons::json::object(
+                 {{"kind", "trait"},
+                  {"trait",
+                   jsoncons::json::object({{"kind", "trait"}, {"id", "feature-enabled"}})}}),
+             jsoncons::json::object(
+                 {{"kind", "interactable-definition"},
+                  {"interactableDefinition",
+                   jsoncons::json::object({{"kind", "interactable-definition"}, {"id", "key"}})}}),
+             jsoncons::json::object(
+                 {{"kind", "interactable-feature"},
+                  {"interactableDefinition",
+                   jsoncons::json::object({{"kind", "interactable-definition"}, {"id", "key"}})},
+                  {"featureId", "surface"}}),
+             jsoncons::json::object(
+                 {{"kind", "qualified-pattern"}, {"family", "interactable"}, {"pattern", "key*"}}),
+             jsoncons::json::object(
+                 {{"kind", "exact"},
+                  {"subject",
+                   jsoncons::json::object(
+                       {{"kind", "interactable"},
+                        {"interactable",
+                         jsoncons::json::object({{"kind", "interactable"}, {"id", "key"}})}})}})});
         auto result = decode_shared_project(document, "selector-vocabulary.json");
         REQUIRE(result);
         const auto& decoded = result.value().verbs[4].slots.front().selectors;
@@ -2224,7 +2340,7 @@ TEST_CASE("compiled project decoder rejects stale and malformed TransitionGroup 
         auto document = fixture("scene-program");
         auto* instruction = path_member(document, instruction_path);
         REQUIRE(instruction != nullptr);
-        (*instruction)["children"] = nlohmann::json::array();
+        (*instruction)["children"] = jsoncons::json::array();
         auto result = decode_shared_project(document, "scene-program.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.type"));
@@ -2235,8 +2351,8 @@ TEST_CASE("compiled project decoder rejects stale and malformed TransitionGroup 
         auto document = fixture("scene-program");
         auto* instruction = path_member(document, instruction_path);
         REQUIRE(instruction != nullptr);
-        (*instruction)["children"] = nlohmann::json::array(
-            {{{"id", "side-effect"}, {"kind", "run-lua"}, {"source", "mutate()"}}});
+        (*instruction)["children"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "side-effect"}, {"kind", "run-lua"}, {"source", "mutate()"}})});
         auto result = decode_shared_project(document, "scene-program.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.unknown_variant"));
@@ -2261,13 +2377,13 @@ TEST_CASE("compiled project decoder rejects stale and malformed TransitionGroup 
         auto document = fixture("scene-program");
         auto* instruction = path_member(document, instruction_path);
         REQUIRE(instruction != nullptr);
-        (*instruction)["children"] =
-            nlohmann::json::array({{{"action", "show"},
-                                    {"id", "layout"},
-                                    {"kind", "set-layout"},
-                                    {"layout", {{"id", "hud-inline"}, {"kind", "layout"}}},
-                                    {"plane", "game-ui"},
-                                    {"slot", "overlay"}}});
+        (*instruction)["children"] = jsoncons::json::array({jsoncons::json::object(
+            {{"action", "show"},
+             {"id", "layout"},
+             {"kind", "set-layout"},
+             {"layout", jsoncons::json::object({{"id", "hud-inline"}, {"kind", "layout"}})},
+             {"plane", "game-ui"},
+             {"slot", "overlay"}})});
         auto result = decode_shared_project(document, "scene-program.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.unknown_value"));
@@ -2362,17 +2478,17 @@ TEST_CASE("compiled project decoder retains valid standalone finite presentation
 TEST_CASE("compiled project shared primitives decode closed variants strictly")
 {
     auto condition = decode_condition(
-        nlohmann::json::parse(
-            R"({"kind":"global-property-comparison","operator":"greater-equal","value":2,"property":{"id":"count","kind":"property"}})",
-            nullptr, false),
+        noveltea::core::json_access::parse(
+            R"({"kind":"global-property-comparison","operator":"greater-equal","value":2,"property":{"id":"count","kind":"property"}})")
+            .value(),
         "primitive.json", "/condition");
     REQUIRE(condition);
     CHECK(std::holds_alternative<GlobalPropertyComparison>(condition.value().value));
 
     auto recursive = decode_condition(
-        nlohmann::json::parse(
-            R"({"kind":"all","conditions":[{"kind":"property-comparison","owner":{"kind":"interaction-slot","slotId":"target"},"propertyId":"enabled","operator":"truthy"},{"kind":"not","condition":{"kind":"trait-presence","owner":{"kind":"interactable","interactable":{"id":"key","kind":"interactable"}},"trait":{"id":"portable","kind":"trait"},"present":false}},{"kind":"location-comparison","subject":{"kind":"command-result","bindingId":"created"},"operator":"equal","location":{"kind":"room","room":{"kind":"current-room"}}},{"kind":"inventory-quantity-comparison","inventory":{"kind":"owner-inventory","owner":{"kind":"interaction-slot","slotId":"container"},"inventoryId":"contents"},"matcher":{"definition":{"id":"coin","kind":"interactable-definition"},"traits":[{"id":"currency","kind":"trait"}],"properties":[{"propertyId":"quality","value":"mint"}],"exact":{"kind":"command-result","bindingId":"created"}},"operator":"greater-equal","quantity":2}]})",
-            nullptr, false),
+        noveltea::core::json_access::parse(
+            R"({"kind":"all","conditions":[{"kind":"property-comparison","owner":{"kind":"interaction-slot","slotId":"target"},"propertyId":"enabled","operator":"truthy"},{"kind":"not","condition":{"kind":"trait-presence","owner":{"kind":"interactable","interactable":{"id":"key","kind":"interactable"}},"trait":{"id":"portable","kind":"trait"},"present":false}},{"kind":"location-comparison","subject":{"kind":"command-result","bindingId":"created"},"operator":"equal","location":{"kind":"room","room":{"kind":"current-room"}}},{"kind":"inventory-quantity-comparison","inventory":{"kind":"owner-inventory","owner":{"kind":"interaction-slot","slotId":"container"},"inventoryId":"contents"},"matcher":{"definition":{"id":"coin","kind":"interactable-definition"},"traits":[{"id":"currency","kind":"trait"}],"properties":[{"propertyId":"quality","value":"mint"}],"exact":{"kind":"command-result","bindingId":"created"}},"operator":"greater-equal","quantity":2}]})")
+            .value(),
         "primitive.json", "/condition");
     REQUIRE(recursive);
     const auto* all = std::get_if<AllCondition>(&recursive.value().value);
@@ -2384,22 +2500,23 @@ TEST_CASE("compiled project shared primitives decode closed variants strictly")
     CHECK(std::holds_alternative<InventoryQuantityComparisonCondition>(all->conditions[3].value));
 
     auto effect = decode_effect(
-        nlohmann::json::parse(
-            R"({"kind":"set-global-property","property":{"id":"flag","kind":"property"},"value":true})",
-            nullptr, false),
+        noveltea::core::json_access::parse(
+            R"({"kind":"set-global-property","property":{"id":"flag","kind":"property"},"value":true})")
+            .value(),
         "primitive.json", "/effect");
     REQUIRE(effect);
     CHECK(std::holds_alternative<SetGlobalProperty>(effect.value()));
 
-    auto target = decode_flow_target(
-        nlohmann::json::parse(R"({"kind":"dialogue","dialogue":{"id":"intro","kind":"dialogue"}})",
-                              nullptr, false),
-        "primitive.json", "/target");
+    auto target =
+        decode_flow_target(noveltea::core::json_access::parse(
+                               R"({"kind":"dialogue","dialogue":{"id":"intro","kind":"dialogue"}})")
+                               .value(),
+                           "primitive.json", "/target");
     REQUIRE(target);
     CHECK(std::holds_alternative<DialogueId>(target.value()));
 
     auto malformed = decode_condition(
-        nlohmann::json::parse(R"({"kind":"future","payload":true})", nullptr, false),
+        noveltea::core::json_access::parse(R"({"kind":"future","payload":true})").value(),
         "primitive.json", "/condition");
     REQUIRE_FALSE(malformed);
     CHECK(has_code(malformed.error(), "compiled_project.unknown_variant"));
@@ -2410,12 +2527,12 @@ TEST_CASE("compiled project rejects Condition references outside their host scop
 {
     auto document = fixture("interaction-program");
     auto& rule = document["definitions"]["interactions"][0]["rules"][0];
-    rule["guard"] = {
+    rule["guard"] = jsoncons::json::object({
         {"kind", "property-comparison"},
-        {"owner", {{"kind", "interaction-slot"}, {"slotId", "not-a-slot"}}},
+        {"owner", jsoncons::json::object({{"kind", "interaction-slot"}, {"slotId", "not-a-slot"}})},
         {"propertyId", "enabled"},
         {"operator", "truthy"},
-    };
+    });
 
     auto result = decode_compiled_project(document, "interaction-program.json");
     REQUIRE_FALSE(result);
@@ -2508,11 +2625,11 @@ TEST_CASE("compiled project shared decoder rejects strict structural failures wi
         REQUIRE(assets != nullptr);
         REQUIRE(assets->is_array());
         REQUIRE_FALSE(assets->empty());
-        const auto asset_id = (*assets)[0]["id"].get<std::string>();
-        (*layout)["lua"] = {
+        const auto asset_id = (*assets)[0]["id"].as<std::string>();
+        (*layout)["lua"] = jsoncons::json::object({
             {"kind", "asset"},
-            {"asset", {{"kind", "asset"}, {"id", asset_id}}},
-        };
+            {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", asset_id}})},
+        });
         auto result = decode_shared_project(document, "comprehensive.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.invalid_layout_lua_source"));
@@ -2609,30 +2726,37 @@ TEST_CASE("compiled project shared decoder rejects strict structural failures wi
         auto* second_room = json_access::element(*rooms, 1);
         REQUIRE(first_room != nullptr);
         REQUIRE(second_room != nullptr);
-        const auto first_id = (*first_room)["id"].get<std::string>();
-        const auto second_id = (*second_room)["id"].get<std::string>();
+        const auto first_id = (*first_room)["id"].as<std::string>();
+        const auto second_id = (*second_room)["id"].as<std::string>();
 
-        properties->push_back(
+        properties->push_back(jsoncons::json::object(
             {{"id", "state"},
              {"label", "Boolean state"},
              {"description", ""},
              {"type", "boolean"},
              {"nullable", false},
-             {"enumValues", nlohmann::json::array()},
-             {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", first_id}}}}},
-             {"scope", "identity"}});
-        properties->push_back(
+             {"enumValues", jsoncons::json::array()},
+             {"owner",
+              jsoncons::json::object(
+                  {{"kind", "room"},
+                   {"room", jsoncons::json::object({{"kind", "room"}, {"id", first_id}})}})},
+             {"scope", "identity"}}));
+        properties->push_back(jsoncons::json::object(
             {{"id", "state"},
              {"label", "String state"},
              {"description", ""},
              {"type", "string"},
              {"nullable", false},
-             {"enumValues", nlohmann::json::array()},
-             {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", second_id}}}}},
-             {"scope", "identity"}});
-        (*first_room)["propertyAssignments"].push_back({{"propertyId", "state"}, {"value", true}});
+             {"enumValues", jsoncons::json::array()},
+             {"owner",
+              jsoncons::json::object(
+                  {{"kind", "room"},
+                   {"room", jsoncons::json::object({{"kind", "room"}, {"id", second_id}})}})},
+             {"scope", "identity"}}));
+        (*first_room)["propertyAssignments"].push_back(
+            jsoncons::json::object({{"propertyId", "state"}, {"value", true}}));
         (*second_room)["propertyAssignments"].push_back(
-            {{"propertyId", "state"}, {"value", "open"}});
+            jsoncons::json::object({{"propertyId", "state"}, {"value", "open"}}));
 
         auto result = decode_compiled_project(document, "exact-owner-properties.json");
         REQUIRE(result);
@@ -2655,16 +2779,19 @@ TEST_CASE("compiled project shared decoder rejects strict structural failures wi
         REQUIRE(properties != nullptr);
         REQUIRE(rooms != nullptr);
         REQUIRE_FALSE(rooms->empty());
-        const auto room_id = (*rooms)[0]["id"].get<std::string>();
-        const nlohmann::json declaration = {
-            {"id", "state"},
-            {"label", "State"},
-            {"description", ""},
-            {"type", "boolean"},
-            {"nullable", false},
-            {"enumValues", nlohmann::json::array()},
-            {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", room_id}}}}},
-            {"scope", "identity"}};
+        const auto room_id = (*rooms)[0]["id"].as<std::string>();
+        const jsoncons::json declaration = jsoncons::json::object(
+            {{"id", "state"},
+             {"label", "State"},
+             {"description", ""},
+             {"type", "boolean"},
+             {"nullable", false},
+             {"enumValues", jsoncons::json::array()},
+             {"owner",
+              jsoncons::json::object(
+                  {{"kind", "room"},
+                   {"room", jsoncons::json::object({{"kind", "room"}, {"id", room_id}})}})},
+             {"scope", "identity"}});
         const auto duplicate_index = properties->size() + 1;
         properties->push_back(declaration);
         properties->push_back(declaration);
@@ -2837,31 +2964,34 @@ TEST_CASE("compiled Layout contract IDs allow snake_case without relaxing entity
     auto* title_layout = path_member(document, {"settings", "systemLayouts", "0", "layout"});
     REQUIRE(title_layout != nullptr);
     *title_layout = nullptr;
-    (*layout)["contract"] = {
-        {"inputs", nlohmann::json::array({{{"id", "display_title"},
-                                           {"type", "string"},
-                                           {"nullable", false},
-                                           {"hasDefault", true},
-                                           {"defaultValue", "Inventory"}}})},
-        {"signals",
-         nlohmann::json::array({{{"id", "item_selected"},
-                                 {"fields", nlohmann::json::array({{{"id", "was_accepted"},
-                                                                    {"type", "boolean"},
-                                                                    {"nullable", false},
-                                                                    {"required", true}}})}}})},
-        {"state",
-         {{"type", "object"},
-          {"nullable", false},
-          {"hasDefault", true},
-          {"defaultValue", {{"saved_count", 0}}},
-          {"fields", nlohmann::json::array({{{"id", "saved_count"},
-                                             {"required", true},
-                                             {"shape",
-                                              {{"type", "integer"},
-                                               {"nullable", false},
-                                               {"hasDefault", false},
-                                               {"defaultValue", nullptr}}}}})}}},
-    };
+    (*layout)["contract"] = jsoncons::json::object({
+        {"inputs",
+         jsoncons::json::array({jsoncons::json::object({{"id", "display_title"},
+                                                        {"type", "string"},
+                                                        {"nullable", false},
+                                                        {"hasDefault", true},
+                                                        {"defaultValue", "Inventory"}})})},
+        {"signals", jsoncons::json::array({jsoncons::json::object(
+                        {{"id", "item_selected"},
+                         {"fields", jsoncons::json::array(
+                                        {jsoncons::json::object({{"id", "was_accepted"},
+                                                                 {"type", "boolean"},
+                                                                 {"nullable", false},
+                                                                 {"required", true}})})}})})},
+        {"state", jsoncons::json::object(
+                      {{"type", "object"},
+                       {"nullable", false},
+                       {"hasDefault", true},
+                       {"defaultValue", jsoncons::json::object({{"saved_count", 0}})},
+                       {"fields",
+                        jsoncons::json::array({jsoncons::json::object(
+                            {{"id", "saved_count"},
+                             {"required", true},
+                             {"shape", jsoncons::json::object({{"type", "integer"},
+                                                               {"nullable", false},
+                                                               {"hasDefault", false},
+                                                               {"defaultValue", nullptr}})}})})}})},
+    });
 
     auto result =
         noveltea::core::decode_compiled_project(document, "layout-contract-snake-case.json");
@@ -2889,17 +3019,24 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto* instructions = path_member(document, {"definitions", "interactions", "0", "rules",
                                                     "2", "program", "instructions"});
         REQUIRE(instructions != nullptr);
-        *instructions = nlohmann::json::array(
-            {{{"id", "create-room"},
-              {"kind", "create-room"},
-              {"source",
-               {{"kind", "compiled-instance"},
-                {"instance", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}}}},
-              {"result", "created"}},
-             {{"id", "move-result"},
-              {"kind", "move-instance"},
-              {"subject", {{"kind", "command-result"}, {"bindingId", "created"}}},
-              {"location", {{"kind", "unplaced"}}}}});
+        *instructions = jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "create-room"},
+                  {"kind", "create-room"},
+                  {"source",
+                   jsoncons::json::object(
+                       {{"kind", "compiled-instance"},
+                        {"instance", jsoncons::json::object(
+                                         {{"kind", "room"},
+                                          {"room", jsoncons::json::object(
+                                                       {{"kind", "room"}, {"id", "start"}})}})}})},
+                  {"result", "created"}}),
+             jsoncons::json::object(
+                 {{"id", "move-result"},
+                  {"kind", "move-instance"},
+                  {"subject",
+                   jsoncons::json::object({{"kind", "command-result"}, {"bindingId", "created"}})},
+                  {"location", jsoncons::json::object({{"kind", "unplaced"}})}})});
 
         auto result =
             noveltea::core::decode_compiled_project(document, "typed-command-result.json");
@@ -2912,15 +3049,15 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto document = fixture("comprehensive");
         auto* layout = path_member(document, {"resources", "layouts", "1"});
         REQUIRE(layout != nullptr);
-        (*layout)["contract"] = {
-            {"inputs", nlohmann::json::array({{{"id", "title"},
-                                               {"type", "string"},
-                                               {"nullable", false},
-                                               {"hasDefault", true},
-                                               {"defaultValue", "HUD"}}})},
-            {"signals", nlohmann::json::array()},
+        (*layout)["contract"] = jsoncons::json::object({
+            {"inputs", jsoncons::json::array({jsoncons::json::object({{"id", "title"},
+                                                                      {"type", "string"},
+                                                                      {"nullable", false},
+                                                                      {"hasDefault", true},
+                                                                      {"defaultValue", "HUD"}})})},
+            {"signals", jsoncons::json::array()},
             {"state", nullptr},
-        };
+        });
         auto result =
             noveltea::core::decode_compiled_project(document, "system-layout-contract.json");
         REQUIRE_FALSE(result);
@@ -2945,9 +3082,10 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto document = fixture("comprehensive");
         auto* placement = room_stage_node(document, "hall", "coin-placement");
         REQUIRE(placement != nullptr);
-        (*placement)["canvasLayout"] = {{"layout", {{"kind", "layout"}, {"id", "hud-inline"}}},
-                                        {"mode", "bounds"},
-                                        {"order", 0}};
+        (*placement)["canvasLayout"] = jsoncons::json::object(
+            {{"layout", jsoncons::json::object({{"kind", "layout"}, {"id", "hud-inline"}})},
+             {"mode", "bounds"},
+             {"order", 0}});
         auto result =
             noveltea::core::decode_compiled_project(document, "room-presentation-order.json");
         REQUIRE_FALSE(result);
@@ -2985,7 +3123,10 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         REQUIRE(background);
         auto* shape = path_member(*background, {"inputRegions", "0", "shape"});
         REQUIRE(shape != nullptr);
-        *shape = {{"kind", "rect"}, {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}}};
+        *shape = jsoncons::json::object(
+            {{"kind", "rect"},
+             {"bounds",
+              jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}})}});
         auto result =
             noveltea::core::decode_compiled_project(document, "room-hotspot-motion-tracks.json");
         REQUIRE_FALSE(result);
@@ -3110,7 +3251,7 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
             test_support::json_object_by_id(document["definitions"]["interactables"], "key");
         REQUIRE(key != nullptr);
         (*key)["presentation"]["visual"] = nullptr;
-        (*key)["presentation"]["inputRegions"] = nlohmann::json::array();
+        (*key)["presentation"]["inputRegions"] = jsoncons::json::array();
 
         auto result = noveltea::core::decode_compiled_project(document, "hotspot-none.json");
         REQUIRE(result);
@@ -3125,16 +3266,17 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         SECTION("old sprite field")
         {
             (*key)["presentation"].erase("visual");
-            (*key)["presentation"]["sprite"] = {{"kind", "asset"}, {"id", "image-main"}};
+            (*key)["presentation"]["sprite"] =
+                jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}});
         }
         SECTION("mixed legacy Hotspots and Input Regions")
         {
-            (*key)["presentation"]["hotspots"] = {{"kind", "none"}};
+            (*key)["presentation"]["hotspots"] = jsoncons::json::object({{"kind", "none"}});
         }
         SECTION("legacy-only Hotspots")
         {
             (*key)["presentation"].erase("inputRegions");
-            (*key)["presentation"]["hotspots"] = {{"kind", "none"}};
+            (*key)["presentation"]["hotspots"] = jsoncons::json::object({{"kind", "none"}});
         }
         CHECK_FALSE(
             noveltea::core::decode_compiled_project(document, "replaced-interactable-shape.json"));
@@ -3144,21 +3286,23 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
     {
         auto document = fixture("interaction-program");
         auto& room = document["definitions"]["rooms"][0];
-        room["environments"] = nlohmann::json::array(
-            {{{"id", "fog"},
-              {"condition", {{"kind", "always"}}},
-              {"asset", nullptr},
-              {"visual", nullptr},
-              {"material", {{"kind", "material"}, {"id", "sprite-material"}}},
-              {"materialParameters", nlohmann::json::array()},
-              {"materialTextures", nlohmann::json::array()},
-              {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-              {"plane", "world-content"},
-              {"order", 0},
-              {"clock", "gameplay"},
-              {"scrollPerSecond", {{"x", 0.0}, {"y", 0.0}}},
-              {"opacity", 1.0},
-              {"visible", true}}});
+        room["environments"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "fog"},
+             {"condition", jsoncons::json::object({{"kind", "always"}})},
+             {"asset", nullptr},
+             {"visual", nullptr},
+             {"material",
+              jsoncons::json::object({{"kind", "material"}, {"id", "sprite-material"}})},
+             {"materialParameters", jsoncons::json::array()},
+             {"materialTextures", jsoncons::json::array()},
+             {"bounds",
+              jsoncons::json::object({{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}})},
+             {"plane", "world-content"},
+             {"order", 0},
+             {"clock", "gameplay"},
+             {"scrollPerSecond", jsoncons::json::object({{"x", 0.0}, {"y", 0.0}})},
+             {"opacity", 1.0},
+             {"visible", true}})});
         CHECK_FALSE(
             noveltea::core::decode_compiled_project(document, "replaced-environment-shape.json"));
     }
@@ -3169,9 +3313,10 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto* key =
             test_support::json_object_by_id(document["definitions"]["interactables"], "key");
         REQUIRE(key != nullptr);
-        (*key)["presentation"]["inputRegions"] = nlohmann::json::array();
-        (*key)["presentation"]["visual"] = nlohmann::json{
-            {"kind", "image"}, {"image", {{"id", "audio-voice"}, {"kind", "asset"}}}};
+        (*key)["presentation"]["inputRegions"] = jsoncons::json::array();
+        (*key)["presentation"]["visual"] = jsoncons::json(jsoncons::json::object(
+            {{"kind", "image"},
+             {"image", jsoncons::json::object({{"id", "audio-voice"}, {"kind", "asset"}})}}));
 
         auto result = noveltea::core::decode_compiled_project(
             document, "interactable-none-audio-sprite.json");
@@ -3268,8 +3413,8 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto document = fixture("trait-properties-localization");
         auto* character = path_member(document, {"definitions", "characters", "0"});
         REQUIRE(character != nullptr);
-        (*character)["propertyAssignments"] =
-            nlohmann::json::array({{{"propertyId", "mood"}, {"value", "calm"}}});
+        (*character)["propertyAssignments"] = jsoncons::json::array(
+            {jsoncons::json::object({{"propertyId", "mood"}, {"value", "calm"}})});
         auto result = noveltea::core::decode_compiled_project(document, "properties.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.unresolved_reference"));
@@ -3484,8 +3629,8 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         segment = path_member(
             retired, {"definitions", "dialogues", "1", "program", "blocks", "0", "segments", "0"});
         REQUIRE(segment != nullptr);
-        (*segment)["presentation"] = {{"stage", nlohmann::json::array()},
-                                      {"media", nlohmann::json::array()}};
+        (*segment)["presentation"] = jsoncons::json::object(
+            {{"stage", jsoncons::json::array()}, {"media", jsoncons::json::array()}});
         auto retired_result =
             noveltea::core::decode_compiled_project(retired, "dialogue-retired-presentation.json");
         REQUIRE_FALSE(retired_result);
@@ -3535,10 +3680,11 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto document = fixture("comprehensive");
         auto* key = test_support::json_object_by_id(document["interactableInstances"], "key");
         REQUIRE(key != nullptr);
-        (*key)["location"] = {
-            {"kind", "inventory"},
-            {"inventory",
-             {{"owner", {{"kind", "project"}}}, {"inventoryId", "missing-inventory"}}}};
+        (*key)["location"] = jsoncons::json::object(
+            {{"kind", "inventory"},
+             {"inventory",
+              jsoncons::json::object({{"owner", jsoncons::json::object({{"kind", "project"}})},
+                                      {"inventoryId", "missing-inventory"}})}});
         auto result = noveltea::core::decode_compiled_project(document, "inventory.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.unresolved_nested_reference"));
@@ -3603,11 +3749,12 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
     SECTION("direct Scene entrypoint cannot return")
     {
         auto document = fixture("scene-program");
-        document["entrypoint"] = {{"kind", "scene"},
-                                  {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+        document["entrypoint"] = jsoncons::json::object(
+            {{"kind", "scene"},
+             {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
         auto* terminal = path_member(document, {"definitions", "scenes", "1", "terminal"});
         REQUIRE(terminal != nullptr);
-        *terminal = {{"kind", "return"}, {"outcome", nullptr}};
+        *terminal = jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
         auto result = noveltea::core::decode_compiled_project(document, "scene.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.invalid_entrypoint_terminal"));
@@ -3616,12 +3763,13 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
     SECTION("direct Scene entrypoint requires nullable or defaulted inputs")
     {
         auto document = fixture("scene-program");
-        document["entrypoint"] = {{"kind", "scene"},
-                                  {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+        document["entrypoint"] = jsoncons::json::object(
+            {{"kind", "scene"},
+             {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})}});
         auto* scene = path_member(document, {"definitions", "scenes", "1"});
         REQUIRE(scene != nullptr);
-        (*scene)["inputs"] = nlohmann::json::array(
-            {{{"id", "name"}, {"label", "Name"}, {"type", "string"}, {"nullable", false}}});
+        (*scene)["inputs"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "name"}, {"label", "Name"}, {"type", "string"}, {"nullable", false}})});
         auto result = noveltea::core::decode_compiled_project(document, "scene.json");
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.invalid_entrypoint_scene_input"));

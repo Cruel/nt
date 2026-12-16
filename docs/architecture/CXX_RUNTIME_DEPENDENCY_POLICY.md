@@ -12,7 +12,7 @@ receive the policy directly on their CMake targets.
 
 | Dependency | Version / source | Policy configuration | Failure behavior |
 | --- | --- | --- | --- |
-| nlohmann-json | 3.12.0 | Header-only consumers define `JSON_NOEXCEPTION=1` and compile without exceptions/RTTI. Raw library access is confined to approved JSON codec/adapter paths; shared decoding uses `JsonDecoder`/`json_access` checked operations rather than throwing convenience accessors. | Invalid external data is handled through non-throwing parse and checked access. Internal invariant violations are fatal under the library's no-exception mode. |
+| jsoncons | 1.10.0, shared pin in `cmake/NovelTeaJsoncons.cmake` | Header-only runtime and shared host codec consumers define `JSONCONS_NO_EXCEPTIONS=1`; shipped targets additionally compile without exceptions/RTTI. The private schema/YAML/session targets use a separate exception-enabled C++ namespace from the same pin. Raw JSON is confined to approved codec/adapter paths. | Checked readers and `JsonDecoder`/`json_access` return recoverable failures; unchecked invariant failures and allocation exhaustion remain fatal. |
 | sol2 | 3.5.0 | Header-only consumers define `SOL_NO_EXCEPTIONS=1` and `SOL_NO_RTTI=1` and compile without exceptions/RTTI. | Lua syntax, runtime, conversion, binding, and coroutine failures use protected-result/status paths. Lua panic remains fatal. |
 | Lua | 5.5.0 | Built as C. No C++ Lua wrapper library is linked. | Ordinary script failures are protected Lua errors; panic and allocation exhaustion are fatal. |
 | RmlUi Core / Lua / Debugger | Cruel/RmlUi `feature-calc` commit `c6744d15bda5e9df7ad9c1f8eae937157e7ed309` (6.3 development line); presentation revision `6a-feature-calc-presentation-1` (`95c2fdee763da0b2d87cf13e0ee9aac690d09d13e62069ccf0b0ecf87732cbc8`), font-raster revision `6b-feature-calc-font-raster-1` (`2e259f79b14f78ff37c868f23fca0c59a33dac0d35744c4e0eba2c96e7ac4f50`), Lua-listener revision `6c-feature-calc-lua-listener-state-1` (`b519e72f0dfe1666445dccfddedf9ebf884f48ecb61ecd2ce5cddeb71327ff27`), dynamic-fallback revision `6d-dynamic-fallback-fonts-1` (`eabc10c8b95f8287f27a4979b4aac28da31e83c1143786f14fb79f47d2be19f3`), Lua pointer-ownership revision `6e-lua-pointer-ownership-1` (`d2218173bbde8be648c24be0f8b2cd844e75b17f4fdc3cfe06f149e66c87d4e8`), and final Lua error-severity revision `6f-lua-error-severity-1` (`915b7a49e69adc8a3523e1f0e6fec6b748ed5db10be11c17111db66f405978a8`) | Built statically with CSS math expressions from the same six-stage patched FetchContent source on Linux, Web, and Android. The entire family and every consumer define `RMLUI_CUSTOM_RTTI` and `ITLIB_FLAT_MAP_NO_THROW`, and compile without exceptions/RTTI. The vcpkg manifest contains no RmlUi dependency or override. The desktop installed-package fallback must report the exact final marker revision and expose the complete extension API, including dynamic fallback-family ordering. | Invalid authored resources use RmlUi return/logging paths. Failed checked casts return null. `itlib::flat_map::at()` invariant failures assert instead of throwing. Lua inline listeners retain and release callbacks against their creation state and listener table. Dynamic fallback ordering only reorders already-loaded face pointers. Lua userdata ownership uses light-userdata pointer keys, independent of CRT pointer formatting. Uncaught RmlUi Lua callback/load-string failures log at error severity; native playback captures these as diagnostics rather than interpreting pointer dispatch as Lua success. |
@@ -159,7 +159,7 @@ integration and Web verification remain in progress; this admission report is no
 The host-only narrative validator (`noveltea_narrative`, exact implementations
 `tools/narrative/catalog.cpp` and `progression.cpp`) uses the same ordinary host
 exception/RTTI model as native Project tooling. It reuses the existing libfyaml,
-nlohmann-json, and Project string-normalization implementations, adds no runtime
+shared nonthrowing jsoncons configuration, and Project string-normalization implementations, adds no runtime
 dependency, and is linked only into the native CLI. Web/Android/player targets do
 not compile or link it. Catalog admission catches expected YAML/schema/I/O
 failures and returns CLI diagnostics; this exemption is not permission to use its
@@ -263,12 +263,21 @@ becoming runtime-linked automatically voids the exemption and requires full admi
 `noveltea_project_authoring_contracts` library and `noveltea-schema-certify` executable use jsoncons
 1.10.0 (Boost Software License 1.0), pinned to commit
 `d273865feb0d7e35a757c805dc4d1d9320eb6b72` and archive SHA-256
-`698f41f9f3bd1bdb3127c0548139bb3b68c379fae452c514aec9f0cf92e82b5b` in that directory's CMake
-file. jsoncons is header-only, with no transitive C++ archives. The normal host exception/RTTI model
+`698f41f9f3bd1bdb3127c0548139bb3b68c379fae452c514aec9f0cf92e82b5b` in the shared
+`cmake/NovelTeaJsoncons.cmake`. jsoncons is header-only, with no transitive C++ archives. The normal host exception/RTTI model
 is intentional; schema compilation, malformed JSON, and unexpected validation failures are caught at
-`validate_record` and returned as diagnostics. No target links the engine, no install/package rule
-exists, and the directory rejects cross-compilation. No objects or headers enter native/Web/Android
-players or export templates, so player binary-size impact is zero. Linux standalone compilation,
+`validate_record` and returned as diagnostics. Because the native CLI also links the nonthrowing
+runtime codec configuration, the schema, YAML and ProjectSession targets privately compile the same
+pinned headers with the namespace token `jsoncons` remapped to `noveltea_authoring_jsoncons`.
+This prevents conflicting inline/template definitions (throw versus terminate) from coalescing at
+link time. The existing string/typed-result API is the boundary; no private DOM type may cross it.
+The namespace definition is not propagated to dependent targets, and the shared `json_access`
+header rejects the private configuration. This is compile-time isolation, not a second library
+version, parser implementation, or wire format. No schema/YAML/session target links the engine,
+no install/package rule exists for these libraries, and the directory rejects cross-compilation.
+The host schema extension and validation targets do not enter native/Web/Android players or
+export templates. A mixed-mode linked regression checks recovery and runtime admission in the
+same process. Linux standalone compilation,
 malformed-input self-tests, and native/Zod differential tests certify the foundation; Windows/macOS
 integration and distribution remain gates for the later host-packaging/cutover tickets. See
 [NATIVE_AUTHORING_CONTRACTS.md](NATIVE_AUTHORING_CONTRACTS.md).

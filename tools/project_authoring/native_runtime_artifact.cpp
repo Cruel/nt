@@ -1,4 +1,5 @@
 #include "native_runtime_artifact.hpp"
+#include <noveltea/core/json_access.hpp>
 #include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
 
@@ -30,15 +31,16 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::json;
+using Json = jsoncons::json;
+namespace json_access = noveltea::core::json_access;
 
 const Json& object(const Json& value, std::string_view key)
 {
     static const Json empty = Json::object();
     if (!value.is_object())
         return empty;
-    const auto it = value.find(std::string(key));
-    return it != value.end() && it->is_object() ? *it : empty;
+    const auto* it = json_access::member(value, key);
+    return it != nullptr && it->is_object() ? *it : empty;
 }
 
 const Json& array(const Json& value, std::string_view key)
@@ -46,16 +48,16 @@ const Json& array(const Json& value, std::string_view key)
     static const Json empty = Json::array();
     if (!value.is_object())
         return empty;
-    const auto it = value.find(std::string(key));
-    return it != value.end() && it->is_array() ? *it : empty;
+    const auto* it = json_access::member(value, key);
+    return it != nullptr && it->is_array() ? *it : empty;
 }
 
 std::string string(const Json& value, std::string_view key, std::string fallback = {})
 {
     if (!value.is_object())
         return fallback;
-    const auto it = value.find(std::string(key));
-    return it != value.end() && it->is_string() ? it->get<std::string>() : fallback;
+    const auto* it = json_access::member(value, key);
+    return it != nullptr && it->is_string() ? it->as<std::string>() : fallback;
 }
 
 std::string ref_id(const Json& reference) { return string(object(reference, "$ref"), "id"); }
@@ -73,9 +75,13 @@ void collect_asset_refs(const Json& value, std::set<std::string>& assets)
             string(value, "kind") == "asset")
             assets.insert(string(value, "id"));
     }
-    if (value.is_structured())
-        for (const auto& child : value)
+    if (value.is_array()) {
+        for (const auto& child : value.array_range())
             collect_asset_refs(child, assets);
+    } else if (value.is_object()) {
+        for (const auto& entry : value.object_range())
+            collect_asset_refs(entry.value(), assets);
+    }
 }
 
 namespace core = noveltea::core;
@@ -105,7 +111,7 @@ void collect_typography_roots(const Json& value, const TypographyRootIndex& inde
         }
     };
     if (value.is_string()) {
-        const auto& s = value.get_ref<const std::string&>();
+        const auto& s = value.as_string_view();
         // Explicit IDs may occur in non-spatial runtime contracts. Retain
         // exact matching literals conservatively instead of guessing which
         // consumer owns them.
@@ -122,9 +128,12 @@ void collect_typography_roots(const Json& value, const TypographyRootIndex& inde
             };
             (void)core::parse_rich_text(s, options);
         }
-    } else if (value.is_structured()) {
-        for (const auto& child : value)
+    } else if (value.is_array()) {
+        for (const auto& child : value.array_range())
             collect_typography_roots(child, index, roots);
+    } else if (value.is_object()) {
+        for (const auto& entry : value.object_range())
+            collect_typography_roots(entry.value(), index, roots);
     }
 }
 
@@ -163,7 +172,9 @@ TypographyExportProjection project_typography_for_export(const core::CompiledPro
         roots.emplace(*typography.default_style);
     roots.insert(typography.fallback_font_stack.begin(), typography.fallback_font_stack.end());
     for (const auto& locale : compiled.localization().locales)
-        if (std::ranges::find(selected_locales, Json(locale.locale)) != selected_locales.end())
+        if (std::ranges::find(selected_locales.array_range().begin(),
+                              selected_locales.array_range().end(),
+                              Json(locale.locale)) != selected_locales.array_range().end())
             roots.insert(locale.font_stack.begin(), locale.font_stack.end());
     // Only style-owned Materials are candidates for removal in this slice.
     // Existing independent Material library retention remains unchanged.
@@ -179,7 +190,7 @@ TypographyExportProjection project_typography_for_export(const core::CompiledPro
         index.families.emplace(id.text(), id);
     for (const auto& id : materials)
         index.materials.emplace(id.text(), id);
-    for (const auto& [key, value] : wire.items())
+    for (const auto& [key, value] : wire.object_range())
         if (key != "typography" && key != "resources" && key != "localization")
             collect_typography_roots(value, index, roots);
     collect_typography_roots(selected_catalogs, index, roots);
@@ -225,16 +236,16 @@ TypographyExportProjection project_typography_for_export(const core::CompiledPro
     }
     // A removed family/Material may share a face or texture with a retained
     // non-Typography consumer. Preserve all such independent references.
-    for (const auto& [key, value] : project.items()) {
+    for (const auto& [key, value] : project.object_range()) {
         if (key == "typography" || key == "materials" || key == "localization" || key == "tests" ||
             key == "editor")
             continue;
         collect_asset_refs(value, result.retained_assets);
     }
-    for (const auto& [id, material] : effective_materials.items())
+    for (const auto& [id, material] : effective_materials.object_range())
         if (!result.discarded_materials.contains(id))
             collect_asset_refs(material, result.retained_assets);
-    for (const auto& [id, material] : object(project, "materials").items())
+    for (const auto& [id, material] : object(project, "materials").object_range())
         if (!result.discarded_materials.contains(id))
             collect_asset_refs(material, result.retained_assets);
     return result;
@@ -298,13 +309,13 @@ std::string js_fingerprint(std::string_view utf8)
 Json diagnostic(std::string code, std::string severity, std::string path, std::string message,
                 std::string category = "Localization export")
 {
-    return {{"code", std::move(code)},
-            {"severity", std::move(severity)},
-            {"path", path},
-            {"message", std::move(message)},
-            {"category", std::move(category)},
-            {"boundaries", Json::array({"runtime-package", "platform-export"})},
-            {"ownerPaths", Json::array({path})}};
+    return Json::object({{"code", std::move(code)},
+                         {"severity", std::move(severity)},
+                         {"path", path},
+                         {"message", std::move(message)},
+                         {"category", std::move(category)},
+                         {"boundaries", Json::array({"runtime-package", "platform-export"})},
+                         {"ownerPaths", Json::array({path})}});
 }
 
 Json effective_target(const Json& project, std::string locale, const std::string& id,
@@ -335,59 +346,64 @@ std::string fingerprint(const Json& project, const Json& profile, const Json& re
           "scripts", "tests", "stages", "compositions", "motion-tracks"})
         if (!content.contains(collection))
             content[collection] = Json::object();
-    return js_fingerprint(
-        Json{{"content", content.dump()}, {"profile", profile}, {"recovery", recovery}}.dump());
+    return js_fingerprint(json_access::dump(Json::object(
+        {{"content", json_access::dump(content)}, {"profile", profile}, {"recovery", recovery}})));
 }
 
 Json presentation(const Json& compiled)
 {
     const auto& display = compiled.at("settings").at("display");
-    return {{"reference_resolution", display.at("referenceResolution")},
-            {"world_raster_policy", display.at("worldRasterPolicy")},
-            {"bar_color", display.at("barColor")}};
+    return Json::object({{"reference_resolution", display.at("referenceResolution")},
+                         {"world_raster_policy", display.at("worldRasterPolicy")},
+                         {"bar_color", display.at("barColor")}});
 }
 
 Json accessibility(const Json& compiled)
 {
     const auto& source = compiled.at("settings").at("accessibility");
-    return {{"ui_scale", source.at("uiScale")}, {"text_scale", source.at("textScale")}};
+    return Json::object(
+        {{"ui_scale", source.at("uiScale")}, {"text_scale", source.at("textScale")}});
 }
 
 Json platform(const Json& display)
 {
     const auto& resolution = display.at("reference_resolution");
     const bool portrait =
-        resolution.at("height").get<double>() > resolution.at("width").get<double>();
+        resolution.at("height").as<double>() > resolution.at("width").as<double>();
     const std::string orientation = portrait ? "portrait" : "landscape";
-    return {{"orientation", orientation},
-            {"desktop",
-             {{"initialWidth", portrait ? 720 : 1280},
-              {"initialHeight", portrait ? 1280 : 720},
-              {"arguments", Json::array({"--display-orientation", orientation})}}},
-            {"web", {{"orientation", orientation}, {"query", "orientation=" + orientation}}},
-            {"android",
-             {{"orientation", orientation},
-              {"gradleProperty", "novelteaOrientation=" + orientation},
-              {"screenOrientation", portrait ? "sensorPortrait" : "sensorLandscape"}}}};
+    return Json::object(
+        {{"orientation", orientation},
+         {"desktop",
+          Json::object({{"initialWidth", portrait ? 720 : 1280},
+                        {"initialHeight", portrait ? 1280 : 720},
+                        {"arguments", Json::array({"--display-orientation", orientation})}})},
+         {"web",
+          Json::object({{"orientation", orientation}, {"query", "orientation=" + orientation}})},
+         {"android",
+          Json::object({{"orientation", orientation},
+                        {"gradleProperty", "novelteaOrientation=" + orientation},
+                        {"screenOrientation", portrait ? "sensorPortrait" : "sensorLandscape"}})}});
 }
 
 void append_entry(Json& entries, Json& files, std::string source, std::string path,
                   std::string storage, std::string id, std::string kind)
 {
-    entries.push_back({{"source", source},
-                       {"packagePath", path},
-                       {"storage", storage},
-                       {"assetId", std::move(id)},
-                       {"kind", std::move(kind)}});
-    files.push_back({{"source", std::move(source)},
-                     {"packagePath", std::move(path)},
-                     {"storage", std::move(storage)}});
+    entries.push_back(Json::object({{"source", source},
+                                    {"packagePath", path},
+                                    {"storage", storage},
+                                    {"assetId", std::move(id)},
+                                    {"kind", std::move(kind)}}));
+    files.push_back(Json::object({{"source", std::move(source)},
+                                  {"packagePath", std::move(path)},
+                                  {"storage", std::move(storage)}}));
 }
 
 bool has_errors(const Json& diagnostics)
 {
-    return std::any_of(diagnostics.begin(), diagnostics.end(),
-                       [](const Json& d) { return d.value("severity", "") == "error"; });
+    return std::any_of(diagnostics.array_range().begin(), diagnostics.array_range().end(),
+                       [](const Json& d) {
+                           return json_access::value_or(d, "severity", std::string{}) == "error";
+                       });
 }
 
 void normalize_diagnostics(Json& diagnostics)
@@ -397,28 +413,27 @@ void normalize_diagnostics(Json& diagnostics)
     using Key = std::tuple<std::string_view, std::string_view, std::string_view, std::string_view>;
     std::vector<std::pair<Key, Json*>> order;
     order.reserve(diagnostics.size());
-    for (auto& value : diagnostics)
-        order.emplace_back(Key{value.at("code").get_ref<const std::string&>(),
-                               value.at("path").get_ref<const std::string&>(),
-                               value.at("severity").get_ref<const std::string&>(),
-                               value.at("message").get_ref<const std::string&>()},
+    for (auto& value : diagnostics.array_range())
+        order.emplace_back(Key{value.at("code").as_string_view(), value.at("path").as_string_view(),
+                               value.at("severity").as_string_view(),
+                               value.at("message").as_string_view()},
                            &value);
     std::stable_sort(order.begin(), order.end(),
                      [](const auto& a, const auto& b) { return a.first < b.first; });
-    auto sorted = Json::array();
-    sorted.get_ref<Json::array_t&>().reserve(order.size());
+    Json sorted = Json::array();
+    sorted.reserve(order.size());
     for (const auto& [_, value] : order)
         sorted.push_back(std::move(*value));
     diagnostics = std::move(sorted);
-    diagnostics.erase(std::unique(diagnostics.begin(), diagnostics.end(),
-                                  [&](const Json& a, const Json& b) {
-                                      return a.at("code") == b.at("code") &&
-                                             a.at("path") == b.at("path") &&
-                                             a.at("severity") == b.at("severity") &&
-                                             a.at("ownerPaths") == b.at("ownerPaths") &&
-                                             a.at("boundaries") == b.at("boundaries");
-                                  }),
-                      diagnostics.end());
+    diagnostics.erase(
+        std::unique(diagnostics.array_range().begin(), diagnostics.array_range().end(),
+                    [&](const Json& a, const Json& b) {
+                        return a.at("code") == b.at("code") && a.at("path") == b.at("path") &&
+                               a.at("severity") == b.at("severity") &&
+                               a.at("ownerPaths") == b.at("ownerPaths") &&
+                               a.at("boundaries") == b.at("boundaries");
+                    }),
+        diagnostics.array_range().end());
 }
 
 } // namespace
@@ -434,7 +449,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
     Json diagnostics = Json::array();
     const auto blocked = [&]() {
         normalize_diagnostics(diagnostics);
-        return Json{{"status", "blocked"}, {"diagnostics", diagnostics}};
+        return Json::object({{"status", "blocked"}, {"diagnostics", diagnostics}});
     };
     try {
         if (!project.is_object() || !compiled_project.is_object() || !profile.is_object() ||
@@ -463,19 +478,19 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         const auto quality = string(policy, "quality");
         const auto& defined_locales = object(localization, "locales");
         std::set<std::string> unique;
-        for (const auto& locale_value : selected) {
+        for (const auto& locale_value : selected.array_range()) {
             if (!locale_value.is_string()) {
                 diagnostics.push_back(diagnostic("localization.export.locale_not_supported",
                                                  "error", "/export/localization/locales",
                                                  "Export locale is not a string."));
                 continue;
             }
-            const auto locale = locale_value.get<std::string>();
+            const auto locale = locale_value.as<std::string>();
             if (!unique.insert(locale).second)
                 diagnostics.push_back(diagnostic(
                     "localization.export.duplicate_locale", "error", "/export/localization/locales",
                     "Export locale selections must not contain duplicates."));
-            if (!object(defined_locales, locale).value("supported", false) &&
+            if (!json_access::value_or(object(defined_locales, locale), "supported", false) &&
                 !(locale == preview_locale && defined_locales.contains(locale)))
                 diagnostics.push_back(diagnostic("localization.export.locale_not_supported",
                                                  "error", "/export/localization/locales",
@@ -507,18 +522,22 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         Json wire = compiled_project;
         const auto& compiled_localization = wire.at("localization");
         std::map<std::string, Json> by_locale;
-        for (const auto& catalog : compiled_localization.at("catalogs"))
-            by_locale[catalog.at("locale").get<std::string>()] = catalog.at("entries");
+        for (const auto& catalog : compiled_localization.at("catalogs").array_range())
+            by_locale[catalog.at("locale").as<std::string>()] = catalog.at("entries");
         std::map<std::uint64_t, Json> source_entries;
-        for (const auto& entry : by_locale[source_locale])
-            source_entries[entry.at("messageId").get<std::uint64_t>()] = entry;
+        if (const auto found = by_locale.find(source_locale); found != by_locale.end())
+            for (const auto& entry : found->second.array_range())
+                source_entries[entry.at("messageId").as<std::uint64_t>()] = entry;
         std::set<std::uint64_t> fallback_messages;
         Json catalogs = Json::array();
-        for (const auto& locale_value : selected) {
-            const auto locale = locale_value.get<std::string>();
+        for (const auto& locale_value : selected.array_range()) {
+            const auto locale = locale_value.as<std::string>();
             std::map<std::uint64_t, Json> translated;
-            for (const auto& entry : by_locale[locale])
-                translated[entry.at("messageId").get<std::uint64_t>()] = entry;
+            // A previously projected wire may omit a selected locale's catalog.
+            // Preserve source-message fallback without inserting a non-array DOM.
+            if (const auto found = by_locale.find(locale); found != by_locale.end())
+                for (const auto& entry : found->second.array_range())
+                    translated[entry.at("messageId").as<std::uint64_t>()] = entry;
             Json entries = Json::array();
             for (const auto& [numeric, entry] : source_entries) {
                 if (translated.contains(numeric))
@@ -528,7 +547,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                     fallback_messages.insert(numeric);
                 }
             }
-            catalogs.push_back({{"locale", locale}, {"entries", std::move(entries)}});
+            catalogs.push_back(Json::object({{"locale", locale}, {"entries", std::move(entries)}}));
         }
 
         // The raw authoring workflow's message number space excludes Lua-local
@@ -547,32 +566,32 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         const auto& authored_messages = object(localization, "messages");
         std::set<std::string> non_workflow_ids;
         for (const auto& [source, tracking] :
-             object(localization, "sourceMessageTracking").items()) {
+             object(localization, "sourceMessageTracking").object_range()) {
             if (!source.starts_with("lua:record:scenes:"))
                 continue;
-            for (const auto& occurrence : array(tracking, "occurrences"))
+            for (const auto& occurrence : array(tracking, "occurrences").array_range())
                 if (occurrence.is_object() && occurrence.contains("messageId") &&
                     occurrence.at("messageId").is_string())
-                    non_workflow_ids.insert(occurrence.at("messageId").get<std::string>());
+                    non_workflow_ids.insert(occurrence.at("messageId").as<std::string>());
         }
         std::set<std::string> lua_local_ids;
-        for (const auto& id : messages.managed_lua_local_ids) {
-            lua_local_ids.insert(id.get<std::string>());
-            non_workflow_ids.insert(id.get<std::string>());
+        for (const auto& id : messages.managed_lua_local_ids.array_range()) {
+            lua_local_ids.insert(id.as<std::string>());
+            non_workflow_ids.insert(id.as<std::string>());
         }
-        for (const auto& [id, value] : message_ids.items()) {
-            if (!value.is_number_integer() && !value.is_number_unsigned())
+        for (const auto& [id, value] : message_ids.object_range()) {
+            if (!value.is_int64() && !value.is_uint64())
                 continue;
-            const auto numeric = value.get<std::uint64_t>();
-            for (const auto& locale_value : selected) {
-                const auto locale = locale_value.get<std::string>();
+            const auto numeric = value.as<std::uint64_t>();
+            for (const auto& locale_value : selected.array_range()) {
+                const auto locale = locale_value.as<std::string>();
                 if (locale == source_locale ||
                     (preview_locale == authoring::pseudo_preview_locale &&
                      locale == default_locale))
                     continue;
                 const auto target = effective_target(project, locale, id, "translations");
                 const auto path = "/localization/translations/" + locale + "/" + id;
-                if (target.is_object() && target.value("useSource", false)) {
+                if (target.is_object() && json_access::value_or(target, "useSource", false)) {
                     fallback_messages.insert(numeric);
                     continue;
                 }
@@ -592,13 +611,14 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                         ? native_authoring_message_semantic_fingerprint(authored_messages.at(id))
                         : string(messages.rml_workflow_fingerprints, id);
                 if (quality != "development" && !source_fingerprint.empty() &&
-                    target.value("sourceFingerprint", std::string{}) != source_fingerprint)
+                    json_access::value_or(target, "sourceFingerprint", std::string{}) !=
+                        source_fingerprint)
                     diagnostics.push_back(
                         diagnostic("localization.export.message_outdated", "warning", path,
                                    "Locale '" + locale +
                                        "' has an outdated translation for Message '" + id + "'."));
                 if (quality == "reviewed-release" &&
-                    target.value("review", std::string{}) == "needs-review")
+                    json_access::value_or(target, "review", std::string{}) == "needs-review")
                     diagnostics.push_back(diagnostic(
                         "localization.export.message_needs_review", "warning", path,
                         "Locale '" + locale + "' has a translation needing review for Message '" +
@@ -607,27 +627,28 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         }
 
         std::vector<std::pair<std::uint64_t, std::string>> raw_order;
-        for (const auto& [id, numeric] : message_ids.items()) {
+        for (const auto& [id, numeric] : message_ids.object_range()) {
             if (lua_local_ids.contains(id))
                 continue;
             const auto& authored = object(authored_messages, id);
             if (string(authored, "kind") == "named" &&
                 core::system_message_id(string(authored, "key")))
                 continue;
-            raw_order.emplace_back(numeric.get<std::uint64_t>(), id);
+            raw_order.emplace_back(numeric.as<std::uint64_t>(), id);
         }
         std::sort(raw_order.begin(), raw_order.end());
         std::uint64_t raw_numeric = 0;
         for (const auto& [compiled_numeric, id] : raw_order) {
             (void)compiled_numeric;
-            for (const auto& locale_value : selected) {
-                const auto locale = locale_value.get<std::string>();
+            for (const auto& locale_value : selected.array_range()) {
+                const auto locale = locale_value.as<std::string>();
                 if (locale == source_locale ||
                     (preview_locale == authoring::pseudo_preview_locale &&
                      locale == default_locale))
                     continue;
                 const auto target = effective_target(project, locale, id, "translations");
-                if (target.is_null() || (target.is_object() && target.value("useSource", false)))
+                if (target.is_null() ||
+                    (target.is_object() && json_access::value_or(target, "useSource", false)))
                     fallback_messages.insert(raw_numeric);
             }
             ++raw_numeric;
@@ -639,16 +660,16 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         const auto& authored_assets = object(project, "assets");
         const auto& translated_assets = object(localization, "assets");
         std::set<std::string> all_variants;
-        for (const auto& [locale, targets] : translated_assets.items())
-            for (const auto& [base, target] : targets.items()) {
+        for (const auto& [locale, targets] : translated_assets.object_range())
+            for (const auto& [base, target] : targets.object_range()) {
                 (void)base;
                 if (target.is_object() && !target.contains("useSource"))
-                    all_variants.insert(ref_id(target.value("asset", Json::object())));
+                    all_variants.insert(ref_id(object(target, "asset")));
             }
         std::set<std::string> referenced;
-        for (const auto& asset : referenced_asset_ids)
+        for (const auto& asset : referenced_asset_ids.array_range())
             if (asset.is_string())
-                referenced.insert(asset.get<std::string>());
+                referenced.insert(asset.as<std::string>());
         const auto& compiled = *decoded.value_if();
         const auto authored_icons = compiled.active_text_icon_assets();
         if (const auto* graph = compiled.feature_contract()) {
@@ -667,7 +688,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             }
         }
         TypographyExportProjection typography_projection;
-        if (profile.value("excludeUnusedAssets", true) && string(profile, "kind") == "runtime") {
+        if (json_access::value_or(profile, "excludeUnusedAssets", true) &&
+            string(profile, "kind") == "runtime") {
             typography_projection = project_typography_for_export(
                 *decoded.value_if(), project, wire, catalogs, selected, effective_materials);
             for (const auto& id : typography_projection.discarded_assets)
@@ -680,12 +702,12 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         // fallback. Retain only their active-text Message icon roots, plus
         // literal occurrences and ordinary resource dependencies.
         auto selected_icons = compiled.literal_text_icon_assets();
-        for (const auto& catalog : catalogs)
-            for (const auto& entry : catalog.at("entries")) {
-                if (!compiled.is_active_text_message(entry.at("messageId").get<core::MessageId>()))
+        for (const auto& catalog : catalogs.array_range())
+            for (const auto& entry : catalog.at("entries").array_range()) {
+                if (!compiled.is_active_text_message(entry.at("messageId").as<core::MessageId>()))
                     continue;
                 core::append_rich_text_icon_assets(selected_icons, string(entry, "value"));
-                for (const auto& node : array(object(entry, "pattern"), "nodes"))
+                for (const auto& node : array(object(entry, "pattern"), "nodes").array_range())
                     if (string(node, "kind") == "text")
                         core::append_rich_text_icon_assets(selected_icons, string(node, "text"));
             }
@@ -705,10 +727,10 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         std::set<std::string> fallback_assets;
         std::set<std::string> payload_assets;
         std::set<std::string> retained_audio_locales;
-        const auto audio_locales = localization.value("audioLocales", Json::array());
+        const auto audio_locales = array(localization, "audioLocales");
         Json projected_assets = Json::array();
-        for (const auto& asset : wire.at("resources").at("assets")) {
-            const auto id = asset.at("id").get<std::string>();
+        for (const auto& asset : wire.at("resources").at("assets").array_range()) {
+            const auto id = asset.at("id").as<std::string>();
             Json entry = asset;
             const auto& data = object(object(authored_assets, id), "data");
             const auto kind = string(data, "kind");
@@ -720,15 +742,18 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                 (kind == "image" || kind == "audio" || kind == "video")) {
                 auto asset_locales = selected;
                 if (kind == "audio")
-                    for (const auto& locale : audio_locales)
+                    for (const auto& locale : audio_locales.array_range())
                         asset_locales.push_back(locale);
-                for (const auto& locale_value : asset_locales) {
-                    const auto locale = locale_value.get<std::string>();
+                for (const auto& locale_value : asset_locales.array_range()) {
+                    const auto locale = locale_value.as<std::string>();
                     const bool voice_only =
-                        std::ranges::find(audio_locales, locale_value) != audio_locales.end();
+                        std::ranges::find(audio_locales.array_range().begin(),
+                                          audio_locales.array_range().end(),
+                                          locale_value) != audio_locales.array_range().end();
                     if (locale == source_locale) {
                         if (kind != "audio")
-                            mappings.push_back({{"locale", locale}, {"state", "source"}});
+                            mappings.push_back(
+                                Json::object({{"locale", locale}, {"state", "source"}}));
                         all_variant = false;
                         continue;
                     }
@@ -738,23 +763,26 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                         selected_variants.insert(variant);
                         if (voice_only)
                             retained_audio_locales.insert(locale);
-                        mappings.push_back({{"locale", locale},
-                                            {"state", "variant"},
-                                            {"asset", {{"kind", "asset"}, {"id", variant}}}});
+                        mappings.push_back(Json::object(
+                            {{"locale", locale},
+                             {"state", "variant"},
+                             {"asset", Json::object({{"kind", "asset"}, {"id", variant}})}}));
                         const auto hash =
                             string(data, "contentHash", string(object(data, "source"), "path"));
                         const auto source_fingerprint =
                             authoring::native_localization_tracking_fingerprint(
-                                Json::array({kind, hash}).dump());
+                                json_access::dump(Json::array({kind, hash})));
                         const auto path = "/localization/assets/" + locale + "/" + id;
                         if (quality != "development" &&
-                            target.value("sourceFingerprint", std::string{}) != source_fingerprint)
+                            json_access::value_or(target, "sourceFingerprint", std::string{}) !=
+                                source_fingerprint)
                             diagnostics.push_back(diagnostic(
                                 "localization.export.asset_outdated", "warning", path,
                                 "Locale '" + locale +
                                     "' has an outdated localized Asset variant for '" + id + "'."));
                         if (quality == "reviewed-release" &&
-                            target.value("review", std::string{}) == "needs-review")
+                            json_access::value_or(target, "review", std::string{}) ==
+                                "needs-review")
                             diagnostics.push_back(diagnostic(
                                 "localization.export.asset_needs_review", "warning", path,
                                 "Locale '" + locale +
@@ -764,7 +792,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                         // Absence is not an authored Source decision for Voice. A missing
                         // voice-only realization falls through to the selected text locale.
                         if (kind != "audio" || !target.is_null())
-                            mappings.push_back({{"locale", locale}, {"state", "source"}});
+                            mappings.push_back(
+                                Json::object({{"locale", locale}, {"state", "source"}}));
                         if (!voice_only || !target.is_null()) {
                             all_variant = false;
                             fallback_assets.insert(id);
@@ -798,9 +827,10 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
 
         std::size_t excluded = 0;
         Json selected_assets = Json::array();
-        for (const auto& asset : projected_assets) {
-            const auto id = asset.at("id").get<std::string>();
-            if (profile.value("excludeUnusedAssets", true) && !referenced.contains(id)) {
+        for (const auto& asset : projected_assets.array_range()) {
+            const auto id = asset.at("id").as<std::string>();
+            if (json_access::value_or(profile, "excludeUnusedAssets", true) &&
+                !referenced.contains(id)) {
                 ++excluded;
                 continue;
             }
@@ -810,30 +840,33 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         if (wire["localization"].contains("audioLocales")) {
             auto& locales = wire["localization"]["audioLocales"];
             locales = Json::array();
-            for (const auto& locale : audio_locales)
-                if (retained_audio_locales.contains(locale.get<std::string>()))
+            for (const auto& locale : audio_locales.array_range())
+                if (retained_audio_locales.contains(locale.as<std::string>()))
                     locales.push_back(locale);
             // An explicit Source mapping alone does not make a voice-only locale selectable.
-            for (auto& asset : wire["resources"]["assets"])
+            for (auto& asset : wire["resources"]["assets"].array_range())
                 if (asset.contains("localized")) {
                     auto& mappings = asset["localized"];
                     mappings.erase(
-                        std::remove_if(mappings.begin(), mappings.end(),
-                                       [&](const auto& mapping) {
-                                           const auto locale =
-                                               mapping.at("locale").template get<std::string>();
-                                           return std::ranges::find(audio_locales, Json(locale)) !=
-                                                      audio_locales.end() &&
-                                                  !retained_audio_locales.contains(locale);
-                                       }),
-                        mappings.end());
+                        std::remove_if(
+                            mappings.array_range().begin(), mappings.array_range().end(),
+                            [&](const auto& mapping) {
+                                const auto locale = mapping.at("locale").template as<std::string>();
+                                return std::ranges::find(audio_locales.array_range().begin(),
+                                                         audio_locales.array_range().end(),
+                                                         Json(locale)) !=
+                                           audio_locales.array_range().end() &&
+                                       !retained_audio_locales.contains(locale);
+                            }),
+                        mappings.array_range().end());
                     if (mappings.empty())
                         asset.erase("localized");
                 }
         }
         Json prepared_locales = Json::array();
-        for (const auto& locale : selected)
-            for (const auto& definition : compiled_project.at("localization").at("locales"))
+        for (const auto& locale : selected.array_range())
+            for (const auto& definition :
+                 compiled_project.at("localization").at("locales").array_range())
                 if (definition.at("locale") == locale) {
                     Json item = definition;
                     item["parentLocale"] = nullptr;
@@ -849,7 +882,9 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         if (wire.contains("typography")) {
             const auto& definitions = compiled_project.at("localization").at("locales");
             const auto original_styles = wire.at("typography").at("styles");
-            for (auto& [id, style] : wire["typography"]["styles"].items()) {
+            for (auto& entry : wire["typography"]["styles"].object_range()) {
+                const auto& id = entry.key();
+                auto& style = entry.value();
                 std::vector<const Json*> ancestors;
                 std::set<std::string> seen;
                 auto ancestor = id;
@@ -857,69 +892,72 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                        original_styles.contains(ancestor)) {
                     const auto& definition = original_styles.at(ancestor);
                     ancestors.push_back(&definition);
-                    ancestor = definition.value("extends", std::string{});
+                    ancestor = json_access::value_or(definition, "extends", std::string{});
                 }
                 Json overrides = Json::object();
                 for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it)
                     if ((*it)->contains("localeOverrides"))
-                        for (const auto& [key, fields] : (*it)->at("localeOverrides").items()) {
+                        for (const auto& [key, fields] :
+                             (*it)->at("localeOverrides").object_range()) {
                             if (!overrides.contains(key))
                                 overrides[key] = Json::object();
-                            overrides[key].update(fields);
+                            overrides[key].merge_or_update(fields);
                         }
                 Json flattened = Json::object();
-                for (const auto& locale : selected) {
+                for (const auto& locale : selected.array_range()) {
                     std::vector<std::string> chain;
                     std::set<std::string> visited;
-                    auto current = locale.get<std::string>();
+                    auto current = locale.as<std::string>();
                     while (!current.empty() && visited.insert(current).second) {
                         chain.push_back(current);
                         const auto found = std::find_if(
-                            definitions.begin(), definitions.end(),
+                            definitions.array_range().begin(), definitions.array_range().end(),
                             [&](const Json& item) { return item.at("locale") == current; });
-                        if (found == definitions.end())
+                        if (found == definitions.array_range().end())
                             break;
-                        const auto parent = found->value("parentLocale", Json(nullptr));
-                        current = parent.is_string() ? parent.get<std::string>() : std::string{};
+                        const auto parent = found->contains("parentLocale")
+                                                ? found->at("parentLocale")
+                                                : Json::null();
+                        current = parent.is_string() ? parent.as<std::string>() : std::string{};
                     }
                     Json effective = Json::object();
                     for (auto it = chain.rbegin(); it != chain.rend(); ++it)
                         if (overrides.contains(*it))
-                            effective.update(overrides.at(*it));
+                            effective.merge_or_update(overrides.at(*it));
                     if (!effective.empty())
-                        flattened[locale.get<std::string>()] = std::move(effective);
+                        flattened[locale.as<std::string>()] = std::move(effective);
                 }
                 style["localeOverrides"] = std::move(flattened);
             }
         }
         wire["localization"]["catalogs"] = Json::array();
         Json text_entries = Json::array();
-        for (const auto& catalog : catalogs) {
-            const auto locale = catalog.at("locale").get<std::string>();
+        for (const auto& catalog : catalogs.array_range()) {
+            const auto locale = catalog.at("locale").as<std::string>();
             if (locale == default_locale) {
                 wire["localization"]["catalogs"].push_back(catalog);
             } else {
                 const auto path = "localization/" + locale + ".json";
-                for (auto& definition : wire["localization"]["locales"])
+                for (auto& definition : wire["localization"]["locales"].array_range())
                     if (definition.at("locale") == locale)
                         definition["catalogPath"] = path;
-                text_entries.push_back({{"text", catalog.dump() + "\n"},
-                                        {"packagePath", path},
-                                        {"storage", "compressed"}});
+                text_entries.push_back(Json::object({{"text", json_access::dump(catalog) + "\n"},
+                                                     {"packagePath", path},
+                                                     {"storage", "compressed"}}));
             }
         }
         // Distribution license/notice contents and physical shader/media
         // obligations are attached by #559, not fabricated at this seam.
         text_entries.push_back(
-            {{"text", "{\"schema\":\"noveltea.project-notices\",\"notices\":[]}"},
-             {"packagePath", "licenses/index.json"},
-             {"storage", "compressed"}});
+            Json::object({{"text", "{\"schema\":\"noveltea.project-notices\",\"notices\":[]}"},
+                          {"packagePath", "licenses/index.json"},
+                          {"storage", "compressed"}}));
 
         Json entries = Json::array();
         Json files = Json::array();
         Json seekable = Json::array();
-        for (const auto& asset : selected_assets) {
-            const auto id = asset.at("id").get<std::string>();
+        for (const auto& asset : selected_assets.array_range()) {
+            const auto id = asset.at("id").as<std::string>();
             if (!payload_assets.contains(id))
                 continue;
             const auto& data = object(object(authored_assets, id), "data");
@@ -935,7 +973,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                 seekable.push_back(package_path);
         }
         std::set<std::string> packaged_source_paths;
-        for (const auto& [id, record] : object(project, "scripts").items()) {
+        for (const auto& [id, record] : object(project, "scripts").object_range()) {
             const auto& source = object(object(record, "data"), "source");
             if (string(source, "kind") != "project-file")
                 continue;
@@ -944,11 +982,11 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             append_entry(entries, files, physical_source_path(project_root, path), path, "auto", id,
                          "script-source");
         }
-        for (const auto& [id, record] : object(project, "layouts").items()) {
+        for (const auto& [id, record] : object(project, "layouts").object_range()) {
             (void)id;
             for (const auto& source :
-                 array(object(object(record, "data"), "dependencies"), "scripts")) {
-                const auto path = source.get<std::string>();
+                 array(object(object(record, "data"), "dependencies"), "scripts").array_range()) {
+                const auto path = source.as<std::string>();
                 if (!packaged_source_paths.insert(path).second)
                     continue;
                 append_entry(entries, files, physical_source_path(project_root, path), path, "auto",
@@ -971,17 +1009,18 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             // compiler-admitted declarations (including custom ActiveText
             // parameters and transition texture dependencies) until physical
             // preparation can replace the parameter list with reflection.
-            for (const auto& interface : wire.at("resources").at("materialInterfaces"))
-                if (metadata.at("materials").contains(interface.at("id").get<std::string>()))
+            for (const auto& interface :
+                 wire.at("resources").at("materialInterfaces").array_range())
+                if (metadata.at("materials").contains(interface.at("id").as<std::string>()))
                     interfaces.push_back(interface);
             wire["resources"]["materialInterfaces"] = std::move(interfaces);
         }
-        if (!profile.value("stripShaderSources", true)) {
+        if (!json_access::value_or(profile, "stripShaderSources", true)) {
             std::set<std::string> shader_paths;
-            for (const auto& [id, material] : retained_materials.items()) {
+            for (const auto& [id, material] : retained_materials.object_range()) {
                 (void)id;
                 for (const auto* key : {"vertexSource", "fragmentSource", "varyingDefinition"}) {
-                    const auto identity = material.at("shader").at(key).get<std::string>();
+                    const auto identity = material.at("shader").at(key).as<std::string>();
                     if (identity.starts_with("project:/shaders/"))
                         shader_paths.insert(identity.substr(9));
                 }
@@ -996,37 +1035,38 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         // compiled gameplay. Revalidating or normalizing the authoring version
         // here can silently turn a valid version into "0.0.0" and produce a
         // runtime package that the player rejects at startup.
-        const auto name = wire.at("project").at("name").get<std::string>();
-        const auto version = wire.at("project").at("version").get<std::string>();
+        const auto name = wire.at("project").at("name").as<std::string>();
+        const auto version = wire.at("project").at("version").as<std::string>();
         const auto display = presentation(wire);
         const auto access = accessibility(wire);
         const auto targets = platform(display);
-        const Json shader_variants = has_materials ? profile.at("shaderVariants") : Json::array();
+        const Json shader_variants =
+            has_materials ? profile.at("shaderVariants") : Json(Json::array());
         const Json required_shader_binaries = Json::array();
-        const Json preview{
-            {"projectName", name},
-            {"projectVersion", version},
-            {"entryCount", 1 + entries.size() + text_entries.size() + (has_materials ? 1 : 0)},
-            {"assetCount", entries.size()},
-            {"shaderVariants", shader_variants},
-            {"requiredShaderBinaryPaths", required_shader_binaries},
-            {"display", display},
-            {"accessibility", access},
-            {"platform", targets}};
-        Json options{{"kind", profile.at("kind")},
-                     {"projectName", name},
-                     {"projectVersion", version},
-                     {"createdBy", "noveltea-editor"},
-                     {"includeChecksums", profile.at("includeChecksums")},
-                     {"stripShaderSources", profile.at("stripShaderSources")},
-                     {"shaderVariants", shader_variants},
-                     {"requiredShaderBinaryPaths", required_shader_binaries},
-                     {"fileEntries", files},
-                     {"textEntries", text_entries},
-                     {"requiredSeekablePaths", seekable},
-                     {"display", display},
-                     {"accessibility", access},
-                     {"platform", targets}};
+        const Json preview = Json::object(
+            {{"projectName", name},
+             {"projectVersion", version},
+             {"entryCount", 1 + entries.size() + text_entries.size() + (has_materials ? 1 : 0)},
+             {"assetCount", entries.size()},
+             {"shaderVariants", shader_variants},
+             {"requiredShaderBinaryPaths", required_shader_binaries},
+             {"display", display},
+             {"accessibility", access},
+             {"platform", targets}});
+        Json options = Json::object({{"kind", profile.at("kind")},
+                                     {"projectName", name},
+                                     {"projectVersion", version},
+                                     {"createdBy", "noveltea-editor"},
+                                     {"includeChecksums", profile.at("includeChecksums")},
+                                     {"stripShaderSources", profile.at("stripShaderSources")},
+                                     {"shaderVariants", shader_variants},
+                                     {"requiredShaderBinaryPaths", required_shader_binaries},
+                                     {"fileEntries", files},
+                                     {"textEntries", text_entries},
+                                     {"requiredSeekablePaths", seekable},
+                                     {"display", display},
+                                     {"accessibility", access},
+                                     {"platform", targets}});
         if (has_materials)
             options["shaderMaterialMetadata"] = metadata;
         if (has_errors(diagnostics))
@@ -1034,33 +1074,34 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         timer.next(RuntimePreparationMetric::runtimeAssemblyNormalizeMicros);
         normalize_diagnostics(diagnostics);
         timer.next(RuntimePreparationMetric::runtimeAssemblyOutputMicros);
-        auto gameplay = wire.dump();
-        Json artifact{{"schema", "noveltea.prepared-runtime-artifact"},
-                      {"sourceFingerprint", retained_identity.empty()
-                                                ? fingerprint(project, profile, recovery)
-                                                : retained_identity},
-                      {"profile", profile},
-                      {"compiledProject", std::move(wire)},
-                      {"gameplayJson", std::move(gameplay)},
-                      {"requiredShaderBinaryPaths", required_shader_binaries},
-                      {"fileEntries", entries},
-                      {"manifestPreview", preview},
-                      {"packageOptions", std::move(options)},
-                      {"localization",
-                       {{"includedLocales", selected},
-                        {"defaultLocale", default_locale},
-                        {"quality", quality},
-                        {"sourceFallback",
-                         {{"messageCount", fallback_messages.size()},
-                          {"assetCount", fallback_assets.size()}}}}},
-                      {"diagnostics", std::move(diagnostics)}};
+        auto gameplay = json_access::dump(wire);
+        Json artifact = Json::object(
+            {{"schema", "noveltea.prepared-runtime-artifact"},
+             {"sourceFingerprint", retained_identity.empty()
+                                       ? fingerprint(project, profile, recovery)
+                                       : retained_identity},
+             {"profile", profile},
+             {"compiledProject", std::move(wire)},
+             {"gameplayJson", std::move(gameplay)},
+             {"requiredShaderBinaryPaths", required_shader_binaries},
+             {"fileEntries", entries},
+             {"manifestPreview", preview},
+             {"packageOptions", std::move(options)},
+             {"localization",
+              Json::object(
+                  {{"includedLocales", selected},
+                   {"defaultLocale", default_locale},
+                   {"quality", quality},
+                   {"sourceFallback", Json::object({{"messageCount", fallback_messages.size()},
+                                                    {"assetCount", fallback_assets.size()}})}})},
+             {"diagnostics", std::move(diagnostics)}});
         if (has_materials)
             artifact["shaderMaterialMetadata"] = metadata;
         if (!recovery.is_null())
             artifact["recoveryFingerprint"] = recovery;
-        return {{"status", "prepared"},
-                {"artifact", std::move(artifact)},
-                {"excludedUnusedAssetCount", excluded}};
+        return Json::object({{"status", "prepared"},
+                             {"artifact", std::move(artifact)},
+                             {"excludedUnusedAssetCount", excluded}});
     } catch (const std::exception& error) {
         diagnostics.push_back(diagnostic("runtime-artifact.preparation.invalid", "error",
                                          "/artifact", error.what(), "Runtime package readiness"));

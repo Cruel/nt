@@ -1,3 +1,4 @@
+#include "../support/json_catch_string_makers.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/flow_executor.hpp"
@@ -8,7 +9,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -170,34 +171,38 @@ CompiledProject scene_project(bool composition_mounts = false, bool composition_
     REQUIRE(input.good());
     const std::string text((std::istreambuf_iterator<char>(input)),
                            std::istreambuf_iterator<char>());
-    auto document = nlohmann::json::parse(text, nullptr, false);
+    auto document = noveltea::core::json_access::parse(text).value();
     if (composition_mounts) {
-        document["typography"] = nlohmann::json::parse(R"json({
+        document["typography"] = noveltea::core::json_access::parse(R"json({
             "fontFamilies": {}, "fallbackFontStack": [],
             "styles": {"normal": {}, "accent": {"size": 32}, "unrelated": {}}
-        })json");
-        for (auto& scene : document["definitions"]["scenes"])
+        })json")
+                                     .value();
+        for (auto& scene : (document["definitions"]["scenes"]).array_range())
             if (scene["id"] == "opening") {
-                scene["stage"] = {{"kind", "staged-room"},
-                                  {"room", {{"kind", "room"}, {"id", "hall"}}}};
+                scene["stage"] = jsoncons::json::object(
+                    {{"kind", "staged-room"},
+                     {"room", jsoncons::json::object({{"kind", "room"}, {"id", "hall"}})}});
                 if (composition_cue) {
-                    scene["program"]["events"] = nlohmann::json::parse(R"json([
+                    scene["program"]["events"] = noveltea::core::json_access::parse(R"json([
                       {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
                        "instruction":{"kind":"set-composition-inputs","id":"cue","owner":"invocation",
                        "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["instance-a"]}},
                        "set":{"image":{"kind":"asset","id":"data-config"}},"clear":[],"resetAll":false}}
-                    ])json");
+                    ])json")
+                                                     .value();
                 }
             }
-        document["stages"] = nlohmann::json::parse(R"json([
+        document["stages"] = noveltea::core::json_access::parse(R"json([
             {"id":"canvas","space":"canvas-2d","nodes":[
                 {"id":"instance-a","composition":{"kind":"composition","id":"badge"}},
                 {"id":"instance-b","composition":{"kind":"composition","id":"badge"},
                  "inputs":{"image":{"kind":"asset","id":"image-arrival-dialogue"}}},
                 {"id":"camera","camera":{"projection":"canvas-2d"}}
             ]}
-        ])json");
-        document["compositions"] = nlohmann::json::parse(R"json([
+        ])json")
+                                 .value();
+        document["compositions"] = noveltea::core::json_access::parse(R"json([
             {"id":"badge","inputs":{
                 "visible":{"type":"boolean","default":true},
                 "offset":{"type":"vec2","default":[0,0]},
@@ -207,10 +212,12 @@ CompiledProject scene_project(bool composition_mounts = false, bool composition_
                 "style":{"type":"text-style","allowedStyles":["normal","accent"],
                          "default":{"kind":"text-style","id":"normal"}}
             },"nodes":[{"id":"child","bindings":{"visible":"visible"}}]}
-        ])json");
-        document["roomStageMounts"] = nlohmann::json::parse(R"json(
+        ])json")
+                                       .value();
+        document["roomStageMounts"] = noveltea::core::json_access::parse(R"json(
             {"start":[],"tower":[],"hall":[{"slotId":"main","stage":{"kind":"stage","id":"canvas"}}]}
-        )json");
+        )json")
+                                          .value();
     }
     auto decoded = decode_compiled_project(document, "scene-program.json");
     REQUIRE(decoded);
@@ -336,12 +343,13 @@ TEST_CASE("Compiled Light color keyframes decode hexadecimal sRGB into linear RG
         std::string(NOVELTEA_SOURCE_DIR) +
         "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
     REQUIRE(input.good());
-    auto document = nlohmann::json::parse(input);
-    document["motionTracks"] = nlohmann::json::parse(R"([
+    auto document = noveltea::core::json_access::parse(input).value();
+    document["motionTracks"] = noveltea::core::json_access::parse(R"([
       {"id":"tint","durationMs":1000,"loop":"once",
        "root":{"type":"keyframes","durationMs":1000,"target":"self","property":"lightColor",
                "frames":[{"timeMs":0,"value":"#808080"},{"timeMs":1000,"value":"#ffffff"}]}}
-    ])");
+    ])")
+                                   .value();
     auto decoded = decode_compiled_project(document, "light-motion.json");
     REQUIRE(decoded);
     REQUIRE(decoded.value().spatial());
@@ -356,7 +364,7 @@ TEST_CASE("Compiled Light color keyframes decode hexadecimal sRGB into linear RG
     auto& frames = document["motionTracks"][0]["root"]["frames"];
     frames[0]["value"] = "#fff";
     CHECK_FALSE(decode_compiled_project(document, "light-motion-invalid.json"));
-    frames[0]["value"] = nlohmann::json::array({0., 0., 0.});
+    frames[0]["value"] = jsoncons::json::array({0., 0., 0.});
     CHECK_FALSE(decode_compiled_project(document, "light-motion-invalid.json"));
 }
 
@@ -2096,7 +2104,7 @@ TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested sibli
     REQUIRE(encoded);
     const auto& records = encoded.value()["presentation"]["stageNodes"];
     REQUIRE(records.size() == 5);
-    for (const auto& record : records) {
+    for (const auto& record : (records).array_range()) {
         CHECK(record.size() == 7);
         CHECK(record["feature"].is_null());
         CHECK(record["motion"].is_null());
@@ -2113,17 +2121,18 @@ TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested sibli
     invalid["presentation"]["stageNodes"].push_back(records[0]);
     CHECK_FALSE(decode_save_state_wire(invalid, "duplicate-stage-save.json"));
     invalid = encoded.value();
-    invalid["presentation"]["stageNodes"][0]["address"]["terminal"] = nlohmann::json::array();
+    invalid["presentation"]["stageNodes"][0]["address"]["terminal"] = jsoncons::json::array();
     CHECK_FALSE(decode_save_state_wire(invalid, "missing-terminal-save.json"));
     invalid = encoded.value();
-    invalid["presentation"]["stageNodes"][0]["transform"]["scale"] = {0, 1, 1};
+    invalid["presentation"]["stageNodes"][0]["transform"]["scale"] =
+        jsoncons::json::array({0, 1, 1});
     CHECK_FALSE(decode_save_state_wire(invalid, "invalid-transform-save.json"));
     // Generated by the pre-cutover native save codec using scene-program.json.
     std::ifstream old_save(std::string(NOVELTEA_SOURCE_DIR) +
                            "/tests/fixtures/pre-spatial-save.json");
     REQUIRE(old_save.good());
-    auto retired = nlohmann::json::parse(old_save, nullptr, false);
-    REQUIRE_FALSE(retired.is_discarded());
+    auto retired = noveltea::core::json_access::parse(old_save).value();
+
     CHECK_FALSE(decode_save_state_wire(retired, "pre-spatial-save.json"));
     auto incompatible = decode_save_state(project, retired, "pre-spatial-save.json");
     REQUIRE_FALSE(incompatible);
@@ -3508,12 +3517,13 @@ TEST_CASE("Raw Model humanoid Save V1 round-trips external clip identity and spa
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(input.good());
-    auto document = nlohmann::json::parse(input);
-    document["resources"]["assets"] = nlohmann::json::parse(R"([
+    auto document = noveltea::core::json_access::parse(input).value();
+    document["resources"]["assets"] = noveltea::core::json_access::parse(R"([
         {"id":"prop","kind":"model","aliases":[],"path":"assets/.prepared-models/prop/model.ntpm"},
         {"id":"motion","kind":"model","aliases":[],"path":"assets/.prepared-models/motion/model.ntpm"}
-    ])");
-    document["stages"].push_back(nlohmann::json::parse(R"({
+    ])")
+                                          .value();
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
         "id":"world","space":"world-3d","nodes":[{"id":"prop","model":{
           "asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0,
           "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -3524,9 +3534,11 @@ TEST_CASE("Raw Model humanoid Save V1 round-trips external clip identity and spa
           "expressionWeights":{"happy":0.5},"gaze":{"kind":"activeCamera","smoothMs":50},
           "ik":[{"binding":{"start":0,"mid":1,"end":2},"target":{"kind":"worldPoint","position":[1,2,3]}}]
         }}]
-    })"));
-    document["roomStageMounts"]["start"].push_back(
-        {{"slotId", "main"}, {"stage", {{"kind", "stage"}, {"id", "world"}}}});
+    })")
+                                     .value());
+    document["roomStageMounts"]["start"].push_back(jsoncons::json::object(
+        {{"slotId", "main"},
+         {"stage", jsoncons::json::object({{"kind", "stage"}, {"id", "world"}})}}));
     auto project = decode_compiled_project(document, "humanoid-model.json");
     REQUIRE(project);
     const auto& model = std::get<Model>(project.value()
@@ -3560,7 +3572,7 @@ TEST_CASE("Raw Model humanoid Save V1 round-trips external clip identity and spa
     REQUIRE(encoded);
     const auto& wire = encoded.value()["presentation"]["stageNodes"][0]["modelPlayback"];
     CHECK(wire["entries"][0]["clipAsset"] == "motion");
-    CHECK(wire["entries"][0]["expressionChannels"] == nlohmann::json::array({"happy"}));
+    CHECK(wire["entries"][0]["expressionChannels"] == jsoncons::json::array({"happy"}));
     CHECK(wire["entries"][0]["lookAt"] == true);
     CHECK(wire["gaze"]["kind"] == "anchor");
     CHECK_FALSE(wire["gaze"].contains("smoothMs"));
@@ -3603,11 +3615,11 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     REQUIRE(snapshot.value().stage_motion.size() == 2);
     auto encoded = encode_save_state(project, snapshot.value());
     REQUIRE(encoded);
-    const std::string contract = encoded.value()["metadata"]["saveContract"];
+    const std::string contract = encoded.value()["metadata"]["saveContract"].as<std::string>();
     CHECK(contract.starts_with("sc2:"));
     const auto& rows = encoded.value()["presentation"]["stageNodes"];
     REQUIRE(rows.size() == 2);
-    for (const auto& row : rows) {
+    for (const auto& row : (rows).array_range()) {
         CHECK(row.size() == 7);
         CHECK(row.contains("owner"));
         CHECK(row.contains("slot"));
@@ -3633,8 +3645,10 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto five_key = encoded.value();
     five_key["presentation"]["stageNodes"][0].erase("motion");
     five_key["presentation"]["stageNodes"][0].erase("compositionInputs");
-    five_key["presentation"]["stageNodes"][0]["transform"] = {
-        {"position", {1, 2, 0}}, {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
+    five_key["presentation"]["stageNodes"][0]["transform"] =
+        jsoncons::json::object({{"position", jsoncons::json::array({1, 2, 0})},
+                                {"rotation", jsoncons::json::array({0, 0, 0, 1})},
+                                {"scale", jsoncons::json::array({1, 1, 1})}});
     CHECK_FALSE(decode_save_state_wire(five_key, "five-key-stage-node.json"));
 
     // Reject unknown extra key.
@@ -3645,7 +3659,7 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     // Reject empty compositionInputs, which must instead be null.
     auto non_null_inputs = encoded.value();
     non_null_inputs["presentation"]["stageNodes"][0]["compositionInputs"] =
-        nlohmann::json::object();
+        jsoncons::json::object();
     CHECK_FALSE(decode_save_state_wire(non_null_inputs, "non-null-composition-inputs.json"));
 
     // A composition-inputs-only row has the same seven keys. Resource references
@@ -3653,11 +3667,13 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto inputs_only = encoded.value();
     auto& inputs_row = inputs_only["presentation"]["stageNodes"][0];
     inputs_row["motion"] = nullptr;
-    inputs_row["compositionInputs"] = {
-        {"visible", false},
-        {"offset", {1.0, 2.0}},
-        {"image", {{"kind", "resource"}, {"type", "asset"}, {"id", "image-main"}}},
-        {"style", {{"kind", "resource"}, {"type", "text-style"}, {"id", "caption"}}}};
+    inputs_row["compositionInputs"] = jsoncons::json::object(
+        {{"visible", false},
+         {"offset", jsoncons::json::array({1.0, 2.0})},
+         {"image",
+          jsoncons::json::object({{"kind", "resource"}, {"type", "asset"}, {"id", "image-main"}})},
+         {"style", jsoncons::json::object(
+                       {{"kind", "resource"}, {"type", "text-style"}, {"id", "caption"}})}});
     auto inputs_decoded = decode_save_state_wire(inputs_only, "composition-inputs-only.json");
     REQUIRE(inputs_decoded);
     REQUIRE(inputs_decoded.value().stage_composition_inputs.size() == 1);
@@ -3682,10 +3698,10 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto model_wire = encoded.value();
     auto& model_row = model_wire["presentation"]["stageNodes"][0];
     model_row["motion"] = nullptr;
-    model_row["modelPlayback"] = {
-        {"lastId", 4},
-        {"entries", nlohmann::json::array(
-                        {{{"id", 4},
+    model_row["modelPlayback"] = jsoncons::json::object(
+        {{"lastId", 4},
+         {"entries", jsoncons::json::array({jsoncons::json::object(
+                         {{"id", 4},
                           {"clip", 0},
                           {"loopMode", 0},
                           {"clock", 0},
@@ -3693,21 +3709,23 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
                           {"paused", true},
                           {"elapsed", 0.75},
                           {"duration", 1.0},
-                          {"channels", nlohmann::json::array({{{"node", 0}, {"property", 0}}})}}})},
-        {"overrides", nlohmann::json::array({{{"node", 0},
-                                              {"additive", false},
-                                              {"transform",
-                                               {{"position", {1, 2, 3}},
-                                                {"rotation", nullptr},
-                                                {"scale", nullptr},
-                                                {"pivot", nullptr},
-                                                {"billboard", nullptr}}},
-                                              {"additiveDelta",
-                                               {{"position", nullptr},
-                                                {"rotation", nullptr},
-                                                {"scale", {2, 1, 1}},
-                                                {"pivot", nullptr},
-                                                {"billboard", nullptr}}}}})}};
+                          {"channels", jsoncons::json::array({jsoncons::json::object(
+                                           {{"node", 0}, {"property", 0}})})}})})},
+         {"overrides",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"node", 0},
+               {"additive", false},
+               {"transform", jsoncons::json::object({{"position", jsoncons::json::array({1, 2, 3})},
+                                                     {"rotation", nullptr},
+                                                     {"scale", nullptr},
+                                                     {"pivot", nullptr},
+                                                     {"billboard", nullptr}})},
+               {"additiveDelta",
+                jsoncons::json::object({{"position", nullptr},
+                                        {"rotation", nullptr},
+                                        {"scale", jsoncons::json::array({2, 1, 1})},
+                                        {"pivot", nullptr},
+                                        {"billboard", nullptr}})}})})}});
     auto model_decoded = decode_save_state_wire(model_wire, "model-playback.json");
     REQUIRE(model_decoded);
     REQUIRE(model_decoded.value().model_playback.size() == 1);
@@ -3723,16 +3741,21 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     CHECK(saved_playback.entries.front().request.layer == 0);
     auto layered_wire = model_wire;
     auto& layered_playback = layered_wire["presentation"]["stageNodes"][0]["modelPlayback"];
-    layered_playback["layers"] = nlohmann::json::array(
-        {{{"layer", 3}, {"mode", "additive"}, {"weight", 0.5}, {"mask", {0}}}});
-    auto second_clip = layered_playback["entries"][0];
+    layered_playback["layers"] =
+        jsoncons::json::array({jsoncons::json::object({{"layer", 3},
+                                                       {"mode", "additive"},
+                                                       {"weight", 0.5},
+                                                       {"mask", jsoncons::json::array({0})}})});
+    auto second_clip = jsoncons::json(layered_playback["entries"][0]);
     second_clip["id"] = 5;
     second_clip["layer"] = 3;
-    second_clip["channels"] = nlohmann::json::array();
-    second_clip["morphChannels"] = nlohmann::json::array({{{"node", 0}, {"target", 1}}});
+    second_clip["channels"] = jsoncons::json::array();
+    second_clip["morphChannels"] =
+        jsoncons::json::array({jsoncons::json::object({{"node", 0}, {"target", 1}})});
     layered_playback["morphWeights"] =
-        nlohmann::json::array({{{"target", "smile"}, {"weight", .5}}});
-    layered_playback["nodeVisibility"] = nlohmann::json::array({{{"node", 0}, {"visible", false}}});
+        jsoncons::json::array({jsoncons::json::object({{"target", "smile"}, {"weight", .5}})});
+    layered_playback["nodeVisibility"] =
+        jsoncons::json::array({jsoncons::json::object({{"node", 0}, {"visible", false}})});
     layered_playback["lastId"] = 5;
     layered_playback["entries"].push_back(second_clip);
     auto layered_decoded = decode_save_state_wire(layered_wire, "layered-model-playback.json");
@@ -3749,16 +3772,17 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     // VRMA targets expressions, never embedded Model morph indices.
     CHECK_FALSE(decode_save_state_wire(humanoid_wire, "invalid-vrma-morph-channel.json"));
     humanoid["entries"][1].erase("morphChannels");
-    humanoid["entries"][1]["expressionChannels"] = nlohmann::json::array({"happy"});
+    humanoid["entries"][1]["expressionChannels"] = jsoncons::json::array({"happy"});
     humanoid["entries"][1]["lookAt"] = true;
     humanoid["expressionWeights"] =
-        nlohmann::json::array({{{"expression", "happy"}, {"weight", .75}}});
-    humanoid["gaze"] = {{"kind", "none"}};
-    humanoid["ik"] =
-        nlohmann::json::array({{{"binding", {{"limb", "leftArm"}}},
-                                {"target", {{"kind", "worldPoint"}, {"position", {1, 2, 3}}}},
-                                {"poleVector", {0, 1, 0}},
-                                {"weight", .5}}});
+        jsoncons::json::array({jsoncons::json::object({{"expression", "happy"}, {"weight", .75}})});
+    humanoid["gaze"] = jsoncons::json::object({{"kind", "none"}});
+    humanoid["ik"] = jsoncons::json::array({jsoncons::json::object(
+        {{"binding", jsoncons::json::object({{"limb", "leftArm"}})},
+         {"target", jsoncons::json::object(
+                        {{"kind", "worldPoint"}, {"position", jsoncons::json::array({1, 2, 3})}})},
+         {"poleVector", jsoncons::json::array({0, 1, 0})},
+         {"weight", .5}})});
     auto humanoid_decoded = decode_save_state_wire(humanoid_wire, "humanoid-model-playback.json");
     REQUIRE(humanoid_decoded);
     const auto& humanoid_saved = humanoid_decoded.value().model_playback.begin()->second;
@@ -3769,8 +3793,8 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     REQUIRE(humanoid_saved.ik.size() == 1);
     CHECK(humanoid_saved.ik.front().binding == ModelIkBinding{ModelHumanoidLimb::LeftArm});
     auto invalid_pointer = humanoid_wire;
-    invalid_pointer["presentation"]["stageNodes"][0]["modelPlayback"]["gaze"] = {
-        {"kind", "pointer"}};
+    invalid_pointer["presentation"]["stageNodes"][0]["modelPlayback"]["gaze"] =
+        jsoncons::json::object({{"kind", "pointer"}});
     CHECK_FALSE(decode_save_state_wire(invalid_pointer, "disposable-model-gaze.json"));
     humanoid["ik"][0]["smoothMs"] = 100;
     CHECK_FALSE(decode_save_state_wire(humanoid_wire, "disposable-model-ik.json"));
@@ -3786,7 +3810,7 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     CHECK_FALSE(decode_save_state_wire(layered_wire, "invalid-model-layer-weight.json"));
     auto conflicting = model_wire;
     conflicting["presentation"]["stageNodes"][0]["modelPlayback"]["overrides"][0]["additiveDelta"]
-               ["position"] = {0, 0, 0};
+               ["position"] = jsoncons::json::array({0, 0, 0});
     CHECK_FALSE(decode_save_state_wire(conflicting, "overlapping-model-override.json"));
     CHECK_FALSE(decode_save_state(project, model_wire, "non-model-target.json"));
     model_row["modelPlayback"]["entries"][0]["elapsed"] = 2.0;
@@ -3797,12 +3821,12 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto phase_wire = encoded.value();
     auto& phase_row = phase_wire["presentation"]["stageNodes"][0];
     phase_row["motion"] = nullptr;
-    phase_row["modelMotionPhase"] = {
-        {"mode", "track"},
-        {"track", {{"kind", "record"}, {"id", "missing-model-motion"}}},
-        {"enabled", true},
-        {"playbackRate", 1.0},
-        {"elapsedUs", 1234567}};
+    phase_row["modelMotionPhase"] = jsoncons::json::object(
+        {{"mode", "track"},
+         {"track", jsoncons::json::object({{"kind", "record"}, {"id", "missing-model-motion"}})},
+         {"enabled", true},
+         {"playbackRate", 1.0},
+         {"elapsedUs", 1234567}});
     auto phase_decoded = decode_save_state_wire(phase_wire, "model-phase.json");
     REQUIRE(phase_decoded);
     REQUIRE(phase_decoded.value().model_motion_phases.size() == 1);
@@ -3816,14 +3840,15 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
 
     // Reject invalid playbackRate (<= 0 or > 64) and unknown motion mode.
     auto bad_rate = encoded.value();
-    for (auto& row : bad_rate["presentation"]["stageNodes"]) {
+    for (auto& row : (bad_rate["presentation"]["stageNodes"]).array_range()) {
         if (row["motion"]["mode"] == "track")
             row["motion"]["playbackRate"] = 65.0;
     }
     CHECK_FALSE(decode_save_state_wire(bad_rate, "bad-motion-rate.json"));
 
     auto bad_mode = encoded.value();
-    bad_mode["presentation"]["stageNodes"][0]["motion"] = {{"mode", "paused"}};
+    bad_mode["presentation"]["stageNodes"][0]["motion"] =
+        jsoncons::json::object({{"mode", "paused"}});
     CHECK_FALSE(decode_save_state_wire(bad_mode, "bad-motion-mode.json"));
 }
 
@@ -3873,13 +3898,14 @@ TEST_CASE("Desired Composition inputs survive a save independently per public mo
     REQUIRE(rows.size() == 2);
     CHECK(rows[0].size() == 7);
     CHECK(rows[0]["motion"]["mode"] == "disabled");
-    CHECK(
-        rows[0]["compositionInputs"]["image"] ==
-        nlohmann::json{{"kind", "resource"}, {"type", "asset"}, {"id", "image-arrival-dialogue"}});
+    CHECK(rows[0]["compositionInputs"]["image"] ==
+          jsoncons::json(jsoncons::json::object(
+              {{"kind", "resource"}, {"type", "asset"}, {"id", "image-arrival-dialogue"}})));
     CHECK(rows[1]["motion"].is_null());
     CHECK(rows[0]["compositionInputs"]["style"] ==
-          nlohmann::json{{"kind", "resource"}, {"type", "text-style"}, {"id", "accent"}});
-    CHECK(rows[1]["compositionInputs"]["offset"] == nlohmann::json::array({4.0, 5.0}));
+          jsoncons::json(jsoncons::json::object(
+              {{"kind", "resource"}, {"type", "text-style"}, {"id", "accent"}})));
+    CHECK(rows[1]["compositionInputs"]["offset"] == jsoncons::json::array({4.0, 5.0}));
     auto decoded = decode_save_state(project, encoded.value(), "composition-save.json");
     REQUIRE(decoded);
     auto restored = FlowExecutor::restore_session(project, decoded.value());

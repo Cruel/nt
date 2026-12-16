@@ -4,6 +4,7 @@
 #include "native_comfyui_workflows_generated.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <array>
@@ -34,28 +35,31 @@
 
 namespace noveltea::cli {
 namespace {
-using Json = nlohmann::ordered_json;
+using Json = jsoncons::ojson;
+namespace json_access = noveltea::core::json_access;
 namespace fs = std::filesystem;
 
 Json cli_diagnostic(const std::string& code, const std::string& path, const std::string& message,
                     const std::string& severity = "error")
 {
-    return {{"code", code}, {"severity", severity}, {"path", path}, {"message", message}};
+    return Json::object(
+        {{"code", code}, {"severity", severity}, {"path", path}, {"message", message}});
 }
 
 Json workflow_diagnostic(const std::string& path, const std::string& message,
                          const std::string& severity = "error")
 {
-    return {{"severity", severity},
-            {"category", "comfyui-workflows"},
-            {"path", path},
-            {"message", message}};
+    return Json::object({{"severity", severity},
+                         {"category", "comfyui-workflows"},
+                         {"path", path},
+                         {"message", message}});
 }
 
 ComfyUiResult result(bool ok, int code, Json fields, Json diagnostics, std::string human)
 {
-    Json envelope{{"success", ok}, {"exitCode", code}, {"diagnostics", diagnostics}};
-    for (const auto& [key, value] : fields.items())
+    Json envelope =
+        Json::object({{"success", ok}, {"exitCode", code}, {"diagnostics", diagnostics}});
+    for (const auto& [key, value] : fields.object_range())
         envelope[key] = value;
     return {std::move(envelope), std::move(human)};
 }
@@ -91,7 +95,7 @@ std::string canonical(const Json& input)
 {
     if (input.is_array()) {
         std::string output = "[";
-        for (const auto& item : input) {
+        for (const auto& item : input.array_range()) {
             if (output.size() > 1)
                 output += ',';
             output += canonical(item);
@@ -99,15 +103,15 @@ std::string canonical(const Json& input)
         return output + "]";
     }
     if (!input.is_object())
-        return input.dump();
+        return json_access::dump(input);
     std::map<std::string, std::string> sorted;
-    for (const auto& [key, value] : input.items())
+    for (const auto& [key, value] : input.object_range())
         sorted.emplace(key, canonical(value));
     std::string output = "{";
     for (const auto& [key, value] : sorted) {
         if (output.size() > 1)
             output += ',';
-        output += Json(key).dump() + ":" + value;
+        output += json_access::dump(Json(key)) + ":" + value;
     }
     return output + "}";
 }
@@ -160,7 +164,7 @@ bool only_keys(const Json& object, std::initializer_list<std::string_view> keys)
 {
     if (!object.is_object())
         return false;
-    for (const auto& [key, value] : object.items()) {
+    for (const auto& [key, value] : object.object_range()) {
         (void)value;
         if (std::find(keys.begin(), keys.end(), key) == keys.end())
             return false;
@@ -176,8 +180,8 @@ bool valid_user_export_config(const Json& value)
         const auto& toolchains = value.at("toolchains");
         if (!only_keys(toolchains, {"androidSdk", "androidNdk", "javaHome", "cmake"}))
             return false;
-        for (const auto& entry : toolchains)
-            if (!entry.is_string())
+        for (const auto& entry : toolchains.object_range())
+            if (!entry.value().is_string())
                 return false;
     }
     if (!value.contains("signingProfiles"))
@@ -187,11 +191,11 @@ bool valid_user_export_config(const Json& value)
         return false;
     static const std::regex secret(R"(^env:[A-Za-z_][A-Za-z0-9_]*$)");
     std::set<std::string> ids;
-    for (const auto& profile : profiles) {
+    for (const auto& profile : profiles.array_range()) {
         if (!profile.is_object() || !profile.contains("target") ||
             !profile.at("target").is_string())
             return false;
-        const auto target = profile.at("target").get<std::string>();
+        const auto target = profile.at("target").as<std::string>();
         const bool windows = target == "windows", macos = target == "macos";
         if ((!windows && !macos && target != "android") ||
             !only_keys(
@@ -209,23 +213,24 @@ bool valid_user_export_config(const Json& value)
             return false;
         for (const auto* field : {"id", "label"})
             if (!profile.contains(field) || !profile.at(field).is_string() ||
-                profile.at(field).get<std::string>().find_first_not_of(" \t\r\n") ==
+                profile.at(field).as<std::string>().find_first_not_of(" \t\r\n") ==
                     std::string::npos)
                 return false;
-        if (!ids.insert(profile.at("id").get<std::string>()).second)
+        if (!ids.insert(profile.at("id").as<std::string>()).second)
             return false;
         const auto check_string = [&](const char* field, bool required, bool nonempty) {
             if (!profile.contains(field))
                 return !required;
             return profile.at(field).is_string() &&
-                   (!nonempty || !profile.at(field).get<std::string>().empty());
+                   (!nonempty || !profile.at(field).as<std::string>().empty());
         };
         const auto check_array = [&](const char* field, bool required) {
             if (!profile.contains(field))
                 return !required;
             if (!profile.at(field).is_array())
                 return false;
-            return std::all_of(profile.at(field).begin(), profile.at(field).end(),
+            return std::all_of(profile.at(field).array_range().begin(),
+                               profile.at(field).array_range().end(),
                                [](const Json& item) { return item.is_string(); });
         };
         if (windows &&
@@ -243,9 +248,8 @@ bool valid_user_export_config(const Json& value)
                 !check_string("storePasswordReference", true, true) ||
                 !check_string("keyPasswordReference", true, true))
                 return false;
-            if (!std::regex_match(profile.at("storePasswordReference").get<std::string>(),
-                                  secret) ||
-                !std::regex_match(profile.at("keyPasswordReference").get<std::string>(), secret))
+            if (!std::regex_match(profile.at("storePasswordReference").as<std::string>(), secret) ||
+                !std::regex_match(profile.at("keyPasswordReference").as<std::string>(), secret))
                 return false;
         }
     }
@@ -259,7 +263,7 @@ bool valid_user_config(const Json& source)
     if (!only_keys(source, {"format", "formatVersion", "preferences", "comfyui", "export"}) ||
         !source.contains("format") || !source.at("format").is_string() ||
         source.at("format") != "noveltea.user-config" || !source.contains("formatVersion") ||
-        !source.at("formatVersion").is_number_integer() || source.at("formatVersion") != 1 ||
+        !source.at("formatVersion").is_int64() || source.at("formatVersion") != 1 ||
         (source.contains("preferences") && !source.at("preferences").is_object()) ||
         (source.contains("export") && !valid_user_export_config(source.at("export"))))
         return false;
@@ -268,15 +272,14 @@ bool valid_user_config(const Json& source)
     const auto& shared = source.at("comfyui");
     if (!only_keys(shared, {"serverUrl", "requestTimeoutMs", "defaultWorkflows"}) ||
         !shared.contains("serverUrl") || !shared.at("serverUrl").is_string() ||
-        !shared.contains("requestTimeoutMs") ||
-        !shared.at("requestTimeoutMs").is_number_integer() ||
+        !shared.contains("requestTimeoutMs") || !shared.at("requestTimeoutMs").is_int64() ||
         !shared.contains("defaultWorkflows") || !shared.at("defaultWorkflows").is_object())
         return false;
-    const auto timeout = shared.at("requestTimeoutMs").get<std::int64_t>();
-    if (timeout < 1 || timeout > 300000 || shared.at("serverUrl").get<std::string>().size() > 2048)
+    const auto timeout = shared.at("requestTimeoutMs").as<std::int64_t>();
+    if (timeout < 1 || timeout > 300000 || shared.at("serverUrl").as<std::string>().size() > 2048)
         return false;
     try {
-        (void)comfyui_server_identity(shared.at("serverUrl").get<std::string>());
+        (void)comfyui_server_identity(shared.at("serverUrl").as<std::string>());
     } catch (...) {
         return false;
     }
@@ -284,9 +287,9 @@ bool valid_user_config(const Json& source)
     if (defaults.size() > 16)
         return false;
     static const std::regex classification(R"(^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$)");
-    for (const auto& [key, value] : defaults.items()) {
+    for (const auto& [key, value] : defaults.object_range()) {
         if (!std::regex_match(key, classification) || !value.is_string() ||
-            value.get<std::string>().empty() || value.get<std::string>().size() > 256)
+            value.as<std::string>().empty() || value.as<std::string>().size() > 256)
             return false;
     }
     return true;
@@ -297,13 +300,14 @@ Config config(const std::optional<std::string>& server_override)
     Config settings;
     if (const auto text = read_file(user_root() / "config.json", 1024 * 1024)) {
         try {
-            const auto source = Json::parse(*text, nullptr, false);
-            if (!source.is_discarded() && valid_user_config(source) && source.contains("comfyui")) {
+            const auto source = json_access::parse_ordered(*text).value_or(Json::null());
+            if (!source.is_null() && valid_user_config(source) && source.contains("comfyui")) {
                 const auto& shared = source.at("comfyui");
-                settings.server = shared.at("serverUrl").get<std::string>();
-                settings.timeout = shared.at("requestTimeoutMs").get<int>();
-                for (const auto& [classification, id] : shared.at("defaultWorkflows").items())
-                    settings.defaults.emplace(classification, id.get<std::string>());
+                settings.server = shared.at("serverUrl").as<std::string>();
+                settings.timeout = shared.at("requestTimeoutMs").as<int>();
+                for (const auto& [classification, id] :
+                     shared.at("defaultWorkflows").object_range())
+                    settings.defaults.emplace(classification, id.as<std::string>());
             }
         } catch (...) {
             // Invalid shared user config has the same default behavior as the editor reader.
@@ -358,7 +362,7 @@ std::string node_title(const Json& node)
         return {};
     const auto& meta = node.at("_meta");
     return meta.contains("title") && meta.at("title").is_string()
-               ? meta.at("title").get<std::string>()
+               ? meta.at("title").as<std::string>()
                : std::string{};
 }
 
@@ -367,8 +371,8 @@ std::string resolve_binding(const Json& graph, const Json& binding, bool output)
 {
     if (!binding.is_object())
         return {};
-    const auto original = binding.value("nodeId", std::string{});
-    const auto input = output ? "" : binding.value("inputName", std::string{});
+    const auto original = json_access::value_or(binding, "nodeId", std::string{});
+    const auto input = output ? "" : json_access::value_or(binding, "inputName", std::string{});
     const auto valid = [&](const Json& node) {
         return node.is_object() &&
                (output || (node.contains("inputs") && node.at("inputs").is_object() &&
@@ -376,19 +380,23 @@ std::string resolve_binding(const Json& graph, const Json& binding, bool output)
     };
     if (graph.contains(original) && valid(graph.at(original)))
         return original;
-    const auto selector = binding.value("selector", Json::object());
-    const auto title = selector.is_object()
-                           ? selector.value("title", binding.value("nodeTitle", std::string{}))
-                           : binding.value("nodeTitle", std::string{});
-    const auto cls = selector.is_object()
-                         ? selector.value("classType", binding.value("classType", std::string{}))
-                         : binding.value("classType", std::string{});
+    const auto selector = json_access::value_or(binding, "selector", Json(Json::object()));
+    const auto title =
+        selector.is_object()
+            ? json_access::value_or(selector, "title",
+                                    json_access::value_or(binding, "nodeTitle", std::string{}))
+            : json_access::value_or(binding, "nodeTitle", std::string{});
+    const auto cls =
+        selector.is_object()
+            ? json_access::value_or(selector, "classType",
+                                    json_access::value_or(binding, "classType", std::string{}))
+            : json_access::value_or(binding, "classType", std::string{});
     const auto find = [&](bool by_title, bool by_class) {
         std::string found;
-        for (const auto& [id, node] : graph.items()) {
+        for (const auto& [id, node] : graph.object_range()) {
             if (!valid(node) || (by_title && node_title(node) != title) ||
                 (by_class && (!node.contains("class_type") || !node.at("class_type").is_string() ||
-                              node.at("class_type").get<std::string>() != cls)))
+                              node.at("class_type").as<std::string>() != cls)))
                 continue;
             if (!found.empty())
                 return std::string{};
@@ -418,7 +426,7 @@ void exact_keys(const Json& value, std::initializer_list<std::string_view> permi
 {
     if (!value.is_object())
         throw std::runtime_error(field + " must be an object.");
-    for (const auto& [key, entry] : value.items()) {
+    for (const auto& [key, entry] : value.object_range()) {
         (void)entry;
         if (std::find(permitted.begin(), permitted.end(), key) == permitted.end())
             throw std::runtime_error(field + "." + key + " is not supported.");
@@ -428,9 +436,9 @@ void exact_keys(const Json& value, std::initializer_list<std::string_view> permi
 std::string required_string(const Json& value, const std::string& name)
 {
     if (!value.is_string() ||
-        value.get<std::string>().find_first_not_of(" \t\r\n") == std::string::npos)
+        value.as<std::string>().find_first_not_of(" \t\r\n") == std::string::npos)
         throw std::runtime_error(name + " is required.");
-    return value.get<std::string>();
+    return value.as<std::string>();
 }
 
 void public_id(const std::string& id, const std::string& path)
@@ -464,7 +472,7 @@ void validate_binding_definition(const Json& binding, bool output)
                 binding.at("selector"),
                 {"title", "classType", "inputName", "upstreamClassType", "downstreamClassType"},
                 "selector");
-            for (const auto& [key, value] : binding.at("selector").items())
+            for (const auto& [key, value] : binding.at("selector").object_range())
                 (void)required_string(value, "selector." + key);
             locator = true;
         }
@@ -481,7 +489,7 @@ void validate_current_manifest(const Json& m)
                {"schemaVersion", "id", "label", "provider", "classification", "description",
                 "workflowFile", "contract", "requiredNodeClasses", "bindings", "outputBindings"},
                "manifest");
-    if (!m.contains("schemaVersion") || !m.at("schemaVersion").is_number_integer() ||
+    if (!m.contains("schemaVersion") || !m.at("schemaVersion").is_int64() ||
         m.at("schemaVersion") != 1 || !m.contains("provider") ||
         required_string(m.at("provider"), "provider") != "comfyui")
         throw std::runtime_error("Workflow does not match the current ComfyUI manifest schema.");
@@ -502,7 +510,7 @@ void validate_current_manifest(const Json& m)
     if (m.contains("requiredNodeClasses")) {
         if (!m.at("requiredNodeClasses").is_array())
             throw std::runtime_error("requiredNodeClasses must be an array.");
-        for (const auto& name : m.at("requiredNodeClasses"))
+        for (const auto& name : m.at("requiredNodeClasses").array_range())
             (void)required_string(name, "requiredNodeClasses entry");
     }
     if (!m.contains("contract") || !m.contains("bindings") || !m.contains("outputBindings"))
@@ -516,26 +524,26 @@ void validate_current_manifest(const Json& m)
     // The property names of the two maps are public IDs, not schema field names.
     static const std::set<std::string> valid_types{"string", "integer", "number", "boolean",
                                                    "image"};
-    for (const auto& [id, input] : contract.at("inputs").items()) {
+    for (const auto& [id, input] : contract.at("inputs").object_range()) {
         public_id(id, "contract input id");
         exact_keys(input, {"type", "required", "defaultValue", "authoring"}, "contract input");
         if (!input.contains("type") || !input.contains("required") ||
             !valid_types.contains(required_string(input.at("type"), "input.type")) ||
-            !input.at("required").is_boolean())
+            !input.at("required").is_bool())
             throw std::runtime_error("Workflow input type or required flag is invalid.");
-        const auto type = input.at("type").get<std::string>();
+        const auto type = input.at("type").as<std::string>();
         if (input.contains("defaultValue")) {
             const auto& value = input.at("defaultValue");
             if (((type == "string" || type == "image") && !value.is_string()) ||
-                (type == "boolean" && !value.is_boolean()) ||
-                (type == "integer" && !value.is_number_integer()) ||
+                (type == "boolean" && !value.is_bool()) ||
+                (type == "integer" && !value.is_int64()) ||
                 (type == "number" && !value.is_number()))
                 throw std::runtime_error("Workflow input defaultValue has the wrong scalar type.");
         }
         if (input.contains("authoring")) {
             const auto& authoring = input.at("authoring");
             exact_keys(authoring, {"label", "description", "editorField"}, "authoring");
-            for (const auto& [key, value] : authoring.items()) {
+            for (const auto& [key, value] : authoring.object_range()) {
                 const auto text = required_string(value, "authoring." + key);
                 if (key == "editorField" &&
                     !std::set<std::string>{"textarea", "text", "integer", "number", "boolean",
@@ -548,37 +556,37 @@ void validate_current_manifest(const Json& m)
     if (contract.at("outputs").empty())
         throw std::runtime_error("contract.outputs must declare at least one output.");
     static const std::regex media(R"(^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$)");
-    for (const auto& [id, output] : contract.at("outputs").items()) {
+    for (const auto& [id, output] : contract.at("outputs").object_range()) {
         public_id(id, "contract output id");
         exact_keys(output, {"mediaType", "required", "cardinality"}, "contract output");
         if (!output.contains("mediaType") || !output.contains("required") ||
-            !output.contains("cardinality") || !output.at("required").is_boolean() ||
+            !output.contains("cardinality") || !output.at("required").is_bool() ||
             !std::regex_match(required_string(output.at("mediaType"), "mediaType"), media) ||
             (output.at("cardinality") != "one" && output.at("cardinality") != "many"))
             throw std::runtime_error("Workflow output contract is invalid.");
     }
     if (!m.at("bindings").is_object() || !m.at("outputBindings").is_object())
         throw std::runtime_error("Workflow bindings must be objects.");
-    for (const auto& [key, bindings] : m.at("bindings").items()) {
+    for (const auto& [key, bindings] : m.at("bindings").object_range()) {
         public_id(key, "binding public input id");
         if (!contract.at("inputs").contains(key) || !bindings.is_array() || bindings.empty())
             throw std::runtime_error("Workflow input binding is undeclared or empty.");
-        for (const auto& binding : bindings)
+        for (const auto& binding : bindings.array_range())
             validate_binding_definition(binding, false);
     }
-    for (const auto& [key, bindings] : m.at("outputBindings").items()) {
+    for (const auto& [key, bindings] : m.at("outputBindings").object_range()) {
         public_id(key, "output binding public output id");
         if (!contract.at("outputs").contains(key) || !bindings.is_array() || bindings.empty())
             throw std::runtime_error("Workflow output binding is undeclared or empty.");
-        for (const auto& binding : bindings)
+        for (const auto& binding : bindings.array_range())
             validate_binding_definition(binding, true);
     }
-    for (const auto& [key, input] : contract.at("inputs").items()) {
+    for (const auto& [key, input] : contract.at("inputs").object_range()) {
         (void)input;
         if (!m.at("bindings").contains(key))
             throw std::runtime_error("Workflow input has no graph binding.");
     }
-    for (const auto& [key, output] : contract.at("outputs").items()) {
+    for (const auto& [key, output] : contract.at("outputs").object_range()) {
         (void)output;
         if (!m.at("outputBindings").contains(key))
             throw std::runtime_error("Workflow output has no graph binding.");
@@ -591,8 +599,8 @@ void validate_workflow(Workflow& entry)
     validate_current_manifest(m);
     if (!entry.graph.is_object())
         throw std::runtime_error("Workflow graph must be an object.");
-    entry.id = m.value("id", std::string{});
-    entry.label = m.value("label", std::string{});
+    entry.id = json_access::value_or(m, "id", std::string{});
+    entry.label = json_access::value_or(m, "label", std::string{});
     if (!safe_name(entry.id) || entry.label.empty())
         throw std::runtime_error("Workflow id or label is invalid.");
     const auto& contract = m.at("contract");
@@ -600,32 +608,33 @@ void validate_workflow(Workflow& entry)
         !contract.contains("outputs") || !contract.at("outputs").is_object())
         throw std::runtime_error("Workflow public contract is invalid.");
     entry.runnable = true;
-    for (const auto& [id, definition] : contract.at("outputs").items()) {
+    for (const auto& [id, definition] : contract.at("outputs").object_range()) {
         if (!definition.is_object() || !definition.contains("mediaType") ||
             !m.at("outputBindings").contains(id) || !m.at("outputBindings").at(id).is_array() ||
             m.at("outputBindings").at(id).empty())
             throw std::runtime_error("Workflow output bindings are invalid.");
-        if (definition.value("mediaType", "") != "image") {
+        if (json_access::value_or(definition, "mediaType", std::string("")) != "image") {
             entry.runnable = false;
             entry.diagnostics.push_back(workflow_diagnostic(
                 "/contract/outputs/" + id + "/mediaType",
-                "Output media type '" + definition.value("mediaType", "") +
+                "Output media type '" +
+                    json_access::value_or(definition, "mediaType", std::string("")) +
                     "' is discoverable but not runnable by this NovelTea build.",
                 "warning"));
         }
-        for (const auto& binding : m.at("outputBindings").at(id))
+        for (const auto& binding : m.at("outputBindings").at(id).array_range())
             if (resolve_binding(entry.graph, binding, true).empty())
                 entry.diagnostics.push_back(workflow_diagnostic(
                     "/workflows/" + entry.manifest_file + "/outputBindings/" + id,
                     "Workflow output bindings could not be resolved."));
     }
-    for (const auto& [id, definition] : contract.at("inputs").items()) {
+    for (const auto& [id, definition] : contract.at("inputs").object_range()) {
         (void)definition;
         if (!m.at("bindings").contains(id) || !m.at("bindings").at(id).is_array() ||
             m.at("bindings").at(id).empty())
             throw std::runtime_error("Workflow input bindings are invalid.");
         std::size_t index = 0;
-        for (const auto& binding : m.at("bindings").at(id)) {
+        for (const auto& binding : m.at("bindings").at(id).array_range()) {
             if (resolve_binding(entry.graph, binding, false).empty())
                 entry.diagnostics.push_back(
                     workflow_diagnostic("/workflows/" + entry.manifest_file + "/bindings/" + id +
@@ -635,7 +644,7 @@ void validate_workflow(Workflow& entry)
         }
     }
     entry.offline = "valid";
-    for (const auto& diag : entry.diagnostics)
+    for (const auto& diag : entry.diagnostics.array_range())
         if (diag.at("severity") == "error")
             entry.offline = "invalid";
         else if (entry.offline != "invalid")
@@ -651,18 +660,18 @@ Workflow load_workflow(const std::string& source, const std::string& filename,
     entry.manifest_file = filename;
     entry.key = source + ":" + filename;
     try {
-        entry.manifest = Json::parse(manifest_text, nullptr, false);
-        if (entry.manifest.is_discarded())
+        entry.manifest = json_access::parse_ordered(manifest_text).value_or(Json::null());
+        if (entry.manifest.is_null())
             throw std::runtime_error("ComfyUI workflow manifest is not valid JSON.");
         if (!entry.manifest.is_object() || !entry.manifest.contains("workflowFile") ||
             !entry.manifest.at("workflowFile").is_string() ||
-            !safe_name(entry.manifest.at("workflowFile").get<std::string>()))
+            !safe_name(entry.manifest.at("workflowFile").as<std::string>()))
             throw std::runtime_error("Workflow file must be a safe sibling of its manifest.");
         if (!workflow_text)
             throw std::runtime_error(
                 "ComfyUI workflow JSON is missing or exceeds the parsing limit.");
-        entry.graph = Json::parse(*workflow_text, nullptr, false);
-        if (entry.graph.is_discarded())
+        entry.graph = json_access::parse_ordered(*workflow_text).value_or(Json::null());
+        if (entry.graph.is_null())
             throw std::runtime_error("ComfyUI workflow graph is not valid JSON.");
         validate_workflow(entry);
         entry.hash = package_hash(entry.manifest, entry.graph);
@@ -689,10 +698,10 @@ std::vector<Workflow> catalog(const fs::path& project, const Config& settings)
             continue;
         std::optional<std::string> workflow;
         try {
-            const auto manifest = Json::parse(text, nullptr, false);
+            const auto manifest = json_access::parse_ordered(text).value_or(Json::null());
             if (manifest.is_object() && manifest.contains("workflowFile") &&
                 manifest.at("workflowFile").is_string()) {
-                const auto it = embedded.find(manifest.at("workflowFile").get<std::string>());
+                const auto it = embedded.find(manifest.at("workflowFile").as<std::string>());
                 if (it != embedded.end())
                     workflow = it->second;
             }
@@ -729,10 +738,10 @@ std::vector<Workflow> catalog(const fs::path& project, const Config& settings)
             }
             std::optional<std::string> workflow;
             try {
-                const auto data = Json::parse(*manifest, nullptr, false);
+                const auto data = json_access::parse_ordered(*manifest).value_or(Json::null());
                 if (data.is_object() && data.contains("workflowFile") &&
                     data.at("workflowFile").is_string()) {
-                    const auto name = data.at("workflowFile").get<std::string>();
+                    const auto name = data.at("workflowFile").as<std::string>();
                     if (safe_name(name))
                         workflow =
                             read_file(directory / native_path_from_utf8(name), 32 * 1024 * 1024);
@@ -762,13 +771,13 @@ std::vector<Workflow> catalog(const fs::path& project, const Config& settings)
         read_file(user_root() / "comfyui" / "verification-cache.json", 8 * 1024 * 1024);
     if (cache) {
         try {
-            const auto doc = Json::parse(*cache, nullptr, false);
+            const auto doc = json_access::parse_ordered(*cache).value_or(Json::null());
             if (doc.is_object() && doc.contains("schema") &&
                 doc.at("schema") == "noveltea.comfyui-workflow-verification-cache" &&
                 doc.contains("records") && doc.at("records").is_array()) {
                 for (auto& entry : entries) {
                     std::string latest;
-                    for (const auto& record : doc.at("records")) {
+                    for (const auto& record : doc.at("records").array_range()) {
                         if (!record.is_object() || !record.contains("serverIdentity") ||
                             record.at("serverIdentity") != server_identity ||
                             !record.contains("packageHash") ||
@@ -776,11 +785,11 @@ std::vector<Workflow> catalog(const fs::path& project, const Config& settings)
                             !record.contains("diagnostics") ||
                             !record.at("diagnostics").is_array() || !record.contains("checkedAt") ||
                             !record.at("checkedAt").is_string() ||
-                            record.at("checkedAt").get<std::string>() < latest ||
+                            record.at("checkedAt").as<std::string>() < latest ||
                             !record.contains("status") ||
                             (record.at("status") != "verified" && record.at("status") != "failed"))
                             continue;
-                        latest = record.at("checkedAt").get<std::string>();
+                        latest = record.at("checkedAt").as<std::string>();
                         entry.online =
                             record.at("status") == "verified" ? "previously-verified" : "failed";
                         entry.verification_diagnostics = record.at("diagnostics");
@@ -795,53 +804,57 @@ std::vector<Workflow> catalog(const fs::path& project, const Config& settings)
 
 Json active_summary(const Workflow& entry)
 {
-    return {{"id", entry.id},
-            {"label", entry.label},
-            {"source", entry.source},
-            {"classification", entry.manifest.value("classification", Json(nullptr))},
-            {"description", entry.manifest.value("description", Json(nullptr))},
-            {"validationStatus", entry.offline},
-            {"verificationStatus", entry.online},
-            {"runnable", entry.runnable},
-            {"packageHash", entry.hash}};
+    return Json::object(
+        {{"id", entry.id},
+         {"label", entry.label},
+         {"source", entry.source},
+         {"classification", json_access::value_or(entry.manifest, "classification", Json::null())},
+         {"description", json_access::value_or(entry.manifest, "description", Json::null())},
+         {"validationStatus", entry.offline},
+         {"verificationStatus", entry.online},
+         {"runnable", entry.runnable},
+         {"packageHash", entry.hash}});
 }
 
 Json diagnostic_summary(const Workflow& entry)
 {
-    return {{"id", entry.id.empty() ? Json(nullptr) : Json(entry.id)},
-            {"label", entry.label.empty() ? Json(nullptr) : Json(entry.label)},
-            {"source", entry.source},
-            {"workflowKey", entry.key},
-            {"manifestFile", entry.manifest_file},
-            {"classification", entry.manifest.value("classification", Json(nullptr))},
-            {"validationStatus", entry.offline},
-            {"verificationStatus", entry.online},
-            {"runnable", entry.runnable},
-            {"active", entry.active},
-            {"overridden", entry.overridden},
-            {"overriddenBy", entry.overridden ? Json(entry.overridden_by) : Json(nullptr)},
-            {"packageHash", entry.hash.empty() ? Json(nullptr) : Json(entry.hash)},
-            {"diagnostics", entry.diagnostics},
-            {"verificationDiagnostics", entry.verification_diagnostics}};
+    return Json::object(
+        {{"id", entry.id.empty() ? Json::null() : Json(entry.id)},
+         {"label", entry.label.empty() ? Json::null() : Json(entry.label)},
+         {"source", entry.source},
+         {"workflowKey", entry.key},
+         {"manifestFile", entry.manifest_file},
+         {"classification", json_access::value_or(entry.manifest, "classification", Json::null())},
+         {"validationStatus", entry.offline},
+         {"verificationStatus", entry.online},
+         {"runnable", entry.runnable},
+         {"active", entry.active},
+         {"overridden", entry.overridden},
+         {"overriddenBy", entry.overridden ? Json(entry.overridden_by) : Json::null()},
+         {"packageHash", entry.hash.empty() ? Json::null() : Json(entry.hash)},
+         {"diagnostics", entry.diagnostics},
+         {"verificationDiagnostics", entry.verification_diagnostics}});
 }
 
 Json inspect_summary(const Workflow& entry)
 {
-    return {{"id", entry.id},
-            {"label", entry.label},
-            {"provider", "comfyui"},
-            {"source", entry.source},
-            {"workflowKey", entry.key},
-            {"packageHash", entry.hash},
-            {"classification", entry.manifest.value("classification", Json(nullptr))},
-            {"description", entry.manifest.value("description", Json(nullptr))},
-            {"validationStatus", entry.offline},
-            {"runnable", entry.runnable},
-            {"verification",
-             {{"status", entry.online}, {"diagnostics", entry.verification_diagnostics}}},
-            {"inputs", entry.manifest.at("contract").at("inputs")},
-            {"outputs", entry.manifest.at("contract").at("outputs")},
-            {"requiredNodeClasses", entry.manifest.value("requiredNodeClasses", Json::array())}};
+    return Json::object(
+        {{"id", entry.id},
+         {"label", entry.label},
+         {"provider", "comfyui"},
+         {"source", entry.source},
+         {"workflowKey", entry.key},
+         {"packageHash", entry.hash},
+         {"classification", json_access::value_or(entry.manifest, "classification", Json::null())},
+         {"description", json_access::value_or(entry.manifest, "description", Json::null())},
+         {"validationStatus", entry.offline},
+         {"runnable", entry.runnable},
+         {"verification", Json::object({{"status", entry.online},
+                                        {"diagnostics", entry.verification_diagnostics}})},
+         {"inputs", entry.manifest.at("contract").at("inputs")},
+         {"outputs", entry.manifest.at("contract").at("outputs")},
+         {"requiredNodeClasses",
+          json_access::value_or(entry.manifest, "requiredNodeClasses", Json(Json::array()))}});
 }
 
 struct Parsed {
@@ -946,7 +959,8 @@ Parsed parse_command(const std::vector<std::string>& command)
 
 Json project_field(const fs::path& root)
 {
-    return root.empty() ? Json::object() : Json{{"projectRoot", path_text(root)}};
+    return root.empty() ? Json(Json::object())
+                        : Json(Json::object({{"projectRoot", path_text(root)}}));
 }
 
 std::string find_version(const Json& value)
@@ -955,10 +969,10 @@ std::string find_version(const Json& value)
         return {};
     for (const auto* key : {"comfyui_version", "comfyuiVersion", "version"})
         if (value.contains(key) && value.at(key).is_string() &&
-            !value.at(key).get<std::string>().empty())
-            return value.at(key).get<std::string>();
-    for (const auto& item : value)
-        if (const auto nested = find_version(item); !nested.empty())
+            !value.at(key).as<std::string>().empty())
+            return value.at(key).as<std::string>();
+    for (const auto& item : value.object_range())
+        if (const auto nested = find_version(item.value()); !nested.empty())
             return nested;
     return {};
 }
@@ -968,10 +982,10 @@ ComfyUiResult status(const Config& settings)
     const auto stats = comfyui_get_json(settings.server, "/system_stats", settings.timeout);
     const auto checked = now_iso();
     if (!stats.ok) {
-        auto failed = semantic_failure("COMFYUI_SERVER_UNAVAILABLE", "/server",
-                                       stats.timed_out ? "ComfyUI connection timed out."
-                                                       : "ComfyUI connection check failed.",
-                                       {{"serverUrl", settings.server}, {"checkedAt", checked}});
+        auto failed = semantic_failure(
+            "COMFYUI_SERVER_UNAVAILABLE", "/server",
+            stats.timed_out ? "ComfyUI connection timed out." : "ComfyUI connection check failed.",
+            Json::object({{"serverUrl", settings.server}, {"checkedAt", checked}}));
         failed.human += " Server: " + settings.server;
         return failed;
     }
@@ -988,13 +1002,13 @@ ComfyUiResult status(const Config& settings)
     if (version.empty())
         version = "unknown";
     return result(true, 0,
-                  {{"serverUrl", settings.server},
-                   {"checkedAt", checked},
-                   {"comfyUiVersion", version},
-                   {"queueRemaining", remaining}},
+                  Json::object({{"serverUrl", settings.server},
+                                {"checkedAt", checked},
+                                {"comfyUiVersion", version},
+                                {"queueRemaining", remaining}}),
                   Json::array(),
-                  "ComfyUI ready at " + settings.server + "\nVersion: " + version +
-                      "\nQueue: " + (remaining.is_null() ? "unknown" : remaining.dump()));
+                  "ComfyUI ready at " + settings.server + "\nVersion: " + version + "\nQueue: " +
+                      (remaining.is_null() ? "unknown" : json_access::dump(remaining)));
 }
 
 ComfyUiResult workflows(const Parsed& command, const fs::path& project,
@@ -1015,34 +1029,38 @@ ComfyUiResult workflows(const Parsed& command, const fs::path& project,
         const auto inspected = inspect_summary(*it);
         fields["workflow"] = inspected;
         Json diagnostics = Json::array();
-        for (const auto& issue : it->diagnostics)
+        for (const auto& issue : it->diagnostics.array_range())
             diagnostics.push_back(cli_diagnostic(
-                issue.value("severity", "error") == "error" ? "COMFYUI_WORKFLOW_INVALID"
-                                                            : "COMFYUI_WORKFLOW_DIAGNOSTIC",
-                issue.value("path", ""), issue.value("message", ""),
-                issue.value("severity", "error")));
+                json_access::value_or(issue, "severity", std::string("error")) == "error"
+                    ? "COMFYUI_WORKFLOW_INVALID"
+                    : "COMFYUI_WORKFLOW_DIAGNOSTIC",
+                json_access::value_or(issue, "path", std::string("")),
+                json_access::value_or(issue, "message", std::string("")),
+                json_access::value_or(issue, "severity", std::string("error"))));
         std::ostringstream human;
-        human << it->id << " — " << it->label << "\nSource: " << it->source
-              << "\nClassification: " << it->manifest.value("classification", "-")
+        human << it->id << " — " << it->label << "\nSource: " << it->source << "\nClassification: "
+              << json_access::value_or(it->manifest, "classification", std::string("-"))
               << "\nValidation: " << it->offline << "\nVerification: " << it->online
               << "\nRunnable: " << (it->runnable ? "yes" : "no");
         if (it->manifest.contains("description"))
-            human << "\nDescription: " << it->manifest.at("description").get<std::string>();
+            human << "\nDescription: " << it->manifest.at("description").as<std::string>();
         human << "\nInputs:";
-        for (const auto& [id, input] : it->manifest.at("contract").at("inputs").items()) {
-            human << "\n  " << id << ": " << input.value("type", "unknown") << ' '
-                  << (input.value("required", false) ? "required" : "optional");
+        for (const auto& [id, input] : it->manifest.at("contract").at("inputs").object_range()) {
+            human << "\n  " << id << ": "
+                  << json_access::value_or(input, "type", std::string("unknown")) << ' '
+                  << (json_access::value_or(input, "required", false) ? "required" : "optional");
             if (input.contains("defaultValue"))
-                human << " default=" << input.at("defaultValue").dump();
+                human << " default=" << json_access::dump(input.at("defaultValue"));
             if (input.contains("authoring") && input.at("authoring").is_object() &&
                 input.at("authoring").contains("label"))
-                human << " (" << input.at("authoring").at("label").get<std::string>() << ')';
+                human << " (" << input.at("authoring").at("label").as<std::string>() << ')';
         }
         human << "\nOutputs:";
-        for (const auto& [id, output] : it->manifest.at("contract").at("outputs").items())
-            human << "\n  " << id << ": " << output.value("mediaType", "") << ' '
-                  << output.value("cardinality", "") << ' '
-                  << (output.value("required", false) ? "required" : "optional");
+        for (const auto& [id, output] : it->manifest.at("contract").at("outputs").object_range())
+            human << "\n  " << id << ": "
+                  << json_access::value_or(output, "mediaType", std::string("")) << ' '
+                  << json_access::value_or(output, "cardinality", std::string("")) << ' '
+                  << (json_access::value_or(output, "required", false) ? "required" : "optional");
         return result(true, 0, fields, diagnostics, human.str());
     }
     Json listing = Json::array(), diagnostics = Json::array();
@@ -1069,16 +1087,18 @@ ComfyUiResult workflows(const Parsed& command, const fs::path& project,
                   << (entry->active       ? "active"
                       : entry->overridden ? "overridden by " + entry->overridden_by
                                           : "inactive");
-            for (const auto& issue : entry->diagnostics)
+            for (const auto& issue : entry->diagnostics.array_range())
                 diagnostics.push_back(cli_diagnostic(
-                    issue.value("severity", "error") == "error" ? "COMFYUI_WORKFLOW_INVALID"
-                                                                : "COMFYUI_WORKFLOW_DIAGNOSTIC",
-                    issue.value("path", ""), issue.value("message", ""),
-                    issue.value("severity", "error")));
+                    json_access::value_or(issue, "severity", std::string("error")) == "error"
+                        ? "COMFYUI_WORKFLOW_INVALID"
+                        : "COMFYUI_WORKFLOW_DIAGNOSTIC",
+                    json_access::value_or(issue, "path", std::string("")),
+                    json_access::value_or(issue, "message", std::string("")),
+                    json_access::value_or(issue, "severity", std::string("error"))));
         } else {
             human << entry->id << '\t' << entry->source << '\t'
-                  << entry->manifest.value("classification", "-") << '\t' << entry->offline << '\t'
-                  << entry->label;
+                  << json_access::value_or(entry->manifest, "classification", std::string("-"))
+                  << '\t' << entry->offline << '\t' << entry->label;
         }
     }
     fields["workflows"] = listing;
@@ -1097,25 +1117,27 @@ Json compatibility(const Workflow& entry, const Json& object_info)
             "ComfyUI object_info was unavailable; workflow could not be verified."));
         return issues;
     }
-    for (const auto& cls : entry.manifest.value("requiredNodeClasses", Json::array())) {
-        if (cls.is_string() && !object_info.contains(cls.get<std::string>()))
+    for (const auto classes =
+             json_access::value_or(entry.manifest, "requiredNodeClasses", Json(Json::array()));
+         const auto& cls : classes.array_range()) {
+        if (cls.is_string() && !object_info.contains(cls.as<std::string>()))
             issues.push_back(workflow_diagnostic(
                 "/object_info", "Current ComfyUI server is missing required node class " +
-                                    cls.get<std::string>() + "."));
+                                    cls.as<std::string>() + "."));
     }
-    for (const auto& [id, bindings] : entry.manifest.at("bindings").items()) {
+    for (const auto& [id, bindings] : entry.manifest.at("bindings").object_range()) {
         std::size_t i = 0;
-        for (const auto& binding : bindings) {
+        for (const auto& binding : bindings.array_range()) {
             const auto node_id = resolve_binding(entry.graph, binding, false);
             if (!node_id.empty()) {
                 const auto& node = entry.graph.at(node_id);
                 const auto cls = node.is_object() && node.contains("class_type") &&
                                          node.at("class_type").is_string()
-                                     ? node.at("class_type").get<std::string>()
+                                     ? node.at("class_type").as<std::string>()
                                      : std::string{};
                 if (object_info.contains(cls) && object_info.at(cls).is_object()) {
                     const auto& info = object_info.at(cls);
-                    const auto& input = binding.at("inputName").get_ref<const std::string&>();
+                    const auto input = binding.at("inputName").as<std::string>();
                     bool found = false;
                     bool has_groups = info.contains("input") && info.at("input").is_object();
                     if (has_groups) {
@@ -1148,7 +1170,7 @@ ComfyUiResult verify(const Parsed& command, const fs::path& project, const Confi
     Json fields = project_field(project);
     fields["serverUrl"] = settings.server;
     fields["checkedAt"] = checked;
-    fields["workflowId"] = command.id ? Json(*command.id) : Json(nullptr);
+    fields["workflowId"] = command.id ? Json(*command.id) : Json::null();
     fields["verified"] = Json::array();
     fields["failed"] = Json::array();
     fields["skipped"] = Json::array();
@@ -1175,31 +1197,32 @@ ComfyUiResult verify(const Parsed& command, const fs::path& project, const Confi
             fields["skipped"].push_back(entry.key);
             continue;
         }
-        const auto problems = compatibility(entry, remote.ok ? remote.body : Json(nullptr));
+        const auto problems = compatibility(entry, remote.ok ? remote.body : Json::null());
         const bool passed = problems.empty();
-        Json record{{"workflowKey", entry.key},
-                    {"id", entry.id},
-                    {"serverIdentity", server_identity},
-                    {"packageHash", entry.hash},
-                    {"comfyUiVersion", server_version},
-                    {"status", passed ? "verified" : "failed"},
-                    {"checkedAt", checked},
-                    {"diagnostics", problems}};
+        Json record = Json::object({{"workflowKey", entry.key},
+                                    {"id", entry.id},
+                                    {"serverIdentity", server_identity},
+                                    {"packageHash", entry.hash},
+                                    {"comfyUiVersion", server_version},
+                                    {"status", passed ? "verified" : "failed"},
+                                    {"checkedAt", checked},
+                                    {"diagnostics", problems}});
         fields[passed ? "verified" : "failed"].push_back(record);
         if (remote.ok)
             new_records.push_back(record);
         if (!passed)
-            for (const auto& problem : problems)
-                diagnostics.push_back(cli_diagnostic("COMFYUI_VERIFICATION_FAILED",
-                                                     problem.value("path", ""),
-                                                     problem.value("message", "")));
+            for (const auto& problem : problems.array_range())
+                diagnostics.push_back(
+                    cli_diagnostic("COMFYUI_VERIFICATION_FAILED",
+                                   json_access::value_or(problem, "path", std::string("")),
+                                   json_access::value_or(problem, "message", std::string(""))));
     }
     if (remote.ok) {
         const auto destination = user_root() / "comfyui" / "verification-cache.json";
         Json old = Json::array();
         if (const auto text = read_file(destination, 8 * 1024 * 1024)) {
             try {
-                const auto parsed = Json::parse(*text, nullptr, false);
+                const auto parsed = json_access::parse_ordered(*text).value_or(Json::null());
                 if (parsed.is_object() && parsed.contains("schema") &&
                     parsed.at("schema") == "noveltea.comfyui-workflow-verification-cache" &&
                     parsed.contains("records") && parsed.at("records").is_array())
@@ -1207,9 +1230,9 @@ ComfyUiResult verify(const Parsed& command, const fs::path& project, const Confi
             } catch (...) {
             }
         }
-        for (const auto& record : new_records) {
+        for (const auto& record : new_records.array_range()) {
             Json merged = Json::array();
-            for (const auto& item : old)
+            for (const auto& item : old.array_range())
                 if (!(item.is_object() && item.contains("serverIdentity") &&
                       item.at("serverIdentity") == server_identity &&
                       item.contains("packageHash") &&
@@ -1228,9 +1251,11 @@ ComfyUiResult verify(const Parsed& command, const fs::path& project, const Confi
                                        std::chrono::steady_clock::now().time_since_epoch().count());
             {
                 std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-                output << Json{{"schema", "noveltea.comfyui-workflow-verification-cache"},
-                               {"records", old}}
-                              .dump(2)
+                output << json_access::dump_pretty(
+                              Json::object(
+                                  {{"schema", "noveltea.comfyui-workflow-verification-cache"},
+                                   {"records", old}}),
+                              2)
                        << '\n';
                 output.flush();
                 if (!output)
@@ -1253,26 +1278,26 @@ ComfyUiResult verify(const Parsed& command, const fs::path& project, const Confi
     const bool success = diagnostics.empty();
     if (!success)
         return result(false, 4, fields, diagnostics,
-                      diagnostics.front().at("message").get<std::string>());
+                      diagnostics.at(0).at("message").as<std::string>());
     std::ostringstream human;
     human << "ComfyUI verification succeeded at " << settings.server << '.';
     if (!fields.at("verified").empty()) {
         human << "\nVerified: ";
         bool first = true;
-        for (const auto& record : fields.at("verified")) {
+        for (const auto& record : fields.at("verified").array_range()) {
             if (!first)
                 human << ", ";
-            human << record.at("id").get<std::string>();
+            human << record.at("id").as<std::string>();
             first = false;
         }
     }
     if (!fields.at("skipped").empty()) {
         human << "\nSkipped: ";
         bool first = true;
-        for (const auto& id : fields.at("skipped")) {
+        for (const auto& id : fields.at("skipped").array_range()) {
             if (!first)
                 human << ", ";
-            human << id.get<std::string>();
+            human << id.as<std::string>();
             first = false;
         }
     }
@@ -1334,10 +1359,10 @@ Json required_response(const Config& settings, std::string endpoint, std::string
             response.timed_out ? "COMFYUI_REQUEST_TIMEOUT" : "COMFYUI_SERVER_UNAVAILABLE",
             "/server",
             response.timed_out ? "ComfyUI request timed out." : "ComfyUI request failed.");
-    const auto parsed = Json::parse(response.bytes, nullptr, false);
-    if (parsed.is_discarded())
+    const auto parsed = json_access::parse_ordered(response.bytes);
+    if (!parsed)
         throw RunError("COMFYUI_INVALID_RESPONSE", "/server", "ComfyUI returned invalid JSON.");
-    return parsed;
+    return *parsed;
 }
 
 Json coerce_input(const std::string& id, const std::string& type, const std::string& supplied)
@@ -1370,12 +1395,14 @@ Json coerce_input(const std::string& id, const std::string& type, const std::str
 
 void bind_input(Json& graph, const Json& bindings, const Json& value)
 {
-    for (const auto& binding : bindings) {
+    for (const auto& binding : bindings.array_range()) {
         const auto node_id = resolve_binding(graph, binding, false);
-        const auto selector = binding.value("selector", Json::object());
-        const auto input_name = selector.is_object()
-                                    ? selector.value("inputName", binding.value("inputName", ""))
-                                    : binding.value("inputName", "");
+        const auto selector = json_access::value_or(binding, "selector", Json(Json::object()));
+        const auto input_name =
+            selector.is_object() ? json_access::value_or(
+                                       selector, "inputName",
+                                       json_access::value_or(binding, "inputName", std::string("")))
+                                 : json_access::value_or(binding, "inputName", std::string(""));
         if (node_id.empty() || !graph[node_id].contains("inputs") ||
             !graph[node_id]["inputs"].contains(input_name))
             throw RunError("COMFYUI_BINDING_INVALID", "/workflow",
@@ -1522,15 +1549,15 @@ std::string upload_image(const Config& settings, const PreparedImage& input)
     if (!response.ok)
         throw RunError("COMFYUI_UPLOAD_FAILED", "/inputs/" + input.id,
                        "ComfyUI image upload failed.");
-    const auto parsed = Json::parse(response.bytes, nullptr, false);
+    const auto parsed = json_access::parse_ordered(response.bytes).value_or(Json::null());
     if (!parsed.is_object() || !parsed.contains("name") || !parsed.at("name").is_string() ||
-        parsed.at("name").get<std::string>() != remote)
+        parsed.at("name").as<std::string>() != remote)
         throw RunError("COMFYUI_UPLOAD_FAILED", "/inputs/" + input.id,
                        "ComfyUI image upload returned an invalid remote filename.");
     if (parsed.contains("subfolder") && !parsed.at("subfolder").is_string())
         throw RunError("COMFYUI_UPLOAD_FAILED", "/inputs/" + input.id,
                        "ComfyUI image upload returned an invalid subfolder.");
-    const auto subfolder = parsed.value("subfolder", std::string{});
+    const auto subfolder = json_access::value_or(parsed, "subfolder", std::string{});
     return subfolder.empty() ? remote : subfolder + "/" + remote;
 }
 
@@ -1597,7 +1624,7 @@ struct Publication {
 
 std::string extension(const Json& metadata)
 {
-    const auto format = metadata.at("format").get<std::string>();
+    const auto format = metadata.at("format").as<std::string>();
     return format == "jpeg" ? ".jpg" : "." + format;
 }
 
@@ -1616,7 +1643,7 @@ std::map<std::string, fs::path> resolve_routes(const RunArgs& args, const Workfl
             if (outputs.size() != 1)
                 throw std::invalid_argument(
                     "Bare --output <path> requires exactly one declared output.");
-            id = outputs.begin().key();
+            id = outputs.object_range().begin()->key();
             path = option;
         }
         if (path.empty() || !outputs.contains(id))
@@ -1684,15 +1711,16 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
         return semantic_failure("COMFYUI_WORKFLOW_NOT_FOUND", "/workflow",
                                 "ComfyUI workflow '" + id + "' is not available.", fields);
     const auto& entry = *found;
-    fields["workflow"] = {{"id", entry.id},
-                          {"source", entry.source},
-                          {"workflowKey", entry.key},
-                          {"packageHash", entry.hash}};
+    fields["workflow"] = Json::object({{"id", entry.id},
+                                       {"source", entry.source},
+                                       {"workflowKey", entry.key},
+                                       {"packageHash", entry.hash}});
     if (!entry.runnable || entry.offline != "valid")
         return semantic_failure("COMFYUI_WORKFLOW_NOT_RUNNABLE", "/workflow",
                                 "ComfyUI workflow '" + id + "' is not runnable.", fields);
     if (arguments.classification &&
-        entry.manifest.value("classification", "") != *arguments.classification)
+        json_access::value_or(entry.manifest, "classification", std::string("")) !=
+            *arguments.classification)
         return semantic_failure("COMFYUI_WORKFLOW_CLASSIFICATION_MISMATCH", "/classification",
                                 "Configured workflow has a different classification.", fields);
 
@@ -1709,8 +1737,8 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
             if (!inputs.contains(id))
                 throw RunError("COMFYUI_INPUT_UNKNOWN", "/inputs/" + id,
                                "Unknown workflow input '" + id + "'.");
-        for (const auto& [id, contract] : outputs.items()) {
-            if (contract.value("mediaType", "") != "image")
+        for (const auto& [id, contract] : outputs.object_range()) {
+            if (json_access::value_or(contract, "mediaType", std::string("")) != "image")
                 throw RunError("COMFYUI_OUTPUT_UNSUPPORTED", "/outputs/" + id,
                                "Only image outputs are supported by the native CLI.");
             if (project.empty() && !routes.contains(id))
@@ -1719,11 +1747,13 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
             if (routes.contains(id)) {
                 const auto& target = routes.at(id);
                 const auto parent =
-                    contract.value("cardinality", "") == "one" ? target.parent_path() : target;
+                    json_access::value_or(contract, "cardinality", std::string("")) == "one"
+                        ? target.parent_path()
+                        : target;
                 if (!fs::is_directory(parent))
                     throw RunError("COMFYUI_OUTPUT_DESTINATION_INVALID", "/outputs/" + id,
                                    "Filesystem output parent does not exist.");
-                if (contract.value("cardinality", "") == "one") {
+                if (json_access::value_or(contract, "cardinality", std::string("")) == "one") {
                     const auto ext = target.extension().string();
                     if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp" &&
                         ext != ".gif")
@@ -1738,21 +1768,21 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
         }
         auto workflow = entry.graph;
         std::vector<PreparedImage> image_inputs;
-        for (const auto& [id, input] : inputs.items()) {
+        for (const auto& [id, input] : inputs.object_range()) {
             const auto supplied = arguments.inputs.find(id);
             if (supplied == arguments.inputs.end() && !input.contains("defaultValue")) {
-                if (input.value("required", false))
+                if (json_access::value_or(input, "required", false))
                     throw RunError("COMFYUI_INPUT_REQUIRED", "/inputs/" + id,
                                    "Required workflow input '" + id + "' was not supplied.");
                 continue;
             }
-            const auto type = input.at("type").get<std::string>();
+            const auto type = input.at("type").as<std::string>();
             const auto value = supplied != arguments.inputs.end()
                                    ? (type == "image" ? Json(supplied->second)
                                                       : coerce_input(id, type, supplied->second))
                                    : input.at("defaultValue");
             if (type == "image") {
-                const auto source = fs::absolute(native_path_from_utf8(value.get<std::string>()));
+                const auto source = fs::absolute(native_path_from_utf8(value.as<std::string>()));
                 const auto bytes = read_file(source, 32 * 1024 * 1024);
                 if (!bytes || bytes->empty())
                     throw RunError("COMFYUI_INPUT_IMAGE_INVALID", "/inputs/" + id,
@@ -1761,26 +1791,29 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                 const auto hash = "sha256:" + core::sha256_hex(std::as_bytes(std::span(*bytes)));
                 image_inputs.push_back({id, source, *bytes, hash, info});
             } else {
-                for (const auto& binding : entry.manifest.at("bindings").at(id))
+                for (const auto& binding : entry.manifest.at("bindings").at(id).array_range())
                     bind_input(workflow, Json::array({binding}), value);
             }
         }
         std::string generation;
         if (!project.empty()) {
-            const auto admission = project_request(
-                {{"action", "project-validate"}, {"projectRoot", path_text(project)}});
-            if (!admission.value("ok", false) || !admission.value("valid", false) ||
+            const auto admission = project_request(Json::object(
+                {{"action", "project-validate"}, {"projectRoot", path_text(project)}}));
+            if (!json_access::value_or(admission, "ok", false) ||
+                !json_access::value_or(admission, "valid", false) ||
                 !admission.contains("sourceGeneration") ||
                 !admission.at("sourceGeneration").is_string())
                 throw RunError("COMFYUI_ASSET_PUBLICATION_PROJECT_INVALID", "/project",
                                "Native Project validation or revision admission failed.");
-            generation = admission.at("sourceGeneration").get<std::string>();
+            generation = admission.at("sourceGeneration").as<std::string>();
         }
         const auto proof = [&]() {
-            if (!project.empty() && !project_request({{"action", "source-generation-proof"},
-                                                      {"projectRoot", path_text(project)},
-                                                      {"expectedSourceGeneration", generation}})
-                                         .value("ok", false))
+            if (!project.empty() &&
+                !json_access::value_or(
+                    project_request(Json::object({{"action", "source-generation-proof"},
+                                                  {"projectRoot", path_text(project)},
+                                                  {"expectedSourceGeneration", generation}})),
+                    "ok", false))
                 throw RunError("COMFYUI_ASSET_PUBLICATION_CONFLICT", "/project",
                                "Project source revision changed during ComfyUI execution.");
             for (const auto& input : image_inputs) {
@@ -1793,10 +1826,11 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
         };
         proof();
         const auto remote = comfyui_get_json(settings.server, "/object_info", settings.timeout);
-        const auto problems = compatibility(entry, remote.ok ? remote.body : Json(nullptr));
+        const auto problems = compatibility(entry, remote.ok ? remote.body : Json::null());
         if (!problems.empty())
             throw RunError("COMFYUI_VERIFICATION_FAILED", "/workflow",
-                           problems.front().value("message", "ComfyUI workflow is incompatible."));
+                           json_access::value_or(problems.at(0), "message",
+                                                 std::string("ComfyUI workflow is incompatible.")));
         for (const auto& input : image_inputs)
             bind_input(workflow, entry.manifest.at("bindings").at(input.id),
                        upload_image(settings, input));
@@ -1806,25 +1840,26 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
         const auto client_id = nonce(), requested_prompt = nonce();
         Json submitted;
         try {
-            submitted = required_response(settings, "/prompt", "POST",
-                                          Json{{"prompt", workflow},
-                                               {"prompt_id", requested_prompt},
-                                               {"client_id", client_id}}
-                                              .dump());
+            submitted =
+                required_response(settings, "/prompt", "POST",
+                                  json_access::dump(Json::object({{"prompt", workflow},
+                                                                  {"prompt_id", requested_prompt},
+                                                                  {"client_id", client_id}})));
         } catch (const RunError&) {
             if (interruption_requested || (hooks.cancelled && hooks.cancelled())) {
-                (void)comfyui_request(settings.server, "/queue", settings.timeout, "POST",
-                                      Json{{"delete", Json::array({requested_prompt})}}.dump());
+                (void)comfyui_request(
+                    settings.server, "/queue", settings.timeout, "POST",
+                    json_access::dump(Json::object({{"delete", Json::array({requested_prompt})}})));
                 check_interruption(requested_prompt, hooks);
             }
             throw;
         }
         if (!submitted.is_object() || !submitted.contains("prompt_id") ||
             !submitted.at("prompt_id").is_string() ||
-            submitted.at("prompt_id").get<std::string>().empty())
+            submitted.at("prompt_id").as<std::string>().empty())
             throw RunError("COMFYUI_PROMPT_REJECTED", "/prompt",
                            "ComfyUI did not return a prompt id.");
-        const auto prompt = submitted.at("prompt_id").get<std::string>();
+        const auto prompt = submitted.at("prompt_id").as<std::string>();
         fields["promptId"] = prompt;
         fields["clientId"] = client_id;
         if (hooks.progress)
@@ -1839,13 +1874,14 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                 if (history.is_object() && history.contains(prompt) &&
                     history.at(prompt).is_object()) {
                     const auto& record = history.at(prompt);
-                    const auto status = record.value("status", Json::object());
+                    const auto status =
+                        json_access::value_or(record, "status", Json(Json::object()));
                     if (status.is_object() && status.contains("status_str") &&
                         status.at("status_str").is_string() && status.at("status_str") == "error")
                         throw RunError("COMFYUI_EXECUTION_FAILED", "/prompt",
                                        "ComfyUI workflow execution failed.");
                     if (status.is_object() && status.contains("completed") &&
-                        status.at("completed").is_boolean() && status.at("completed") == true)
+                        status.at("completed").is_bool() && status.at("completed") == true)
                         break;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
@@ -1855,18 +1891,21 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
             if (hooks.progress)
                 hooks.progress("downloading", prompt);
             std::map<std::string, std::vector<Generated>> generated;
-            for (const auto& [output_id, contract] : outputs.items()) {
+            for (const auto& [output_id, contract] : outputs.object_range()) {
                 std::vector<Generated> items;
-                const auto& results = history.at(prompt).value("outputs", Json::object());
-                for (const auto& binding : entry.manifest.at("outputBindings").at(output_id)) {
+                const auto& results =
+                    json_access::value_or(history.at(prompt), "outputs", Json(Json::object()));
+                for (const auto& binding :
+                     entry.manifest.at("outputBindings").at(output_id).array_range()) {
                     const auto node = resolve_binding(workflow, binding, true);
                     if (node.empty() || !results.is_object() || !results.contains(node) ||
                         !results.at(node).is_object())
                         continue;
-                    const auto& descriptors = results.at(node).value("images", Json::array());
+                    const auto& descriptors =
+                        json_access::value_or(results.at(node), "images", Json(Json::array()));
                     if (!descriptors.is_array())
                         continue;
-                    for (const auto& descriptor : descriptors) {
+                    for (const auto& descriptor : descriptors.array_range()) {
                         if (!descriptor.is_object() || !descriptor.contains("filename") ||
                             !descriptor.at("filename").is_string() ||
                             (descriptor.contains("subfolder") &&
@@ -1874,9 +1913,11 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                             (descriptor.contains("type") && !descriptor.at("type").is_string()))
                             throw RunError("COMFYUI_OUTPUT_INVALID", "/outputs/" + output_id,
                                            "ComfyUI returned an invalid image descriptor.");
-                        const auto filename = descriptor.at("filename").get<std::string>();
-                        const auto folder = descriptor.value("subfolder", std::string{});
-                        const auto type = descriptor.value("type", std::string("output"));
+                        const auto filename = descriptor.at("filename").as<std::string>();
+                        const auto folder =
+                            json_access::value_or(descriptor, "subfolder", std::string{});
+                        const auto type =
+                            json_access::value_or(descriptor, "type", std::string("output"));
                         const auto endpoint = "/view?filename=" + percent_encode(filename) +
                                               "&subfolder=" + percent_encode(folder) +
                                               "&type=" + percent_encode(type);
@@ -1891,20 +1932,20 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                         const auto info = image_info(download.bytes);
                         const auto hash =
                             "sha256:" + core::sha256_hex(std::as_bytes(std::span(download.bytes)));
-                        items.push_back({output_id,
-                                         download.bytes,
-                                         {{"outputId", output_id},
-                                          {"format", info.format},
-                                          {"mimeType", info.mime},
-                                          {"width", info.width},
-                                          {"height", info.height},
-                                          {"hasAlpha", info.alpha},
-                                          {"byteSize", download.bytes.size()},
-                                          {"contentHash", hash}}});
+                        items.push_back({output_id, download.bytes,
+                                         Json::object({{"outputId", output_id},
+                                                       {"format", info.format},
+                                                       {"mimeType", info.mime},
+                                                       {"width", info.width},
+                                                       {"height", info.height},
+                                                       {"hasAlpha", info.alpha},
+                                                       {"byteSize", download.bytes.size()},
+                                                       {"contentHash", hash}})});
                     }
                 }
-                const bool required = contract.value("required", false);
-                const bool single = contract.value("cardinality", "") == "one";
+                const bool required = json_access::value_or(contract, "required", false);
+                const bool single =
+                    json_access::value_or(contract, "cardinality", std::string("")) == "one";
                 if ((single && items.size() > 1) ||
                     (required && (items.empty() || (single && items.size() != 1))))
                     throw RunError(
@@ -1939,10 +1980,11 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                     auto metadata = item.metadata;
                     if (routes.contains(output_id)) {
                         fs::path target = routes.at(output_id);
-                        if (contract.value("cardinality", "") == "many") {
+                        if (json_access::value_or(contract, "cardinality", std::string("")) ==
+                            "many") {
                             const auto filename =
                                 output_id + "-" + (i + 1 < 10 ? "0" : "") + std::to_string(i + 1) +
-                                "-" + metadata.at("contentHash").get<std::string>().substr(7, 8) +
+                                "-" + metadata.at("contentHash").as<std::string>().substr(7, 8) +
                                 extension(metadata);
                             target /= filename;
                         }
@@ -1972,16 +2014,17 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                                           static_cast<std::streamsize>(item.bytes.size())))
                             throw RunError("COMFYUI_PUBLICATION_FAILED", "/outputs",
                                            "Could not stage generated Asset bytes.");
-                        assets.push_back({{"outputId", output_id},
-                                          {"stagedPath", path_text(path)},
-                                          {"output", item.metadata}});
+                        assets.push_back(Json::object({{"outputId", output_id},
+                                                       {"stagedPath", path_text(path)},
+                                                       {"output", item.metadata}}));
                         metadata["target"] = "asset";
                     }
                     list.push_back(std::move(metadata));
                 }
-                published[output_id] = contract.value("cardinality", "") == "one"
-                                           ? (list.empty() ? Json(nullptr) : list.front())
-                                           : list;
+                published[output_id] =
+                    json_access::value_or(contract, "cardinality", std::string("")) == "one"
+                        ? (list.empty() ? Json::null() : list.at(0))
+                        : list;
             }
             proof();
             check_interruption(prompt, hooks);
@@ -2007,13 +2050,14 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                 }
             }
             if (!assets.empty()) {
-                Json request{{"action", "comfyui-assets"},
-                             {"projectRoot", path_text(project)},
-                             {"workflow", {{"id", entry.id}, {"label", entry.label}}},
-                             {"promptId", prompt},
-                             {"expectedSourceGeneration", generation},
-                             {"dryRun", false},
-                             {"generated", assets}};
+                Json request = Json::object(
+                    {{"action", "comfyui-assets"},
+                     {"projectRoot", path_text(project)},
+                     {"workflow", Json::object({{"id", entry.id}, {"label", entry.label}})},
+                     {"promptId", prompt},
+                     {"expectedSourceGeneration", generation},
+                     {"dryRun", false},
+                     {"generated", assets}});
                 if (!publication.files.empty()) {
                     request["filesystemOutputs"] = Json::array();
                     for (const auto& file : publication.files) {
@@ -2021,42 +2065,47 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                         if (!contents)
                             throw RunError("COMFYUI_PUBLICATION_FAILED", "/outputs",
                                            "Staged filesystem output is no longer readable.");
-                        request["filesystemOutputs"].push_back(
+                        request["filesystemOutputs"].push_back(Json::object(
                             {{"stagedPath", path_text(file.temporary)},
                              {"finalPath", path_text(file.target)},
                              {"contentHash",
                               "sha256:" + core::sha256_hex(std::as_bytes(std::span(*contents)))},
-                             {"force", arguments.force}});
+                             {"force", arguments.force}}));
                     }
                 }
                 const auto committed = hooks.commit_staged_project_assets
                                            ? hooks.commit_staged_project_assets(request)
                                            : project_request(request);
-                if (!committed.value("ok", false) || !committed.contains("fields") ||
-                    !committed.at("fields").contains("assets") ||
+                if (!json_access::value_or(committed, "ok", false) ||
+                    !committed.contains("fields") || !committed.at("fields").contains("assets") ||
                     !committed.at("fields").at("assets").is_array() ||
                     committed.at("fields").at("assets").size() != assets.size())
-                    throw RunError("COMFYUI_ASSET_PUBLICATION_FAILED", "/outputs",
-                                   committed.value("error", "Native Asset publication failed."));
+                    throw RunError(
+                        "COMFYUI_ASSET_PUBLICATION_FAILED", "/outputs",
+                        json_access::value_or(committed, "error",
+                                              std::string("Native Asset publication failed.")));
                 const auto& entries = committed.at("fields").at("assets");
                 for (std::size_t i = 0; i < assets.size(); ++i) {
                     const auto& expected = assets.at(i);
                     const auto& actual = entries.at(i);
                     if (!actual.is_object() ||
-                        actual.value("outputId", "") != expected.value("outputId", "") ||
-                        actual.value("contentHash", "") !=
-                            expected.at("output").value("contentHash", ""))
+                        json_access::value_or(actual, "outputId", std::string("")) !=
+                            json_access::value_or(expected, "outputId", std::string("")) ||
+                        json_access::value_or(actual, "contentHash", std::string("")) !=
+                            json_access::value_or(expected.at("output"), "contentHash",
+                                                  std::string("")))
                         throw RunError(
                             "COMFYUI_ASSET_PUBLICATION_FAILED", "/outputs",
                             "Native Project owner returned inconsistent Asset metadata.");
-                    auto& target = published.at(expected.at("outputId").get<std::string>());
-                    Json& item = target.is_array()
-                                     ? target.at(static_cast<std::size_t>(std::count_if(
-                                           assets.begin(), assets.begin() + i,
-                                           [&](const Json& a) {
-                                               return a.at("outputId") == expected.at("outputId");
-                                           })))
-                                     : target;
+                    auto& target = published.at(expected.at("outputId").as<std::string>());
+                    Json& item =
+                        target.is_array()
+                            ? target.at(static_cast<std::size_t>(std::count_if(
+                                  assets.array_range().begin(), assets.array_range().begin() + i,
+                                  [&](const Json& a) {
+                                      return a.at("outputId") == expected.at("outputId");
+                                  })))
+                            : target;
                     item["assetId"] = actual.at("assetId");
                     item["projectRelativePath"] = actual.at("projectRelativePath");
                 }
@@ -2067,8 +2116,9 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
                           "ComfyUI workflow '" + entry.id + "' completed.");
         } catch (const RunError& error) {
             if (error.interrupted)
-                (void)comfyui_request(settings.server, "/queue", settings.timeout, "POST",
-                                      Json{{"delete", Json::array({prompt})}}.dump());
+                (void)comfyui_request(
+                    settings.server, "/queue", settings.timeout, "POST",
+                    json_access::dump(Json::object({{"delete", Json::array({prompt})}})));
             throw;
         }
     } catch (const RunError& error) {
@@ -2083,14 +2133,15 @@ ComfyUiResult run_workflow(const RunArgs& arguments, const Config& settings,
 
 Json load_native_user_export_config()
 {
-    Json defaults{{"toolchains", Json::object()}, {"signingProfiles", Json::array()}};
+    Json defaults =
+        Json::object({{"toolchains", Json::object()}, {"signingProfiles", Json::array()}});
     const auto source = read_file(user_root() / "config.json", 1024 * 1024);
     if (!source)
         return defaults;
     try {
-        const auto parsed = Json::parse(*source, nullptr, false);
-        if (!parsed.is_discarded() && valid_user_config(parsed) && parsed.contains("export")) {
-            defaults.update(parsed.at("export"));
+        const auto parsed = json_access::parse_ordered(*source).value_or(Json::null());
+        if (!parsed.is_null() && valid_user_config(parsed) && parsed.contains("export")) {
+            defaults.merge_or_update(parsed.at("export"));
         }
     } catch (...) {
         // The editor treats invalid shared user configuration as defaults,

@@ -1,5 +1,5 @@
 import './native-schema/register-typescript.mjs';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -157,7 +157,7 @@ const scopedExportValidation = {
   casedRanges,
   caseIgnorableRanges,
 };
-const { types, ...contracts } = generateNativeContracts(nativeSchemaSources);
+const contracts = generateNativeContracts(nativeSchemaSources);
 // Projection is keyed by schema node, not by field name. A resource value with
 // a polymorphic collection enum deliberately has no single-target entry.
 function unwrapProjectionNode(id) {
@@ -208,7 +208,6 @@ const root =
     : path.resolve(process.argv[outputIndex + 1]);
 const files = new Map([
   ['runtime-user-settings.schema.json', canonicalJson(runtimeUserSettingsWireSchema)],
-  ['project_types.hpp', types],
   [
     'contracts.json',
     canonicalJson({
@@ -304,6 +303,10 @@ const files = new Map([
 ]);
 let stale = false;
 await mkdir(root, { recursive: true });
+// Regeneration replaces the retired, disposable C++ type artifact in existing build trees.
+// Check-only mode still rejects unexpected artifacts and never modifies the output.
+if (!process.argv.includes('--check'))
+  await rm(path.join(root, 'project_types.hpp'), { force: true });
 for (const [name, content] of files) {
   const target = path.join(root, name);
   if (process.argv.includes('--check')) {

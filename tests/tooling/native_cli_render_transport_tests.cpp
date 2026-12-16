@@ -165,7 +165,7 @@ int protocol_child(const std::vector<std::string>& args)
 {
     const auto request = read_json(native_path_from_utf8(args[2]));
     const auto response_path = native_path_from_utf8(args[3]);
-    const auto mode = request.at("requestId").get<std::string>();
+    const auto mode = request.at("requestId").as<std::string>();
     if (mode == "malformed") {
         write_private(response_path, "{invalid");
         return 0;
@@ -180,24 +180,26 @@ int protocol_child(const std::vector<std::string>& args)
     }
     if (mode == "absent")
         return 0;
-    Json response{{"schema", "noveltea.engine-render-response"},
-                  {"version", 1},
-                  {"requestId", mode},
-                  {"ok", true},
-                  {"exitCode", 0},
-                  {"diagnostics", Json::array()},
-                  {"renderer",
-                   {{"backend", native_render_backend},
-                    {"acceleration", native_render_backend == "metal" ? "hardware" : "software"},
-                    {"vendor", "test"},
-                    {"device", "test"},
-                    {"version", "4.6 test"}}}};
+    Json response = Json::object(
+        {{"schema", "noveltea.engine-render-response"},
+         {"version", 1},
+         {"requestId", mode},
+         {"ok", true},
+         {"exitCode", 0},
+         {"diagnostics", Json::array()},
+         {"renderer", Json::object({{"backend", native_render_backend},
+                                    {"acceleration",
+                                     native_render_backend == "metal" ? "hardware" : "software"},
+                                    {"vendor", "test"},
+                                    {"device", "test"},
+                                    {"version", "4.6 test"}})}});
     if (request.at("operation") == "render-frame") {
-        response.update({{"sourceRevision", request.at("sourceRevision")},
-                         {"width", request.at("width")},
-                         {"height", request.at("height")},
-                         {"timeMs", request.at("timeMs")},
-                         {"pngSha256", "sha256:test"}});
+        const Json frame_fields = Json::object({{"sourceRevision", request.at("sourceRevision")},
+                                                {"width", request.at("width")},
+                                                {"height", request.at("height")},
+                                                {"timeMs", request.at("timeMs")},
+                                                {"pngSha256", "sha256:test"}});
+        response.merge_or_update(frame_fields);
     }
     if (mode == "identity")
         response["requestId"] = "unrelated";
@@ -227,24 +229,33 @@ int protocol_child(const std::vector<std::string>& args)
 
 void protocol_tests(const fs::path& root)
 {
+    // Reject duplicates at any depth, including escaped spellings of one key.
+    for (const auto* bytes :
+         {R"({"outer":[{"a":1,"a":2}]})", R"({"a":1,"\u0061":2})", R"({"value":1e999})",
+          R"({"value":1,})", R"({"value":/*comment*/1})", R"({"value":1} false)", "[]", "null"})
+        rejected(4, [&] { (void)parse_unique_object(bytes, 4); });
+    const auto valid = parse_unique_object(R"({"a":1,"nested":[{"a":2},{"a":3}]})", 4);
+    require(valid.at("nested").at(1).at("a") == 3, "Distinct object scopes must be accepted.");
     for (const auto* mode : {"success", "malformed", "duplicate", "oversized", "absent", "identity",
                              "version", "missing-gl-version", "renderer", "renderer-type",
                              "acceleration", "frame", "material-frame", "status", "fallback"}) {
         const auto staging = root / (std::string("protocol-") + mode);
         fs::create_directory(staging);
         const Deadline deadline(15000);
-        Json request{{"schema", "noveltea.engine-render-request"},
-                     {"version", 1},
-                     {"requestId", mode},
-                     {"operation", "render-status"},
-                     {"backend", native_render_backend == "metal" ? "hardware" : "software"}};
+        Json request =
+            Json::object({{"schema", "noveltea.engine-render-request"},
+                          {"version", 1},
+                          {"requestId", mode},
+                          {"operation", "render-status"},
+                          {"backend", native_render_backend == "metal" ? "hardware" : "software"}});
         const std::string_view kind(mode);
         if (kind == "frame" || kind == "material-frame") {
-            request.update({{"operation", "render-frame"},
-                            {"sourceRevision", "sha256:revision"},
-                            {"width", 16},
-                            {"height", 16},
-                            {"timeMs", 0}});
+            const Json frame_fields = Json::object({{"operation", "render-frame"},
+                                                    {"sourceRevision", "sha256:revision"},
+                                                    {"width", 16},
+                                                    {"height", 16},
+                                                    {"timeMs", 0}});
+            request.merge_or_update(frame_fields);
             if (kind == "material-frame")
                 request["subject"] = "material";
         }
@@ -265,8 +276,13 @@ void protocol_tests(const fs::path& root)
         } else if (kind == "success" || kind == "material-frame") {
             require(invoke().at("ok") == true, "Valid worker response rejected.");
             require(warnings.empty(), "Unexpected worker warnings.");
-        } else
-            rejected(70, invoke);
+        } else {
+            try {
+                rejected(70, invoke);
+            } catch (const std::exception& error) {
+                throw std::runtime_error(std::string(mode) + ": " + error.what());
+            }
+        }
     }
 }
 

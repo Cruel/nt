@@ -7,7 +7,7 @@
 #include "runtime_test_services.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
+#include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -29,8 +29,8 @@ core::CompiledProject load_fixture(std::string_view filename)
     REQUIRE(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    auto decoded =
-        core::decode_compiled_project(nlohmann::json::parse(source), std::string(filename));
+    auto decoded = core::decode_compiled_project(noveltea::core::json_access::parse(source).value(),
+                                                 std::string(filename));
     REQUIRE(decoded);
     return std::move(decoded).value();
 }
@@ -232,13 +232,14 @@ TEST_CASE("compiled rollback policy defaults and rejects invalid bounds", "[roll
     CHECK(defaults.allow_across_stage_activities);
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
-    auto document = nlohmann::json::parse(input);
-    document["settings"]["rollback"] = {{"enabled", false},
-                                        {"maxSteps", 2},
-                                        {"memoryBudgetBytes", 1024},
-                                        {"allowAcrossChoices", false},
-                                        {"allowAcrossRoomTransitions", false},
-                                        {"allowAcrossStageActivities", false}};
+    auto document = noveltea::core::json_access::parse(input).value();
+    document["settings"]["rollback"] =
+        jsoncons::json::object({{"enabled", false},
+                                {"maxSteps", 2},
+                                {"memoryBudgetBytes", 1024},
+                                {"allowAcrossChoices", false},
+                                {"allowAcrossRoomTransitions", false},
+                                {"allowAcrossStageActivities", false}});
     auto decoded = core::decode_compiled_project(document, "rollback-settings");
     REQUIRE(decoded);
     const auto& settings = decoded.value().settings().rollback;
@@ -249,7 +250,7 @@ TEST_CASE("compiled rollback policy defaults and rejects invalid bounds", "[roll
     CHECK_FALSE(settings.allow_across_room_transitions);
     CHECK_FALSE(settings.allow_across_stage_activities);
     for (const auto& [name, value] :
-         std::vector<std::pair<std::string, nlohmann::json>>{{"maxSteps", 0},
+         std::vector<std::pair<std::string, jsoncons::json>>{{"maxSteps", 0},
                                                              {"maxSteps", 1001},
                                                              {"memoryBudgetBytes", 0},
                                                              {"memoryBudgetBytes", 268435457},
