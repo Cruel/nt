@@ -159,7 +159,7 @@ integration and Web verification remain in progress; this admission report is no
 The host-only narrative validator (`noveltea_narrative`, exact implementations
 `tools/narrative/catalog.cpp` and `progression.cpp`) uses the same ordinary host
 exception/RTTI model as native Project tooling. It reuses the existing libfyaml,
-nlohmann-json, and Project string-normalization implementations, adds no runtime
+shared nonthrowing jsoncons configuration, and Project string-normalization implementations, adds no runtime
 dependency, and is linked only into the native CLI. Web/Android/player targets do
 not compile or link it. Catalog admission catches expected YAML/schema/I/O
 failures and returns CLI diagnostics; this exemption is not permission to use its

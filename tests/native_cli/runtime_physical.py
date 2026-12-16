@@ -114,6 +114,8 @@ def main():
             "project": alpha_project, "sourceRevisions": alpha_revisions,
             "projectRoot": str(root),
         })
+        assert any(item["code"] == "animation.video.color-precision-reduced"
+                   for item in alpha["diagnostics"]), alpha["diagnostics"]
         alpha_manifest = next(item for item in alpha["packageOptions"]["textEntries"]
                               if item["packagePath"] == "assets/.prepared-media/manifest.json")
         alpha_motion = json.loads(alpha_manifest["text"])["motions"][0]

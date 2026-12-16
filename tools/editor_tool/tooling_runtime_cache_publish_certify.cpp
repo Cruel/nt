@@ -226,6 +226,7 @@ int main(int argc, char** argv)
             const auto request = noveltea::core::json_access::parse(input).value();
             Json artifact = Json::object(
                 {{"fileEntries", Json::array()},
+                 {"diagnostics", Json::array()},
                  {"packageOptions", jsoncons::json::object({{"fileEntries", Json::array()},
                                                             {"textEntries", Json::array()}})},
                  {"manifestPreview",

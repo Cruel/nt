@@ -525,15 +525,19 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         for (const auto& catalog : compiled_localization.at("catalogs").array_range())
             by_locale[catalog.at("locale").as<std::string>()] = catalog.at("entries");
         std::map<std::uint64_t, Json> source_entries;
-        for (const auto& entry : by_locale[source_locale].array_range())
-            source_entries[entry.at("messageId").as<std::uint64_t>()] = entry;
+        if (const auto found = by_locale.find(source_locale); found != by_locale.end())
+            for (const auto& entry : found->second.array_range())
+                source_entries[entry.at("messageId").as<std::uint64_t>()] = entry;
         std::set<std::uint64_t> fallback_messages;
         Json catalogs = Json::array();
         for (const auto& locale_value : selected.array_range()) {
             const auto locale = locale_value.as<std::string>();
             std::map<std::uint64_t, Json> translated;
-            for (const auto& entry : by_locale[locale].array_range())
-                translated[entry.at("messageId").as<std::uint64_t>()] = entry;
+            // A previously projected wire may omit a selected locale's catalog.
+            // Preserve source-message fallback without inserting a non-array DOM.
+            if (const auto found = by_locale.find(locale); found != by_locale.end())
+                for (const auto& entry : found->second.array_range())
+                    translated[entry.at("messageId").as<std::uint64_t>()] = entry;
             Json entries = Json::array();
             for (const auto& [numeric, entry] : source_entries) {
                 if (translated.contains(numeric))

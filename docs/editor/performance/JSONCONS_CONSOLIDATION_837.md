@@ -1,5 +1,34 @@
 # Native JSON consolidation (#837)
 
+## Current qualification status
+
+The implementation is reconciled with master `1a0d88f80` on the isolated
+issue branch. The linked Linux Debug suites passed 1,558 cases and 123,770
+assertions, and the Web Debug engine, public-header probes and player linked.
+The normal production CLI staging command then completed against clean
+commit `921e1461096b547a25ad0203c4a2cfc320ce0ca8`. Its installed closure
+check, full public CLI contract and repeat Feature Lab validation/export
+passed. Feature Lab's entire 5,750,393-byte package is still identical to
+the original before/after measurement, including all entry bytes and order,
+the compiled game, manifest and Save Contract. No schema or protocol version
+was changed. The original matched performance measurements below remain the
+isolated migration comparison; the reconciled build includes other features.
+
+All five rebuilt addon/exception-mode/compiler fixture certifications and
+25 production qualification unit tests passed. Actual production renderer
+and Electron bundles also built, and their bundle and production-closure
+policies passed. The aggregate editor build is separately blocked by the
+existing #607 control-coverage inventory guard (two unclassified humanoid
+modules and seven changed control callback inventories). The entire tracked
+`editor/` tree is identical to master; the guard and snapshot are unchanged.
+Do not treat independently successful bundle/closure checks as a pass of
+the aggregate build. Browser execution and non-Linux release platform
+certification were not performed here.
+
+The subsequent sections retain the chronological qualification evidence;
+earlier interim limitations are superseded only by explicitly recorded
+later successful checks.
+
 ## Intentional parser compatibility exceptions
 
 The jsoncons migration preserves the existing valid-document wire formats,
@@ -613,3 +642,68 @@ The original-base package/validation comparison remains the matched
 before/after migration evidence; it does not certify subsequent
 master feature changes. The issue branch contains master
 `1a0d88f80`; master itself has not been modified.
+
+## Reconciled Release and remaining compiler verification
+
+The normal production staging script completed the 211-step incremental
+Release rebuild over four sequential bounded invocations (85, 69, 50 and
+7 steps), with no compilation errors. It emitted the v3 production seal,
+verified the relocated CLI/worker/media-tool closure, and passed the
+installed CLI candidate closure check. The clean source identity was
+`git:921e1461096b547a25ad0203c4a2cfc320ce0ca8`; the executable was
+77,182,120 bytes with SHA-256
+`eb4af65bced5982118a728c8d9fe136d827bbf1896ccfbf01579dd2ad74a8d8c`.
+The new worker SHA-256 is
+`a66f2d0d5724fa157677a65b1299d1d782e8a361c67613d4cb19a4b701068cad`.
+The Release recheck uses the same unchanged tracked Feature Lab sources;
+it confirms normalized validation bytes and the entire package, including
+the pinned game/manifest hashes and Save Contract above. It is not a new
+isolated parser speed comparison. Logs: `/tmp/nt837-merged-release-build{1,2,3,4}.log`,
+`/tmp/nt837-merged-installed-closure.log`, `/tmp/nt837-merged-release-compare.log`;
+artifact: `/tmp/nt837-merged-release-feature-lab-ph8ld14w/merged.ntpkg`.
+
+The full public CLI contract passed using the bound Release executable,
+including actual narrative-only-reference package identity. Release daemon
+owner and portable/external validation cache certifications passed again.
+The rebuilt Debug addon, mode-isolation witness and compiler witness
+passed all five addon/editor/map/exception-mode certifications. The full
+cold Compiled Project corpus completed all 11 complete-wire cases plus
+the negative admission cases. The complete logical runtime artifact
+certification passed (locale/source closure, repeatable assembly and
+native gameplay execution). The merged Feature Lab Debug validation also
+matches the earlier Release baseline after project-root normalization.
+Logs: `/tmp/nt837-merged-release-public-contract.log`,
+`/tmp/nt837-merged-release-daemon.log`, `/tmp/nt837-merged-release-portable-cache.log`,
+`/tmp/nt837-merged-addon-compiler-certs.log`, `/tmp/nt837-merged-cold-compiler.log`,
+`/tmp/nt837-merged-runtime-artifact.log`.
+
+All three regenerated compilation databases have zero nlohmann command
+references (Linux Debug 764 entries, Release 1959, Web 769). Native
+production qualification unit tests passed 25/25. The aggregate editor
+build failed only as far as the existing #607 coverage guard reported;
+the editor sources and coverage snapshot are identical to master. Direct
+renderer and Electron bundling succeeded, and the actual emitted-bundle
+policy and production-closure checks passed. No guard or snapshot was
+weakened. Logs: `/tmp/nt837-merged-production-unit.log`,
+`/tmp/nt837-merged-editor-build.log`, `/tmp/nt837-merged-renderer-build.log`,
+`/tmp/nt837-merged-electron-build.log`, `/tmp/nt837-merged-editor-bundle-policy.log`,
+`/tmp/nt837-merged-editor-production-closure.log`.
+
+The standalone generated schema/type certification was not completed;
+its large generated translation unit exceeded the local build bound.
+The linked authoring, schema-version policy, addon and full cold compiler
+checks are separate passing evidence, not a claim that this target passed.
+Additional platform, browser execution and extended rendering gates remain
+with their existing qualification owners.
+
+The physical runtime certification initially exposed two migration defects:
+its synthetic media artifact lacked an explicit diagnostics array, and
+reassembly of a locale-projected wire accessed missing map entries as
+arrays. The witness now initializes diagnostics and asserts the high-bit-depth
+alpha-media warning, and the native artifact assembler retains source-message
+fallback when a selected locale catalog is absent. The preserved failing
+reassembly request returned `prepared` after the fix. The rebuilt Debug
+physical certification passed in full (31.61 seconds), including alpha media,
+package assembly/readback, source revision and cancellation checks
+(`/tmp/nt837-physical-final.log`). This final host-only correction requires
+an incremental Release rebuild before the final production seal is current.
