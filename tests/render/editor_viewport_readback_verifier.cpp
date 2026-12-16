@@ -431,31 +431,61 @@ TEST_CASE("World editor depth replay retains visible and hidden coverage and rel
     CHECK(wire_pixels > 20);
     CHECK(fixture.draw(pass, {}, false, false, {}, true) == neutral);
 
-    // Grid-only Edit must not lease a mask. A top-down orthographic view
-    // retains its footprint as camera height changes, isolating distance fade.
+    // Grid-only Edit must not lease a mask. Camera height does not affect
+    // orthographic spacing; a decade of zoom changes the world subdivision.
     auto empty = pass;
     std::get<WorldMeshBatch>(empty.content).commands.clear();
     const auto empty_pixels = fixture.draw(empty, {}, false);
-    const auto grid_energy = [&](float height) {
-        const auto pose = local_matrix(
-            Transform{.position = {0, height, 0}, .rotation = euler_yxz_degrees({-90, 0, 0})});
+    const auto grid_pixels = [&](float height, float zoom, bool perspective = false,
+                                 float extent = 4.f) {
+        const auto pose = local_matrix(Transform{.position = {9 * zoom, height, 5 * zoom},
+                                                 .rotation = euler_yxz_degrees({-90, 0, 0})});
         REQUIRE(pose);
-        const auto matrices = camera_matrices(Orthographic3D{12, .1f, 120}, *pose, viewport);
+        const CameraProjection projection =
+            perspective ? CameraProjection{Perspective3D{90, .1f, 120}}
+                        : CameraProjection{Orthographic3D{extent * zoom, .1f, 120}};
+        const auto matrices = camera_matrices(projection, *pose, viewport);
         REQUIRE(matrices);
         std::get<WorldMeshBatch>(empty.content).camera = *matrices;
-        const auto pixels = fixture.draw(empty, {}, false, false, {}, true, matrices);
+        return fixture.draw(empty, {}, false, false, {}, true, matrices);
+    };
+    const auto difference = [](const auto& a, const auto& b) {
         unsigned energy = 0;
-        for (std::size_t i = 0; i < pixels.size(); ++i)
+        for (std::size_t i = 0; i < a.size(); ++i)
             for (unsigned c = 0; c < 3; ++c)
-                energy += std::abs(int(pixels[i][c]) - empty_pixels[i][c]);
+                energy += std::abs(int(a[i][c]) - b[i][c]);
         return energy;
     };
-    const auto near_energy = grid_energy(5);
-    const auto middle_energy = grid_energy(45);
-    const auto far_energy = grid_energy(85);
-    CHECK(near_energy > 1000);
-    CHECK(middle_energy > near_energy / 5);
-    CHECK(middle_energy < near_energy * 4 / 5);
-    CHECK(far_energy == 0);
+    const auto near_pixels = grid_pixels(5, 1);
+    const auto energy = difference(near_pixels, empty_pixels);
+    REQUIRE(energy > 1000);
+    // Beyond both the former 80-unit cutoff and the authored far clip.
+    CHECK(difference(near_pixels, grid_pixels(1500, 1)) < energy / 10);
+    // Identical screen-space subdivisions at a 10x and 100x world extent.
+    CHECK(difference(near_pixels, grid_pixels(5, 10)) < energy / 10);
+    CHECK(difference(near_pixels, grid_pixels(5, 100)) < energy / 10);
+    const auto perspective = grid_pixels(2.f, 1, true);
+    const auto perspective_energy = difference(perspective, empty_pixels);
+    REQUIRE(perspective_energy > 1000);
+    CHECK(difference(perspective, grid_pixels(200, 100, true)) < perspective_energy / 10);
+
+    // The non-axis primary line at X=10 is brighter than the secondary X=9.
+    // Sample a row between horizontal grid lines and a two-pixel line footprint.
+    const auto line_energy = [&](const auto& pixels, unsigned x) {
+        unsigned result = 0;
+        for (unsigned column = x - 1; column <= x; ++column)
+            for (unsigned c = 0; c < 3; ++c)
+                result += std::abs(int(pixels[68 * size + column][c]) -
+                                   empty_pixels[68 * size + column][c]);
+        return result;
+    };
+    const auto secondary = line_energy(near_pixels, 64);
+    REQUIRE(secondary > 10);
+    CHECK(line_energy(near_pixels, 96) > 2 * secondary);
+    // At ten pixels per unit the minor line has disappeared, but the
+    // next decimal subdivision is still a visible reference.
+    const auto crowded = grid_pixels(5, 1, false, 12.8f);
+    CHECK(line_energy(crowded, 64) < secondary / 4);
+    CHECK(line_energy(crowded, 74) > 10);
     CHECK(fixture.draw(empty, {}, false, false, {}, true) == empty_pixels);
 }

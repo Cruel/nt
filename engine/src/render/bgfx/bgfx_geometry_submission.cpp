@@ -859,11 +859,9 @@ void GeometrySubmission::submit_editor_grid(std::uint16_t view, Rect viewport, R
         return;
     const auto& p = camera.projection;
     const bool perspective = p[11] != 0;
-    const float near_clip = perspective ? p[14] / (p[10] - 1) : (p[14] + 1) / p[10];
-    const float far_clip = perspective ? p[14] / (p[10] + 1) : (p[14] - 1) / p[10];
     const float eye[4]{(*rotation)[12], (*rotation)[13], (*rotation)[14], perspective ? 1.f : 0.f};
     (*rotation)[12] = (*rotation)[13] = (*rotation)[14] = 0;
-    const float lens[4]{1 / p[0], 1 / p[5], near_clip, far_clip};
+    const float lens[4]{1 / p[0], 1 / p[5], 0, 0};
     QuadCommand quad;
     quad.rect = viewport;
     PreparedQuadGeometry geometry;

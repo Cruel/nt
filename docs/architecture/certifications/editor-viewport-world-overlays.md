@@ -62,9 +62,12 @@ xvfb-run -a -s '-screen 0 2400x1600x24' editor/node_modules/.bin/electron \
   --force-device-scale-factor=2 editor/scripts/certify-editor-viewport-pixels.cjs
 ```
 
-The orthographic grid fixture keeps its footprint constant while the camera
-is moved to heights 5, 45, and 85. At 1× scale the summed RGB differences
-from the unadorned frame were 2,449,732, 1,260,206, and 0 respectively.
+The original orthographic grid witness measured a fixed distance fade at
+heights 5, 45, and 85. That policy has been superseded by the adaptive
+workspace grid: current witnesses compare screen-space grid pixels at
+heights 5 and 1500 and across powers of ten in visible extent. The native
+readback also checks primary versus secondary line contrast and perspective
+distance scaling.
 The mixed-state fixture independently samples the selected read-only rear
 plane and hovered writable foreground plane.
 The blended cutout occluder fixture reproduced the original depth-write-only

@@ -1048,7 +1048,14 @@ per realized Stage sample: per-output depth-mask/grid requests go to
 `Renderer::set_editor_world_overlays` before Stage surface submission;
 indexed gizmos remain separate and go to `Renderer::draw_editor_gizmos`
 after World composition, postprocess and Game UI underlays. Gizmos do not
-depend on the mask pool or allocate World surfaces. The unified hover path
+depend on the mask pool or allocate World surfaces. The XZ workspace grid
+is an analytic editor-only backdrop, independent of the authored camera
+depth interval. It chooses decimal subdivisions from the projected ground
+footprint, blends adjacent levels during navigation, and emphasizes primary
+lines every ten secondary divisions. Minor lines fade before their projected spacing becomes crowded, and the
+grid fades near an edge-on view rather than at a fixed world distance.
+The colored world axes remain anchored at the origin. This visual spacing
+does not change transform snapping. The unified hover path
 clears both states before each pick and returns on a gizmo hit before
 testing the underlying scene.
 

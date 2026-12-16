@@ -2996,15 +2996,15 @@ async function main() {
     );
     await send({ type: 'set-stage-viewport-edit', configuration: null });
 
-    // Orthographic top-down camera keeps the grid footprint identical as its
-    // height changes. Only the distance fade should change the pixels.
-    const gridEnergy = async (height) => {
+    // Orthographic height must not affect the grid, and a decade of zoom
+    // must select new subdivisions rather than compressing the same cells.
+    const gridSample = async (height, zoom) => {
       const doc = makeDocument('world-3d');
       doc.data.stages[0].nodes = [
         {
           id: 'camera',
-          transform: { position: [0, height, 0], rotationDeg: [-90, 0, 0] },
-          camera: { projection: 'orthographic-3d', verticalSize: 12, near: 0.1, far: 120 },
+          transform: { position: [5 * zoom, height, 5 * zoom], rotationDeg: [-90, 0, 0] },
+          camera: { projection: 'orthographic-3d', verticalSize: 12 * zoom, near: 0.1, far: 120 },
         },
       ];
       doc.revision = sha(JSON.stringify(doc.data));
@@ -3015,30 +3015,33 @@ async function main() {
         type: 'set-stage-viewport-edit',
         configuration: {
           ...gridConfig,
-          configurationId: 'grid-fade-' + height,
+          configurationId: 'grid-scale-' + height + '-' + zoom,
           revision: ack.revision,
           showGrid: true,
         },
       });
       await settle();
       const pixels = await capture();
-      let energy = 0;
-      for (let i = 0; i < pixels.bytes.length; i += 4)
-        for (let channel = 0; channel < 3; channel++)
-          energy += Math.abs(pixels.bytes[i + channel] - base.bytes[i + channel]);
       await send({ type: 'set-stage-viewport-edit', configuration: null });
+      return { base, pixels };
+    };
+    const gridDifference = (a, b) => {
+      let energy = 0;
+      for (let i = 0; i < a.bytes.length; i += 4)
+        for (let channel = 0; channel < 3; channel++)
+          energy += Math.abs(a.bytes[i + channel] - b.bytes[i + channel]);
       return energy;
     };
-    const nearEnergy = await gridEnergy(5);
-    const middleEnergy = await gridEnergy(45);
-    const farEnergy = await gridEnergy(85);
-    console.log(JSON.stringify({ phase: 'grid-fade', nearEnergy, middleEnergy, farEnergy }));
+    const nearGrid = await gridSample(5, 1);
+    const farGrid = await gridSample(1500, 1);
+    const wideGrid = await gridSample(5, 100);
+    const nearEnergy = gridDifference(nearGrid.pixels, nearGrid.base);
+    const farDifference = gridDifference(nearGrid.pixels, farGrid.pixels);
+    const wideDifference = gridDifference(nearGrid.pixels, wideGrid.pixels);
+    console.log(JSON.stringify({ phase: 'grid-scale', nearEnergy, farDifference, wideDifference }));
     assert.ok(
-      nearEnergy > 10000 &&
-        middleEnergy > nearEnergy * 0.2 &&
-        middleEnergy < nearEnergy * 0.8 &&
-        farEnergy === 0,
-      'smooth grid distance fade',
+      nearEnergy > 10000 && farDifference < nearEnergy * 0.1 && wideDifference < nearEnergy * 0.1,
+      'orthographic grid survives distant cameras and adapts across decades of zoom',
     );
 
     // Non-renderable nodes and billboards are witnessed in the same native
