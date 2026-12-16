@@ -589,10 +589,27 @@ The editor typecheck and production-closure checker unit tests
 `/tmp/nt837-merged-editor-typecheck2.log` and
 `/tmp/nt837-merged-closure.log`.
 
-The bounded full C++ source-policy invocation produced no final
-status; it is not counted as passed. Merged-state optimized Release
-and Web rebuilds, optional additional certification targets and
-complete cold compiler/runtime artifact certification remain
-outstanding. Feature Lab is already applicable and covered by the
-original-base package/validation comparison; recheck the combined
-source snapshot before final integration.
+The completed C++ runtime source-policy check and checker self-test
+both passed (`/tmp/nt837-merged-cxx-policy-final.log`). The Linux
+dependency compiler-policy check passed for 388 first-party, 476
+dependency and 240 fetched RmlUi compilation commands
+(`/tmp/nt837-merged-dependency-policy.log`).
+
+The reconciled source at merge commit `b2a6aa9ff` also built the Web
+player and public-header probes successfully. The first bounded pass
+completed 202/243 steps; the resumed pass completed all 41 remaining
+steps, including the WebAssembly player link
+(`/tmp/nt837-merged-web-build{,2}.log`). Browser execution was not
+tested. The merged Debug public CLI contract run passed relocation,
+physical mutation, lifecycle, validation, narrative references and
+unbound export rejection, but exceeded its 115-second overall bound
+before the entire suite finished
+(`/tmp/nt837-merged-full-cli-contract.log`).
+
+The merged-state optimized Release rebuild and Feature Lab
+recheck, remaining certification targets and complete cold
+compiler/runtime artifact certification remain outstanding.
+The original-base package/validation comparison remains the matched
+before/after migration evidence; it does not certify subsequent
+master feature changes. The issue branch contains master
+`1a0d88f80`; master itself has not been modified.
