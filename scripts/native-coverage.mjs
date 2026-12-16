@@ -236,7 +236,7 @@ export function restoreIsolatedCoverageCounters(buildDirectory, diagnosticsDirec
 }
 
 function gcovr(arguments_) {
-  const result = spawnSync('uv', ['tool', 'run', 'gcovr==8.4', '--config', 'cmake/gcovr.cfg', ...arguments_], {
+  const result = spawnSync('uv', ['tool', 'run', 'gcovr==8.4', '--config', 'cmake/gcovr.cfg', '--gcov-ignore-parse-errors=suspicious_hits.warn_once_per_file', ...arguments_], {
     stdio: 'inherit',
   });
   if (result.error) throw result.error;

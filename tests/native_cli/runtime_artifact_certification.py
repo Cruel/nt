@@ -79,12 +79,28 @@ def verify_native_artifact(name, result, profile):
     assert localization["defaultLocale"] in localization["includedLocales"], name
 
 
+def compile_pinned(project, native, root):
+    return invoke([str(binary), "--compile-admitted-stdin"], json.dumps({
+        "admittedProject": project,
+        "sourceRevisions": native["sourceRevisions"],
+        "projectRoot": str(root),
+    }))
+
 def verify_repeatable_artifact(name, request, result):
     profile = request["profile"]
     verify_native_artifact(name, result, profile)
-    compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(request["project"]))
+    compile_request = request["project"]
+    if "sourceRevisions" in request:
+        compile_request = {
+            "admittedProject": request["project"],
+            "sourceRevisions": request["sourceRevisions"],
+            "projectRoot": request["projectRoot"],
+        }
+    compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(compile_request))
+    assembly_request = {key: value for key, value in request.items()
+                        if key not in ("sourceRevisions", "projectRoot")}
     repeated = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
-        **request, "compiledProject": compiled,
+        **assembly_request, "compiledProject": compiled,
     }))
     verify_native_artifact(name + " repeat", repeated, profile)
     mismatch = difference(result["artifact"], repeated["artifact"])
@@ -326,7 +342,7 @@ def check_voice_locale_export(native):
                "localization": {"locales": ["fr"], "defaultLocale": "fr",
                                 "quality": "development"}}
     referenced = sorted(set(native["referencedAssetIds"]) | {voice, cue, music})
-    compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(project))
+    compiled = compile_pinned(project, native, source / "tests/projects/feature-lab")
     assert compiled["localization"]["audioLocales"] == ["ko"]
     artifact = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
         "project": project, "compiledProject": compiled,
@@ -339,6 +355,8 @@ def check_voice_locale_export(native):
         "project": project, "referencedAssetIds": referenced,
         "materialEffectiveInputs": native["materialEffectiveInputs"],
         "profile": profile,
+        "sourceRevisions": native["sourceRevisions"],
+        "projectRoot": str(source / "tests/projects/feature-lab"),
     }, artifact)
     wire = artifact["artifact"]["compiledProject"]
     assert wire["localization"]["audioLocales"] == ["ko"]
@@ -420,13 +438,15 @@ def main():
         assert native["status"] == "prepared", (name, native.get("diagnostics", [])[:5])
         check_voice_locale_export(native)
         check_voice_locale_source_admission()
-        compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(native["project"]))
+        compiled = compile_pinned(native["project"], native, fixture)
         assert "localization" in compiled, "Native compiled input is invalid"
         verify_repeatable_artifact(name, {
             "project": native["project"],
             "referencedAssetIds": native["referencedAssetIds"],
             "materialEffectiveInputs": native["materialEffectiveInputs"],
             "profile": native["artifact"]["profile"],
+            "sourceRevisions": native["sourceRevisions"],
+            "projectRoot": str(fixture),
         }, native)
         assert native["artifact"]["gameplayJson"] == json.dumps(
             native["artifact"]["compiledProject"], separators=(",", ":"), ensure_ascii=False)
@@ -468,6 +488,7 @@ def main():
             "project": native["project"], "referencedAssetIds": native["referencedAssetIds"],
             "materialEffectiveInputs": native["materialEffectiveInputs"],
             "profile": alternate_profile,
+            "sourceRevisions": native["sourceRevisions"], "projectRoot": str(fixture),
         }, alternate)
 
         # Quality diagnostics must not silently omit stale but otherwise valid
@@ -479,7 +500,7 @@ def main():
             "sourceFingerprint"] = "fnv1a:" + "0" * 32
         stale_project["localization"]["assets"]["fr"]["ui-pattern"]["sourceFingerprint"] = (
             "fnv1a:" + "0" * 32)
-        stale_compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(stale_project))
+        stale_compiled = compile_pinned(stale_project, native, fixture)
         stale = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
             "project": stale_project, "compiledProject": stale_compiled,
             "referencedAssetIds": native["referencedAssetIds"],
@@ -490,6 +511,7 @@ def main():
             "project": stale_project, "referencedAssetIds": native["referencedAssetIds"],
             "materialEffectiveInputs": native["materialEffectiveInputs"],
             "profile": alternate_profile,
+            "sourceRevisions": native["sourceRevisions"], "projectRoot": str(fixture),
         }, stale)
         warning_codes = [item["code"] for item in stale["artifact"]["diagnostics"]]
         assert "localization.export.message_outdated" in warning_codes, warning_codes[-4:]

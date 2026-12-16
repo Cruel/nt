@@ -125,11 +125,15 @@ std::optional<std::uint64_t> owner_worker_for_root(const Json& status,
 std::vector<std::uint64_t> disposable_worker_ids(const Json& status)
 {
     std::vector<std::uint64_t> result;
-    for (const auto& worker : (noveltea::core::json_access::value_or(
-                                   status, "engineeringDisposableWorkers", Json(Json::array())))
-                                  .array_range())
-        result.push_back(
-            noveltea::core::json_access::value_or(worker, "workerId", std::uint64_t{0}));
+    // Keep the owning JSON alive for the duration of array_range(). A view
+    // over the temporary returned by value_or() is a dangling range.
+    const auto workers = noveltea::core::json_access::value_or(
+        status, "engineeringDisposableWorkers", Json(Json::array()));
+    for (const auto& worker : workers.array_range()) {
+        if (noveltea::core::json_access::value_or(worker, "state", std::string{}) == "retiring")
+            continue;
+        result.push_back(worker.at("workerId").as<std::uint64_t>());
+    }
     return result;
 }
 

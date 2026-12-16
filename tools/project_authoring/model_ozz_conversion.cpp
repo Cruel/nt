@@ -328,7 +328,7 @@ ConvertedModelClip convert_model_clip(const ModelClipMetadata& clip, uint32_t no
         std::vector<core::ModelClipCorrection> corrections;
         std::map<std::uint32_t, std::uint32_t> correction_tracks;
         for (const auto& [node, mask] : correction_masks) {
-            correction_tracks.emplace(node, nodes + corrections.size());
+            correction_tracks.emplace(node, static_cast<std::uint32_t>(nodes + corrections.size()));
             corrections.push_back({node, mask});
         }
         offline::RawAnimation raw;

@@ -139,8 +139,19 @@ with private_daemon_fixture() as root:
     restarted = validate(direct=True)
     assert_public_parity(initial, restarted)
     for counter in ("globalStageExecutions", "fontCoverageRuns", "shaderCompileRuns",
-                    "materialInterfaceValidations", "completeProjectProjected"):
+                    "materialInterfaceValidations"):
         assert work(restarted, counter) == 0, (counter, restarted["validationWork"])
+    # The Feature Lab now includes compiled 3D stages. A cold process cannot
+    # reuse an in-memory compiled gameplay wire from the stage ledger; its
+    # semantic compilation may assemble the Project once. Independent
+    # portable, notice, font, shader and Material stages must still reuse
+    # their persisted evidence, as checked above and below.
+    if work(restarted, "completeProjectProjected"):
+        assert work(restarted, "spatialCompilerReuses") == 0, restarted["validationWork"]
+        assert (work(restarted, "completeProjectProjected") ==
+                work(restarted, "completeProjectSnapshotReads")), restarted["validationWork"]
+        assert (restarted["validationWork"]["endToEnd"]["completeProjectPreparations"] == 1), (
+            restarted["validationWork"])
     for counter in ("recordContributions", "dependencyContributions", "localizationChecks",
                     "fontPreparations", "materialShaderPreparations", "portableSourceChecks"):
         assert restarted["validationWork"]["endToEnd"][counter] == 0, (
@@ -190,8 +201,12 @@ with private_daemon_fixture() as root:
     daemon_cold = validate()
     assert_public_parity(initial, daemon_cold)
     for counter in ("globalStageExecutions", "fontCoverageRuns", "shaderCompileRuns",
-                    "materialInterfaceValidations", "completeProjectProjected"):
+                    "materialInterfaceValidations"):
         assert work(daemon_cold, counter) == 0, (counter, daemon_cold["validationWork"])
+    if work(daemon_cold, "completeProjectProjected"):
+        assert work(daemon_cold, "spatialCompilerReuses") == 0, daemon_cold["validationWork"]
+        assert (work(daemon_cold, "completeProjectProjected") ==
+                work(daemon_cold, "completeProjectSnapshotReads")), daemon_cold["validationWork"]
     unchanged = validate()
     # All hosts retain exact source-proven inputs. A missing platform watcher
     # requires a full physical observation, not a repeated portable stage.

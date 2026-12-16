@@ -118,14 +118,15 @@ int main(int argc, char** argv)
                         "Truncated exported Prepared Model was admitted.");
                 const auto& clips = decoded.value().clips;
                 require(!clips.empty(), "Animated package did not contain Ozz clips.");
-                // Preserve the complete outer framing, including clip lengths.
-                // Corrupt only the last embedded Ozz archive's magic byte.
+                // The Prepared Model can have a humanoid/VRM tail after its
+                // length-prefixed Ozz clips. Locate the actual clip payload
+                // instead of assuming it ends at the artifact boundary.
                 const auto& clip = clips.back();
-                require(!clip.empty() && artifact.size() >= clip.size(),
-                        "Invalid embedded clip length.");
-                const auto offset = artifact.size() - clip.size();
-                require(std::ranges::equal(artifact.subspan(offset), clip),
-                        "Unexpected Prepared Model clip framing.");
+                require(!clip.empty(), "Invalid embedded clip length.");
+                const auto found =
+                    std::search(artifact.begin(), artifact.end(), clip.begin(), clip.end());
+                require(found != artifact.end(), "Prepared Model clip payload missing.");
+                const auto offset = static_cast<std::size_t>(found - artifact.begin());
                 std::vector<std::byte> corrupt(artifact.begin(), artifact.end());
                 corrupt[offset] ^= std::byte{0xff};
                 require(!core::decode_prepared_model(corrupt),

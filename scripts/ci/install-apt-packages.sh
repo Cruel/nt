@@ -54,15 +54,15 @@ apt_options=(
 )
 
 # Hosted Ubuntu's cloud-region mirror can remain slow for every retry. Use
-# two independent HTTPS archives, retaining Ubuntu's archive signature and
+# three independent HTTPS archives, retaining Ubuntu's archive signature and
 # freshness checks. Scope source selection to this invocation, not the host.
-mirrors=(default default)
+mirrors=(default default default)
 if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux &&
       "${RUNNER_ARCH:-}" == X64 ]] &&
    grep -qx 'ID=ubuntu' /etc/os-release &&
    grep -qx 'VERSION_CODENAME=noble' /etc/os-release &&
    [[ "$(dpkg --print-architecture)" == amd64 ]]; then
-  mirrors=(https://archive.ubuntu.com/ubuntu https://mirrors.mit.edu/ubuntu)
+  mirrors=(https://archive.ubuntu.com/ubuntu https://mirrors.mit.edu/ubuntu https://mirrors.kernel.org/ubuntu)
   sources_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/noveltea-apt-sources.XXXXXXXX")"
   trap 'rm -rf "$sources_dir"' EXIT
   chmod 755 "$sources_dir"
@@ -71,7 +71,7 @@ fi
 # Each attempt selects a mirror for both indexes and downloads. APT's socket
 # timeouts alone cannot bound a slow transfer; allow realistic download time
 # for graphics/Electron dependencies but cap each complete transaction.
-for attempt in 1 2; do
+for attempt in 1 2 3; do
   mirror="${mirrors[attempt-1]}"
   source_options=()
   if [[ "$mirror" != default ]]; then
@@ -87,10 +87,10 @@ EOF
     chmod 644 "$source_file"
     source_options=(-o "Dir::Etc::sourcelist=$source_file" -o Dir::Etc::sourceparts=-)
   fi
-  echo "Refreshing apt indexes via $mirror (attempt $attempt/2; 120s deadline)."
+  echo "Refreshing apt indexes via $mirror (attempt $attempt/3; 120s deadline)."
   if "${root[@]}" timeout --kill-after=10s 120s apt-get "${apt_options[@]}" \
     "${source_options[@]}" -o APT::Update::Error-Mode=any update; then
-    echo "Downloading missing apt packages via $mirror (attempt $attempt/2; 360s deadline)."
+    echo "Downloading missing apt packages via $mirror (attempt $attempt/3; 360s deadline)."
     if "${root[@]}" timeout --kill-after=10s 360s env DEBIAN_FRONTEND=noninteractive \
       apt-get "${apt_options[@]}" "${source_options[@]}" install -y --download-only "${missing[@]}"; then
       break
@@ -102,8 +102,8 @@ EOF
     status=$?
     phase=index
   fi
-  if (( attempt == 2 )); then
-    echo "APT $phase failed after two bounded attempts (exit $status)." >&2
+  if (( attempt == 3 )); then
+    echo "APT $phase failed after three bounded attempts (exit $status)." >&2
     exit "$status"
   fi
   echo "APT $phase failed on $mirror (exit $status); trying the next mirror." >&2

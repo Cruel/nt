@@ -74,7 +74,8 @@ def reverse_object_order(value):
 
 def compile_admitted(data, reverse=False):
     request = {"admittedProject": data["project"],
-               "sourceRevisions": data.get("sourceRevisions", {})}
+               "sourceRevisions": data.get("sourceRevisions", {}),
+               "projectRoot": data.get("projectRoot", "")}
     return invoke(binary, "--compile-admitted-stdin", stdin=json.dumps(
         reverse_object_order(request) if reverse else request, ensure_ascii=False))
 
@@ -550,6 +551,7 @@ def main():
                                "sr-Latn", "uk"):
                     admitted["project"]["localization"]["locales"][locale] = {
                         "fontStack": None, "parentLocale": None, "supported": True}
+            admitted["projectRoot"] = str(target)
             cases[name] = admitted
             assert not (target / ".noveltea/cache/runtime").exists(), (
                 f"{name}: cold parity may not create or consume runtime cache")
@@ -652,14 +654,25 @@ def main():
                 invalid = copy.deepcopy(data["project"])
                 invalid["bootstrapModule"]["$ref"]["id"] = "never-existent-script"
                 failure = subprocess.run([str(binary), "--compile-admitted-stdin"],
-                                         input=json.dumps(invalid), text=True,
+                                         input=json.dumps({
+                                             "admittedProject": invalid,
+                                             "sourceRevisions": data["sourceRevisions"],
+                                             "projectRoot": data["projectRoot"],
+                                         }), text=True,
                                          capture_output=True, timeout=90)
                 assert failure.returncode != 0 and "/resources/scripts" in failure.stderr, (
                     name, failure.stderr)
             for family in ("project", "bootstrapModule", "entrypoint"):
                 compare(name, family, wire[family], partial[family])
             for family in ("assets", "animations", "scripts"):
-                compare(name, "resources." + family, wire["resources"][family],
+                reference = copy.deepcopy(wire["resources"][family])
+                if family == "assets":
+                    # Native compilation attaches physically inspected VRM
+                    # metadata. Logical TS projection cannot synthesize it.
+                    for asset in reference:
+                        asset.pop("modelVrm", None)
+                        asset.pop("modelSpawn", None)
+                compare(name, "resources." + family, reference,
                         partial["resources"][family])
             global_properties = [property for property in wire["properties"]
                                  if property["scope"] == "global"]

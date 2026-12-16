@@ -618,7 +618,7 @@
     "stages/StageEditor.tsx": {
       "onAudition": 1,
       "onAuditionLayers": 1,
-      "onChange": 7,
+      "onChange": 8,
       "onClick": 15,
       "onCommit": 3,
       "onError": 7,

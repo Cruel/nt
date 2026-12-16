@@ -108,9 +108,9 @@ void certify_working_model_cache(const std::filesystem::path& root,
                                  {"source", jsoncons::json::object({{"path", source}})},
                                  {"modelDependencies", Json::array({dependency})}})}})}})}})},
          {"sourceRevisions",
-          Json::array({Json::array({source, authoring::exact_source_revision(
-                                                noveltea::core::json_access::dump(model))}),
-                       Json::array({dependency, authoring::exact_source_revision(buffer)})})}});
+          jsoncons::json::object(
+              {{source, authoring::exact_source_revision(noveltea::core::json_access::dump(model))},
+               {dependency, authoring::exact_source_revision(buffer)}})}});
     const auto runtime_path = core::prepared_model_path("probe");
     const Json package_file = Json::object({{"source", (project_root / source).generic_string()},
                                             {"packagePath", runtime_path},
@@ -253,7 +253,13 @@ int main(int argc, char** argv)
             const auto compiled =
                 admitted.contains("admittedProject")
                     ? noveltea::cli::compile_native_compiled_project(
-                          admitted.at("admittedProject"), &admitted.at("sourceRevisions"))
+                          admitted.at("admittedProject"), &admitted.at("sourceRevisions"), {},
+                          admitted.contains("projectRoot")
+                              ? noveltea::cli::pinned_model_attachment_lowerer(
+                                    admitted.at("admittedProject"),
+                                    admitted.at("projectRoot").as<std::string>(),
+                                    admitted.at("sourceRevisions"))
+                              : noveltea::cli::ModelAttachmentLowerer{})
                     : noveltea::cli::compile_native_compiled_project(admitted);
             std::cout << noveltea::core::json_access::dump(compiled) << '\n';
             return 0;
@@ -543,6 +549,7 @@ int main(int argc, char** argv)
                     throw std::runtime_error("at /sourceGeneration: Native Project generation "
                                              "changed during preparation.");
                 result["project"] = source.at("project");
+                result["sourceRevisions"] = source.at("sourceRevisions");
                 result["referencedAssetIds"] = source.at("referencedAssetIds");
                 result["materialEffectiveInputs"] = source.at("materialEffectiveInputs");
                 if (physical)
