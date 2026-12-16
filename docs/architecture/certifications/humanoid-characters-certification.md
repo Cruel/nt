@@ -315,6 +315,58 @@ that configured environment (without changing its job limit) advanced the
 Web Editor build to 91% before the bounded four-minute run stopped in
 engine/render sources. No runnable WASM artifact or parity result yet.
 
+## Web Editor Preview and practical cross-driver readback
+
+The optimized, Model/Ozz/VRM-enabled `web-editor-preview` build completed
+on `ba48dfca9`; the resulting `index.wasm` SHA-256 is
+`aefa1c1dc92ba53b16ff450170681140aa66b5354ebe8082d8cb6d07dcb60465`.
+The MToon Web CTest passed all 13 named regions (11.62 s, maximum channel
+delta 1); report `mtoon-pipeline-s_qcjfu9/report.json`. The broader humanoid
+CTest initially compared a native Stage render which resolves the semantic
+cast through a synthetic Room with a standalone interactive Stage that does
+not project the cast. Direct image review confirmed the missing Character.
+The existing witness now uses the authored `humanoid` Room on both paths.
+All 16 region/time comparisons passed (15.65 s, maximum channel delta 1,
+plain glTF maximum 0) in `readback-afohz5ty/report.json`. Neither the regions
+nor their RGB thresholds changed. These reports are under
+`build/linux-debug/reports/humanoid-character-reference/` and use retained
+development native artifacts. The focused Constraint Twist live-player
+retry also passed with the revised bounded warmup; report
+`build/linux-debug/reports/practical-model-reference/practical-player-lm4z8syu/report.json`.
+
+The four-model practical Web CTest completed (170.94 s) but failed the
+strict maximum-channel requirement. Both native and Web samples animate
+and repeat exactly; all 77 sampled regions meet the mean RGB limit.
+Native OpenGL uses Mesa llvmpipe and Electron WebGL2 uses ANGLE SwiftShader.
+The unmodified report, including all failed comparisons and raw readbacks,
+is `build/linux-debug/reports/practical-model-reference/practical-wasm-liioineh/report.json`:
+
+| Model | Passing regions | Foreground IoU range | Largest region mean RGB delta | Largest channel delta |
+|---|---:|---:|---:|---:|
+| Cesium Man | 9/20 | 0.99859–0.99894 | 1.267 | 102 |
+| Fox | 16/19 | 0.99925–0.99932 | 0.233 | 11 |
+| Constraint Twist | 15/18 | 0.99801–0.99861 | 1.725 | 124 |
+| Seed-san | 12/20 | 0.99413–0.99475 | 1.853 | 110 |
+
+Pixel-neighborhood inspection found that many of the largest differences
+occur at internal texture/geometry discontinuities, with Web colors close
+to adjacent native pixels, despite near-identical overall silhouettes. The
+generated ESSL shaders already use high-precision UV inputs and sampling
+coordinates. A diagnostic Cesium Man replay with ANGLE `gl`, software GL
+forced and the Chromium GPU blocklist overridden (normally WebGL2 is
+blocklisted for that backend on this host), reduced the original 11 failed
+regions to two, but still failed maximum-channel deltas of 102 and 8 in the
+middle-left tile. This is not a supported certification backend or a waiver.
+The original SwiftShader thresholds and selection remain unchanged. The
+practical cross-target gate is **not certified**; the observed edge-local
+differences require resolution or an explicitly approved acceptance policy.
+
+The retained historical #653 report is GCC 12.2, Debug, devtools disabled;
+`scripts/spatial-2d-baseline.py` explicitly rejects non-Debug or mismatched
+compiler/devtools reports. Use the matching `linux-benchmark-debug` preset
+for the comparison, not the Release executable named in the ticket's
+example command. Optimized stress and release isolation are separate gates.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):

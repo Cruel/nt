@@ -92,7 +92,7 @@ def main():
         "checkoutRevision": subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
-        "scope": "initial-humanoid-stage-regional-readback",
+        "scope": "humanoid-room-regional-readback",
         "resolution": [WIDTH, HEIGHT], "samples": {},
         "cliSha256": digest(cli), "nativePassed": False, "passed": False,
         "fixtureFiles": file_inventory(project, lambda p: ".noveltea" not in p.parts),
@@ -105,19 +105,21 @@ def main():
     command(cli, project, "validate")
     native = {}
     for time in SAMPLES:
-        metadata, pixels = render(cli, project, "humanoid", time, output / f"native-{time}.png")
+        metadata, pixels = render(cli, project, "humanoid", time, output / f"native-{time}.png",
+                                  subject="room")
         native[time] = Capture(pixels)
         report["samples"][time] = {
             "nativeRenderer": metadata, "nativePixelsSha256": hashlib.sha256(pixels).hexdigest(),
             "nativeSemantics": semantics(native[time]),
         }
         save()
-    _, repeat = render(cli, project, "humanoid", SAMPLES[0], output / "native-repeat.png")
+    _, repeat = render(cli, project, "humanoid", SAMPLES[0], output / "native-repeat.png",
+                       subject="room")
     assert repeat == native[SAMPLES[0]].pixels, "Native static scrub must repeat exactly"
     report["nativePassed"] = True
     save()
     if args.native_only:
-        print("Initial native regional witness passed; Web parity not attempted.")
+        print("Native humanoid Room regional witness passed; Web parity not attempted.")
         return 0
 
     preparation, web = (p.resolve(strict=True) for p in (args.preparation, args.web))
@@ -127,8 +129,10 @@ def main():
     save()
     transport = output / "transport"
     transport.mkdir()
+    # Standalone interactive Stage previews have no Room cast authority.
+    # Both paths must resolve the same mounted semantic Character.
     subprocess.run([str(preparation), "--emit-interactive-witness", str(project),
-                    "stage", "humanoid", "en", str(transport), "essl-300"],
+                    "room", "humanoid", "en", str(transport), "essl-300"],
                    check=True, timeout=180)
     electron = ROOT / "editor/node_modules/.bin/electron"
     harness = ROOT / "editor/scripts/certify-stage-transform-delta.cjs"
@@ -151,7 +155,7 @@ def main():
                            for region in sample["comparison"].values())
     save()
     assert report["passed"], f"Humanoid readback parity failed: {output}"
-    print("Initial humanoid native/Web regional readback parity passed.")
+    print("Humanoid Room native/Web regional readback parity passed.")
     return 0
 
 
