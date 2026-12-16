@@ -82,6 +82,26 @@ print(cache.ensure_model(json.loads(sys.argv[2]), pathlib.Path(sys.argv[3]),
         self.assertEqual(set(cache.read_manifest()),
                          {"cesium-man", "fox", "constraint-twist", "seed-san", "idle-talking"})
 
+    def test_feature_lab_staged_project_is_verified_and_preserves_local_edits(self):
+        project = Path(self.temp.name) / "staged-lab"
+        project.mkdir()
+        (project / "project.yaml").write_text("project: {}\n", encoding="utf-8")
+        cache.ensure_model(self.model, self.root, offline=True, import_dir=self.source)
+        args = [str(SCRIPT), "--feature-lab", str(project), "--offline", "--cache-root", str(self.root)]
+        destination = project / "assets/models/sample.glb"
+        with patch.object(cache, "FEATURE_LAB_MODELS", ("sample",)), \
+                patch.object(cache, "read_manifest", return_value={"sample": self.model}), \
+                patch.object(sys, "argv", args), patch.object(sys, "stdout", io.StringIO()), \
+                patch.object(sys, "stderr", io.StringIO()):
+            cache.main()
+            self.assertEqual(destination.read_bytes(), self.data)
+            cache.main()
+            destination.write_bytes(b"local edit")
+            with self.assertRaises(SystemExit) as failure:
+                cache.main()
+            self.assertEqual(failure.exception.code, 1)
+            self.assertEqual(destination.read_bytes(), b"local edit")
+
 
 if __name__ == "__main__":
     unittest.main()

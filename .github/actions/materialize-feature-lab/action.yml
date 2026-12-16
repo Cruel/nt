@@ -1,0 +1,28 @@
+name: Materialize Feature Lab models
+description: Restore and verify the pinned upstream model corpus before using Feature Lab
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v5
+      id: model-cache
+      with:
+        path: ${{ github.workspace }}/.cache/noveltea-model-cache/blobs
+        key: noveltea-models-v1-${{ runner.os }}-${{ hashFiles('tests/assets/models.lock.json') }}
+    - name: Materialize pinned Feature Lab model assets
+      shell: bash
+      env:
+        NOVELTEA_MODEL_CACHE_ROOT: ${{ github.workspace }}/.cache/noveltea-model-cache
+      run: |
+        echo "NOVELTEA_MODEL_CACHE_ROOT=$NOVELTEA_MODEL_CACHE_ROOT" >> "$GITHUB_ENV"
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          python scripts/fetch-test-models.py
+          python scripts/fetch-test-models.py --feature-lab --offline
+        else
+          python3 scripts/fetch-test-models.py
+          python3 scripts/fetch-test-models.py --feature-lab --offline
+        fi
+    - uses: actions/cache/save@v5
+      if: github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' && github.event_name == 'push' && steps.model-cache.outputs.cache-hit != 'true'
+      with:
+        path: ${{ github.workspace }}/.cache/noveltea-model-cache/blobs
+        key: noveltea-models-v1-${{ runner.os }}-${{ hashFiles('tests/assets/models.lock.json') }}

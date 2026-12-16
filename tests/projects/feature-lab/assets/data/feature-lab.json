@@ -41,6 +41,9 @@
     {"id":"stress-extremes","title":"Stress & Extremes","description":"Explicit bounded synthetic workloads, separate from representative checks; no FPS claims."}
   ],
   "launches": [
+    {"id":"lab-animated-models","roomId":"lab-animated-models"},
+    {"id":"lab-humanoid-models","roomId":"lab-humanoid-models"},
+    {"id":"lab-hybrid-vn","roomId":"lab-hybrid-vn"},
     {"id":"runtime-diagnostics","roomId":"runtime-diagnostics"},
     {"id":"host-behavior","roomId":"host-behavior"},
     {"id":"stress-content","roomId":"stress-content"},
@@ -163,6 +166,8 @@
   ],
   "visualCheckpoints": [],
   "assetRequirements": [
+    {"id":"practical-fox","purpose":"Pinned upstream GLB with three skeletal clips.","source":"curated","properties":{"kind":"model"},"realizations":[{"assetId":"lab-fox","quality":"reference"}]},
+    {"id":"practical-vrm","purpose":"Pinned upstream VRM 1.0 avatars and shared VRMA animation.","source":"curated","properties":{"kind":"model"},"realizations":[{"assetId":"lab-constraint-twist","quality":"reference"},{"assetId":"lab-seed-san","quality":"reference"},{"assetId":"lab-idle-talking","quality":"reference"}]},
     { "id": "opaque-colors", "purpose": "Original synthetic 96x64 red/green/blue video with a 440 Hz embedded tone. The tone proves generic Animation audio removal; color boundaries expose range, clock, and stable-registration behavior.", "source": "synthetic", "properties": { "kind": "video" }, "realizations": [{ "assetId": "opaque-colors", "quality": "reference" }] },
     {"id":"stress-images","purpose":"Three original generated 2048x2048 RGBA grids, 16 MiB decoded each before mips. Opt-in pressure only; regenerate with tools/feature-lab/generate-stress-images.py. Small compressed sources avoid normal download bloat.","source":"synthetic","properties":{"kind":"image","alpha":true},"realizations":[{"assetId":"stress-image-1","quality":"reference"},{"assetId":"stress-image-2","quality":"reference"},{"assetId":"stress-image-3","quality":"reference"}]},
     {"id":"localized-image","purpose":"Distinct synthetic physical image with intentional-source regional override; no aesthetic claim.","source":"synthetic","properties":{"kind":"image"},"realizations":[{"assetId":"locale-pattern","quality":"reference"}]},
@@ -355,6 +360,9 @@
     }
   ],
   "scenarios": [
+    {"id":"lab-animated-models","categoryId":"rendering-materials","title":"Animated GLB Models","description":"Three textured instances of the same Fox GLB play independent skeletal animation cycles.","status":"ready","created":"2026-12-16T06:08:00Z","modified":"2026-12-16T06:08:00Z","launch":{"entry":"lab-animated-models"},"checks":[{"id":"fox-clips","title":"Independent clip playback","action":"Compare the left, middle and right Fox; pause and resume, then restart the station.","expected":"Survey, Walk and Run remain visibly distinct. Gameplay pause freezes all three clips; restart reconstructs their authored initial state.","verification":"visual","status":"ready","created":"2026-12-16T06:08:00Z","modified":"2026-12-16T06:08:00Z","assetRequirements":["practical-fox"],"automation":[]}]},
+    {"id":"lab-humanoid-models","categoryId":"rendering-materials","title":"VRM Humanoid Models","description":"Two distinct VRM rigs share the same external VRMA animation.","status":"ready","created":"2026-12-16T06:08:00Z","modified":"2026-12-16T06:08:00Z","launch":{"entry":"lab-humanoid-models"},"checks":[{"id":"retarget","title":"Retargeted motion and expressions","action":"Compare the two avatars, observe facial expression and hair/accessory movement; pause and resume.","expected":"Both avatars retarget the same clip. The left gameplay clip freezes while the right ambient clip continues; Seed-san gaze follows its authored target.","verification":"visual","status":"ready","created":"2026-12-16T06:08:00Z","modified":"2026-12-16T06:08:00Z","assetRequirements":["practical-vrm"],"automation":[]}]},
+    {"id":"lab-hybrid-vn","categoryId":"dialogue-presentation","title":"Hybrid 3D Conversation","description":"A semantic 3D Character beneath an independent 2D portrait layer and ordinary Dialogue.","status":"ready","created":"2026-12-16T06:08:00Z","modified":"2026-12-16T06:08:00Z","launch":{"entry":"lab-hybrid-vn"},"checks":[{"id":"hybrid","title":"3D Character and 2D portrait","action":"Advance the Dialogue; watch Seed-san blink and speak while the 2D portrait remains visible.","expected":"The Character facial animation follows text playback; the two Stage outputs and the dialogue UI remain independently composited.","verification":"visual","status":"ready","created":"2026-12-16T06:08:00Z","modified":"2026-12-16T06:08:00Z","assetRequirements":["practical-vrm"],"automation":[]}]},
     {
       "id":"runtime-diagnostics","categoryId":"edge-host","title":"Reject an intentional bad request","description":"One opt-in negative per fresh session; Restart recovers. Valid runtime choices, never corrupt Projects. UI Test proves clean launch only: real errors remain authored playback failures.","status":"ready","created":"2026-10-04T23:21:52Z","modified":"2026-10-04T23:21:52Z","launch":{"entry":"runtime-diagnostics"},
       "checks":[

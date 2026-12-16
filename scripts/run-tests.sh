@@ -56,6 +56,8 @@ COMPAT_MARKER="$PROJECT_ROOT/$BUILD_DIR/rmlui-base-direct-compat.enabled"
 
 cd "$PROJECT_ROOT"
 
+python3 scripts/fetch-test-models.py --feature-lab
+
 if [ "$COMPAT" = "1" ]; then
     mkdir -p "$(dirname "$COMPAT_MARKER")"
     : > "$COMPAT_MARKER"

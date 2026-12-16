@@ -373,6 +373,15 @@ function runGit(examplesRoot, args) {
   return execFileSync("git", ["-C", examplesRoot, ...args], { encoding: "utf8" }).trim();
 }
 
+export function verifyFeatureLabPlayerFeatures(descriptor) {
+  const required = ["spatial-3d", "model-3d", "model-3d-ozz", "model-3d-vrm"];
+  const available = new Set(Array.isArray(descriptor?.compiledFeatures) ? descriptor.compiledFeatures : []);
+  const missing = required.filter((feature) => !available.has(feature));
+  if (missing.length) {
+    throw new Error(`Feature Lab Web player is missing required features: ${missing.join(", ")}`);
+  }
+}
+
 export function qualifyExamples({
   examplesRoot,
   ntRevision,
@@ -391,6 +400,7 @@ export function qualifyExamples({
   assertRegularFile(cli, "NovelTea CLI");
   assertRegularFile(playerTemplate, "Threaded Web player template");
   assertRegularFile(playerDescriptor, "Threaded Web player descriptor");
+  verifyFeatureLabPlayerFeatures(JSON.parse(readFileSync(playerDescriptor, "utf8")));
 
   if (runGit(repositoryRoot, ["rev-parse", "HEAD"]) !== ntRevision) {
     throw new Error("Feature Lab checkout must match the publication nt revision");
@@ -425,6 +435,13 @@ export function qualifyExamples({
         filter: (path) => ![".noveltea", ".git", "dist"].includes(basename(path)),
       },
     );
+    // The published Project is self-contained; the Git checkout and shared
+    // content-addressed cache are not publication inputs with mutable bytes.
+    execFileSync("python3", [
+      resolve(repositoryRoot, "scripts/fetch-test-models.py"),
+      "--feature-lab",
+      resolve(labSource, "projects/feature-lab"),
+    ], { stdio: "inherit" });
     writeFileSync(
       resolve(labSource, "examples.json"),
       JSON.stringify({

@@ -18,6 +18,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests/assets/models.lock.json"
 MAX_BYTES = 256 * 1024 * 1024
+# Keep the branded Cesium Man source certification-only until a public
+# debranded derivative is reviewed. The other originals are redistributable.
+FEATURE_LAB_MODELS = ("fox", "constraint-twist", "seed-san", "idle-talking")
 
 
 def cache_root():
@@ -138,22 +141,36 @@ def main():
     parser.add_argument("--offline", action="store_true", help="Never access the network")
     parser.add_argument("--import-dir", type=Path, help="Seed cache from verified local downloads")
     parser.add_argument("--materialize", type=Path, help="Copy verified inputs into a private directory")
+    parser.add_argument("--feature-lab", nargs="?", type=Path,
+                        const=ROOT / "tests/projects/feature-lab",
+                        help="Populate the Feature Lab Project (optionally a staged Project root)")
     parser.add_argument("--cache-root", type=Path, default=cache_root())
     args = parser.parse_args()
     try:
         models = read_manifest()
-        selected = args.models or list(models)
+        if args.feature_lab is not None:
+            if args.models or args.materialize:
+                raise ValueError("--feature-lab selects its own model IDs and destination")
+            if not (args.feature_lab / "project.yaml").is_file():
+                raise ValueError("Feature Lab destination must be an existing Project")
+        selected = FEATURE_LAB_MODELS if args.feature_lab is not None else args.models or list(models)
+        destination_root = (args.feature_lab / "assets/models" if args.feature_lab is not None
+                            else args.materialize)
         report = {}
         for name in selected:
             model = models[name]
             blob = ensure_model(model, args.cache_root.resolve(), args.offline, args.import_dir)
             destination = blob
-            if args.materialize:
-                destination = args.materialize.resolve() / model["filename"]
+            if destination_root is not None:
+                destination = destination_root.resolve() / model["filename"]
                 # Do not allow a caller to overwrite a content-addressed cache path.
                 if destination.is_relative_to(args.cache_root.resolve()):
                     raise ValueError("Materialize outside the model cache")
-                materialize(blob, destination)
+                if args.feature_lab is not None and destination.exists():
+                    if not destination.is_file() or digest(destination) != model["sha256"]:
+                        raise ValueError(f"Feature Lab model differs from pinned original: {destination}; move it aside before retrying")
+                else:
+                    materialize(blob, destination)
             report[name] = {**model, "path": str(destination)}
         print(json.dumps(report, indent=2))
     except (OSError, RuntimeError, ValueError, KeyError) as error:

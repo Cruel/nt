@@ -7,6 +7,7 @@
 <button id="lab-pause-log" data-event-click="shell_open_text_log()">Text Log</button>
 <button id="lab-pause-save" data-event-click="shell_open_save()">Save</button>
 <button id="lab-pause-load" data-event-click="shell_open_load()">Load</button>
+<button id="lab-pause-licenses" data-event-click="shell_open_licenses()">Licenses</button>
 <button id="lab-pause-title" data-event-click="shell_return_to_title()">Return to title</button>
 <p>{{ shell.status }}</p>
 </section></body></rml>

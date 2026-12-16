@@ -554,6 +554,7 @@ jobs:
       NOVELTEA_FFMPEG: ${{ github.workspace }}/build/coverage-media/tools/ffmpeg/bin/ffmpeg
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/materialize-feature-lab
       - name: Set up Linux native authoring dependencies
         uses: ./.github/actions/setup-linux-native
         with:

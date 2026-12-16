@@ -96,6 +96,19 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
             assert manifest["format"] == "noveltea.runtime-package"
             assert materials["materials"]["lab-pattern"]
             assert notices["schema"] == "noveltea.project-notices"
+            assert set(manifest["required_features"]) == {
+                "spatial-3d", "model-3d", "model-3d-ozz", "model-3d-vrm"}
+            # The public Web example also uses the standard Runtime Package
+            # export. Verify every reachable practical model and its exact
+            # authored distribution notice, including the CPU-only VRMA.
+            by_source = {notice["source"]: notice for notice in notices["notices"]}
+            for model in ("fox", "constraint-twist", "seed-san", "idle-talking"):
+                assert f"assets/.prepared-models/lab-{model}/model.ntpm" in paths
+                notice_path = f"support/licenses/{model}.md"
+                notice = by_source[notice_path]
+                expected_notice = (fixture / notice_path).read_bytes()
+                assert archive.read(notice["path"]) == expected_notice
+                assert notice["contentHash"] == "sha256:" + hashlib.sha256(expected_notice).hexdigest()
             assert media["schema"] == "noveltea.private.prepared-media"
             assert any(m["browserVideo"]["path"] in paths for m in media["motions"])
             # Lua resolves these audio assets by string ID: they are genuinely

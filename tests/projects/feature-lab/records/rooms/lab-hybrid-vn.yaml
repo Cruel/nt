@@ -1,0 +1,13 @@
+id: lab-hybrid-vn
+label: Hybrid 3D Conversation
+data:
+  displayName: Hybrid 3D Conversation
+  description: A semantic 3D Character, 2D portrait layer and ordinary Dialogue.
+  stages:
+    - {slotId: world, stage: lab-hybrid-vn}
+    - {slotId: portraits, stage: lab-hybrid-portraits}
+  exits:
+    - {id: home, label: Feature Lab, direction: west, target: feature-lab-home}
+  lifecycle:
+    afterEnter:
+      - {id: converse, kind: call-dialogue, dialogue: lab-hybrid-conversation}

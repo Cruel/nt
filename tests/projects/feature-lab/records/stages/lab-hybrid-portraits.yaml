@@ -1,0 +1,13 @@
+id: lab-hybrid-portraits
+label: Hybrid 2D portrait overlay
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: portrait
+      bounds: {x: 60, "y": 180, width: 400, height: 620}
+      visual: {kind: image, image: pilot-character-neutral}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport, admitsInput: false}
