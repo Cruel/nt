@@ -391,10 +391,12 @@ function setupAndroid(corruptLicense = false) {
       format: 'noveltea.android-export-report',
       template: { id: descriptor.templateId, buildId: descriptor.buildId },
       package: { sha256: '7'.repeat(64) },
+      deployment: { abi: 'arm64-v8a' },
+      artifacts: [{ kind: 'apk' }, { kind: 'aab' }],
       verification: {
-        status: 'passed',
-        abi: 'arm64-v8a',
-        inspected: [{ kind: 'apk' }, { kind: 'aab', bundletool: 'passed' }],
+        apkReadback: true,
+        aabReadback: true,
+        bundletool: true,
       },
     })}\n`,
   );
@@ -588,9 +590,9 @@ describe('platform certification results producer', () => {
   it('fails closed when an AAB template lacks passing bundletool evidence', () => {
     const value = setupAndroid();
     const report = JSON.parse(readFileSync(value.androidReport, 'utf8')) as {
-      verification: { inspected: Array<{ kind: string; bundletool?: string }> };
+      verification: { bundletool: boolean };
     };
-    report.verification.inspected.find((item) => item.kind === 'aab')!.bundletool = 'failed';
+    report.verification.bundletool = false;
     writeFileSync(value.androidReport, JSON.stringify(report));
     const result = run(value.collectArgs);
     expect(result.status).not.toBe(0);
