@@ -691,6 +691,74 @@ unchanged. Do not merge authoritative and disposable poses or skip the
 fixed-tick spring work. This is a source-review finding, not a measured
 optimization; no production code was modified during baseline preparation.
 
+## Completed matched #653 and Android gates
+
+The clean `43c287e50ae7c1bbd3a89929698536c66980e7e3` benchmark completed
+the historical #653 comparison against `c1c7a9667812106ca9ae496bea812ad50d6c01b7`.
+The matched Debug executable, original fixture preparation and comparator
+were used unchanged. Preparation was resumed per package after the bounded
+initial export; all three package hashes, six clean/diagnostic profiles,
+18 trials and 5,400 raw samples are retained under
+`build/reports/humanoid-characters-2d-parity/`. The original
+`check_matched_baseline(..., phase4=True)` produced `phase4-gates.json`
+with `passed: true` and no failures. Host, compiler and graphics metadata
+match the historical report exactly.
+
+| Workload | Historical p50/p95 (ms) | Candidate p50/p95 (ms) |
+|---|---:|---:|
+| Static | 59.007 / 93.053 | 55.691 / 89.803 |
+| Active | 59.503 / 94.049 | 56.161 / 90.567 |
+
+All three workloads report zero depth allocations, unchanged structure
+rebuilds, Controller callbacks and transient-node allocations, one color
+allocation and four spatial passes. Static also has zero unchanged batch
+rebuilds. Motion retains at least 63 merged quads. No timing run overlapped
+another benchmark or build on the matched host.
+
+Android was verified in a detached clean `43c287e50` checkout on dev-nt
+(`/home/thomas/.devspace/worktrees/nt-c0e54245`), not the user's main
+checkout. The branch was pushed to `origin/t3/implement-issue-827` to
+transfer that revision; master was not modified. The existing SDK,
+SDL3-3.4.10 AAR (SHA-256
+`e80e8ab1bc969bed28192d34c2029f223ce06cf106aa3d1167220334b581ddb0`),
+bgfx shader include path and installed CLI shader tooling were supplied
+explicitly. The initial missing shader header and missing AAR failures
+were setup issues, not suppressed build diagnostics. `:app:assembleDebug`
+completed in 3m26s with six workers, Model/Ozz/VRM enabled. APK SHA-256:
+`b05e5fadfb49d75560ee6cafe1560c7f16d4c9256d972ae752295cd827f50c45`.
+APK ZIP inspection confirmed arm64-v8a SDL/player libraries and four
+MToon ESSL shader binaries. `VerifyDependencyCompilerPolicy.cmake` passed
+against `android/app/.cxx/Debug/4a3a4k37/arm64-v8a` (218 first-party, 406
+dependency, 240 fetched RmlUi commands). APK/build/policy evidence is
+retained in the dev-nt worktree under `build/reports/issue-827-hardware/android/`.
+Physical device/driver qualification remains V3.
+
+## Practical witness robustness
+
+Reconciled practical player results at
+`build/linux-debug/reports/practical-model-reference/practical-player-t_x2j3p3/`
+pass Cesium Man, Fox and Seed-san. Constraint Twist's first observation
+was rejected before any model observation at frame 120. The harness
+now retries only this initial admission miss, once, at frame 360;
+all subsequent observation, pause/resume, diagnostics and pixel assertions
+remain strict. The focused retry (`practical-player-8ud0683h/`) reproduced
+the initial miss and passed the entire later schedule. Both attempts
+remain in the log and report, rather than hiding the first failure.
+
+The practical Web region selector now excludes native internal raster
+discontinuities as well as silhouettes: each strict tile prefers a
+native-only 3x3 neighborhood gradient no larger than the foreground
+threshold (8), capped at the strict per-channel tolerance (2 for glTF).
+Every original occupied grid cell remains required, falling back to the
+original strict tile if no stable tile exists. The original unfiltered
+tiles, including their maxima, are retained; their mean RGB budget and
+foreground IoU >= .99 are additionally required. No alignment, Web-based
+masking or analytical tolerance change is permitted. On retained pre-#837
+captures all 77 strict tiles pass with this selection rule; this is
+diagnostic evidence, not a fresh Web certification. The previous broad
+max-channel failures are not represented as passing. Both harness fixes
+are in `7f52a87c2`; all production sources are unchanged from `dd19332b1`.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
