@@ -98,6 +98,8 @@ const emptyCheckpoint = (): NativeDirtyCheckpoint => ({
 export interface NativeCheckpointReadResult {
   checkpoint: NativeDirtyCheckpoint | null;
   warning?: string;
+  /** Preserve the exact admitted journal if native replay subsequently fails. */
+  archiveRejected?: () => Promise<string>;
 }
 
 /** A damaged batch invalidates its successors (later patches may depend on it).
@@ -212,9 +214,12 @@ async function syncRecoveryDirectory(directory: string): Promise<void> {
 
 /** Bound even a concurrently growing journal read. Do not allocate from a
  * stale stat size or stream an untrusted file into unbounded memory. */
-async function readBoundedCheckpoint(file: Awaited<ReturnType<typeof open>>): Promise<Buffer> {
+export async function readBoundedRecoveryFile(
+  file: Awaited<ReturnType<typeof open>>,
+  limit: number,
+): Promise<Buffer> {
   const chunks: Buffer[] = [];
-  let remaining = maxCheckpointBytes + 1;
+  let remaining = limit + 1;
   while (remaining > 0) {
     const block = Buffer.allocUnsafe(Math.min(remaining, 64 * 1024));
     const { bytesRead } = await file.read(block, 0, block.length, null);
@@ -227,30 +232,58 @@ async function readBoundedCheckpoint(file: Awaited<ReturnType<typeof open>>): Pr
 
 /** Hard-link publication never replaces an archive. The original stays active
  * until its exact inode has been preserved; unsafe changes fail closed. */
-async function quarantineCheckpoint(
+export async function quarantineRecoveryFile(
   filename: string,
   directory: string,
   original: Awaited<ReturnType<typeof lstat>>,
+  replacement?: string,
 ): Promise<string> {
   if (!original.isFile() || original.isSymbolicLink())
     throw new Error('Native recovery journal is not a safe regular file.');
+  const sameSource = (entry: typeof original) =>
+    entry.isFile() &&
+    !entry.isSymbolicLink() &&
+    entry.ino === original.ino &&
+    entry.dev === original.dev &&
+    entry.size === original.size &&
+    entry.mtimeMs === original.mtimeMs;
   const archive = `${filename}.quarantine-${randomUUID()}`;
-  await link(filename, archive);
-  const [active, archived] = await Promise.all([lstat(filename), lstat(archive)]);
-  if (
-    !active.isFile() ||
-    active.isSymbolicLink() ||
-    active.ino !== original.ino ||
-    active.dev !== original.dev ||
-    archived.ino !== original.ino ||
-    archived.dev !== original.dev
-  )
-    throw new Error(
-      `Native recovery journal changed during quarantine; preserved evidence at ${archive}.`,
-    );
-  await unlink(filename);
-  await syncRecoveryDirectory(directory);
-  return archive;
+  const temporary = `${filename}.replacement-${randomUUID()}.tmp`;
+  try {
+    if (replacement !== undefined) {
+      const handle = await open(
+        temporary,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+        0o600,
+      );
+      try {
+        await handle.writeFile(replacement, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    }
+    if (!sameSource(await lstat(filename)))
+      throw new Error(
+        'Recovery journal changed during quarantine; original active file preserved.',
+      );
+    await link(filename, archive);
+    if (!sameSource(await lstat(archive)))
+      throw new Error(
+        `Recovery journal changed during quarantine; preserved evidence at ${archive}.`,
+      );
+    await syncRecoveryDirectory(directory);
+    if (!sameSource(await lstat(filename)))
+      throw new Error(
+        `Recovery journal changed during quarantine; preserved evidence at ${archive}.`,
+      );
+    if (replacement === undefined) await unlink(filename);
+    else await rename(temporary, filename);
+    await syncRecoveryDirectory(directory);
+    return archive;
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 /** The native replay journal is local-only, independently of tracked Project YAML.
@@ -285,7 +318,7 @@ export class NativeDirtyCheckpointStore {
         const current = await file.stat();
         if (!current.isFile() || current.ino !== source.ino || current.dev !== source.dev)
           throw new Error('Native recovery journal changed during inspection.');
-        bytes = await readBoundedCheckpoint(file);
+        bytes = await readBoundedRecoveryFile(file, maxCheckpointBytes);
       } finally {
         await file.close();
       }
@@ -301,7 +334,14 @@ export class NativeDirtyCheckpointStore {
             parsed.data.projectRoot === canonicalRoot &&
             parsed.data.projectId === projectId
           )
-            return { checkpoint: parsed.data.checkpoint as NativeDirtyCheckpoint };
+            return {
+              checkpoint: parsed.data.checkpoint as NativeDirtyCheckpoint,
+              archiveRejected: async () => {
+                if (!(await assertRecoveryDirectories(canonicalRoot, directory)))
+                  throw new Error('Native recovery directory disappeared before quarantine.');
+                return quarantineRecoveryFile(filename, directory, source);
+              },
+            };
           const identity = decoded as Partial<z.infer<typeof documentSchema>> | null;
           if (
             identity &&
@@ -321,7 +361,7 @@ export class NativeDirtyCheckpointStore {
       reason === 'incomplete or incompatible'
         ? recoverIndependentEntries(decoded, canonicalRoot, projectId)
         : null;
-    const archive = await quarantineCheckpoint(filename, directory, source);
+    const archive = await quarantineRecoveryFile(filename, directory, source);
     await this.write(canonicalRoot, projectId, salvaged ?? emptyCheckpoint());
     return {
       checkpoint: salvaged,

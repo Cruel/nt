@@ -24,6 +24,28 @@ const checkpoint = {
 };
 
 describe('durable native editor recovery', () => {
+  it('archives the exact verified journal on replay rejection without replacing a newer journal', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'native-rejected-recovery-'));
+    try {
+      const store = new NativeDirtyCheckpointStore();
+      const location = path.join(root, '.noveltea/editor/native-dirty-state.json');
+      await store.write(root, 'same-project', checkpoint);
+      const bytes = await readFile(location);
+      const rejected = await store.readResult(root, 'same-project');
+      expect(rejected.checkpoint).toEqual(checkpoint);
+      const archive = await rejected.archiveRejected!();
+      expect(await readFile(archive)).toEqual(bytes);
+      expect(await store.read(root, 'same-project')).toBeNull();
+      await store.write(root, 'same-project', checkpoint);
+      const stale = await store.readResult(root, 'same-project');
+      const newer = { ...checkpoint, pendingFields: {} };
+      await store.write(root, 'same-project', newer);
+      await expect(stale.archiveRejected!()).rejects.toThrow(/changed during quarantine/);
+      expect(await store.read(root, 'same-project')).toEqual(newer);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('restores XXH3-128 dirty text across a checkpoint reopen and fails closed on changed bytes', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'native-dirty-xxh3-'));
     const name = 'scripts/helper.lua';
@@ -153,7 +175,7 @@ describe('durable native editor recovery', () => {
       );
       expect(archives).toHaveLength(1);
       expect(await readFile(path.join(path.dirname(location), archives[0]))).toEqual(originalBytes);
-      expect(await store.readResult(root, 'other-project')).toEqual({
+      expect(await store.readResult(root, 'other-project')).toMatchObject({
         checkpoint: {
           batches: [],
           textSources: {},
@@ -255,7 +277,7 @@ describe('durable native editor recovery', () => {
       expect(result.checkpoint?.ownerEvidence?.['rooms/unrelated']).toBeUndefined();
       expect(result.checkpoint?.ownerEvidence?.['rooms/bad']).toBeUndefined();
       expect(result.checkpoint?.textSources['scripts/broken.lua']).toBeUndefined();
-      expect(await store.readResult(root, 'same-project')).toEqual({
+      expect(await store.readResult(root, 'same-project')).toMatchObject({
         checkpoint: result.checkpoint,
       });
       const archived = (await readdir(path.dirname(location))).filter((name) =>

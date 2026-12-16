@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { ActiveProjectSessionService } from '../../main/services/active-project-session-service';
 import { openNativeEditorProject } from '../../main/services/native-editor-project-open';
+import { emptyEditorProjectState } from '../../shared/project-schema/editor-project-state';
+import { projectWorkspaceLocalStateFile } from '../../shared/editor-local-state-file';
 
 async function workspace() {
   const root = await mkdtemp(path.join(tmpdir(), 'native-open-contract-'));
@@ -264,7 +266,7 @@ describe('native-only editor Open lifecycle', () => {
     }
   });
 
-  it('preserves corrupt local recovery and revokes native session without fallback', async () => {
+  it('opens the saved Project and archives corrupt local recovery without falling back to a TS reader', async () => {
     const root = await workspace();
     const sessions = new ActiveProjectSessionService();
     const native = nativeStub();
@@ -279,11 +281,85 @@ describe('native-only editor Open lifecycle', () => {
         sessions,
         native,
       );
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/cannot be recovered/);
-      expect(sessions.currentSessionId()).toBeNull();
-      expect(native.close).toHaveBeenCalledOnce();
-      expect(await readFile(filename, 'utf8')).toBe('{bad json');
+      expect(result.success).toBe(true);
+      expect(sessions.currentSessionId()).toBe(result.projectSessionId);
+      expect(native.close).not.toHaveBeenCalled();
+      expect(result.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'editor.recovery.local-quarantined',
+            severity: 'warning',
+          }),
+        ]),
+      );
+      const archives = (await readdir(dirname)).filter((name) =>
+        name.startsWith('state.json.quarantine-'),
+      );
+      expect(archives).toHaveLength(1);
+      expect(await readFile(path.join(dirname, archives[0]!), 'utf8')).toBe('{bad json');
+    } finally {
+      sessions.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('opens after a crash leaves renderer patches but an empty native checkpoint, preserving the original recovery', async () => {
+    const root = await workspace();
+    const sessions = new ActiveProjectSessionService();
+    const native = nativeStub();
+    try {
+      const directory = path.join(root, '.noveltea', 'editor');
+      await mkdir(directory, { recursive: true });
+      const state = emptyEditorProjectState();
+      state.previewLocale = 'ja';
+      state.recovery.saveUnitsById['project:settings'] = {
+        sequence: 3,
+        patches: [{ op: 'replace', path: '/project/name', value: 'Orphaned unsaved name' }],
+        affectedPaths: ['/project/name'],
+        pendingRawInputByPath: { '/project/name': { value: 'unfinished input' } },
+        atomicTransactionGroupIds: [],
+      };
+      const original = projectWorkspaceLocalStateFile(state);
+      await writeFile(path.join(directory, 'state.json'), original);
+      const result = await openNativeEditorProject(
+        root,
+        sessions.beginProjectActivation(),
+        sessions,
+        native,
+      );
+      expect(result.success, result.error).toBe(true);
+      expect(result.contentProject).toMatchObject({ project: { name: 'Native Source' } });
+      expect(result.nativeRecoveredContentProject).toBeUndefined();
+      expect(result.editorState?.previewLocale).toBe('ja');
+      expect(result.editorState?.recovery.saveUnitsById['project:settings']).toMatchObject({
+        patches: [],
+        pendingRawInputByPath: { '/project/name': { value: 'unfinished input' } },
+      });
+      expect(result.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'editor.recovery.local-quarantined',
+            severity: 'warning',
+          }),
+        ]),
+      );
+      const archives = (await readdir(directory)).filter((name) =>
+        name.startsWith('state.json.quarantine-'),
+      );
+      expect(archives).toHaveLength(1);
+      expect(await readFile(path.join(directory, archives[0]!), 'utf8')).toBe(original);
+      const reopened = await openNativeEditorProject(
+        root,
+        sessions.beginProjectActivation(),
+        sessions,
+        native,
+      );
+      expect(reopened.success).toBe(true);
+      expect(reopened.diagnostics.some((d) => d.code === 'editor.recovery.local-quarantined')).toBe(
+        false,
+      );
+      expect(reopened.editorState?.previewLocale).toBe('ja');
+      expect(await readFile(path.join(root, 'project.yaml'), 'utf8')).toBe('schema: native-test\n');
     } finally {
       sessions.dispose();
       await rm(root, { recursive: true, force: true });

@@ -104,7 +104,7 @@ export async function withNativeRecoveredTextSources(
       prior.baseContentHash === (source.conflictBaseRevision ?? source.diskRevision)
     )
       throw new Error(
-        `Editor text recovery for '${physicalPath}' differs from the acknowledged native journal. Open without native certification to resolve the pending buffer.`,
+        `Editor text recovery for '${physicalPath}' differs from the acknowledged native journal. Preserve the local buffer before retrying recovery.`,
       );
     sourceRecoveryById[file.id] = {
       file: {

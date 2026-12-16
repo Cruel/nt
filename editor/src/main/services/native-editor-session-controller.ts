@@ -355,7 +355,7 @@ export class NativeEditorSessionController {
       // reopen is required to resynchronize its command and Save baselines.
     } catch (error) {
       if (generation === this.generation)
-        this.recoveryFailure = `Native Project recovery blocked: ${error instanceof Error ? error.message : String(error)}. Unsaved changes remain in the local recovery journal; resolve the changed source or reopen in normal mode.`;
+        this.recoveryFailure = `Native Project recovery blocked: ${error instanceof Error ? error.message : String(error)}. Unsaved changes remain in the local recovery journal; reopen the Project to recover them.`;
     }
   }
 
@@ -734,12 +734,12 @@ export class NativeEditorSessionController {
       await this.working.open(projectSessionId);
       if (generation !== this.generation || !this.authority.isCurrent(projectSessionId))
         throw new Error('Native Project admission was superseded.');
-      const prepared = await this.working.prepareCompleteWorking('', true);
+      let prepared = await this.working.prepareCompleteWorking('', true);
       if (generation !== this.generation || !this.authority.isCurrent(projectSessionId))
         throw new Error('Native Project admission was superseded.');
       if (!prepared.accepted)
         throw new Error(`Native Project admission rejected: ${prepared.error}`);
-      const native = projectFromNativeCompletePreparation(prepared);
+      let native = projectFromNativeCompletePreparation(prepared);
       if (
         legacySaved &&
         canonicalProjectPersistenceContentJson(native) !==
@@ -781,20 +781,35 @@ export class NativeEditorSessionController {
           if (recovery.warning) recovery.warning += ' Native replay restored the retained entries.';
         } catch (error) {
           if (
-            !recovery.warning ||
+            (!recovery.warning && !recovery.archiveRejected) ||
             generation !== this.generation ||
             !this.authority.isCurrent(projectSessionId)
           )
             throw error;
-          // Only already-quarantined, partially damaged data may fall back to
-          // the trusted saved Project. The exact original remains archived.
+          // Re-admit the saved baseline before detaching any rejected journal.
+          // A worker or disk failure must not destroy recoverable edits.
           await this.working.open(projectSessionId);
+          const fresh = await this.working.prepareCompleteWorking('', true);
+          if (generation !== this.generation || !this.authority.isCurrent(projectSessionId))
+            throw new Error('Native Project recovery was superseded.');
+          if (!fresh.accepted)
+            throw new Error(`Native saved Project could not be reopened: ${fresh.error}`);
+          const freshProject = projectFromNativeCompletePreparation(fresh);
+          if (freshProject.project.id !== native.project.id)
+            throw new Error('Project identity changed during recovery.');
+          if (!recovery.warning) {
+            const archive = await recovery.archiveRejected!();
+            recovery.warning = `The recovery checkpoint could not be replayed. The original recovery is preserved at ${archive}.`;
+          }
           await this.checkpoints.write(root, native.project.id, {
             batches: [],
             textSources: {},
             conflicts: {},
             pendingFields: {},
           });
+          prepared = fresh;
+          native = freshProject;
+          finalRevision = fresh.workingRevision;
           this.recoveredProject = null;
           recovery.warning += ` Native replay rejected the retained entries (${error instanceof Error ? error.message : String(error)}); none were restored. The saved Project opened without them.`;
         }

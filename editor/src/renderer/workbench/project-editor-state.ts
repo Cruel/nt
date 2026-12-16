@@ -339,7 +339,7 @@ export function adoptNativeRecoveredProject(
       patches: [],
       affectedPaths: [],
       pendingRawInputByPath: {},
-      atomicTransactionGroupIds: [],
+      atomicTransactionGroupIds: previous?.[1].atomicTransactionGroupIds ?? [],
       baselineFileRevisions: previous?.[1].baselineFileRevisions ?? {},
       ...(previous?.[1].externalConflict ? { externalConflict: previous[1].externalConflict } : {}),
     };

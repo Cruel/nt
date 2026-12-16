@@ -55,7 +55,14 @@ export async function openNativeEditorProject(
     const admitted = await native.admitFromNative(projectSessionId);
     if (!sessions.isProjectActivationCurrent(activationGeneration))
       throw new Error('Project activation was superseded.');
-    const state = await readNativeEditorLocalState(root, admitted.savedProject);
+    const localRecoveryWarnings: string[] = [];
+    const textSources = native.recoveredTextSources();
+    const state = await readNativeEditorLocalState(
+      root,
+      admitted.savedProject,
+      (warning) => localRecoveryWarnings.push(warning),
+      textSources,
+    );
     if (!sessions.isProjectActivationCurrent(activationGeneration))
       throw new Error('Project activation was superseded during local recovery.');
     await sessions.acceptNativeProject(
@@ -63,7 +70,6 @@ export async function openNativeEditorProject(
       admitted.savedProject,
       admitted.sourceRevisions,
     );
-    const textSources = native.recoveredTextSources();
     const editorState = Object.keys(textSources).length
       ? await withNativeRecoveredTextSources(
           root,
@@ -90,10 +96,21 @@ export async function openNativeEditorProject(
     const response: OpenProjectResponse = {
       ok: true,
       success: true,
-      diagnostics: admitted.diagnostics.map((diagnostic) => ({
-        ...diagnostic,
-        category: 'Project validation',
-      })),
+      diagnostics: [
+        ...admitted.diagnostics.map((diagnostic) => ({
+          ...diagnostic,
+          category: diagnostic.code.startsWith('native.recovery.')
+            ? 'Project recovery'
+            : 'Project validation',
+        })),
+        ...localRecoveryWarnings.map((message) => ({
+          code: 'editor.recovery.local-quarantined',
+          severity: 'warning' as const,
+          path: '/editor/recovery',
+          category: 'Project recovery',
+          message,
+        })),
+      ],
       contentProject: admitted.savedProject,
       savedContentProject: admitted.savedProject,
       editorState,

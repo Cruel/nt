@@ -206,7 +206,11 @@ function fixture(projectRoot = '/trusted/project') {
   };
   const checkpoints = {
     readResult: vi.fn(
-      async (): Promise<{ checkpoint: NativeDirtyCheckpoint | null; warning?: string }> => ({
+      async (): Promise<{
+        checkpoint: NativeDirtyCheckpoint | null;
+        warning?: string;
+        archiveRejected?: () => Promise<string>;
+      }> => ({
         checkpoint: null,
       }),
     ),
@@ -381,6 +385,49 @@ describe('native admission at the editor main Project lifecycle', () => {
     expect(test.open).toHaveBeenCalledTimes(2);
     expect(test.controller.isAdmitted('one')).toBe(true);
     test.controller.dispose();
+  });
+
+  it('preserves a structurally valid but rejected checkpoint and opens a fresh saved baseline', async () => {
+    const test = fixture();
+    const archiveRejected = vi.fn(
+      async () => '/trusted/project/.noveltea/editor/native-dirty-state.json.quarantine-test',
+    );
+    const checkpoint: NativeDirtyCheckpoint = {
+      batches: [
+        {
+          patches: [{ operation: 'replace', path: '/project/name', value: 'Unreplayable' }],
+          diskPreconditions: { project: `xxh3-128:${'a'.repeat(32)}` },
+        },
+      ],
+      textSources: {},
+      conflicts: {},
+      pendingFields: {},
+    };
+    test.checkpoints.readResult.mockResolvedValueOnce({ checkpoint, archiveRejected });
+    test.restoreDirtyCheckpoint.mockRejectedValueOnce(new Error('Replay rejected'));
+    test.prepareCompleteWorking.mockResolvedValueOnce(test.preparation).mockResolvedValueOnce({
+      ...test.preparation,
+      workingRevision: 7,
+    });
+    try {
+      const result = await test.controller.admitFromNative('one');
+      expect(result.revision).toBe(7);
+      expect(result.savedProject).toEqual(test.saved);
+      expect(archiveRejected).toHaveBeenCalledOnce();
+      expect(result.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'native.recovery.quarantined',
+            severity: 'warning',
+            message: expect.stringContaining('quarantine-test'),
+          }),
+        ]),
+      );
+      expect(test.controller.isAdmitted('one')).toBe(true);
+      expect(test.controller.recoveredContentProject()).toBeNull();
+    } finally {
+      test.controller.dispose();
+    }
   });
 
   it('identifies native dirty owners for Export readiness without permitting an unsafe export', async () => {

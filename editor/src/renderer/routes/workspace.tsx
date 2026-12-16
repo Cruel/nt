@@ -41,7 +41,7 @@ import { mergeEditorValidationDiagnostics } from '@/diagnostics/validation-diagn
 import { useTemplateRegistryStore } from '@/export/template-registry-store';
 import { ProjectExternalConflictDialog } from '@/project/ProjectExternalConflictDialog';
 import { refreshAuthoringDependencyGraphProjectSources } from '@/project/authoring-dependency-graph-runtime';
-import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
+import { toJsonValue } from '@/project/json-value';
 import {
   nativeExternalOwnerPath,
   nativeOwnersForChangedSources,
@@ -139,6 +139,7 @@ import type {
 import type { DesktopProjectImportRequest } from '../../shared/project-import-handoff';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
 import type { EditorProjectState } from '../../shared/project-schema/editor-project-state';
+import { nativeEditorLocalState } from '../../shared/editor-local-state-file';
 import {
   authoringValidationSucceeded,
   createProjectValidationDiagnostic,
@@ -1017,7 +1018,9 @@ export function WorkspacePage() {
       let reconstructed = reconstructEditorProject(
         toJsonValue(loaded.savedContentProject ?? loaded.contentProject),
         toJsonValue(loaded.contentProject),
-        loaded.editorState,
+        loaded.nativeWorkingRevision !== undefined
+          ? nativeEditorLocalState(loaded.editorState)
+          : loaded.editorState,
         loaded.repairs ?? [],
         {
           currentFileRevisions: loaded.recoveryFileRevisions,
@@ -1031,17 +1034,6 @@ export function WorkspacePage() {
           loaded.nativeRecoveredInvalidDrafts,
         );
       }
-      if (
-        loaded.nativeWorkingRevision !== undefined &&
-        !loaded.nativeRecoveredContentProject &&
-        !jsonValuesEqual(
-          toJsonValue(reconstructed.workingDocument),
-          toJsonValue(reconstructed.savedDocument),
-        )
-      )
-        throw new Error(
-          'Native edit certification cannot open a Project with unreplayed unsaved recovery. Reopen without native-edit certification to recover it.',
-        );
       validationReconciliationRef.current = null;
       externalSourceDiagnosticsRef.current = [];
       externalPhysicalSourceDiagnosticsRef.current = [];
@@ -1085,6 +1077,18 @@ export function WorkspacePage() {
         loaded.projectFilePath,
       );
       setLastProjectPath(loaded.projectPath);
+      const recoveryWarnings = loaded.diagnostics.filter(
+        (diagnostic) =>
+          diagnostic.severity === 'warning' &&
+          (diagnosticCode(diagnostic) === 'editor.recovery.local-quarantined' ||
+            diagnosticCode(diagnostic) === 'native.recovery.quarantined'),
+      );
+      if (recoveryWarnings.length) {
+        setAlert({
+          title: 'Project recovery requires attention',
+          message: recoveryWarnings.map((diagnostic) => diagnostic.message).join('\n\n'),
+        });
+      }
       setStatusMessage(
         diagnostics.some((diagnostic) => diagnostic.severity === 'error')
           ? 'Project loaded with diagnostics'

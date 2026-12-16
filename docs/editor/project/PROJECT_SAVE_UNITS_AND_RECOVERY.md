@@ -954,6 +954,15 @@ TypeScript Project Workspace. As with native Open, linked recovery directories/d
 rejected, including links whose targets are inside the Project. Revoked session authority and
 unreadable existing state fail without replacing the recovery file. The writer never touches
 tracked Project files or the independently owned `native-dirty-state.json` checkpoint.
+The renderer's local metadata retains Save-unit attribution, pending raw inputs, text buffers and
+view state, but native writes do not persist replayable record patches or a second copy of native
+content conflicts. Native Open reconstructs dirty content only from the acknowledged native
+checkpoint. If an existing local metadata file contains independent record recovery patches or a
+text buffer differing from an acknowledged native text source, Open first preserves its exact
+bytes in a sibling `state.json.quarantine-<unique-id>` archive, then atomically replaces the
+active metadata with the native-authoritative projection. Malformed or oversized regular local
+state files are quarantined and the saved Project opens with default UI state. Recovery warnings
+are presented after admission, name the archive and never imply that archived edits were restored.
 
 The native Recovery Checkpoint is editor-local evidence, not an admission precondition for a
 trustworthy saved Project. During native Open, `NativeDirtyCheckpointStore` verifies the canonical
@@ -970,6 +979,11 @@ Quarantine uses exclusive same-directory hard-link publication before unlinking 
 entry; linked/unsafe recovery files or directories and failed archive operations remain explicit
 non-destructive errors rather than being ignored. Reopening a replacement healthy checkpoint does
 not create another archive or repeat a warning.
+If a structurally valid checkpoint fails native replay, the editor must first successfully
+re-admit a fresh saved baseline, then preserve the exact rejected checkpoint before initializing
+an empty active journal. A changed journal, unsafe path, superseded activation, or failed saved
+Project admission still fails closed. Unverified working-source files remain separate recovery
+evidence rather than being guessed into authored content.
 
 Ordinary native Patch acknowledgments update the resident owner table and dirty
 owner index incrementally. Checkpoint capture reuses detached immutable evidence

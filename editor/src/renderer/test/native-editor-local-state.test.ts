@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -141,7 +141,7 @@ describe('native Project Open local-only editor recovery', () => {
     }
   });
 
-  it('defaults only missing state; malformed recovery is not discarded or rewritten', async () => {
+  it('opens with defaults after preserving incompatible local state', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'native-editor-invalid-'));
     try {
       const project = createAuthoringProject({ id: 'native-local', name: 'Native Local' });
@@ -150,10 +150,92 @@ describe('native Project Open local-only editor recovery', () => {
       const filename = path.join(root, '.noveltea', 'editor', 'state.json');
       const corrupt = '{"schema":"unknown","recovery":{"sequence":11}}';
       await writeFile(filename, corrupt);
-      await expect(readNativeEditorLocalState(root, project)).rejects.toThrow(
-        /cannot be recovered/,
+      const warnings: string[] = [];
+      expect(
+        await readNativeEditorLocalState(root, project, (warning) => warnings.push(warning)),
+      ).toEqual(project.editor);
+      expect(warnings).toHaveLength(1);
+      const archives = (await readdir(path.dirname(filename))).filter((name) =>
+        name.startsWith('state.json.quarantine-'),
       );
-      expect(await readFile(filename, 'utf8')).toBe(corrupt);
+      expect(archives).toHaveLength(1);
+      expect(await readFile(path.join(path.dirname(filename), archives[0]!), 'utf8')).toBe(corrupt);
+      expect(
+        await readNativeEditorLocalState(root, project, (warning) => warnings.push(warning)),
+      ).toEqual(project.editor);
+      expect(warnings).toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('persists save-unit attribution and pending input without a competing content journal', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'native-editor-content-authority-'));
+    try {
+      const project = createAuthoringProject({ id: 'native-local', name: 'Native Local' });
+      const state = emptyEditorProjectState();
+      state.recovery.saveUnitsById['project:settings'] = {
+        sequence: 1,
+        patches: [{ op: 'replace', path: '/project/name', value: 'Acknowledged name' }],
+        affectedPaths: ['/project/name'],
+        pendingRawInputByPath: { '/project/name': { value: 'unfinished input' } },
+        atomicTransactionGroupIds: ['native-transaction'],
+      };
+      const saved = await saveProjectEditorMetadata(root, state);
+      expect(saved.success, saved.error).toBe(true);
+      // The response remains the live renderer snapshot, not a replacement
+      // for its current dirty indicators.
+      expect(saved.editorState?.recovery).toEqual(state.recovery);
+      const recovered = await readNativeEditorLocalState(root, project);
+      expect(recovered.recovery.saveUnitsById['project:settings']).toEqual({
+        ...state.recovery.saveUnitsById['project:settings'],
+        patches: [],
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves a divergent text buffer and projects the acknowledged native source', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'native-editor-text-authority-'));
+    try {
+      const project = createAuthoringProject({ id: 'native-local', name: 'Native Local' });
+      const state = emptyEditorProjectState();
+      const source = 'scripts/helper.lua';
+      const revision = `xxh3-128:${'a'.repeat(32)}` as const;
+      state.sourceRecoveryById[source] = {
+        file: { id: source, displayPath: source, projectRelativePath: source, kind: 'lua' },
+        text: 'renderer buffer',
+        baseText: 'saved text',
+        baseContentHash: revision,
+      };
+      const directory = path.join(root, '.noveltea', 'editor');
+      await mkdir(directory, { recursive: true });
+      const { chapters: _chapters, tags: _tags, recordMetadata: _metadata, ...local } = state;
+      const bytes = JSON.stringify({ ...local, schema: EDITOR_LOCAL_STATE_SCHEMA });
+      await writeFile(path.join(directory, 'state.json'), bytes);
+      const warnings: string[] = [];
+      const textSources = { [source]: { text: 'native buffer', diskRevision: revision } };
+      const recovered = await readNativeEditorLocalState(
+        root,
+        project,
+        (warning) => warnings.push(warning),
+        textSources,
+      );
+      expect(recovered.sourceRecoveryById[source]?.text).toBe('native buffer');
+      expect(warnings).toHaveLength(1);
+      const archives = (await readdir(directory)).filter((name) =>
+        name.startsWith('state.json.quarantine-'),
+      );
+      expect(archives).toHaveLength(1);
+      expect(await readFile(path.join(directory, archives[0]!), 'utf8')).toBe(bytes);
+      await readNativeEditorLocalState(
+        root,
+        project,
+        (warning) => warnings.push(warning),
+        textSources,
+      );
+      expect(warnings).toHaveLength(1);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

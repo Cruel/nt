@@ -1489,6 +1489,55 @@ describe('WorkspacePage new project modal', () => {
     expect(window.noveltea.closeActiveProject).not.toHaveBeenCalled();
   });
 
+  it('keeps the saved Project open and reports archived recovery instead of replaying an orphaned renderer patch', async () => {
+    const clean = createAuthoringProject({ id: 'orphaned-recovery', name: 'Saved title' });
+    const editorState = emptyEditorProjectState();
+    editorState.recovery.saveUnitsById['project:settings'] = {
+      sequence: 1,
+      patches: [{ op: 'replace', path: '/project/name', value: 'Unreplayed title' }],
+      affectedPaths: ['/project/name'],
+      pendingRawInputByPath: {},
+      atomicTransactionGroupIds: [],
+    };
+    const message = 'Original unsaved recovery preserved at /mock/state.json.quarantine-test.';
+    vi.mocked(window.noveltea.openProject).mockResolvedValueOnce({
+      ok: true,
+      success: true,
+      projectPath: '/mock/orphaned',
+      projectFilePath: '/mock/orphaned/project.yaml',
+      projectSessionId: 'orphaned-native-session',
+      contentProject: stripEditorProjectState(clean),
+      savedContentProject: stripEditorProjectState(clean),
+      nativeWorkingRevision: 3,
+      editorState,
+      repairs: [],
+      diagnostics: [
+        {
+          code: 'editor.recovery.local-quarantined',
+          severity: 'warning',
+          path: '/editor/recovery',
+          category: 'Project recovery',
+          message,
+        },
+      ],
+    });
+    installNativeValidationFixture(
+      vi.fn().mockResolvedValue({ ok: true, success: true, diagnostics: [] }),
+    );
+    render(<WorkspacePage />);
+    dispatchOpenProject('/mock/orphaned');
+    expect(
+      await screen.findByRole('heading', { name: 'Project recovery requires attention' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(message).length).toBeGreaterThan(0);
+    expect(useProjectStore.getState().document).toMatchObject({ project: { name: 'Saved title' } });
+    expect(useProjectStore.getState().savedDocument).toMatchObject({
+      project: { name: 'Saved title' },
+    });
+    expect(useCommandStore.getState().nativeWorkingRevision).toBe(3);
+    Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
+  });
+
   it('opens and closes a native recovered Project without legacy semantic admission', async () => {
     const clean = createAuthoringProject({ id: 'native-recovery', name: 'Saved title' });
     const dirty = structuredClone(clean);

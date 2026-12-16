@@ -4,7 +4,10 @@ import path from 'node:path';
 import { dialog, type BrowserWindow } from 'electron';
 import type { SaveProjectResponse } from '../../shared/editor-tooling';
 import { parseEditorProjectState } from '../../shared/project-schema/editor-project-state';
-import { projectWorkspaceLocalStateFile } from '../../shared/editor-local-state-file';
+import {
+  nativeEditorLocalState,
+  projectWorkspaceLocalStateFile,
+} from '../../shared/editor-local-state-file';
 import { NativeDirtyCheckpointStore } from './native-dirty-checkpoint-store';
 import { copyNativeWorkingSourceTree } from './native-working-source-publisher';
 import type { NativeEditorSessionController } from './native-editor-session-controller';
@@ -98,7 +101,7 @@ export async function saveNativeProjectCopyAs(
     await fs.mkdir(path.join(staging, '.noveltea', 'editor'), { recursive: true });
     await fs.writeFile(
       path.join(staging, '.noveltea', 'editor', 'state.json'),
-      projectWorkspaceLocalStateFile(editor),
+      projectWorkspaceLocalStateFile(nativeEditorLocalState(editor)),
     );
     if (recoverySnapshot)
       await copyNativeWorkingSourceTree(sourceRoot, staging, target, recoverySnapshot.projectId);

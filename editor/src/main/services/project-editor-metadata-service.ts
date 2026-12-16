@@ -5,7 +5,10 @@ import {
   type EditorProjectState,
 } from '../../shared/project-schema/editor-project-state';
 import { createProjectValidationDiagnostic } from '../../shared/project-schema/project-diagnostic-projection';
-import { projectWorkspaceLocalStateFile } from '../../shared/editor-local-state-file';
+import {
+  nativeEditorLocalState,
+  projectWorkspaceLocalStateFile,
+} from '../../shared/editor-local-state-file';
 import { createNodeProjectWorkspaceFileSystem } from '../../shared/project-workspace/node-project-workspace-file-system';
 import { assertProjectWorkspacePathContained } from '../../shared/project-workspace/project-workspace-file-system';
 
@@ -48,7 +51,7 @@ export async function saveProjectEditorMetadata(
         throw new Error('Editor recovery path is not an ordinary local state path.');
     }
     await assertProjectWorkspacePathContained(fileSystem, root, filename);
-    const text = projectWorkspaceLocalStateFile(parsed.data);
+    const text = projectWorkspaceLocalStateFile(nativeEditorLocalState(parsed.data));
     let previous: string | null;
     try {
       previous = await fileSystem.readText(filename);
