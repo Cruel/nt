@@ -928,8 +928,13 @@ squares span 16–29% of each axis, with unchanged independent pick padding.
 Plane selectors use the flat color of the perpendicular axis. The unlit,
 subdued camera-parallel roll ring has a fixed screen-space radius, independent
 of camera angle or pivot position. Its nominal radius also drives picking
-and the rotation sweep. World gizmos use the original scene projection
-for drawing, picking, hit diagnostics and drag admission. The scene camera
+and the rotation sweep. World gizmos use the effective workspace scene projection
+for drawing, picking, hit diagnostics and drag admission. Orthographic Edit
+uses a signed depth interval around the workspace eye, expanding with the
+visible extent; zooming out does not push gizmos or the ground grid through
+the authored near plane. Picking rays start at the same effective near plane.
+The authored camera preview, offscreen outputs and runtime retain their
+authored clipping planes. The scene camera
 supplies world units per pixel at the pivot. Under perspective, individual
 handles are uniformly reduced about the pivot when their projected extent
 would exceed the nominal arrow length or the inside of the roll ring,

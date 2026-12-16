@@ -1456,7 +1456,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             }
             auto evaluated = core::evaluate_world_output(
                 *stage, output, full_viewport, candidate->snapshot->desired,
-                candidate->ambient_samples.eval, nullptr, &spring_sampler, &damping_sampler);
+                candidate->ambient_samples.eval, nullptr, &spring_sampler, &damping_sampler,
+                workspace_viewport);
             if (!evaluated)
                 return Result::failure(std::move(evaluated).error());
             world = std::move(evaluated).value();
@@ -2154,9 +2155,9 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
             !output.surface && view != views.end() ? &view->second : nullptr;
         const Rect target = output.surface ? output.geometry.viewport : viewport;
         if (output.world) {
-            auto geometry = core::evaluate_world_output(*stage, *definition, target,
-                                                        snapshot.desired, evaluation, override_view,
-                                                        &spring_sampler, &damping_sampler);
+            auto geometry = core::evaluate_world_output(
+                *stage, *definition, target, snapshot.desired, evaluation, override_view,
+                &spring_sampler, &damping_sampler, sampled.workspace_viewport);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.world->geometry = std::move(geometry).value();
@@ -2890,8 +2891,8 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                     if (output.world) {
                         auto geometry = core::evaluate_world_output(
                             *stage, *definition, target, frame->snapshot->desired,
-                            frame->ambient_samples.eval, nullptr, &spring_sampler,
-                            &damping_sampler);
+                            frame->ambient_samples.eval, nullptr, &spring_sampler, &damping_sampler,
+                            frame->workspace_viewport);
                         if (geometry) {
                             updated.emplace_back(index, std::move(geometry).value());
                         } else {
@@ -3025,7 +3026,7 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                                         : Rect{0, 0, frame->viewport.width, frame->viewport.height};
                 auto geometry = core::evaluate_world_output(
                     *stage, output.world->definition, target, frame->snapshot->desired, evaluation,
-                    nullptr, &spring_sampler, &damping_sampler);
+                    nullptr, &spring_sampler, &damping_sampler, frame->workspace_viewport);
                 if (!geometry) {
                     core::append_diagnostics(m_diagnostics, std::move(geometry).error());
                     valid = false;

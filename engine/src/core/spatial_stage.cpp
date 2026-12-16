@@ -3869,7 +3869,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                       Rect target_viewport, const StageDesiredState& desired,
                       const StageEvaluationSamples& samples,
                       const StageViewOverride* workspace_view, const ModelSpringSampler* springs,
-                      const ModelDampingSampler* damping)
+                      const ModelDampingSampler* damping, bool workspace_viewport)
 {
     using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
     if (stage.space != StageSpace::World3D || stage.key != output.stage ||
@@ -3913,6 +3913,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 orthographic && controller->second.camera_zoom)
                 orthographic->vertical_size /= *controller->second.camera_zoom;
         }
+    if (auto* orthographic = std::get_if<Orthographic3D>(&projection))
+        orthographic->workspace_depth =
+            workspace_viewport && std::holds_alternative<ViewportOutput>(output.target);
     const auto& camera_world =
         workspace_view ? workspace_view->world
                        : evaluated.value()[static_cast<std::size_t>(camera - stage.nodes.begin())]

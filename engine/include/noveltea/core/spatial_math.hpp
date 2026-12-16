@@ -83,6 +83,8 @@ struct Orthographic3D {
     float vertical_size = 10;
     float near_clip = 0.1f;
     float far_clip = 1000;
+    // Evaluated editor workspace lens only; never an authored camera field.
+    bool workspace_depth = false;
     bool operator==(const Orthographic3D&) const = default;
 };
 struct Perspective3D {

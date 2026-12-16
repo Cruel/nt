@@ -2897,6 +2897,87 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     CHECK_FALSE(pick(compact, {210, 150}));
 }
 
+TEST_CASE("Orthographic Edit depth covers gizmos and drags past the authored near plane",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 12};
+    camera.transform.rotation = euler_yxz_degrees({-30, 45, 0});
+    camera.attachments.emplace_back(Camera{Orthographic3D{9, .1f, 100}});
+    StageNode mesh{.id = id<StageNodeId>("mesh")};
+    mesh.transform.position = {0, 0, 10};
+    mesh.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box});
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, mesh},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto* node = occurrences.resolve(StageNodeKey{mount.key, {{}, {mesh.id}}});
+    REQUIRE(node);
+    const Rect viewport{0, 0, 600, 400};
+    const auto authored = evaluate_world_output(stage, snapshot.outputs.front(), viewport, {});
+    REQUIRE(authored);
+    StageViewOverride view{authored.value().projection, authored.value().camera_world};
+    REQUIRE(
+        navigate_workspace(view, viewport, WorkspaceCameraAction::Zoom, {0, 0, -std::log(5.f)}));
+    const auto workspace =
+        evaluate_world_output(stage, snapshot.outputs.front(), viewport, {},
+                              StageEvaluationSamples{}, &view, nullptr, nullptr, true);
+    const auto preview = evaluate_world_output(stage, snapshot.outputs.front(), viewport, {},
+                                               StageEvaluationSamples{}, &view);
+    REQUIRE(workspace);
+    REQUIRE(preview);
+    const auto& frame = workspace.value();
+    const auto pivot = mesh.transform.position;
+    const Vec3 destination{10, 0, 10};
+    const auto start = project_world_point(frame, pivot);
+    const auto end = project_world_point(frame, destination);
+    REQUIRE(start);
+    REQUIRE(end);
+    CHECK(project_world_point(preview.value(), pivot) == start);
+    CHECK_FALSE(project_world_point(preview.value(), destination));
+    const auto handles = world_gizmo(frame, pivot, identity_matrix, {}, {EditTool::Rotate});
+    REQUIRE_FALSE(handles.empty());
+    for (const auto& handle : handles)
+        for (const auto& vertex : handle.mesh.vertices)
+            CHECK(project_world_point(frame, vertex.position).has_value());
+    const auto ray = camera_ray(frame.projection, frame.camera_world, viewport, *end);
+    REQUIRE(ray);
+    const auto displacement = Vec3{destination.x - ray->origin.x, destination.y - ray->origin.y,
+                                   destination.z - ray->origin.z};
+    const auto depth = displacement.x * ray->direction.x + displacement.y * ray->direction.y +
+                       displacement.z * ray->direction.z;
+    CHECK(depth >= ray->minimum_distance);
+    CHECK(depth <= ray->maximum_distance);
+    const auto hit =
+        Vec3{ray->origin.x + depth * ray->direction.x, ray->origin.y + depth * ray->direction.y,
+             ray->origin.z + depth * ray->direction.z};
+    CHECK(hit.x == Approx(destination.x).margin(.001f));
+    CHECK(hit.y == Approx(destination.y).margin(.001f));
+    CHECK(hit.z == Approx(destination.z).margin(.001f));
+
+    ViewportEditOverlay overlay;
+    REQUIRE(overlay.begin_world_move(stage, frame, node->occurrence, *start, 1,
+                                     {EditTool::Move, EditAxis::X, EditOrientation::World, true}));
+    REQUIRE(overlay.update(*end, 1));
+    const auto moved = overlay.samples(1).at(node->occurrence).position;
+    REQUIRE(moved);
+    CHECK(moved->x == Approx(destination.x).margin(.001f));
+    CHECK(moved->y == Approx(destination.y).margin(.001f));
+    CHECK(moved->z == Approx(destination.z).margin(.001f));
+    CHECK(std::get<Orthographic3D>(authored.value().projection).near_clip == .1f);
+    CHECK_FALSE(std::get<Orthographic3D>(preview.value().projection).workspace_depth);
+}
+
 TEST_CASE("Workspace cameras are view-only and orbit around a fixed target", "[viewport-edit]")
 {
     Fixture fixture;

@@ -5,6 +5,7 @@
 #include <limits>
 #include <numbers>
 #include <type_traits>
+#include <utility>
 
 namespace noveltea::core {
 namespace {
@@ -94,6 +95,17 @@ std::optional<Mat4> camera_pose(const Mat4& world)
     if (!right)
         return std::nullopt;
     return basis(*right, cross(*forward, *right), *forward, column(world, 3));
+}
+
+// Orthographic navigation changes magnification without moving the eye. Give
+// the workspace depth on both sides of that eye, preserving its XY projection.
+std::pair<float, float> orthographic_depth(const Orthographic3D& lens, Rect viewport)
+{
+    if (!lens.workspace_depth)
+        return {lens.near_clip, lens.far_clip};
+    const float extent =
+        std::max(80.f, 2 * lens.vertical_size * std::max(1.f, viewport.width / viewport.height));
+    return {-extent, std::max(extent, lens.far_clip)};
 }
 
 bool valid_ray(const SpatialRay& ray)
@@ -397,7 +409,8 @@ std::optional<CameraMatrices> camera_matrices(const CameraProjection& projection
                   -2 * p->far_clip * p->near_clip / depth,
                   0};
     } else if (const auto* p = std::get_if<Orthographic3D>(&projection)) {
-        const float depth = p->far_clip - p->near_clip;
+        const auto [near_clip, far_clip] = orthographic_depth(*p, viewport);
+        const float depth = far_clip - near_clip;
         matrix = {2 / (p->vertical_size * aspect),
                   0,
                   0,
@@ -412,7 +425,7 @@ std::optional<CameraMatrices> camera_matrices(const CameraProjection& projection
                   0,
                   0,
                   0,
-                  -(p->far_clip + p->near_clip) / depth,
+                  -(far_clip + near_clip) / depth,
                   1};
     } else {
         return std::nullopt;
@@ -443,9 +456,12 @@ std::optional<SpatialRay> camera_ray(const CameraProjection& projection, const M
         return valid_ray(ray) ? std::optional{ray} : std::nullopt;
     }
     if (const auto* p = std::get_if<Orthographic3D>(&projection)) {
+        const auto [near_clip, far_clip] = orthographic_depth(*p, viewport);
+        // Keep SpatialRay distances nonnegative even for a signed workspace depth interval.
+        const float offset = std::min(0.f, near_clip);
         const SpatialRay ray{
-            transform_point(*pose, {x * p->vertical_size / 2, y * p->vertical_size / 2, 0}),
-            transform_vector(*pose, {0, 0, -1}), p->near_clip, p->far_clip};
+            transform_point(*pose, {x * p->vertical_size / 2, y * p->vertical_size / 2, -offset}),
+            transform_vector(*pose, {0, 0, -1}), near_clip - offset, far_clip - offset};
         return valid_ray(ray) ? std::optional{ray} : std::nullopt;
     }
     return std::nullopt;
