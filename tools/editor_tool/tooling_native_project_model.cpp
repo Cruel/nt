@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
 #include <set>
 
@@ -44,6 +45,37 @@ bool valid(const Json& diagnostics)
 template<class T> Json nullable(const std::optional<T>& value)
 {
     return value ? Json(*value) : Json(nullptr);
+}
+
+// Inspection is read-only: return a bounded embedded raster rather than
+// extracting a project file or allowing an arbitrary URL into the renderer.
+std::string thumbnail_data_url(const noveltea::authoring::ModelPreparation& prepared,
+                               std::uint32_t index)
+{
+    constexpr std::size_t max_bytes = 4 * 1024 * 1024;
+    constexpr std::uint32_t max_dimension = 2048;
+    const auto& image = prepared.images.at(index);
+    const auto& raster = prepared.model.images.at(index);
+    if (image.dependency || image.bytes.empty() || image.bytes.size() > max_bytes ||
+        raster.width > max_dimension || raster.height > max_dimension ||
+        (raster.mime_type != "image/png" && raster.mime_type != "image/jpeg"))
+        return {};
+    constexpr std::string_view alphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string result = "data:" + raster.mime_type + ";base64,";
+    result.reserve(result.size() + ((image.bytes.size() + 2) / 3) * 4);
+    for (std::size_t i = 0; i < image.bytes.size(); i += 3) {
+        const auto a = std::to_integer<unsigned>(image.bytes[i]);
+        const auto b =
+            i + 1 < image.bytes.size() ? std::to_integer<unsigned>(image.bytes[i + 1]) : 0;
+        const auto c =
+            i + 2 < image.bytes.size() ? std::to_integer<unsigned>(image.bytes[i + 2]) : 0;
+        result += alphabet[a >> 2];
+        result += alphabet[((a & 3) << 4) | (b >> 4)];
+        result += i + 1 < image.bytes.size() ? alphabet[((b & 15) << 2) | (c >> 6)] : '=';
+        result += i + 2 < image.bytes.size() ? alphabet[c & 63] : '=';
+    }
+    return result;
 }
 
 const char* wrap_name(ModelWrap value)
@@ -171,6 +203,11 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
              {"allowPoliticalOrReligiousUsage", meta.allow_political_or_religious_usage},
              {"allowAntisocialOrHateUsage", meta.allow_antisocial_or_hate_usage},
              {"allowRedistribution", meta.allow_redistribution}});
+        if (meta.thumbnail_image) {
+            auto thumbnail = thumbnail_data_url(model, *meta.thumbnail_image);
+            if (!thumbnail.empty())
+                metadata["meta"]["thumbnailDataUrl"] = std::move(thumbnail);
+        }
         metadata["expressions"] = Json::array();
         for (const auto& [name, expression] : vrm.expressions)
             metadata["expressions"].push_back(

@@ -200,6 +200,7 @@ export function resolveModelOccurrenceEditor(
   bindings: readonly ModelBinding[],
   attachment: ModelAttachment,
 ) {
+  if (model.animationOnly) throw new Error('An animation-only Model Asset cannot be attached.');
   const scene = modelSceneIndex(model, attachment.scene, attachment.sceneOrdinal);
   if (scene === null) throw new Error('Select a unique glTF scene.');
   const selectors = modelOccurrenceSelectors(model, bindings, scene);
@@ -253,7 +254,9 @@ export function resolveModelOccurrenceEditor(
   const writers = new Set<string>();
   const occupiedLayers = new Set<number>();
   for (const entry of attachment.clips ?? []) {
-    const index = resolve(clips, entry.clip);
+    const index = entry.clipAsset ? undefined : resolve(clips, entry.clip);
+    if (entry.clipAsset && !model.meta)
+      throw new Error('External VRMA clips require a VRM avatar.');
     const layer = entry.layer ?? 0;
     if (!Number.isInteger(layer) || layer < 0 || layer > 7)
       throw new Error('Model layer must be in [0, 7].');
@@ -263,6 +266,9 @@ export function resolveModelOccurrenceEditor(
       occupiedLayers.add(layer);
       continue;
     }
+    // The native compiler certifies retargeted channel ownership against the
+    // actual external library; local clip metadata cannot prove that mapping.
+    if (index === undefined) continue;
     for (const channel of model.clips[index]!.channels) {
       const key = JSON.stringify([channel.node, channel.path]);
       if (writers.has(key)) throw new Error('Model clips have overlapping channel writers.');

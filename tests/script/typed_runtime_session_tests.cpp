@@ -7722,6 +7722,33 @@ void add_model_playback_stage(jsoncons::json& document)
                                      .value());
 }
 
+// Expression-only VRMA keeps these semantic tests independent of a GPU
+// or Ozz archive. The prepared-pose and backend suites certify the actual
+// evaluator and CPU-only asset admission separately.
+void add_humanoid_playback_catalog(jsoncons::json& document)
+{
+    document["resources"]["assets"].push_back(jsoncons::json::object(
+        {{"id", "model-motion"},
+         {"kind", "model"},
+         {"path", "assets/.prepared-models/model-motion/model.ntpm"},
+         {"aliases", jsoncons::json::array()},
+         {"modelVrm",
+          jsoncons::json::object({{"animationOnly", true}, {"hasBoneTracks", false}})}}));
+    auto& catalog = document.at("stages")
+                        .at(document.at("stages").size() - 1)
+                        .at("nodes")
+                        .at(0)
+                        .at("model")
+                        .at("playbackCatalog");
+    catalog["vrmExpressionKeys"] = jsoncons::json::array({"happy"});
+    catalog["externalClips"]["model-motion"] = noveltea::core::json_access::parse(R"([
+      {"duration":2,"channels":[],"expressionChannels":["happy"],"lookAt":true}
+    ])")
+                                                   .value();
+    catalog["externalClipKeys"]["model-motion"]["Happy"] = 0;
+    catalog["externalClipDependencies"] = jsoncons::json::array({"model-motion"});
+}
+
 jsoncons::json model_playback_mounts()
 {
     return noveltea::core::json_access::parse(R"([
@@ -8933,6 +8960,65 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
     }
 }
 
+TEST_CASE("Gameplay Lua humanoid commands validate, save and restore raw Model intents",
+          "[vrm][model-ozz]")
+{
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        add_humanoid_playback_catalog(document);
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, R"(
+        local node = {terminal={'prop'}}
+        local opts = {owner='session'}
+        assert(noveltea.models.command('left', node,
+            {owner='session', action='play', clip='Happy', clip_asset='model-motion', layer=7}))
+        assert(noveltea.models.command('left', node,
+            {owner='session', action='seek', clip='Happy', clip_asset='model-motion', layer=7, seconds=0.5}))
+        assert(not noveltea.models.command('left', node,
+            {owner='session', action='play', clip='Happy', clip_asset='missing', layer=6}))
+        assert(noveltea.models.set_expression('left', node, 'happy', 0.75, opts))
+        assert(not noveltea.models.set_expression('left', node, 'missing', 0.5, opts))
+        assert(noveltea.models.set_gaze('left', node,
+            {kind='worldPoint', position={1,2,3}, smooth_ms=100}, opts))
+        assert(not noveltea.models.set_gaze('left', node, {kind='pointer'}, opts))
+        assert(not noveltea.models.set_gaze('left', node, {kind='none', extra=true}, opts))
+        assert(noveltea.models.set_ik('left', node, {{
+            binding={limb='leftArm'}, target={kind='worldPoint',position={4,5,6}},
+            weight=0.5, smooth_ms=120}}, opts))
+        assert(not noveltea.models.set_ik('left', node, {{
+            binding={limb='leftArm'},target={kind='pointer'}}}, opts))
+    )",
+                                "humanoid-commands"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    const auto& playback = playback_at(*fixture.session, "left");
+    const auto external = playback.find_clip(0, 7, core::AssetId::create("model-motion").value());
+    REQUIRE(external);
+    CHECK(playback.time(*external) == .5);
+    CHECK(playback.expression_weights().at("happy") == .75);
+    REQUIRE(playback.gaze());
+    CHECK(std::get<core::ModelWorldPointTarget>(*playback.gaze()).position == Vec3{1, 2, 3});
+    REQUIRE(playback.ik().size() == 1);
+    CHECK(playback.ik()[0].chain.binding == core::ModelIkBinding{core::ModelHumanoidLimb::LeftArm});
+    CHECK(playback_at(*fixture.session, "right").expression_weights().empty());
+    const auto saved = playback.save_snapshot();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    commit_load_candidate(fixture, slot);
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == saved);
+    REQUIRE(execute_session_lua(fixture, R"(
+        local node = {terminal={'prop'}}
+        assert(noveltea.models.clear_gaze('left', node, {owner='session'}))
+        assert(noveltea.models.clear_ik('left', node, {owner='session'}))
+    )",
+                                "clear-humanoid"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    CHECK_FALSE(playback_at(*fixture.session, "left").gaze());
+    CHECK(playback_at(*fixture.session, "left").ik().empty());
+    CHECK(playback_at(*fixture.session, "left").expression_weights().at("happy") == .75);
+}
+
 TEST_CASE("Runtime Lua Model fades interrupt atomically and Save Load settles the incoming clip",
           "[model-ozz]")
 {
@@ -9191,15 +9277,143 @@ TEST_CASE(
     CHECK(hit_geometry(fixture.presentation) == saved_hit);
 }
 
+TEST_CASE("Scene humanoid commands reconstruct external playback through rollback and replay",
+          "[vrm][model-ozz]")
+{
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        add_model_playback_stage(document);
+        add_humanoid_playback_catalog(document);
+        const auto mounts = model_playback_mounts();
+        for (const auto& mount : mounts.array_range())
+            document["roomStageMounts"]["start"].push_back(mount);
+        auto& opening = document.at("definitions").at("scenes").at(1);
+        opening["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
+        auto play = model_instruction("vrma", "play", "left");
+        play["clip"] = "Happy";
+        play["clipAsset"] = jsoncons::json::object({{"kind", "asset"}, {"id", "model-motion"}});
+        play["layer"] = 7;
+        play["loopMode"] = "once";
+        auto expression = model_instruction("expression", "set-expression", "left");
+        expression.erase("clip");
+        expression["expression"] = "happy";
+        expression["expressionWeight"] = .25;
+        auto gaze = model_instruction("gaze", "set-gaze", "left");
+        gaze.erase("clip");
+        gaze["gaze"] = jsoncons::json::object({{"kind", "worldPoint"},
+                                               {"position", jsoncons::json::array({1, 2, 3})},
+                                               {"smoothMs", 100}});
+        auto ik = model_instruction("ik", "set-ik", "left");
+        ik.erase("clip");
+        ik["ik"] = noveltea::core::json_access::parse(R"([{"binding":{"limb":"leftArm"},
+            "target":{"kind":"worldPoint","position":[4,5,6]},"smoothMs":150}])")
+                       .value();
+        const auto text = [](const char* id) {
+            return jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"autosaveSafePoint", true},
+                 {"speaker", nullptr},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"wait", "input"}});
+        };
+        auto terminal_play = play;
+        terminal_play["id"] = "terminal-play";
+        terminal_play["replace"] = true;
+        auto terminal_expression = expression;
+        terminal_expression["id"] = "terminal-expression";
+        terminal_expression["expressionWeight"] = .75;
+        auto terminal_gaze = gaze;
+        terminal_gaze["id"] = "terminal-gaze";
+        terminal_gaze["gaze"] = jsoncons::json::object({{"kind", "none"}});
+        auto terminal_ik = ik;
+        terminal_ik["id"] = "terminal-ik";
+        terminal_ik["action"] = "clear-ik";
+        terminal_ik.erase("ik");
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
+            {play, expression, gaze, ik, text("first"),
+             jsoncons::json::object({{"id", "delay"},
+                                     {"kind", "wait-duration"},
+                                     {"durationMs", 1000},
+                                     {"skippable", true}}),
+             terminal_play, terminal_expression, terminal_gaze, terminal_ik,
+             jsoncons::json::object(
+                 {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}}),
+             text("second")}));
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const runtime::RuntimeDispatchResult& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    settle(1);
+    const auto saved = playback_at(*fixture.session, "left").save_snapshot();
+    CHECK(saved.expression_weights.at("happy") == .25);
+    REQUIRE(saved.gaze);
+    CHECK(std::holds_alternative<core::ModelWorldPointTarget>(*saved.gaze));
+    REQUIRE(saved.ik.size() == 1);
+    CHECK(saved.entries.back().request.clip_asset == core::AssetId::create("model-motion").value());
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    check(dispatch_settled(*fixture.session, core::FastForwardInput{}));
+    const auto terminal = playback_at(*fixture.session, "left").save_snapshot();
+    CHECK(terminal.expression_weights.at("happy") == .75);
+    REQUIRE(terminal.gaze);
+    CHECK(std::holds_alternative<core::ModelGazeNone>(*terminal.gaze));
+    CHECK(terminal.ik.empty());
+    const auto clip = playback_at(*fixture.session, "left")
+                          .find_clip(0, 7, core::AssetId::create("model-motion").value());
+    REQUIRE(clip);
+    CHECK(playback_at(*fixture.session, "left").time(*clip) == 2.0);
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime rollback_runtime;
+    REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+    REQUIRE(rollback_runtime.execute("function key_label() return 'Key' end",
+                                     "humanoid-rollback-fixture"));
+    prepare_project_scripts(rollback_runtime, fixture.project);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rollback_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(
+        target->id, rollback_scripts, rollback_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(playback_at(*rewound.value(), "left").save_snapshot() == saved);
+    check(dispatch_settled(*rewound.value(), core::ReplayPlaybackInput{}));
+    check(dispatch_settled(*rewound.value(), core::ContinueInput{}));
+    check(dispatch_settled(*rewound.value(), core::FastForwardInput{}));
+    CHECK(playback_at(*rewound.value(), "left").save_snapshot() == terminal);
+    check(dispatch_settled(*rewound.value(), core::EndPlaybackInput{}));
+    commit_load_candidate(fixture, slot);
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == saved);
+}
+
 TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross reveal boundaries",
           "[model-ozz]")
 {
     Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
         add_model_playback_stage(document);
+        add_humanoid_playback_catalog(document);
         const auto playback_mounts = model_playback_mounts();
         for (const auto& mount : playback_mounts.array_range())
             document["roomStageMounts"]["start"].push_back(mount);
-        auto& opening = document["definitions"]["scenes"][1];
+        auto& opening = document.at("definitions").at("scenes").at(1);
         opening["stage"] = jsoncons::json::object(
             {{"kind", "staged-room"},
              {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
@@ -9227,6 +9441,27 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
         play["replace"] = true;
         play["loopMode"] = "once";
         play["position"] = jsoncons::json::object({{"offset", 3}, {"order", 0}});
+        auto expression = model_instruction("cue-expression", "set-expression", "left");
+        expression.erase("clip");
+        expression["expression"] = "happy";
+        expression["expressionWeight"] = .25;
+        expression["position"] = jsoncons::json::object({{"offset", 2}, {"order", 0}});
+        auto gaze = model_instruction("cue-gaze", "set-gaze", "left");
+        gaze.erase("clip");
+        gaze["gaze"] = jsoncons::json::object({{"kind", "none"}});
+        gaze["position"] = jsoncons::json::object({{"offset", 3}, {"order", 1}});
+        auto ik = model_instruction("cue-ik", "set-ik", "left");
+        ik.erase("clip");
+        ik["ik"] = noveltea::core::json_access::parse(R"([{"binding":{"limb":"leftArm"},
+            "target":{"kind":"worldPoint","position":[1,2,3]}}])")
+                       .value();
+        ik["position"] = jsoncons::json::object({{"offset", 3}, {"order", 2}});
+        auto external = model_instruction("cue-vrma", "play", "left");
+        external["clip"] = "Happy";
+        external["clipAsset"] = jsoncons::json::object({{"kind", "asset"}, {"id", "model-motion"}});
+        external["layer"] = 7;
+        external["loopMode"] = "once";
+        external["position"] = jsoncons::json::object({{"offset", 3}, {"order", 3}});
         (*dialogue)["program"] = jsoncons::json::object(
             {{"entryBlockId", "start"},
              {"edges", jsoncons::json::array()},
@@ -9248,7 +9483,8 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
                                       {{"markup", "plain"},
                                        {"source", jsoncons::json::object(
                                                       {{"kind", "inline"}, {"text", "ABCDE"}})}})},
-                         {"cues", jsoncons::json::array({seek, play})}})})}})})}});
+                         {"cues", jsoncons::json::array(
+                                      {seek, expression, play, gaze, ik, external})}})})}})})}});
         (*dialogue)["completion"] = jsoncons::json::object({{"kind", "end"}});
         document["flowPrediction"] = nullptr;
     });
@@ -9275,6 +9511,7 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
     CHECK(playback_at(*fixture.session, "left")
               .time(*playback_at(*fixture.session, "left").find_clip(0)) == 1.25);
     CHECK(playback_at(*fixture.session, "left").last_id() == 1);
+    CHECK(playback_at(*fixture.session, "left").expression_weights().at("happy") == .25);
     reveal.progress = 1.0;
     reveal.skipping = true;
     auto skipped = fixture.session->dispatch(reveal);
@@ -9285,7 +9522,16 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
     REQUIRE(right.find_clip(0));
     CHECK(right.time(*right.find_clip(0)) == 2.0);
     CHECK(right.last_id() == 2);
+    const auto& left = playback_at(*fixture.session, "left");
+    REQUIRE(left.gaze());
+    CHECK(std::holds_alternative<core::ModelGazeNone>(*left.gaze()));
+    REQUIRE(left.ik().size() == 1);
+    const auto clip = left.find_clip(0, 7, core::AssetId::create("model-motion").value());
+    REQUIRE(clip);
+    CHECK(left.time(*clip) == 2.0);
+    const auto settled = left.save_snapshot();
     REQUIRE(fixture.session->dispatch(reveal).diagnostics.empty());
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == settled);
     CHECK(playback_at(*fixture.session, "right").last_id() == 2);
     CHECK(fixture.session->presentation_state().model_playback_state().size() == 2);
 }
@@ -9436,7 +9682,7 @@ TEST_CASE("Scene Stage mount instructions cut atomically and release invocation-
         stage.erase("cast");
         stage.erase("motionTracks");
         document["stages"].push_back(std::move(stage));
-        auto& opening = document["definitions"]["scenes"][1];
+        auto& opening = document.at("definitions").at("scenes").at(1);
         opening["program"]["events"] = scene_events(noveltea::core::json_access::parse(R"([
             {"id":"mount-session","kind":"mount-stage","owner":"runtime-session",
              "slotId":"default","stage":{"kind":"stage","id":"compass"}},
@@ -10078,7 +10324,7 @@ TEST_CASE("Lua profile APIs are transaction-bound and enforce read-only capabili
 TEST_CASE("runtime Lua pause takes effect before the next typed instruction")
 {
     auto document = load_document("scene-program.json");
-    auto& opening = document["definitions"]["scenes"][1];
+    auto& opening = document.at("definitions").at("scenes").at(1);
     opening["program"]["events"] = scene_events(jsoncons::json::array(
         {jsoncons::json::object(
              {{"id", "pause"},
@@ -10319,7 +10565,7 @@ TEST_CASE("semantic audio replay rebinds recorded completion and cancellation to
 {
     const bool cancel = GENERATE(false, true);
     const auto amend = [](jsoncons::json& document) {
-        auto& opening = document["definitions"]["scenes"][1];
+        auto& opening = document.at("definitions").at("scenes").at(1);
         opening["program"]["events"] = scene_events(jsoncons::json::array({jsoncons::json::object(
             {{"id", "lua"},
              {"kind", "run-lua"},
@@ -10478,7 +10724,7 @@ TEST_CASE(
     CHECK(std::holds_alternative<core::NewAudioPlaybackTarget>(ui_operation.target));
 
     auto document = load_document("scene-program.json");
-    auto& opening = document["definitions"]["scenes"][1];
+    auto& opening = document.at("definitions").at("scenes").at(1);
     opening["program"]["events"] = scene_events(jsoncons::json::array({jsoncons::json::object(
         {{"id", "lua"},
          {"kind", "run-lua"},
@@ -10576,7 +10822,7 @@ TEST_CASE("Scene-only Voice emits an attributed speech operation", "[speech-sign
 TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
 {
     Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
-        auto& opening = document["definitions"]["scenes"][1];
+        auto& opening = document.at("definitions").at("scenes").at(1);
         const jsoncons::json bus = jsoncons::json::object({{"kind", "bus"}, {"purpose", "music"}});
         auto filter = [&](std::string id, std::string owner, double cutoff) {
             return jsoncons::json(jsoncons::json::object(
@@ -10660,7 +10906,7 @@ TEST_CASE("Phase 5B semantic checkpoint restores scoped filters and loop intent 
           "[phase5b][rollback]")
 {
     Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
-        auto& opening = document["definitions"]["scenes"][1];
+        auto& opening = document.at("definitions").at("scenes").at(1);
         const auto text = [](const char* id) {
             return jsoncons::json(jsoncons::json::object(
                 {{"id", id},
@@ -11382,7 +11628,7 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
           ]}
         )JSON")
                                          .value());
-        auto& opening = document["definitions"]["scenes"][1];
+        auto& opening = document.at("definitions").at("scenes").at(1);
         auto instructions =
             jsoncons::json::array({set_global_property_instruction("before", "count", 7)});
         instructions.push_back(noveltea::core::json_access::parse(R"JSON({

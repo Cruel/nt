@@ -42,6 +42,11 @@ world_group_transform(const core::Mat4& parent, const core::Transform& local, Ve
 [[nodiscard]] std::optional<std::array<Vec2, 2>>
 project_world_segment(const core::WorldStageOutputFrame& output, Vec3 a, Vec3 b,
                       std::array<float, 2>* clipped_parameters = nullptr);
+// Read-only helpers for the admitted authored humanoid targets of a selection.
+[[nodiscard]] std::vector<std::array<Vec3, 2>> world_humanoid_target_edges(
+    const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+    const core::MountedStageNode& node, const core::StageEvaluationSamples& samples,
+    const core::StageDesiredState& desired);
 [[nodiscard]] std::optional<Vec2> project_canvas_point(const core::CanvasStageOutputFrame& output,
                                                        Vec2 reference);
 

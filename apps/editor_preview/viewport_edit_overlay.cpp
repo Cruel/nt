@@ -1,4 +1,5 @@
 #include "viewport_edit_overlay.hpp"
+#include "noveltea/vrm/humanoid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -325,6 +326,109 @@ std::optional<Vec3> world_translation_delta(const core::WorldStageOutputFrame& s
     if (!finite(delta) || !project_world_point(scene, add(pivot, delta)))
         return std::nullopt;
     return delta;
+}
+
+std::vector<std::array<Vec3, 2>> world_humanoid_target_edges(
+    const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+    const core::MountedStageNode& node, const core::StageEvaluationSamples& samples,
+    const core::StageDesiredState& desired)
+{
+    std::vector<std::array<Vec3, 2>> edges;
+    const auto input = samples.model_pose_inputs.find(node.occurrence);
+    const auto pose = output.model_poses.find(node.occurrence);
+    if (input == samples.model_pose_inputs.end() || !input->second || !input->second->model ||
+        pose == output.model_poses.end() || !core::stage_node_visible(stage, node))
+        return edges;
+    const auto& source = *input->second;
+    // Use the logical transform sample used by the pose solver, not disposable
+    // controller/editor transforms in the rendered World output.
+    const auto settled = core::evaluate_stage(stage, desired, samples.motion_replace,
+                                              samples.finite, samples.motion_additive, {});
+    if (!settled)
+        return edges;
+    const auto context =
+        core::model_pose_target_context(stage, settled.value(), node.occurrence, output.camera);
+    const auto root = core::transform_point(context.model_to_world, {});
+    const auto position = [&](std::uint32_t index) -> std::optional<Vec3> {
+        const auto found =
+            std::ranges::find(pose->second.nodes, index, &core::PreparedModelNodePose::node);
+        if (found == pose->second.nodes.end())
+            return std::nullopt;
+        return core::transform_point(found->world, {});
+    };
+    const auto bone = [&](std::string_view name) -> std::optional<std::uint32_t> {
+        if (source.model->vrm)
+            if (const auto* found = vrm::find_bone(source.model->vrm->humanoid, name))
+                return found->node;
+        return std::nullopt;
+    };
+    const auto marker = [&](Vec3 from, Vec3 to) {
+        edges.push_back({from, to});
+        constexpr float radius = .035f;
+        for (const Vec3 axis : {Vec3{radius, 0, 0}, Vec3{0, radius, 0}, Vec3{0, 0, radius}})
+            edges.push_back({sub(to, axis), add(to, axis)});
+    };
+    for (const auto& attachment : node.attachments) {
+        const auto* model = std::get_if<core::Model>(&attachment);
+        if (!model)
+            continue;
+        const auto gaze =
+            source.gaze   ? std::optional<core::ModelGazeTarget>{std::visit(
+                              [](const auto& value) -> core::ModelGazeTarget { return value; },
+                              *source.gaze)}
+            : model->gaze ? std::optional{model->gaze->target}
+                          : std::nullopt;
+        if (gaze) {
+            const auto target = std::visit(
+                [&](const auto& value) -> std::optional<Vec3> {
+                    using T = std::decay_t<decltype(value)>;
+                    if constexpr (std::is_same_v<T, core::ModelGazeActiveCamera>)
+                        return context.active_camera;
+                    else if constexpr (std::is_same_v<T, core::ModelGazeNone> ||
+                                       std::is_same_v<T, core::ModelGazePointer>)
+                        return std::nullopt;
+                    else
+                        return context.resolve(core::ModelIkTarget{value});
+                },
+                *gaze);
+            const auto head =
+                model->gaze_binding ? std::optional{model->gaze_binding->head} : bone("head");
+            if (target)
+                marker(head ? position(*head).value_or(root) : root, *target);
+        }
+        for (const auto& intent : source.ik.empty() ? model->ik : source.ik) {
+            const auto& chain = intent.chain;
+            const auto start = std::visit(
+                [&](const auto& binding) -> std::optional<std::uint32_t> {
+                    using T = std::decay_t<decltype(binding)>;
+                    if constexpr (std::is_same_v<T, core::ModelIkNodes>)
+                        return binding.start;
+                    else {
+                        switch (binding) {
+                        case core::ModelHumanoidLimb::LeftArm:
+                            return bone("leftUpperArm");
+                        case core::ModelHumanoidLimb::RightArm:
+                            return bone("rightUpperArm");
+                        case core::ModelHumanoidLimb::LeftLeg:
+                            return bone("leftUpperLeg");
+                        case core::ModelHumanoidLimb::RightLeg:
+                            return bone("rightUpperLeg");
+                        }
+                        return std::nullopt;
+                    }
+                },
+                chain.binding);
+            const auto origin = start ? position(*start) : std::nullopt;
+            if (!origin)
+                continue;
+            if (const auto target = context.resolve(chain.target))
+                marker(*origin, *target);
+            if (chain.pole)
+                marker(*origin,
+                       add(*origin, core::transform_vector(context.model_to_world, *chain.pole)));
+        }
+    }
+    return edges;
 }
 
 std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& output, Vec3 world)

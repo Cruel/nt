@@ -13,13 +13,13 @@ There is no default multi-agent chain. Select only the independent work that is 
 3. `nt_verifier` for builds, tests, acceptance checks, and failure triage on a stable snapshot.
 4. `nt_reviewer` for independent semantic review at a meaningful integration boundary.
 
-Planning and architecture normally stay in the root agent because that thread already holds the user requirements and prior decisions. Critical or unusually ambiguous implementation and final review should also stay in a Sol root rather than duplicating the full context into another Sol subagent.
+Planning, architecture, integration and critical final judgment stay in the root agent because that thread already holds the user requirements and prior decisions. Review both standards and specification compliance in the root by default. Use an independent reviewer when the change warrants it and the user permits delegation.
 
 ## Model Routing
 
-- GPT-5.6 Sol is reserved for the root task when difficult planning, integration, or final judgment requires it.
-- GPT-5.6 Terra handles codebase scouting, normal implementation, and independent semantic review.
-- GPT-5.6 Luna handles mechanical verification and structured failure triage.
+- Sol at medium effort is the recommended general root default; raise effort for difficult implementation, debugging and integration. Select Astra for exceptional architectural complexity and Luna for bounded routine tasks.
+- Terra handles scouting and bounded implementation; Luna handles mechanical verification and structured failure triage.
+- Sol at high effort handles independent semantic review, where subtle correctness and contract failures justify the additional reasoning cost.
 - Low verbosity keeps subagent summaries compact.
 - Reasoning effort increases only with the role's error cost.
 
@@ -27,4 +27,8 @@ The exact model and reasoning settings live in each `.codex/agents/*.toml` file.
 
 ## Concurrency
 
-`.codex/config.toml` allows at most five open agent threads and one delegation level. Five is a safety cap; most tasks should use zero or one subagent, and larger tasks usually need no more than two. Do not parallelize writers against the same files or implementation slice. Run verification only against a stable snapshot, not while another agent is editing it.
+`.codex/config.toml` owns the concurrency limit, delegation depth and default routing for untyped subagents. Treat the limit as a ceiling, not a target. Prefer separate worktrees for independent tickets. Do not parallelize writers against the same files or implementation slice. Run verification only against a stable snapshot, not while another agent is editing it. Respect the shared build resource policy in `AGENTS.md`.
+
+## Sandbox
+
+Agent role instructions define allowed file modifications; they are not sandbox boundaries. In particular, scout and reviewer roles must not edit files, and verifier roles may generate build and test artifacts but must not edit tracked files. The session's effective sandbox governs actual enforcement.

@@ -31,6 +31,8 @@ import {
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import { ModelStageImportDialog } from './ModelStageImportDialog';
+import { HumanoidAssetMetadata } from './HumanoidAssetMetadata';
+import { useVrmaClips } from './useVrmaClips';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { FocusedPreviewPlayhead } from '../stages/FocusedPreviewPlayhead';
@@ -45,7 +47,15 @@ import {
   ModelVisibilityFields,
 } from '../stages/ModelPlaybackFields';
 
-type AuditionOverrides = Pick<ModelPreviewInputs, 'morphWeights' | 'nodeVisibility' | 'layers'>;
+type AuditionOverrides = Pick<
+  ModelPreviewInputs,
+  | 'morphWeights'
+  | 'nodeVisibility'
+  | 'layers'
+  | 'expressionWeights'
+  | 'externalVrma'
+  | 'springBonePreview'
+>;
 
 interface Props {
   assetId: string;
@@ -80,6 +90,7 @@ function ModelClipPreview({
   const generation =
     lease?.committedFocusedResult()?.sampleGeneration === applied ? applied : undefined;
   const layered = !!overrides.layers?.length;
+  const external = overrides.externalVrma;
   return (
     <>
       <DerivedPreviewPane
@@ -95,7 +106,7 @@ function ModelClipPreview({
         }}
         onFocusedDocumentFailure={onError}
       />
-      {(clipIndex !== null || layered) && (
+      {(clipIndex !== null || layered || external) && (
         <>
           {!layered && lease && generation && project && (
             <FocusedControllerControls
@@ -110,7 +121,7 @@ function ModelClipPreview({
             />
           )}
           <FocusedPreviewPlayhead
-            key={layered ? 'layers' : clipIndex}
+            key={external ? JSON.stringify(external) : layered ? 'layers' : clipIndex}
             lease={lease}
             generation={generation}
             durationMs={Math.min(86_400_000, durationMs)}
@@ -180,6 +191,8 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
       ? inspection.result
       : null;
   const model = result?.model;
+  const [auditionOpened, setAuditionOpened] = useState(false);
+  const vrmaClips = useVrmaClips(auditionOpened && !!model?.meta && !model.animationOnly);
   const targets = useMemo(() => (model ? modelBindingTargets(model) : []), [model]);
   const imageAssets = useMemo(
     () =>
@@ -197,6 +210,11 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
   const bindings = data.modelBindings ?? [];
   const auditionKey = JSON.stringify([assetId, model?.sourceRevision, sceneIndex, bindings]);
   const overrides = auditionOverrides?.key === auditionKey ? auditionOverrides.value : {};
+  const externalClip = vrmaClips.find(
+    (item) =>
+      item.assetId === overrides.externalVrma?.assetId &&
+      item.clip === overrides.externalVrma?.clip,
+  );
   const setOverrides = (patch: AuditionOverrides) =>
     setAuditionOverrides((previous) => ({
       key: auditionKey,
@@ -360,6 +378,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
       ))}
       {model && (
         <>
+          <HumanoidAssetMetadata model={model} />
           <Label>{t('modelInspector.scene')}</Label>
           <Select
             value={sceneIndex === null ? null : String(sceneIndex)}
@@ -376,7 +395,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
               </SelectItem>
             ))}
           </Select>
-          {sceneIndex !== null && (
+          {sceneIndex !== null && !model.animationOnly && (
             <ModelClipPreview
               key={`${assetId}:${model.sourceRevision}:${sceneIndex}`}
               ownerTabId={ownerTabId}
@@ -386,26 +405,106 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
               clipIndex={clipIndex}
               overrides={overrides}
               durationMs={
-                clipIndex === null
-                  ? Math.max(
-                      1,
-                      ...(overrides.layers ?? []).map((layer) => {
-                        const clip = previewOptions?.clips.find((item) => item.key === layer.clip);
-                        return Math.round(
-                          ((model.clips[clip?.index ?? -1]?.durationSeconds ?? 0) *
-                            (layer.loopMode === 'ping-pong' ? 2000 : 1000)) /
-                            (layer.rate ?? 1),
-                        );
-                      }),
-                    )
-                  : Math.round(model.clips[clipIndex]!.durationSeconds * 1000)
+                externalClip
+                  ? Math.round(externalClip.durationSeconds * 1000)
+                  : clipIndex === null
+                    ? Math.max(
+                        1,
+                        ...(overrides.layers ?? []).map((layer) => {
+                          const clip = previewOptions?.clips.find(
+                            (item) => item.key === layer.clip,
+                          );
+                          return Math.round(
+                            ((model.clips[clip?.index ?? -1]?.durationSeconds ?? 0) *
+                              (layer.loopMode === 'ping-pong' ? 2000 : 1000)) /
+                              (layer.rate ?? 1),
+                          );
+                        }),
+                      )
+                    : Math.round(model.clips[clipIndex]!.durationSeconds * 1000)
               }
               onError={setError}
             />
           )}
-          {previewOptions && result.ok && (
-            <details>
+          {previewOptions && result.ok && !model.animationOnly && (
+            <details
+              onToggle={(event) => {
+                if (event.currentTarget.open) setAuditionOpened(true);
+              }}
+            >
               <summary>{t('stageModel.auditionControls')}</summary>
+              {model.expressions?.map((expression) => (
+                <label key={expression.name} className="block text-xs">
+                  {t('modelInspector.expressionWeight', { name: expression.name })}
+                  <input
+                    type="range"
+                    className="block w-full"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={overrides.expressionWeights?.[expression.name] ?? 0}
+                    onChange={(event) =>
+                      setOverrides({
+                        expressionWeights: {
+                          ...overrides.expressionWeights,
+                          [expression.name]: Number(event.currentTarget.value),
+                        },
+                      })
+                    }
+                  />
+                </label>
+              ))}
+              {model.springBones && (
+                <label className="block text-xs">
+                  {t('modelInspector.springBonePreview')}
+                  <select
+                    className="block w-full rounded border bg-background"
+                    value={overrides.springBonePreview ?? 'neutral'}
+                    onChange={(event) =>
+                      setOverrides({
+                        springBonePreview:
+                          event.currentTarget.value === 'live' ? 'live' : 'neutral',
+                      })
+                    }
+                  >
+                    <option value="neutral">{t('modelInspector.springNeutral')}</option>
+                    <option value="live">{t('modelInspector.springLive')}</option>
+                  </select>
+                </label>
+              )}
+              {model.meta && (
+                <label className="block text-xs">
+                  {t('modelInspector.externalVrma')}
+                  <select
+                    className="block w-full rounded border bg-background"
+                    value={overrides.externalVrma ? JSON.stringify(overrides.externalVrma) : ''}
+                    onChange={(event) => {
+                      const option = vrmaClips.find(
+                        (item) =>
+                          JSON.stringify({ assetId: item.assetId, clip: item.clip }) ===
+                          event.currentTarget.value,
+                      );
+                      setAudition(null);
+                      setOverrides({
+                        layers: undefined,
+                        externalVrma: option
+                          ? { assetId: option.assetId, clip: option.clip }
+                          : undefined,
+                      });
+                    }}
+                  >
+                    <option value="">—</option>
+                    {vrmaClips.map((item) => {
+                      const key = JSON.stringify({ assetId: item.assetId, clip: item.clip });
+                      return (
+                        <option key={key} value={key}>
+                          {item.label}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              )}
               {!!overrides.layers?.length && (
                 <p className="text-xs text-muted-foreground">{t('stageModel.layerAuditionHelp')}</p>
               )}
@@ -464,6 +563,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                     if (!clip || layer === undefined) return;
                     setAudition(null);
                     setOverrides({
+                      externalVrma: undefined,
                       layers: [...(overrides.layers ?? []), { layer, clip, loopMode: 'loop' }],
                     });
                   }}
@@ -488,7 +588,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
               </Button>
             </details>
           )}
-          {session && revision !== null && sceneIndex !== null && (
+          {session && revision !== null && sceneIndex !== null && !model.animationOnly && (
             <ModelStageImportDialog
               key={`${session}:${revision}:${assetId}:${model.sourceRevision}:${sceneIndex}`}
               session={session}
@@ -579,7 +679,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                     !(clip.morphChannels ?? []).every(({ node }) => sceneNodes.has(node))
                   }
                   onClick={() => {
-                    setOverrides({ layers: undefined });
+                    setOverrides({ layers: undefined, externalVrma: undefined });
                     setAudition(
                       clipIndex === index || sceneIndex === null
                         ? null

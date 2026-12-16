@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { useCommandStore } from '@/commands/command-store';
-import { useProjectStore } from '@/project/project-store';
+import { useState } from 'react';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
+import { useTranslation } from 'react-i18next';
+import { vrmaClipOptionKey, type VrmaClipOption } from '../assets/useVrmaClips';
+import { humanoidBoneNames } from '../../../shared/project-schema/humanoid-bones';
 import {
   characterAssetRef,
   type Model3dProfileData,
@@ -11,6 +12,7 @@ import type { AuthoringProject } from '../../../shared/project-schema/authoring-
 import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
 import type { MaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
 import { ModelMorphWeightsFields, ModelVisibilityFields } from '../stages/ModelPlaybackFields';
+import { HumanoidModelFields, SpringWindFields } from '../stages/HumanoidModelFields';
 import {
   modelSceneIndex,
   modelOccurrenceSelectors,
@@ -40,6 +42,7 @@ type Timing =
       doubleBlinkChance?: number;
     };
 type Options = readonly { key: string; label: string }[];
+type ClipSelection = Pick<Pose, 'clip' | 'clipAsset'>;
 const field = 'block w-full rounded border bg-background px-2 py-1 text-xs';
 const button = 'rounded border px-2 py-1 text-xs hover:bg-accent disabled:opacity-50';
 const list = (values: readonly string[]) => values.map((key) => ({ key, label: key }));
@@ -92,6 +95,48 @@ function Choice({
         ))}
       </select>
     </label>
+  );
+}
+function CharacterClipChoice({
+  label,
+  value,
+  options,
+  external = [],
+  onChange,
+}: {
+  label: string;
+  value?: ClipSelection;
+  options: Options;
+  external?: readonly VrmaClipOption[];
+  onChange: (selection: ClipSelection) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const externalKey =
+    value?.clipAsset && value.clip
+      ? vrmaClipOptionKey({ assetId: value.clipAsset.$ref.id, clip: value.clip })
+      : undefined;
+  return (
+    <>
+      <Choice
+        label={label}
+        value={value?.clipAsset ? undefined : value?.clip}
+        options={options}
+        onChange={(clip) => onChange({ clip: clip || undefined, clipAsset: undefined })}
+      />
+      {(external.length > 0 || externalKey) && (
+        <Choice
+          label={t('modelInspector.externalVrma')}
+          value={externalKey}
+          options={external.map((item) => ({ key: vrmaClipOptionKey(item), label: item.label }))}
+          onChange={(key) => {
+            const selected = external.find((item) => vrmaClipOptionKey(item) === key);
+            if (selected)
+              onChange({ clip: selected.clip, clipAsset: characterAssetRef(selected.assetId) });
+            else if (!key && externalKey) onChange({ clip: undefined, clipAsset: undefined });
+          }}
+        />
+      )}
+    </>
   );
 }
 function NumberField({
@@ -211,49 +256,12 @@ export function BlinkTimingFields<T extends Timing>({
   );
 }
 
-export function useModelCharacterInspections(profiles: CharacterData['profiles']) {
-  const session = useProjectStore((state) => state.projectSessionId);
-  const revision = useCommandStore((state) => state.nativeWorkingRevision);
-  const assets = JSON.stringify(
-    [...new Set(profiles.flatMap((p) => (p.kind === 'model-3d' ? [p.asset.$ref.id] : [])))].sort(),
-  );
-  const key = JSON.stringify([session, revision, assets]);
-  const [inspection, setInspection] = useState<{
-    key: string;
-    results: Record<string, ModelAssetInspection>;
-  }>({ key: '', results: {} });
-  useEffect(() => {
-    if (!session || revision === null || assets === '[]') return;
-    let active = true;
-    void Promise.all(
-      (JSON.parse(assets) as string[]).map(async (asset) => {
-        try {
-          return [
-            asset,
-            await window.noveltea.nativeProjectInspectModelAsset(session, revision, asset),
-          ] as const;
-        } catch {
-          return null;
-        }
-      }),
-    ).then((results) => {
-      if (active)
-        setInspection({
-          key,
-          results: Object.fromEntries(results.flatMap((result) => (result ? [result] : []))),
-        });
-    });
-    return () => {
-      active = false;
-    };
-  }, [session, revision, assets, key]);
-  return inspection.key === key ? inspection.results : {};
-}
-
 type InspectedProps = {
   project: AuthoringProject;
   profile: Profile;
   inspection?: ModelAssetInspection;
+  externalClips?: readonly VrmaClipOption[];
+  renderableAssetIds?: readonly string[];
 };
 function selectors({ project, profile, inspection }: InspectedProps) {
   const model = inspection?.model;
@@ -468,15 +476,21 @@ function LayerMasks({
 function Automatic({
   profile,
   opts,
+  expressionNames,
   onChange,
 }: {
   profile: Profile;
   opts: ReturnType<typeof selectors>;
+  expressionNames: string[];
   onChange: (v: Profile['automaticAnimations']) => void;
 }) {
   const { blink, speaking } = profile.automaticAnimations;
   const clips = opts?.clips ?? [];
   const morphs = opts?.morphs ?? [];
+  const vrmBlink =
+    expressionNames.includes('blink') ||
+    (expressionNames.includes('blinkLeft') && expressionNames.includes('blinkRight'));
+  const vrmSpeaking = expressionNames.includes('aa');
   const setBlink = (value: Blink | null) =>
     onChange({ ...profile.automaticAnimations, blink: value });
   const setSpeaking = (value: Speaking | null) =>
@@ -486,14 +500,24 @@ function Automatic({
       <legend className="text-xs">Automatic animation behavior</legend>
       <Choice
         label="Blink target"
-        value={blink ? (blink.clip ? 'clip' : 'morph') : ''}
-        options={list(['morph', 'clip']).filter((item) =>
-          item.key === 'morph' ? morphs.length > 0 : clips.length > 0,
+        value={blink ? (blink.vrm ? 'vrm' : blink.clip ? 'clip' : 'morph') : ''}
+        options={list(['morph', 'clip', 'vrm']).filter((item) =>
+          item.key === 'vrm'
+            ? vrmBlink || !!blink?.vrm
+            : item.key === 'morph'
+              ? morphs.length > 0
+              : clips.length > 0,
         )}
         onChange={(kind) => {
           if (!kind) setBlink(null);
           else {
-            const { clip: _clip, morphWeights: _weights, ...rest } = blink ?? { intervalMs: 3000 };
+            const {
+              clip: _clip,
+              morphWeights: _weights,
+              vrm: _vrm,
+              ...rest
+            } = blink ?? { intervalMs: 3000 };
+            if (kind === 'vrm') setBlink({ ...rest, vrm: true });
             if (kind === 'clip' && clips[0]) setBlink({ ...rest, clip: clips[0].key });
             if (kind === 'morph' && morphs[0])
               setBlink({ ...rest, morphWeights: { [morphs[0].key]: 1 } });
@@ -503,7 +527,7 @@ function Automatic({
       {blink && (
         <>
           <BlinkTimingFields blink={blink} onChange={setBlink} />
-          {blink.clip ? (
+          {blink.vrm ? null : blink.clip ? (
             <Choice
               label="Blink clip"
               required
@@ -535,23 +559,30 @@ function Automatic({
       )}
       <Choice
         label="Speaking target"
-        value={speaking ? ('clip' in speaking ? 'clip' : 'morph') : ''}
-        options={list(['morph', 'clip']).filter((item) =>
-          item.key === 'morph' ? morphs.length > 0 : clips.length > 0,
+        value={speaking ? ('vrm' in speaking ? 'vrm' : 'clip' in speaking ? 'clip' : 'morph') : ''}
+        options={list(['morph', 'clip', 'vrm']).filter((item) =>
+          item.key === 'vrm'
+            ? vrmSpeaking || (!!speaking && 'vrm' in speaking)
+            : item.key === 'morph'
+              ? morphs.length > 0
+              : clips.length > 0,
         )}
         onChange={(kind) => {
           if (!kind) setSpeaking(null);
+          else if (kind === 'vrm') setSpeaking({ vrm: true, syncMode: speaking?.syncMode });
           else if (kind === 'clip' && clips[0])
             setSpeaking({
               clip: clips[0].key,
               syncMode: speaking?.syncMode,
-              voiceThreshold: speaking?.voiceThreshold,
+              voiceThreshold:
+                speaking && 'voiceThreshold' in speaking ? speaking.voiceThreshold : undefined,
             });
           else if (kind === 'morph' && morphs[0])
             setSpeaking({
               morphWeights: { [morphs[0].key]: 1 },
               syncMode: speaking?.syncMode,
-              voiceThreshold: speaking?.voiceThreshold,
+              voiceThreshold:
+                speaking && 'voiceThreshold' in speaking ? speaking.voiceThreshold : undefined,
             });
         }}
       />
@@ -569,14 +600,16 @@ function Automatic({
               })
             }
           />
-          <NumberField
-            label="Voice threshold"
-            value={speaking.voiceThreshold ?? 0.03}
-            min={0.005}
-            max={0.5}
-            onChange={(voiceThreshold) => setSpeaking({ ...speaking, voiceThreshold })}
-          />
-          {'clip' in speaking ? (
+          {!('vrm' in speaking) && (
+            <NumberField
+              label="Voice threshold"
+              value={speaking.voiceThreshold ?? 0.03}
+              min={0.005}
+              max={0.5}
+              onChange={(voiceThreshold) => setSpeaking({ ...speaking, voiceThreshold })}
+            />
+          )}
+          {'vrm' in speaking ? null : 'clip' in speaking ? (
             <>
               <Choice
                 label="Speaking clip"
@@ -633,6 +666,8 @@ export function ModelCharacterProfileFields({
   project,
   profile,
   inspection,
+  externalClips,
+  renderableAssetIds,
   onChange,
 }: InspectedProps & { onChange: (patch: Partial<Profile>) => void }) {
   const opts = selectors({ project, profile, inspection });
@@ -647,7 +682,11 @@ export function ModelCharacterProfileFields({
         ).nodes
       : [];
   const assets = Object.entries(project.assets)
-    .filter(([, record]) => record.data.kind === 'model')
+    .filter(
+      ([id, record]) =>
+        record.data.kind === 'model' &&
+        (renderableAssetIds === undefined || renderableAssetIds.includes(id)),
+    )
     .map(([key, record]) => ({ key, label: record.label }));
   const setPose = (id: string, patch: Partial<Pose>) =>
     onChange({
@@ -714,9 +753,34 @@ export function ModelCharacterProfileFields({
       />
       <LayerMasks
         value={profile.layerMasks}
-        nodes={opts?.writable ?? []}
+        nodes={[
+          ...humanoidBoneNames
+            .filter((bone) => {
+              const index = model?.humanoid?.bones[bone];
+              return index !== undefined && opts?.writable.some((item) => item.index === index);
+            })
+            .map((bone) => ({ key: bone, label: bone })),
+          ...(opts?.writable ?? []).filter(
+            (item) =>
+              !humanoidBoneNames.some((bone) => model?.humanoid?.bones[bone] === item.index),
+          ),
+        ]}
         onChange={(layerMasks) => onChange({ layerMasks })}
       />
+      <HumanoidModelFields
+        value={profile}
+        nodes={opts?.writable ?? []}
+        humanoid={!!model?.meta}
+        disabled={!opts}
+        onChange={onChange}
+      />
+      {(model?.springBones || profile.springWind) && (
+        <SpringWindFields
+          key={JSON.stringify(profile.springWind)}
+          value={profile.springWind}
+          onChange={(springWind) => onChange({ springWind })}
+        />
+      )}
       <fieldset className="space-y-2">
         <legend className="text-xs">Poses</legend>
         <button
@@ -740,11 +804,12 @@ export function ModelCharacterProfileFields({
                 onChange={(e) => setPose(pose.id, { label: e.currentTarget.value })}
               />
             </label>
-            <Choice
+            <CharacterClipChoice
               label="Pose clip"
-              value={pose.clip}
+              value={pose}
               options={opts?.clips ?? []}
-              onChange={(clip) => setPose(pose.id, { clip: clip || undefined })}
+              external={model?.meta ? externalClips : undefined}
+              onChange={(selection) => setPose(pose.id, selection)}
             />
             <Choice
               label="Loop mode"
@@ -853,6 +918,7 @@ export function ModelCharacterProfileFields({
       <Automatic
         profile={profile}
         opts={opts}
+        expressionNames={inspection?.model?.expressions?.map((expression) => expression.name) ?? []}
         onChange={(automaticAnimations) => onChange({ automaticAnimations })}
       />
     </div>
@@ -862,6 +928,7 @@ export function ModelExpressionFields({
   project,
   profile,
   inspection,
+  externalClips,
   value,
   onChange,
 }: InspectedProps & { value?: Expression; onChange: (v: Expression) => void }) {
@@ -877,12 +944,28 @@ export function ModelExpressionFields({
         live
         onChange={(v) => next({ morphWeights: sparse(v) })}
       />
-      <Choice
+      {!!inspection?.model?.expressions?.length && (
+        <ModelMorphWeightsFields
+          expression
+          min={0}
+          max={1}
+          live
+          options={inspection.model.expressions.map(({ name }) => ({
+            key: name,
+            label: name,
+            defaultWeight: 0,
+          }))}
+          value={value?.expressionWeights ?? {}}
+          onChange={(expressionWeights) => next({ expressionWeights: sparse(expressionWeights) })}
+        />
+      )}
+      <CharacterClipChoice
         label="Expression clip"
-        value={value?.clip}
+        value={value}
         options={opts?.clips ?? []}
-        onChange={(clip) =>
-          next({ clip: clip || undefined, ...(clip ? {} : { layerMask: undefined }) })
+        external={inspection?.model?.meta ? externalClips : undefined}
+        onChange={(selection) =>
+          next({ ...selection, ...(selection.clip ? {} : { layerMask: undefined }) })
         }
       />
       {value?.clip && (
@@ -946,18 +1029,20 @@ export function ModelGestureFields({
   project,
   profile,
   inspection,
+  externalClips,
   value,
   onChange,
 }: InspectedProps & { value?: Gesture; onChange: (v: Gesture | null) => void }) {
   const opts = selectors({ project, profile, inspection });
   return (
     <div className="space-y-2">
-      <Choice
+      <CharacterClipChoice
         label="Gesture clip"
-        value={value?.clip}
+        value={value}
         options={opts?.clips ?? []}
-        onChange={(clip) =>
-          onChange(clip ? { profileId: profile.id, cues: [], ...value, clip } : null)
+        external={inspection?.model?.meta ? externalClips : undefined}
+        onChange={({ clip, clipAsset }) =>
+          onChange(clip ? { profileId: profile.id, cues: [], ...value, clip, clipAsset } : null)
         }
       />
       {value && (
@@ -992,6 +1077,7 @@ export function ModelIdleFields({
   project,
   profile,
   inspection,
+  externalClips,
   value,
   onChange,
 }: InspectedProps & { value?: Idle; onChange: (v: Idle | null) => void }) {
@@ -999,11 +1085,14 @@ export function ModelIdleFields({
   return (
     <div className="space-y-2 rounded border p-2 text-xs">
       <div>{profile.label}</div>
-      <Choice
+      <CharacterClipChoice
         label="Idle clip"
-        value={value?.clip}
+        value={value}
         options={opts?.clips ?? []}
-        onChange={(clip) => onChange(clip ? { profileId: profile.id, ...value, clip } : null)}
+        external={inspection?.model?.meta ? externalClips : undefined}
+        onChange={({ clip, clipAsset }) =>
+          onChange(clip ? { profileId: profile.id, ...value, clip, clipAsset } : null)
+        }
       />
       {value && (
         <>

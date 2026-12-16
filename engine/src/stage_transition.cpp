@@ -1046,7 +1046,8 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                                         .layer = 4,
                                         .layer_settings =
                                             core::ModelLayerSettings{core::ModelLayerMode::Override,
-                                                                     1, value.model->mask}},
+                                                                     1, value.model->mask},
+                                        .clip_asset = value.model->clip_asset},
                                        true))
                         return std::nullopt;
                     found = true;
@@ -1378,8 +1379,15 @@ void StageTransitionBackend::snap_to_target(core::PresentationOperationRef opera
     }
     update_whole_stage();
 }
+void StageTransitionBackend::snap_disposable_model_state() noexcept
+{
+    m_stages.reset_model_springs();
+}
+
 void StageTransitionBackend::skip_operation(core::PresentationOperationRef operation)
 {
+    // The presentation bridge calls this only after an accepted semantic Skip.
+    snap_disposable_model_state();
     const auto found = std::ranges::find_if(
         m_active, [&](const auto& active) { return active.metadata.operation == operation; });
     if (found != m_active.end()) {
@@ -1877,7 +1885,8 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                         {.clip = mapping.clip,
                          .layer = 4,
                          .layer_settings = core::ModelLayerSettings{core::ModelLayerMode::Override,
-                                                                    weight, mapping.mask}},
+                                                                    weight, mapping.mask},
+                         .clip_asset = mapping.clip_asset},
                         true);
                     if (!entry || !playback.seek(entry.value(), elapsed / 1000.0))
                         return core::Result<bool, core::Diagnostics>::failure(

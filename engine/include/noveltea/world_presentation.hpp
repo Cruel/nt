@@ -72,6 +72,8 @@ public:
     }
 
     core::Result<PreparedStageModel, core::Diagnostics> resolve_model(const core::Model&) override;
+    core::DiagnosticResult<std::shared_ptr<const core::PreparedModel>>
+    resolve_animation_library(const core::AssetId&) override;
     void bind_project(const core::CompiledProject& project, std::string_view active_locale = {});
     void bind_package(const core::LoadedCompiledPackage& package,
                       std::string_view active_locale = {});

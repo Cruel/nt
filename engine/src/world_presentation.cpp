@@ -654,6 +654,20 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
     return Result::success(std::move(prepared));
 }
 
+core::DiagnosticResult<std::shared_ptr<const core::PreparedModel>>
+AssetWorldPresentationResourceResolver::resolve_animation_library(const core::AssetId& id)
+{
+    using Result = core::DiagnosticResult<std::shared_ptr<const core::PreparedModel>>;
+    const auto path = "project:/" + core::prepared_model_path(id.text());
+    const auto* lease = m_assets.leased_model_on_owner({path}, m_lookup_scope);
+    if (!lease || !lease->asset().model.animation_only || !lease->asset().model.vrma)
+        return Result::failure(
+            {"model.clip_unavailable", "Missing mandatory VRMA library: " + path});
+    lease->mark_used_on_owner();
+    auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(*lease);
+    return Result::success(std::shared_ptr<const core::PreparedModel>(pin, &pin->asset().model));
+}
+
 core::Result<PreparedStageModel, core::Diagnostics>
 AssetWorldPresentationResourceResolver::resolve_model(const core::Model& model)
 {

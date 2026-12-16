@@ -157,6 +157,7 @@ public:
     [[nodiscard]] std::optional<core::Transform> transform(core::StageOccurrenceId id) const;
     [[nodiscard]] std::optional<std::uint32_t> model_node(core::StageOccurrenceId id,
                                                           std::string_view selector) const;
+    [[nodiscard]] bool set_model_wind(core::StageOccurrenceId id, std::optional<Vec3> wind);
     [[nodiscard]] std::optional<core::PreparedModelNodePose> model_pose(core::StageOccurrenceId id,
                                                                         std::uint32_t index) const;
     [[nodiscard]] bool write_model_node(core::StageOccurrenceId id, std::uint32_t index,

@@ -1,6 +1,10 @@
 import { expect, it, vi } from 'vite-plus/test';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { ModelPlaybackFields, type ModelPlaybackFieldsValue } from '@/editors/ModelPlaybackFields';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  ModelPlaybackFields,
+  replaceModelPlayback,
+  type ModelPlaybackFieldsValue,
+} from '@/editors/ModelPlaybackFields';
 
 it('buffers layer, crossfade, morph and visibility edits until validated Apply', () => {
   const value: ModelPlaybackFieldsValue = {
@@ -59,4 +63,83 @@ it('buffers layer, crossfade, morph and visibility edits until validated Apply',
     visible: false,
   });
   expect(onCommit).toHaveBeenCalledTimes(3);
+});
+
+it('edits humanoid intents and drops stale action fields while preserving cue identity', () => {
+  const value: ModelPlaybackFieldsValue = {
+    owner: 'active-room',
+    target: { slotId: 'world', address: { compositionInstances: [], terminal: ['avatar'] } },
+    action: 'play',
+    clip: 'dance',
+    clipAsset: { $ref: { collection: 'assets', id: 'dance-library' } },
+    layer: 2,
+  };
+  const onCommit = vi.fn();
+  render(<ModelPlaybackFields value={value} onCommit={onCommit} />);
+  const change = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
+  const apply = () => fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
+  apply();
+  expect(onCommit.mock.lastCall?.[0]).toEqual(value);
+  change('Action', 'set-gaze');
+  change('Target', 'anchor');
+  apply();
+  expect(onCommit).toHaveBeenCalledTimes(1);
+  change('Anchor', 'look-at');
+  change('Smoothing (ms)', '200');
+  apply();
+  expect(onCommit.mock.lastCall?.[0]).toEqual({
+    owner: value.owner,
+    target: value.target,
+    action: 'set-gaze',
+    gaze: { kind: 'anchor', anchor: 'look-at', smoothMs: 200 },
+  });
+  change('Action', 'set-ik');
+  fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
+  const chain = within(screen.getByRole('group', { name: 'Chain 1' }));
+  fireEvent.change(chain.getByLabelText('Binding'), { target: { value: 'explicit' } });
+  apply();
+  expect(onCommit).toHaveBeenCalledTimes(2);
+  for (const [label, index] of [
+    ['Start node', '0'],
+    ['Middle node', '1'],
+    ['End node', '2'],
+  ])
+    fireEvent.change(chain.getByLabelText(label!), { target: { value: index } });
+  fireEvent.change(chain.getByLabelText('World point X'), { target: { value: '3' } });
+  fireEvent.change(chain.getByLabelText('Weight'), { target: { value: '0.5' } });
+  apply();
+  expect(onCommit.mock.lastCall?.[0]).toEqual({
+    owner: value.owner,
+    target: value.target,
+    action: 'set-ik',
+    ik: [
+      {
+        binding: { start: 0, mid: 1, end: 2 },
+        target: { kind: 'worldPoint', position: [3, 0, 0] },
+        weight: 0.5,
+      },
+    ],
+  });
+  change('Action', 'set-expression');
+  change('VRM expressions', 'happy');
+  change('Weight', '0');
+  apply();
+  const expression = onCommit.mock.lastCall?.[0];
+  expect(expression).toEqual({
+    owner: value.owner,
+    target: value.target,
+    action: 'set-expression',
+    expression: 'happy',
+    expressionWeight: 0,
+  });
+  const next = replaceModelPlayback({ ...value, id: 'cue', atMs: 123 }, expression);
+  expect(next).toEqual({ ...expression, id: 'cue', atMs: 123 });
+  change('Action', 'clear-ik');
+  apply();
+  expect(onCommit.mock.lastCall?.[0]).toEqual({
+    owner: value.owner,
+    target: value.target,
+    action: 'clear-ik',
+  });
 });

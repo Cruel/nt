@@ -81,6 +81,8 @@ public:
     {
         snap_to_target(operation);
     }
+    // Semantic Skip may settle without changing any published Stage record.
+    virtual void snap_disposable_model_state() noexcept {}
     virtual void fail_active(core::Diagnostic diagnostic) = 0;
     virtual void fail_operation(core::PresentationOperationRef operation,
                                 core::Diagnostic diagnostic) = 0;

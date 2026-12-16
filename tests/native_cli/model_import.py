@@ -1,4 +1,5 @@
 """Public Model Asset admission, inspection, texture extraction and dependency transactions."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,9 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
         if name == "avatar.vrm":
             assert any(d["code"] == "model.vrm_first_person_ignored" for d in result["diagnostics"])
             assert inspection["meta"]["name"] == "Procedural Avatar"
+            assert inspection["meta"]["thumbnailDataUrl"].startswith("data:image/png;base64,")
+            assert base64.b64decode(inspection["meta"]["thumbnailDataUrl"].split(",", 1)[1]) == base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==")
             assert inspection["materials"][0]["mtoon"]["outlineMode"] == "none"
             assert len(inspection["materials"][0]["mtoon"]["textureSlots"]) == 6
             assert inspection["springBones"]["interactionCount"] == 2
@@ -124,6 +128,23 @@ data:
             assert "model-3d-ozz" not in features, features
             assert f"assets/.prepared-models/{avatar_id}/model.ntpm" in archive.namelist()
             assert f"assets/.prepared-models/{motion_id}/model.ntpm" not in archive.namelist()
+        base_stage = stage.read_text()
+        stage.write_text(base_stage.replace(
+            f"model: {{asset: {avatar_id}}}",
+            f"""model:
+        asset: {avatar_id}
+        clips:
+          - {{clip: ExpressionStep, clipAsset: {motion_id}, layer: 1}}
+          - {{clip: Mixed, clipAsset: {motion_id}, layer: 7}}"""),
+            encoding="utf-8")
+        animated_package = root / "vrma.ntpkg"
+        export_command("validate")
+        export_command("package", "export", "--output", animated_package)
+        with ZipFile(animated_package) as archive:
+            features = json.loads(archive.read("manifest.json"))["required_features"]
+            assert "model-3d-vrm" in features and "model-3d-ozz" in features, features
+            assert f"assets/.prepared-models/{motion_id}/model.ntpm" in archive.namelist()
+        stage.write_text(base_stage, encoding="utf-8")
     else:
         blocked = export_command("package", "export", "--output", package, success=False)
         assert any(d["code"] == "CLI_NATIVE_RUNTIME_COMPILER_UNBOUND" for d in blocked["diagnostics"])

@@ -1285,7 +1285,11 @@ const model3dCharacterProfileSchema = model3dProfileSchema
   })
   .extend({
     asset: assetReferenceSchema,
-    poses: z.array(model3dPoseSchema.omit({ label: true })),
+    poses: z.array(
+      model3dPoseSchema.omit({ label: true, clipAsset: true }).extend({
+        clipAsset: assetReferenceSchema.optional(),
+      }),
+    ),
     materialOverrides: characterModelMaterialOverridesSchema.optional(),
     automaticAnimations: strict({
       blink: model3dBlinkSchema.nullable(),
@@ -1316,6 +1320,7 @@ const characterExpressionSchema = strict({
       characterProfileLayerOverridesSchema,
       model3dExpressionOverrideSchema.extend({
         materialOverrides: characterModelMaterialOverridesSchema.optional(),
+        clipAsset: assetReferenceSchema.optional(),
       }),
     ]),
   ),
@@ -1337,7 +1342,13 @@ const characterIdleSchema = strict({
   amplitude: finiteNumber.nonnegative(),
   periodMs: z.number().int().positive(),
   clock: z.enum(['gameplay', 'unscaled-presentation']),
-  profiles: characterIdleDataSchema.shape.profiles,
+  profiles: characterIdleDataSchema.shape.profiles
+    .unwrap()
+    .element.extend({
+      clipAsset: assetReferenceSchema.optional(),
+    })
+    .array()
+    .optional(),
 });
 const characterGestureCueSchema = z.discriminatedUnion('kind', [
   strict({
@@ -1367,6 +1378,7 @@ const characterGestureSchema = strict({
       strict({
         profileId: id,
         clip: z.string().min(1),
+        clipAsset: assetReferenceSchema.optional(),
         layerMask: z.string().min(1).optional(),
         fadeInMs: z.number().int().min(0).max(10000).optional(),
         fadeOutMs: z.number().int().min(0).max(10000).optional(),
@@ -1672,6 +1684,51 @@ const verbDefinitionSchema = strict({
   offers: z.array(verbOfferSchema),
   availability: compiledConditionSchema,
   defaultProgram: interactionProgramSchema,
+});
+
+const modelIndex = z.number().int().min(0).max(4294967295);
+const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
+const modelSmoothMsSchema = modelIndex.optional();
+const modelWorldPointSchema = strict({
+  kind: z.literal('worldPoint'),
+  position: spatialVec3Schema,
+});
+const modelStageNodeTargetSchema = strict({
+  kind: z.literal('stageNode'),
+  address: strict({
+    compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+    terminal: z.array(id).min(1).max(128),
+  }),
+  offset: spatialVec3Schema.optional(),
+});
+const modelAnchorTargetSchema = strict({
+  kind: z.literal('anchor'),
+  anchor: id,
+  offset: spatialVec3Schema.optional(),
+});
+const modelIkTargetSchema = z.discriminatedUnion('kind', [
+  modelWorldPointSchema,
+  modelStageNodeTargetSchema,
+  modelAnchorTargetSchema,
+]);
+const modelGazeSchema = z.discriminatedUnion('kind', [
+  strict({ kind: z.literal('none'), smoothMs: modelSmoothMsSchema }),
+  strict({ kind: z.literal('activeCamera'), smoothMs: modelSmoothMsSchema }),
+  modelWorldPointSchema.extend({ smoothMs: modelSmoothMsSchema }),
+  modelStageNodeTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
+  modelAnchorTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
+]);
+const modelIkSchema = strict({
+  binding: z.union([
+    strict({ limb: z.enum(['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) }),
+    strict({ start: modelIndex.max(1023), mid: modelIndex.max(1023), end: modelIndex.max(1023) }),
+  ]),
+  target: modelIkTargetSchema,
+  poleVector: spatialVec3Schema.refine((v) => Math.abs(Math.hypot(...v) - 1) <= 1e-4).optional(),
+  weight: finiteNumber.min(0).max(1).optional(),
+  twistAngleDeg: finiteNumber.optional(),
+  soften: finiteNumber.min(0).max(1).optional(),
+  smoothMs: modelSmoothMsSchema,
 });
 
 const sceneInstructionCommon = { condition: compiledConditionSchema.optional(), id };
@@ -2099,8 +2156,14 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       'clear-morph-weight',
       'set-node-visibility',
       'clear-node-visibility',
+      'set-gaze',
+      'clear-gaze',
+      'set-ik',
+      'clear-ik',
+      'set-expression',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+    clipAsset: assetReferenceSchema.optional(),
     loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
     clock: z.enum(['gameplay', 'ambient']).optional(),
     rate: finiteNumber.positive().max(64).optional(),
@@ -2114,6 +2177,10 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     mask: z.array(z.string().min(1)).max(512).optional(),
     morphTarget: z.string().min(1).optional(),
     morphWeight: z.number().finite().min(-4).max(4).optional(),
+    gaze: modelGazeSchema.optional(),
+    ik: z.array(modelIkSchema).min(1).max(4).optional(),
+    expression: z.string().min(1).optional(),
+    expressionWeight: z.number().finite().min(0).max(1).optional(),
     fadeMs: z.number().int().min(0).max(10000).optional(),
     visible: z.boolean().optional(),
     transform: strict({
@@ -2403,8 +2470,14 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
       'clear-morph-weight',
       'set-node-visibility',
       'clear-node-visibility',
+      'set-gaze',
+      'clear-gaze',
+      'set-ik',
+      'clear-ik',
+      'set-expression',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+    clipAsset: assetReferenceSchema.optional(),
     loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
     clock: z.enum(['gameplay', 'ambient']).optional(),
     rate: finiteNumber.positive().max(64).optional(),
@@ -2418,6 +2491,10 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     mask: z.array(z.string().min(1)).max(512).optional(),
     morphTarget: z.string().min(1).optional(),
     morphWeight: z.number().finite().min(-4).max(4).optional(),
+    gaze: modelGazeSchema.optional(),
+    ik: z.array(modelIkSchema).min(1).max(4).optional(),
+    expression: z.string().min(1).optional(),
+    expressionWeight: z.number().finite().min(0).max(1).optional(),
     fadeMs: z.number().int().min(0).max(10000).optional(),
     visible: z.boolean().optional(),
     transform: strict({
@@ -3082,7 +3159,6 @@ const spatialRectSchema = strict({
   width: positiveFiniteNumber,
   height: positiveFiniteNumber,
 });
-const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
 const spatialInputRegionSchema = strict({
   modelNode: z.string().min(1).optional(),
   shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
@@ -3111,7 +3187,6 @@ const spatialInputRegionSchema = strict({
     ])
     .optional(),
 });
-const modelIndex = z.number().int().min(0).max(4294967295);
 const modelMorphChannelSchema = strict({
   node: modelIndex.max(1023),
   target: modelIndex.max(63),
@@ -3127,59 +3202,23 @@ const modelClipDefinitionSchema = strict({
     )
     .max(3072),
   morphChannels: z.array(modelMorphChannelSchema).max(65536).optional(),
-});
-const modelSmoothMsSchema = modelIndex.optional();
-const modelWorldPointSchema = strict({
-  kind: z.literal('worldPoint'),
-  position: spatialVec3Schema,
-});
-const modelStageNodeTargetSchema = strict({
-  kind: z.literal('stageNode'),
-  address: strict({
-    compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
-    terminal: z.array(id).min(1).max(128),
-  }),
-  offset: spatialVec3Schema.optional(),
-});
-const modelAnchorTargetSchema = strict({
-  kind: z.literal('anchor'),
-  anchor: id,
-  offset: spatialVec3Schema.optional(),
-});
-const modelIkTargetSchema = z.discriminatedUnion('kind', [
-  modelWorldPointSchema,
-  modelStageNodeTargetSchema,
-  modelAnchorTargetSchema,
-]);
-const modelGazeSchema = z.discriminatedUnion('kind', [
-  strict({ kind: z.literal('none'), smoothMs: modelSmoothMsSchema }),
-  strict({ kind: z.literal('activeCamera'), smoothMs: modelSmoothMsSchema }),
-  modelWorldPointSchema.extend({ smoothMs: modelSmoothMsSchema }),
-  modelStageNodeTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
-  modelAnchorTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
-]);
-const modelIkSchema = strict({
-  binding: z.union([
-    strict({ limb: z.enum(['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) }),
-    strict({ start: modelIndex.max(1023), mid: modelIndex.max(1023), end: modelIndex.max(1023) }),
-  ]),
-  target: modelIkTargetSchema,
-  poleVector: spatialVec3Schema.refine((v) => Math.abs(Math.hypot(...v) - 1) <= 1e-4).optional(),
-  weight: finiteNumber.min(0).max(1).optional(),
-  twistAngleDeg: finiteNumber.optional(),
-  soften: finiteNumber.min(0).max(1).optional(),
-  smoothMs: modelSmoothMsSchema,
+  expressionChannels: z.array(z.string().min(1)).min(1).max(1024).optional(),
+  lookAt: z.literal(true).optional(),
 });
 const modelPlaybackCatalogSchema = strict({
   nodeCount: modelIndex.min(1).max(1024),
   writableNodes: z.array(modelIndex.max(1023)).max(512),
   nodeParents: z.array(modelIndex.max(1023).nullable()).max(1024).optional(),
+  blockedTrackingNodes: z.array(modelIndex.max(1023)).min(1).max(1024).optional(),
   morphChannels: z.array(modelMorphChannelSchema).max(32768).optional(),
   morphKeys: z
     .record(z.string().min(1), z.array(modelMorphChannelSchema).min(1).max(32768))
     .optional(),
   clips: z.array(modelClipDefinitionSchema).max(128),
   externalClips: z.record(id, z.array(modelClipDefinitionSchema).min(1).max(128)).optional(),
+  externalClipKeys: z.record(id, z.record(z.string().min(1), modelIndex.max(127))).optional(),
+  externalClipDependencies: z.array(id).min(1).optional(),
+  vrmExpressionKeys: z.array(z.string().min(1)).max(1024).optional(),
 });
 const modelInitialClipWireSchema = strict({
   clip: modelIndex.max(127),
@@ -3242,6 +3281,7 @@ const modelWireSchema = strict({
   clips: z.array(modelInitialClipWireSchema).max(128).optional(),
   clipKeys: z.record(z.string().min(1), modelIndex.max(127)).optional(),
   nodeKeys: z.record(z.string().min(1), modelIndex.max(1023)).optional(),
+  humanoidBoneKeys: z.record(z.string().min(1), modelIndex.max(1023)).optional(),
   nodeVisibility: z
     .array(strict({ node: modelIndex.max(1023), visible: z.boolean() }))
     .max(512)
@@ -3249,6 +3289,11 @@ const modelWireSchema = strict({
   morphWeights: z.record(z.string().min(1), finiteNumber.min(-4).max(4)).optional(),
   expressionWeights: z.record(z.string().min(1), finiteNumber.min(0).max(1)).optional(),
   gaze: modelGazeSchema.optional(),
+  gazeBinding: strict({
+    head: modelIndex.max(1023),
+    neck: modelIndex.max(1023).optional(),
+    chest: modelIndex.max(1023).optional(),
+  }).optional(),
   ik: z.array(modelIkSchema).max(4).optional(),
 }).refine(
   ({
@@ -3264,6 +3309,7 @@ const modelWireSchema = strict({
     textures = [],
     expressionWeights = {},
     gaze,
+    gazeBinding,
     ik = [],
   }) => {
     if (
@@ -3272,6 +3318,35 @@ const modelWireSchema = strict({
     )
       return false;
     const excluded = new Set(excludedClips);
+    if (gazeBinding) {
+      const parents = playbackCatalog?.nodeParents;
+      const writable = playbackCatalog?.writableNodes;
+      if (!parents || !writable) return false;
+      const isAncestor = (parent: number, child: number) => {
+        if (parent === child) return false;
+        const visited = new Set<number>();
+        let node: number | null = child;
+        while (node !== null && node < parents.length && !visited.has(node)) {
+          if (node === parent) return true;
+          visited.add(node);
+          node = parents[node]!;
+        }
+        return false;
+      };
+      const { head, neck, chest } = gazeBinding;
+      if (![head, neck, chest].every((node) => node === undefined || writable.includes(node)))
+        return false;
+      if (neck !== undefined && !isAncestor(neck, head)) return false;
+      if (chest !== undefined && !isAncestor(chest, neck ?? head)) return false;
+    }
+    if (gaze && gaze.kind !== 'none' && !gazeBinding && !playbackCatalog?.vrmExpressionKeys)
+      return false;
+    if (
+      Object.keys(expressionWeights).some(
+        (name) => !playbackCatalog?.vrmExpressionKeys?.includes(name),
+      )
+    )
+      return false;
     const ikBindings = new Set<string>();
     for (const chain of ik) {
       const binding = chain.binding;
@@ -3279,6 +3354,7 @@ const modelWireSchema = strict({
         'limb' in binding ? binding.limb : `${binding.start}:${binding.mid}:${binding.end}`;
       if (ikBindings.has(key)) return false;
       ikBindings.add(key);
+      if ('limb' in binding && !playbackCatalog?.vrmExpressionKeys) return false;
       if (!('limb' in binding)) {
         const parents = playbackCatalog?.nodeParents;
         const writable = playbackCatalog?.writableNodes;
@@ -3307,6 +3383,12 @@ const modelWireSchema = strict({
       return false;
     if (playbackCatalog) {
       if (playbackCatalog.clips.length !== ozzClipCount) return false;
+      const blocked = playbackCatalog.blockedTrackingNodes ?? [];
+      if (
+        new Set(blocked).size !== blocked.length ||
+        blocked.some((node) => node >= playbackCatalog.nodeCount)
+      )
+        return false;
       const parents = playbackCatalog.nodeParents;
       if (parents) {
         if (parents.length !== playbackCatalog.nodeCount) return false;
@@ -3351,12 +3433,39 @@ const modelWireSchema = strict({
         playbackCatalog.writableNodes.some((node) => node >= playbackCatalog.nodeCount)
       )
         return false;
-      for (const clip of [
-        ...playbackCatalog.clips,
-        ...Object.values(playbackCatalog.externalClips ?? {}).flat(),
-      ]) {
+      if (
+        playbackCatalog.vrmExpressionKeys &&
+        new Set(playbackCatalog.vrmExpressionKeys).size !== playbackCatalog.vrmExpressionKeys.length
+      )
+        return false;
+      const externalDefinitions = Object.values(playbackCatalog.externalClips ?? {}).flat();
+      if (
+        playbackCatalog.externalClipDependencies &&
+        (new Set(playbackCatalog.externalClipDependencies).size !==
+          playbackCatalog.externalClipDependencies.length ||
+          playbackCatalog.externalClipDependencies.some(
+            (asset) => !playbackCatalog.externalClips?.[asset],
+          ))
+      )
+        return false;
+      for (const [asset, keys] of Object.entries(playbackCatalog.externalClipKeys ?? {})) {
+        const definitions = playbackCatalog.externalClips?.[asset];
+        if (!definitions || Object.values(keys).some((index) => index >= definitions.length))
+          return false;
+      }
+      if (
+        playbackCatalog.clips.some(
+          (clip) =>
+            (!clip.channels.length && !clip.morphChannels?.length) ||
+            clip.expressionChannels !== undefined ||
+            clip.lookAt !== undefined,
+        ) ||
+        externalDefinitions.some((clip) => clip.morphChannels?.length)
+      )
+        return false;
+      for (const clip of [...playbackCatalog.clips, ...externalDefinitions]) {
         if (
-          (!clip.channels.length && !clip.morphChannels?.length) ||
+          new Set(clip.expressionChannels ?? []).size !== (clip.expressionChannels ?? []).length ||
           new Set((clip.morphChannels ?? []).map(channelKey)).size !==
             (clip.morphChannels ?? []).length
         )
@@ -3391,6 +3500,8 @@ const modelWireSchema = strict({
           const channels = [
             ...definition.channels.map((ch) => `trs:${ch.node}:${ch.property}`),
             ...(definition.morphChannels ?? []).map((ch) => `morph:${channelKey(ch)}`),
+            ...(definition.expressionChannels ?? []).map((name) => `expression:${name}`),
+            ...(definition.lookAt ? ['lookAt'] : []),
           ];
           for (const key of channels) {
             if (ownedChannels.has(key)) return false;
@@ -3566,6 +3677,7 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
           const parents = catalog?.nodeParents;
           if (!catalog || !keys || !parents) return false;
           const ancestors = new Set<number>();
+          const blocked = new Set(catalog.blockedTrackingNodes ?? []);
           for (const region of tracked) {
             if (
               !region?.modelNode ||
@@ -3579,7 +3691,8 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
             let current: number | null = keys[region.modelNode]!;
             const path = new Set<number>();
             while (current !== null) {
-              if (current >= parents.length || path.has(current)) return false;
+              if (current >= parents.length || path.has(current) || blocked.has(current))
+                return false;
               path.add(current);
               ancestors.add(current);
               current = parents[current]!;
@@ -3588,7 +3701,10 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
           return !(node.model?.clips ?? []).some(
             (entry) =>
               entry.clock === 'ambient' &&
-              catalog.clips[entry.clip]?.channels.some((channel) => ancestors.has(channel.node)),
+              (entry.clipAsset
+                ? catalog.externalClips?.[entry.clipAsset.id]?.[entry.clip]
+                : catalog.clips[entry.clip]
+              )?.channels.some((channel) => ancestors.has(channel.node)),
           );
         },
         {

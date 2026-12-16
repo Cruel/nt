@@ -2671,8 +2671,21 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                     model = candidate;
                 }
         const auto playback = ModelPlayback::restore(saved);
+        std::optional<Model> cast_model;
+        if (!model && spatial && stage && playback &&
+            character_model_intent_only(*playback.value_if())) {
+            const auto* cast = find_stage_cast_model_target(*spatial, *stage, key.address);
+            if (cast && stage_cast_model_address(*stage, *cast) == key.address)
+                if (const auto character = resolved_character(project, save, cast->character)) {
+                    cast_model = select_stage_cast_model(project, *character, *cast);
+                    if (cast_model)
+                        model = &*cast_model;
+                }
+        }
         if (!valid_saved_stage_key(project, save, key) || !playback || !model ||
             !model->playback_catalog ||
+            (saved.gaze && !std::holds_alternative<ModelGazeNone>(*saved.gaze) &&
+             !model->gaze_binding && !model->playback_catalog->vrm_expression_keys) ||
             !playback.value_if()->validate(model->effective_playback_catalog()))
             error("save_codec.invalid_presentation_record",
                   "Model playback has a stale owner, target, clip catalog or invalid phase.");

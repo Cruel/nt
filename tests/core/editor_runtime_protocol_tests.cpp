@@ -448,7 +448,8 @@ TEST_CASE("focused Room decoder carries raster Animation Visual resources")
         CHECK_FALSE(
             decode_editor_room_preview_document_text(noveltea::core::json_access::dump(replaced)));
         auto legacy_environment = document;
-        legacy_environment["world"]["environments"][0]["assetId"] = "rain-a";
+        legacy_environment["world"]["environments"] =
+            jsoncons::json::array({jsoncons::json::object({{"assetId", "rain-a"}})});
         CHECK_FALSE(decode_editor_room_preview_document_text(
             noveltea::core::json_access::dump(legacy_environment)));
         auto missing_motion = document;
@@ -1260,6 +1261,22 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     auto stage = decode_editor_stage_preview_document_text(stage_request.value().data_json);
     REQUIRE(stage);
     CHECK(stage.value().sample_time_ms == 75);
+    CHECK(stage.value().spring_bone_preview == FocusedSpringBonePreview::Neutral);
+    auto spring = stage_data;
+    spring["previewInputs"] = jsoncons::json::object({{"springBonePreview", "live"}});
+    const auto spring_data =
+        decode_editor_stage_preview_document_text(noveltea::core::json_access::dump(spring));
+    REQUIRE(spring_data);
+    CHECK(spring_data.value().spring_bone_preview == FocusedSpringBonePreview::Live);
+    CHECK_FALSE(spring_data.value().model_preview_fades);
+    CHECK_FALSE(decode_editor_stage_preview_document_text(noveltea::core::json_access::dump(spring),
+                                                          {}, false, true));
+    for (const auto& invalid :
+         {jsoncons::json("automatic"), jsoncons::json(1), jsoncons::json(nullptr)}) {
+        spring["previewInputs"]["springBonePreview"] = invalid;
+        CHECK_FALSE(
+            decode_editor_stage_preview_document_text(noveltea::core::json_access::dump(spring)));
+    }
     auto audition = stage_data;
     audition["previewInputs"] = jsoncons::json::object(
         {{"modelLayers", jsoncons::json::array({jsoncons::json::object(

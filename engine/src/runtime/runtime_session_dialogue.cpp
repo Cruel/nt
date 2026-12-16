@@ -215,8 +215,17 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                                        "An isolated Scene cannot mutate a continuous Room Stage.")};
                 }
             }
-            const core::StageNodeKey key{mount->key, command.target.address};
+            core::StageNodeKey key{mount->key, command.target.address};
             const auto* target = m_stage_occurrences.resolve(key);
+            if (core::character_model_intent_command(command.action) &&
+                (!target || std::ranges::none_of(target->attachments, [](const auto& attachment) {
+                    return std::holds_alternative<core::Model>(attachment);
+                })))
+                if (const auto* cast = core::find_stage_cast_model_target(
+                        *m_project.spatial(), mount->stage, key.address)) {
+                    key.address = core::stage_cast_model_address(mount->stage, *cast);
+                    target = m_stage_occurrences.resolve(key);
+                }
             const core::Model* model = nullptr;
             if (target)
                 for (const auto& attachment : target->attachments)

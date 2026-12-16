@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CompositionEditor } from '@/editors/stages/CompositionEditor';
 import { MotionTrackPresetEditor } from '@/editors/stages/MotionTrackTimeline';
@@ -692,6 +692,110 @@ data:
     expect(read()).toBeUndefined();
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read()).toEqual({ 'model.morphWeight.smile': 'emotion' });
+  });
+
+  it('authors explicit humanoid gaze and IK in the Composition save unit', async () => {
+    const project = createAuthoringProject();
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/hero.vrm' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'root', model: { asset: { $ref: { collection: 'assets', id: 'hero' } } } }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async () => ({
+        ok: true,
+        diagnostics: [],
+        model: {
+          sourceRevision: 'sha256:' + 'a'.repeat(64),
+          defaultScene: 0,
+          scenes: [{ name: 'Main', roots: [0] }],
+          nodes: ['Start', 'Middle', 'End'].map((name, i) => ({
+            name,
+            children: i < 2 ? [i + 1] : [],
+            mesh: null,
+            camera: null,
+            decomposable: true,
+            textureMaterials: [],
+          })),
+          humanoid: { bones: { head: 2 }, restHipsHeight: 1 },
+          meta: { name: 'Hero', version: '1', authors: [], licenseUrl: 'https://example.com' },
+          clips: [],
+          cameras: [],
+          materials: [],
+          images: [],
+          dependencies: [],
+          bindings: [],
+        },
+      })),
+    });
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Preview space' }), {
+      target: { value: 'world-3d' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'root' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const read = () =>
+      useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]!.model!;
+    const initial = structuredClone(read());
+    await screen.findByText('Gaze and inverse kinematics');
+    fireEvent.click(screen.getByText('Gaze and inverse kinematics'));
+    const gaze = within(screen.getByRole('group', { name: 'Authoritative gaze' }));
+    fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'worldPoint' } });
+    fireEvent.change(gaze.getByLabelText('World point X'), { target: { value: '2' } });
+    fireEvent.click(gaze.getByRole('button', { name: 'Apply gaze' }));
+    await waitFor(() => expect(read().gaze).toEqual({ kind: 'worldPoint', position: [2, 0, 0] }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add chain' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
+    const chain = within(screen.getByRole('group', { name: 'Chain 1' }));
+    fireEvent.change(chain.getByLabelText('Binding'), { target: { value: 'explicit' } });
+    for (const [label, value] of [
+      ['Start node', 'Start'],
+      ['Middle node', 'Middle'],
+      ['End node', 'End'],
+    ])
+      fireEvent.change(chain.getByLabelText(label!), { target: { value } });
+    fireEvent.change(chain.getByLabelText('Weight'), { target: { value: '0.5' } });
+    fireEvent.change(chain.getByLabelText('Twist angle (degrees)'), { target: { value: '30' } });
+    fireEvent.change(chain.getByLabelText('Soften'), { target: { value: '0.8' } });
+    fireEvent.click(chain.getByLabelText('Pole vector (unit length)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply IK' }));
+    await waitFor(() =>
+      expect(read().ik).toMatchObject([
+        {
+          binding: { start: 'Start', mid: 'Middle', end: 'End' },
+          target: { kind: 'worldPoint', position: [0, 0, 0] },
+          weight: 0.5,
+          twistAngleDeg: 30,
+          soften: 0.8,
+          poleVector: [0, 0, 1],
+        },
+      ]),
+    );
+    const final = structuredClone(read());
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:compositions:panel',
+    );
+    for (let i = 0; i < 2; i++)
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toEqual(initial);
+    for (let i = 0; i < 2; i++)
+      await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toEqual(final);
   });
 
   it('binds kind-compatible Light inputs through Composition-owned history', async () => {

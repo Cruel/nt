@@ -45,6 +45,33 @@ describe('authoring asset schema helpers', () => {
     expect(inferAssetKindFromExtension('cabinet.gltf')).toBe('model');
   });
 
+  it('admits VRM and VRMA source extensions without inferring prepared capabilities', () => {
+    for (const path of [
+      'assets/avatar.vrm',
+      'assets/dance.vrma',
+      'assets/avatar.VRM',
+      'assets/dance.VRMA',
+    ]) {
+      expect(inferAssetKindFromExtension(path)).toBe('model');
+      const parsed = parseAssetData({
+        kind: 'model',
+        source: { type: 'project-file', path },
+        aliases: [],
+        imageMetadata: null,
+      });
+      expect(parsed?.kind).toBe('model');
+      expect(parsed).not.toHaveProperty('animationOnly');
+    }
+    expect(
+      parseAssetData({
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/dance.vrma.json' },
+        aliases: [],
+        imageMetadata: null,
+      }),
+    ).toBeNull();
+  });
+
   it('admits Model Bindings with unique public keys and pinned ordinal selectors', () => {
     const model = {
       kind: 'model',

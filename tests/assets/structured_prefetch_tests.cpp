@@ -2335,6 +2335,82 @@ TEST_CASE("Model geometry participates in mounted readiness and speculative pref
     verify(descriptors);
 }
 
+TEST_CASE("Declared VRMA library is admitted only while playing and has no Model texture demands",
+          "[model][vrm][assets][structured-prefetch]")
+{
+    auto document = read_comprehensive_project();
+    for (const auto* asset : {"avatar", "library"})
+        document["resources"]["assets"].push_back(jsoncons::json::object(
+            {{"aliases", jsoncons::json::array()},
+             {"id", asset},
+             {"kind", "model"},
+             {"path", "assets/.prepared-models/" + std::string(asset) + "/model.ntpm"}}));
+    document.at("resources")
+        .at("assets")
+        .at(document.at("resources").at("assets").size() - 1)["modelVrm"] =
+        jsoncons::json::object({{"animationOnly", true}, {"hasBoneTracks", true}});
+    document["roomStageMounts"] =
+        noveltea::core::json_access::parse(
+            R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})")
+            .value();
+    document["stages"] = noveltea::core::json_access::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d"}},
+        {"id":"avatar","model":{"asset":{"kind":"asset","id":"avatar"},"scene":0,
+          "ozzClipCount":0,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"clips":[],
+            "externalClips":{"library":[{"duration":2,"channels":[{"node":0,"property":"rotation"}]}]},
+            "externalClipKeys":{"library":{"Mixed":0}},
+            "externalClipDependencies":["library"]}}}
+      ]}
+    ])")
+                             .value();
+    auto package = package_from_document(std::move(document), "vrma-admission.json");
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::StageOccurrences occurrences;
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("mounted")},
+        id<core::StageId>("world")};
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    const core::StageNodeKey key{mount.key, {{}, {id<core::StageNodeId>("avatar")}}};
+    const auto* node = occurrences.resolve(key);
+    REQUIRE(node);
+    const auto& model = std::get<core::Model>(node->attachments.front());
+    const auto cold = occurrences.snapshot();
+    core::compiled::ModelPlaybackCommand command{.target = {key.mount.slot, key.address},
+                                                 .clip = std::string("Mixed"),
+                                                 .clip_asset = id<core::AssetId>("library")};
+    auto playback = core::apply_model_playback_command(model, nullptr, command);
+    REQUIRE(playback);
+    REQUIRE(occurrences.bind_model_playback({{key, playback.value()}}));
+    const auto active = occurrences.snapshot();
+    const auto verify = [&](const core::StageSnapshot* candidate,
+                            const core::StageSnapshot* predecessor, bool library_expected) {
+        auto closure = collector.collect_spatial_residency(candidate, predecessor);
+        REQUIRE(closure.diagnostics.empty());
+        unsigned libraries = 0;
+        unsigned avatars = 0;
+        for (const auto& descriptor : closure.requests)
+            if (const auto* request = std::get_if<assets::ModelAssetRequest>(&descriptor.request)) {
+                if (request->path.ends_with("/library/model.ntpm")) {
+                    ++libraries;
+                    CHECK(descriptor.model_demands.empty());
+                } else if (request->path.ends_with("/avatar/model.ntpm")) {
+                    ++avatars;
+                    CHECK_FALSE(descriptor.model_demands.empty());
+                }
+            }
+        CHECK(libraries == (library_expected ? 1u : 0u));
+        CHECK(avatars == 1);
+    };
+    verify(&cold, nullptr, false);
+    verify(&active, &cold, true);
+    verify(&cold, &active, true); // The predecessor lease survives the admission cut.
+    verify(&cold, nullptr, false);
+}
+
 TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region dependencies",
           "[assets][structured-prefetch][spatial]")
 {

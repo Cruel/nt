@@ -607,6 +607,13 @@ if(BUILD_TESTING)
                 "${CMAKE_SOURCE_DIR}" --audition-only)
         set_tests_properties(native_cli_model_audition PROPERTIES TIMEOUT 240)
     endif()
+    if(NOVELTEA_ENABLE_MODEL_VRM AND NOVELTEA_ENABLE_OZZ_ANIMATION)
+        add_test(NAME native_cli_humanoid_audition
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"
+                "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                "${CMAKE_SOURCE_DIR}" --humanoid-audition-only)
+        set_tests_properties(native_cli_humanoid_audition PROPERTIES TIMEOUT 120)
+    endif()
     if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
         add_test(NAME native_cli_model_staging
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"
@@ -618,6 +625,9 @@ if(BUILD_TESTING)
             set(_model_render_boot_options)
             if(NOT NOVELTEA_ENABLE_OZZ_ANIMATION)
                 list(APPEND _model_render_boot_options --no-ozz)
+            endif()
+            if(NOT NOVELTEA_ENABLE_MODEL_VRM)
+                list(APPEND _model_render_boot_options --no-vrm)
             endif()
             add_test(NAME native_cli_model_render_boot
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"

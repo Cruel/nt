@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <span>
@@ -480,9 +481,75 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const bool animation = options.subject == "animation";
         const bool composition = options.subject == "composition";
         const bool standalone_layout = options.subject == "layout";
-        const bool room = options.subject == "room" || character;
+        bool room = options.subject == "room" || character;
+        bool stage_cast_room = false;
+        auto focused_room_id = options.id;
         const bool text_style = options.subject == "text-style";
         const bool material_preview = options.subject == "material";
+        // CLI overrides are applied only to the private, source-pinned projection.
+        const auto split_node_path = [](std::string_view path) {
+            Json result = Json::array();
+            if (path.starts_with('/'))
+                path.remove_prefix(1);
+            while (!path.empty()) {
+                const auto split = path.find('/');
+                const auto segment = path.substr(0, split);
+                if (!core::StageNodeId::create(std::string(segment)))
+                    throw Failure(4, "Invalid humanoid override Stage Node path.");
+                result.push_back(segment);
+                if (split == path.npos)
+                    break;
+                path.remove_prefix(split + 1);
+                if (path.empty())
+                    throw Failure(4, "Invalid humanoid override Stage Node path.");
+            }
+            if (result.empty())
+                throw Failure(4, "Empty humanoid override Stage Node path.");
+            return result;
+        };
+        Json gaze_override = Json::null();
+        if (options.gaze_target) {
+            const std::string_view spec = *options.gaze_target;
+            if (spec == "none" || spec == "camera")
+                gaze_override = Json::object({{"kind", spec == "none" ? "none" : "activeCamera"}});
+            else if (spec.starts_with("world:")) {
+                auto point = spec.substr(6);
+                Json coordinates = Json::array();
+                for (int i = 0; i < 3; ++i) {
+                    const auto comma = point.find(',');
+                    const auto part = point.substr(0, comma);
+                    float coordinate = 0;
+                    const auto parsed =
+                        std::from_chars(part.data(), part.data() + part.size(), coordinate);
+                    if (parsed.ec != std::errc{} || parsed.ptr != part.data() + part.size() ||
+                        !std::isfinite(coordinate) || (i == 2) != (comma == point.npos))
+                        throw Failure(
+                            4, "Expected --gaze-target world:x,y,z with finite coordinates.");
+                    coordinates.push_back(coordinate);
+                    if (comma != point.npos)
+                        point.remove_prefix(comma + 1);
+                }
+                gaze_override = Json::object({{"kind", "worldPoint"}, {"position", coordinates}});
+            } else if (spec.starts_with("node:")) {
+                auto path = spec.substr(5);
+                Json instances = Json::array();
+                while (path.find("::") != path.npos) {
+                    const auto split = path.find("::");
+                    instances.push_back(split_node_path(path.substr(0, split)));
+                    path.remove_prefix(split + 2);
+                }
+                gaze_override = Json::object(
+                    {{"kind", "stageNode"},
+                     {"address", Json::object({{"compositionInstances", instances},
+                                               {"terminal", split_node_path(path)}})}});
+            } else if (spec.starts_with("anchor:") &&
+                       core::RoomAnchorId::create(std::string(spec.substr(7))))
+                gaze_override = Json::object({{"kind", "anchor"}, {"anchor", spec.substr(7)}});
+            else
+                throw Failure(
+                    4, "Expected --gaze-target none|camera|world:x,y,z|node:path|anchor:id.");
+        }
+        Json vrma_override = Json::null();
         if ((options.material_shape != "cube" && options.material_shape != "plane") ||
             (!material_preview && options.material_shape != "cube"))
             throw Failure(4, "Invalid focused Material preview shape.");
@@ -632,11 +699,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                              ? project.at("focusedControllerQueryProject")
                                              : Json(Json::object()));
         project.erase("focusedControllerQueryProject");
-        const auto& settings = project.at("settings");
+        // Private preview records can relocate members of the sorted project object.
+        const auto settings = project.at("settings");
         const auto& display = settings.at("display");
-        const auto& reference =
-            animation ? project.at("animations").at(options.id).at("data").at("canvas")
-                      : display.at("referenceResolution");
+        const auto reference = animation
+                                   ? project.at("animations").at(options.id).at("data").at("canvas")
+                                   : display.at("referenceResolution");
         auto [width, height] = interactive ? std::pair{reference.at("width").as<std::uint32_t>(),
                                                        reference.at("height").as<std::uint32_t>()}
                                            : output_extent(reference, options);
@@ -662,6 +730,94 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                (preference->portrait ? "-portrait" : "-landscape");
             }
         }
+        if (options.vrma) {
+            const auto split = options.vrma->find(':');
+            const auto id = options.vrma->substr(0, split);
+            if (!project.at("assets").contains(id))
+                throw Failure(4, "Unknown VRMA Asset: " + id, "model.clip_unavailable");
+            const auto& asset = project.at("assets").at(id).at("data");
+            if (json_access::value_or(asset, "kind", std::string{}) != "model")
+                throw Failure(4, "VRMA selection requires a Model Asset.",
+                              "model.clip_unavailable");
+            const auto prepared = prepare_pinned_model_asset(
+                asset, staging.sources, staging.revisions, "/assets/" + id + "/data");
+            if (!prepared.model.animation_only || !prepared.model.vrma)
+                throw Failure(4, "Selected Model Asset is not VRMA.", "model.clip_unavailable");
+            const auto& clips = prepared.model.vrma->clips;
+            if (clips.empty())
+                throw Failure(4, "VRMA Asset has no clips.", "model.clip_unavailable");
+            const auto name =
+                split == std::string::npos ? clips.front().name : options.vrma->substr(split + 1);
+            if (name.empty() || std::ranges::count(clips, name, &core::PreparedVrmaClip::name) != 1)
+                throw Failure(4, "Unknown or ambiguous VRMA clip: " + name,
+                              "model.clip_unavailable");
+            vrma_override = Json::object(
+                {{"clip", name},
+                 {"clipAsset",
+                  Json::object({{"$ref", Json::object({{"collection", "assets"}, {"id", id}})}})},
+                 {"loopMode", "once"}});
+        }
+        const auto override_character = [&](const std::string& id, const std::string& profile_id,
+                                            const std::string& pose_id,
+                                            std::optional<std::string> expression_id =
+                                                std::nullopt) {
+            auto effective = effective_focused_authoring_record(project, "characters", id);
+            auto& data = effective.at("data");
+            auto& profiles = data.at("profiles");
+            auto profile =
+                std::find_if(profiles.array_range().begin(), profiles.array_range().end(),
+                             [&](const auto& p) { return p.at("id") == profile_id; });
+            if (profile == profiles.array_range().end() ||
+                json_access::value_or(*profile, "kind", std::string("layered-2d")) != "model-3d")
+                throw Failure(4, "Humanoid overrides require a model-3d Character Profile.");
+            if (!gaze_override.is_null())
+                (*profile)["gaze"] = gaze_override;
+            if (!vrma_override.is_null()) {
+                auto& poses = profile->at("poses");
+                auto pose = std::find_if(poses.array_range().begin(), poses.array_range().end(),
+                                         [&](const auto& p) { return p.at("id") == pose_id; });
+                if (pose == poses.array_range().end())
+                    throw Failure(4, "Unknown Character Pose: " + pose_id);
+                for (const auto& [key, value] : vrma_override.object_range())
+                    (*pose)[key] = value;
+            }
+            auto& record = project.at("characters").at(id);
+            const bool inherited =
+                record.contains("archetype") && !record.at("archetype").is_null();
+            // Preserve archetype property inheritance in the private preview projection.
+            if (inherited)
+                record["archetypeOverrides"]["/data/profiles"] = profiles;
+            else
+                record["data"]["profiles"] = profiles;
+            if (!options.expression_weights.is_null()) {
+                auto& expressions = data.at("expressions");
+                auto expression =
+                    std::find_if(expressions.array_range().begin(), expressions.array_range().end(),
+                                 [&](const auto& item) {
+                                     return expression_id && item.at("id") == *expression_id;
+                                 });
+                if (expression == expressions.array_range().end())
+                    throw Failure(4, "Unknown Character Expression for humanoid audition.");
+                if (!expression->contains("profiles"))
+                    (*expression)["profiles"] = Json::array();
+                auto& mappings = expression->at("profiles");
+                if (mappings.is_null())
+                    mappings = Json::array();
+                auto mapping = std::find_if(
+                    mappings.array_range().begin(), mappings.array_range().end(),
+                    [&](const auto& item) { return item.at("profileId") == profile_id; });
+                if (mapping == mappings.array_range().end()) {
+                    mappings.push_back(Json::object({{"profileId", profile_id}, {"fadeMs", 0}}));
+                    mapping = std::prev(mappings.array_range().end());
+                }
+                (*mapping)["expressionWeights"] = options.expression_weights;
+                (*mapping)["fadeMs"] = 0;
+                if (inherited)
+                    record["archetypeOverrides"]["/data/expressions"] = expressions;
+                else
+                    record["data"]["expressions"] = expressions;
+            }
+        };
         // Static Character previews deliberately reuse the isolated Room
         // realization route. The synthetic cast is private to this prepared
         // document; neither the source records nor their proof are changed.
@@ -713,6 +869,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, "Unknown Character Appearance: " + *options.character_appearance);
             const bool world =
                 json_access::value_or(*profile, "kind", std::string("layered-2d")) == "model-3d";
+            if (!gaze_override.is_null() || !vrma_override.is_null() ||
+                !options.expression_weights.is_null())
+                override_character(options.id, profile_id, pose_id, expression_id);
             if (interactive && !world)
                 throw Failure(4, "Native Character audition requires a model-3d Profile.");
             if (options.character_idle &&
@@ -864,7 +1023,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                   "model.scene_selection");
                 scene_index = scene.value();
             }
-            if (!interactive && (options.explicit_time_ms || options.time_ms > 0) && !model_clip) {
+            if (!interactive && vrma_override.is_null() &&
+                (options.explicit_time_ms || options.time_ms > 0) && !model_clip) {
                 const auto& clips = prepared.binding_source.scenes[scene_index].clips;
                 if (!clips.empty())
                     model_clip = clips.front();
@@ -902,11 +1062,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                  {"model",
                   Json::object(
                       {{"asset", Json::object({{"$ref", Json::object({{"id", options.id}})}})}})}});
+            if (!gaze_override.is_null())
+                object_node["model"]["gaze"] = gaze_override;
+            if (!vrma_override.is_null())
+                object_node["model"]["clips"] = Json::array({vrma_override});
+            if (!options.expression_weights.is_null())
+                object_node["model"]["expressionWeights"] = options.expression_weights;
             if (!options.model_preview_inputs.is_null()) {
                 if (!interactive || !options.model_scene ||
                     !options.model_preview_inputs.is_object())
                     throw Failure(4, "Model audition requires an interactive source-pinned scene.");
-                auto& attachment = object_node["model"];
+                auto& attachment = object_node.at("model");
                 const auto& inputs = options.model_preview_inputs;
                 for (const auto& [key, value] : inputs.object_range()) {
                     if (key == "morphWeights" || key == "nodeVisibility") {
@@ -936,6 +1102,232 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                  {"data", Json::object({{"space", "world-3d"},
                                         {"nodes", Json::array({camera, object_node})}})}});
         }
+        if (options.subject == "stage") {
+            auto& stage = project.at("stages").at(local_id).at("data");
+            struct Candidate {
+                Json path;
+                Json instances;
+                std::optional<std::size_t> cast;
+            };
+            std::vector<Candidate> candidates;
+            std::set<std::string> active_compositions;
+            const auto visit = [&](const auto& self, const Json& nodes, Json path,
+                                   Json instances) -> void {
+                for (const auto& node : nodes.array_range()) {
+                    auto current = path;
+                    current.push_back(node.at("id"));
+                    if (node.contains("model"))
+                        candidates.push_back({current, instances, std::nullopt});
+                    if (node.contains("composition")) {
+                        const auto id =
+                            node.at("composition").at("$ref").at("id").as<std::string>();
+                        if (instances.size() >= core::max_stage_node_depth ||
+                            !active_compositions.insert(id).second)
+                            throw Failure(4, "Cyclic Composition in humanoid render target.");
+                        auto nested = instances;
+                        nested.push_back(current);
+                        self(self, project.at("compositions").at(id).at("data").at("nodes"),
+                             Json::array(), nested);
+                        active_compositions.erase(id);
+                    }
+                    if (node.contains("children"))
+                        self(self, node.at("children"), current, instances);
+                }
+            };
+            if (!gaze_override.is_null() || !vrma_override.is_null())
+                visit(visit, stage.at("nodes"), Json::array(), Json::array());
+            if (stage.contains("cast"))
+                for (std::size_t i = 0; i < stage.at("cast").size(); ++i) {
+                    const auto& cast = stage.at("cast")[i];
+                    const auto id = cast.at("character").at("$ref").at("id").as<std::string>();
+                    const auto definition =
+                        effective_focused_authoring_record(project, "characters", id);
+                    const auto& data = definition.at("data");
+                    const auto profile = json_access::value_or(
+                        cast, "profileId", data.at("defaults").at("profileId").as<std::string>());
+                    if (std::ranges::any_of(
+                            data.at("profiles").array_range(), [&](const auto& item) {
+                                return item.at("id") == profile &&
+                                       json_access::value_or(
+                                           item, "kind", std::string("layered-2d")) == "model-3d";
+                            })) {
+                        stage_cast_room = !interactive;
+                        candidates.push_back({cast.at("node"), Json::array(), i});
+                    }
+                }
+            if (!gaze_override.is_null() || !vrma_override.is_null()) {
+                if (options.target_node) {
+                    std::string_view path = *options.target_node;
+                    Json instances = Json::array();
+                    while (path.find("::") != path.npos) {
+                        const auto split = path.find("::");
+                        instances.push_back(split_node_path(path.substr(0, split)));
+                        path.remove_prefix(split + 2);
+                    }
+                    const auto terminal = split_node_path(path);
+                    std::erase_if(candidates, [&](const auto& candidate) {
+                        return candidate.path != terminal || candidate.instances != instances;
+                    });
+                }
+                if (candidates.size() != 1)
+                    throw Failure(4, "Humanoid Stage override requires a unique Model or Character "
+                                     "occurrence; specify --target-node.");
+                const auto& candidate = candidates.front();
+                if (candidate.cast) {
+                    auto& cast = stage.at("cast").at(*candidate.cast);
+                    const auto id = cast.at("character").at("$ref").at("id").as<std::string>();
+                    auto private_id = id + "-focused-override";
+                    while (project["characters"].contains(private_id))
+                        private_id += "-preview";
+                    auto record = project["characters"].at(id);
+                    record["id"] = private_id;
+                    project["characters"][private_id] = std::move(record);
+                    cast["character"]["$ref"]["id"] = private_id;
+                    const auto effective =
+                        effective_focused_authoring_record(project, "characters", private_id);
+                    const auto& data = effective.at("data");
+                    const auto profile_id = json_access::value_or(
+                        cast, "profileId", data.at("defaults").at("profileId").as<std::string>());
+                    const auto profile =
+                        std::find_if(data.at("profiles").array_range().begin(),
+                                     data.at("profiles").array_range().end(),
+                                     [&](const auto& item) { return item.at("id") == profile_id; });
+                    override_character(
+                        private_id, profile_id,
+                        json_access::value_or(cast, "poseId",
+                                              profile->at("defaultPoseId").as<std::string>()));
+                } else {
+                    const auto find_node = [](Json& nodes, const Json& path) -> Json& {
+                        Json* node = nullptr;
+                        auto* children = &nodes;
+                        for (std::size_t i = 0; i < path.size(); ++i) {
+                            const auto& id = path[i];
+                            auto found = std::find_if(
+                                children->array_range().begin(), children->array_range().end(),
+                                [&](const auto& item) { return item.at("id") == id; });
+                            if (found == children->array_range().end())
+                                throw Failure(4, "Humanoid override target no longer exists.");
+                            node = &*found;
+                            if (i + 1 < path.size())
+                                children = &node->at("children");
+                        }
+                        return *node;
+                    };
+                    auto* nodes = &stage.at("nodes");
+                    for (const auto& path : candidate.instances.array_range()) {
+                        auto& instance = find_node(*nodes, path);
+                        const auto id =
+                            instance.at("composition").at("$ref").at("id").as<std::string>();
+                        auto clone = id + "-focused-override";
+                        while (project["compositions"].contains(clone))
+                            clone += "-preview";
+                        auto record = project["compositions"].at(id);
+                        record["id"] = clone;
+                        project["compositions"][clone] = std::move(record);
+                        instance["composition"]["$ref"]["id"] = clone;
+                        nodes = &project.at("compositions").at(clone).at("data").at("nodes");
+                    }
+                    auto& attachment = find_node(*nodes, candidate.path).at("model");
+                    if (!gaze_override.is_null())
+                        attachment["gaze"] = gaze_override;
+                    if (!vrma_override.is_null())
+                        attachment["clips"] = Json::array({vrma_override});
+                }
+            }
+            if (stage_cast_room) {
+                // Stage-only previews otherwise omit semantic cast projection. Reuse the
+                // same isolated static Room authority as render character.
+                room = true;
+                focused_room_id = "focused-stage-room";
+                while (project["rooms"].contains(focused_room_id))
+                    focused_room_id += "-preview";
+                std::string bootstrap = "stage-preview-bootstrap";
+                while (project["scripts"].contains(bootstrap))
+                    bootstrap += "-preview";
+                project["scripts"][bootstrap] = Json::object(
+                    {{"id", bootstrap},
+                     {"label", "Stage preview bootstrap"},
+                     {"data",
+                      Json::object({{"source", Json::object({{"kind", "inline-lua"},
+                                                             {"source", "return {}"}})}})}});
+                project["bootstrapModule"] = Json::object(
+                    {{"$ref", Json::object({{"collection", "scripts"}, {"id", bootstrap}})}});
+                Json lifecycle = Json::object({{"canEnter", Json::object({{"kind", "always"}})},
+                                               {"canLeave", Json::object({{"kind", "always"}})}});
+                for (const auto* field : {"beforeEnter", "afterEnter", "beforeLeave", "afterLeave",
+                                          "onEnterRejected", "onLeaveRejected"})
+                    lifecycle[field] = Json::array();
+                project["rooms"][focused_room_id] = Json::object(
+                    {{"id", focused_room_id},
+                     {"label", "Stage preview"},
+                     {"traits", Json::array()},
+                     {"localProperties", Json::array()},
+                     {"data",
+                      Json::object(
+                          {{"kind", "room"},
+                           {"displayName", "Stage preview"},
+                           {"description",
+                            Json::object(
+                                {{"markup", "plain"},
+                                 {"source", Json::object({{"kind", "inline"}, {"text", ""}})}})},
+                           {"scriptHooks", Json::array()},
+                           {"exits", Json::array()},
+                           {"features", Json::array()},
+                           {"lifecycle", lifecycle},
+                           {"stages",
+                            Json::array({Json::object(
+                                {{"slotId", "preview"},
+                                 {"stage",
+                                  Json::object(
+                                      {{"$ref", Json::object({{"collection", "stages"},
+                                                              {"id", local_id}})}})}})})}})}});
+                for (auto& entry : project["characters"].object_range())
+                    entry.value()["data"]["initialWorldState"] =
+                        Json::object({{"location", Json::object({{"kind", "unplaced"}})},
+                                      {"enabled", true},
+                                      {"visible", true}});
+                if (options.camera) {
+                    std::string_view path = *options.camera;
+                    Json instances = Json::array();
+                    while (path.find("::") != path.npos) {
+                        const auto split = path.find("::");
+                        instances.push_back(split_node_path(path.substr(0, split)));
+                        path.remove_prefix(split + 2);
+                    }
+                    const auto terminal = split_node_path(path);
+                    Json selected = Json::null();
+                    if (stage.contains("outputs")) {
+                        for (const auto& output : stage.at("outputs").array_range()) {
+                            const auto& address = output.at("camera");
+                            if (address.at("terminal") != terminal ||
+                                address.at("compositionInstances") != instances)
+                                continue;
+                            if (!selected.is_null())
+                                throw Failure(4, "Ambiguous authored Stage camera output: " +
+                                                     *options.camera);
+                            selected = output;
+                        }
+                    } else if (instances.empty() && terminal.size() == 1 &&
+                               std::ranges::count_if(
+                                   stage.at("nodes").array_range(),
+                                   [](const auto& node) { return node.contains("camera"); }) == 1 &&
+                               std::ranges::any_of(stage.at("nodes").array_range(),
+                                                   [&](const auto& node) {
+                                                       return node.contains("camera") &&
+                                                              node.at("id") == terminal[0];
+                                                   })) {
+                        selected = Json::object(
+                            {{"camera", Json::object({{"compositionInstances", instances},
+                                                      {"terminal", terminal}})},
+                             {"target", Json::object({{"kind", "viewport"}})}});
+                    }
+                    if (selected.is_null() || selected.at("target").at("kind") != "viewport")
+                        throw Failure(4, "No unique authored viewport camera output: " +
+                                             *options.camera);
+                    stage["outputs"] = Json::array({std::move(selected)});
+                }
+            }
+        }
         auto presentation_project = project;
         if (room && (!interactive || character)) {
             // The pinned manifest already resolves localized assets to the
@@ -951,7 +1343,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             // The synthetic entrypoint satisfies the compiled Project shape
             // but is never executed by the detached worker.
             presentation_project["entrypoint"] =
-                Json::object({{"kind", "room"}, {"id", options.id}});
+                Json::object({{"kind", "room"}, {"id", focused_room_id}});
             // The detached Room worker projects only the selected Room's
             // authored Stage stack; it never starts a gameplay Session.
             // Session mounts are not part of the focused resource closure.
@@ -1530,7 +1922,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
              {"shaderMaterials", materials},
              {"sampleTimeMs", options.time_ms},
              {"localization", std::move(compiled_localization)}});
-        if (snapshot.inline_stage_origin)
+        if (snapshot.inline_stage_origin && !stage_cast_room)
             data["inlineStageRoom"] = snapshot.inline_stage_origin->room;
         if (standalone_model && !options.model_preview_inputs.is_null())
             data["previewInputs"] = Json::object({{"modelLayers", std::move(model_preview_fades)}});
@@ -1538,6 +1930,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data["previewInputs"] =
                 Json::object({{"modelLayers", std::move(model_preview_fades)},
                               {"modelTarget", options.model_audition.at("nodePath")}});
+        if (options.spring_bone_preview && !character)
+            data["previewInputs"]["springBonePreview"] = *options.spring_bone_preview;
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
         if (text_style && interactive && options.text_playback)
@@ -1641,9 +2035,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (standalone_layout || room)
             data["mounts"] = Json::array();
         if (room && spatial.contains("roomStageMounts") &&
-            spatial.at("roomStageMounts").contains(options.id)) {
+            spatial.at("roomStageMounts").contains(focused_room_id)) {
             data["roomStageMounts"] = spatial.at("roomStageMounts");
-            for (const auto& mount : spatial.at("roomStageMounts").at(options.id).array_range())
+            for (const auto& mount :
+                 spatial.at("roomStageMounts").at(focused_room_id).array_range())
                 data["mounts"].push_back(Json::object(
                     {{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}}));
         }
@@ -1659,7 +2054,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             throw Failure(4, "Focused Stage identity is not present in the prepared definitions.");
         const auto focused_stage_id =
             focused_stage ? std::optional{focused_stage->id} : std::nullopt;
-        if (options.camera) {
+        if (options.camera && !stage_cast_room) {
             const auto& stage = *focused_stage;
             const auto address_path = [](const core::StageNodeAddress& address) {
                 std::string path;
@@ -1885,7 +2280,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     roots.emplace_back(stage->id);
                 }
             } else {
-                roots = room_visual_roots(initial_room_project, options.id);
+                roots = room_visual_roots(initial_room_project, focused_room_id);
             }
             const auto closure = graph.value().runtime_demand(roots);
             if (!closure)
@@ -1900,7 +2295,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             for (const auto& resource : closure.value().resources)
                 if (const auto* id = std::get_if<core::AnimationId>(&resource))
                     animations.insert(id->text());
-            auto& catalog_animations = data["animations"];
+            auto& catalog_animations = data.at("animations");
             if (interactive && !character)
                 for (const auto& id : room_semantics->animation_ids)
                     if (std::ranges::none_of(
@@ -2051,6 +2446,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                        {"speechPreviewLevel", options.character_speech_preview
                                                   ? Json(*options.character_speech_preview)
                                                   : Json(nullptr)}})}});
+            if (options.spring_bone_preview)
+                data["previewInputs"]["springBonePreview"] = *options.spring_bone_preview;
             const auto decoded =
                 core::editor::decode_editor_stage_preview_document_text(json_access::dump(data));
             if (!decoded)
@@ -2118,7 +2515,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data = std::move(room_document);
         } else if (room)
             data = Json::object({{"schema", "noveltea.room-preview"},
-                                 {"room", Json::object({{"id", options.id}})},
+                                 {"room", Json::object({{"id", focused_room_id}})},
                                  {"staticProject", std::move(initial_room_project)},
                                  {"spatial", std::move(data)}});
         const auto resource_revision = digest(json_access::dump(staging.manifest));
@@ -2141,7 +2538,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                    : material_preview                ? "material-preview"
                                    : standalone_model && interactive ? "model-preview"
                                                                      : "stage-preview"},
-                          {"recordId", options.id},
+                          {"recordId", room ? focused_room_id : options.id},
                           {"revision", document_revision},
                           {"resourceRevision", resource_revision},
                           {"resources", staging.manifest},
@@ -2302,6 +2699,37 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text)
         }
         if (options.subject == "material")
             options.material_shape = string(inputs, "shape");
+        if (inputs.contains("springBonePreview")) {
+            if (options.subject != "model" && options.subject != "character" &&
+                options.subject != "stage" && options.subject != "composition")
+                throw Failure(4, "SpringBone audition requires a spatial preview.");
+            options.spring_bone_preview = string(inputs, "springBonePreview");
+            if (*options.spring_bone_preview != "neutral" && *options.spring_bone_preview != "live")
+                throw Failure(4, "Invalid SpringBone preview policy.");
+        }
+        if (inputs.contains("externalVrma") || inputs.contains("expressionWeights")) {
+            if (options.subject != "model" && options.subject != "character")
+                throw Failure(4, "Humanoid audition requires a Model or Character preview.");
+            if (inputs.contains("externalVrma")) {
+                const auto& vrma = object(inputs, "externalVrma");
+                const auto id = string(vrma, "assetId");
+                const auto clip = string(vrma, "clip");
+                if (vrma.size() != 2 || id.empty() || id.find(':') != std::string::npos ||
+                    clip.empty() || clip.size() > 1024)
+                    throw Failure(4, "Invalid external VRMA audition selector.");
+                options.vrma = id + ":" + clip;
+            }
+            if (inputs.contains("expressionWeights")) {
+                options.expression_weights = object(inputs, "expressionWeights");
+                if (options.expression_weights.size() > 8192)
+                    throw Failure(4, "Too many VRM expression audition weights.");
+                for (const auto& [name, weight] : options.expression_weights.object_range())
+                    if (name.empty() || name.size() > 1024 || !weight.is_number() ||
+                        !std::isfinite(weight.as<double>()) || weight.as<double>() < 0 ||
+                        weight.as<double>() > 1)
+                        throw Failure(4, "Invalid VRM expression audition weight.");
+            }
+        }
         if (options.subject == "model") {
             const auto index = integer(inputs, "sceneIndex");
             if (index > UINT32_MAX)
@@ -2314,6 +2742,8 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text)
                     throw Failure(4, "Invalid Model preview clip.");
                 options.model_clip = static_cast<std::uint32_t>(clip);
             }
+            if (options.vrma && (options.model_clip || inputs.contains("layers")))
+                throw Failure(4, "External VRMA audition conflicts with local Model clips.");
             for (const auto* key : {"morphWeights", "nodeVisibility", "layers"})
                 if (inputs.contains(key))
                     options.model_preview_inputs[key] = inputs.at(key);

@@ -2,6 +2,7 @@
 
 #include "noveltea/core/audio_loop_range.hpp"
 
+#include "noveltea/core/model_humanoid_intent.hpp"
 #include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/motion_policy.hpp"
 #include "noveltea/core/spatial_math.hpp"
@@ -903,6 +904,7 @@ struct CharacterModelPose {
     std::map<std::string, CharacterModelNodeOverride> node_overrides;
     CharacterModelMorphWeights morph_weights;
     std::uint64_t fade_ms = 0;
+    std::optional<AssetId> clip_asset = std::nullopt;
     bool operator==(const CharacterModelPose&) const = default;
 };
 struct CharacterPose {
@@ -970,7 +972,10 @@ struct CharacterModelBlink {
     std::uint64_t close_ms = 70;
     std::uint64_t hold_ms = 50;
     std::uint64_t open_ms = 90;
-    std::variant<CharacterModelMorphWeights, std::string> target;
+    enum class VrmDefault {
+        Blink
+    };
+    std::variant<CharacterModelMorphWeights, std::string, VrmDefault> target;
     bool operator==(const CharacterModelBlink&) const = default;
 };
 struct CharacterModelSpeechMorphs {
@@ -983,13 +988,28 @@ struct CharacterModelSpeechMorphs {
 struct CharacterModelClip {
     std::string clip;
     std::optional<std::string> layer_mask;
+    std::optional<AssetId> clip_asset = std::nullopt;
     bool operator==(const CharacterModelClip&) const = default;
 };
 struct CharacterModelSpeaking {
     SpeechSyncMode sync_mode = SpeechSyncMode::Auto;
     double voice_threshold = .04;
-    std::variant<CharacterModelSpeechMorphs, CharacterModelClip> target;
+    enum class VrmDefault {
+        Aa
+    };
+    std::variant<CharacterModelSpeechMorphs, CharacterModelClip, VrmDefault> target;
     bool operator==(const CharacterModelSpeaking&) const = default;
+};
+struct CharacterModelGazeBinding {
+    std::string head;
+    std::optional<std::string> neck;
+    std::optional<std::string> chest;
+    bool operator==(const CharacterModelGazeBinding&) const = default;
+};
+struct CharacterModelIkIntent {
+    ModelIkIntent intent;
+    std::optional<std::array<std::string, 3>> nodes;
+    bool operator==(const CharacterModelIkIntent&) const = default;
 };
 struct CharacterModelProfile {
     AssetId asset;
@@ -1002,6 +1022,10 @@ struct CharacterModelProfile {
     bool receive_shadows = true;
     std::optional<CharacterModelBlink> blink = std::nullopt;
     std::optional<CharacterModelSpeaking> speaking = std::nullopt;
+    std::optional<ModelGazeIntent> gaze = std::nullopt;
+    std::vector<CharacterModelIkIntent> ik = {};
+    std::optional<Vec3> spring_wind = std::nullopt;
+    std::optional<CharacterModelGazeBinding> gaze_binding = std::nullopt;
     bool operator==(const CharacterModelProfile&) const = default;
 };
 enum class CharacterProfileKind : std::uint8_t {
@@ -1041,6 +1065,8 @@ struct CharacterProfileLayerOverrides {
         CharacterModelMaterials material_overrides;
         std::map<std::string, bool> node_visibility;
         std::uint64_t fade_ms = 0;
+        std::map<std::string, double> expression_weights = {};
+        std::optional<AssetId> clip_asset = std::nullopt;
         bool operator==(const ModelOverrides&) const = default;
     };
     std::optional<ModelOverrides> model = std::nullopt;
@@ -2169,6 +2195,11 @@ enum class ModelPlaybackAction : std::uint8_t {
     ClearMorphWeight,
     SetNodeVisibility,
     ClearNodeVisibility,
+    SetGaze,
+    ClearGaze,
+    SetIk,
+    ClearIk,
+    SetExpression,
 };
 using ModelSelectorValue = std::variant<std::uint32_t, std::string>;
 struct ModelPlaybackCommand {
@@ -2194,6 +2225,10 @@ struct ModelPlaybackCommand {
     std::optional<bool> visible = std::nullopt;
     std::uint32_t fade_ms = 0;
     std::optional<AssetId> clip_asset = std::nullopt;
+    std::optional<ModelGazeIntent> gaze = std::nullopt;
+    std::optional<std::vector<ModelIkIntent>> ik = std::nullopt;
+    std::optional<std::string> expression = std::nullopt;
+    std::optional<double> expression_weight = std::nullopt;
     bool operator==(const ModelPlaybackCommand&) const = default;
 };
 struct ModelPlaybackInstruction {

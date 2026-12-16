@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/model_playback_catalog.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
@@ -150,6 +151,20 @@ class FakeWorldResources final : public WorldPresentationResourceResolver {
 public:
     std::optional<assets::ModelAsset> model;
     std::shared_ptr<TestLeaseControl<assets::ModelAsset>> shared_model;
+    std::map<AssetId, std::shared_ptr<TestLeaseControl<assets::ModelAsset>>> animation_libraries;
+    DiagnosticResult<std::shared_ptr<const PreparedModel>>
+    resolve_animation_library(const AssetId& id) override
+    {
+        using R = DiagnosticResult<std::shared_ptr<const PreparedModel>>;
+        const auto found = animation_libraries.find(id);
+        if (found == animation_libraries.end())
+            return R::failure({"model.clip_unavailable", "Test animation library unavailable."});
+        found->second->retain_pin_on_owner();
+        auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(
+            assets::AssetLease<assets::ModelAsset>::adopt_existing_pin_on_owner(found->second));
+        return R::success(std::shared_ptr<const PreparedModel>(pin, &pin->asset().model));
+    }
+
     std::optional<MaterialDefinition> mesh_material;
     Result<PreparedSpriteVisual, Diagnostics>
     resolve_world_mesh(std::optional<AssetId> asset, std::optional<core::MaterialId> material,
@@ -1390,6 +1405,638 @@ TEST_CASE("Model Character automatic morphs and clips remain sparse and visual-o
     CHECK(inputs.blink_morphs.empty());
     CHECK(inputs.automatic_morphs.empty());
     CHECK(morphs(true) == morphs(false));
+}
+
+TEST_CASE("Character VRMA and automatic VRM expressions arbitrate once after picking",
+          "[character][vrm][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    const auto hero = id<CharacterId>("hero");
+    const auto library_id = id<AssetId>("face-motion");
+    Model model{id<AssetId>("avatar"), {0, std::nullopt, false, {}}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    auto& catalog = *model.playback_catalog;
+    catalog.vrm_expression_keys =
+        std::set<std::string>{"happy", "custom", "blink", "aa", "lookRight"};
+    catalog.external_clips[library_id] = {{.duration = 1, .expression_channels = {"custom"}}};
+    auto& semantic = model.character.emplace(
+        CharacterModelPresentation{hero, id<CharacterPresentationProfileId>("world")});
+    semantic.clips.push_back({.clip = 0, .layer = 3, .clip_asset = library_id});
+    semantic.blink = compiled::CharacterModelBlink{
+        {.interval_ms = 100}, 10, 20, 20, compiled::CharacterModelBlink::VrmDefault::Blink};
+    const auto mode = GENERATE(SpeechSyncMode::Auto, SpeechSyncMode::Voice, SpeechSyncMode::Text,
+                               SpeechSyncMode::Always);
+    semantic.speaking = compiled::CharacterModelSpeaking{
+        .sync_mode = mode, .target = compiled::CharacterModelSpeaking::VrmDefault::Aa};
+    semantic.actor_speaking = true;
+    model.expression_weights["happy"] = .25;
+    model.expression_weights["custom"] = .9; // The facial clip must take precedence.
+    model.gaze = ModelGazeIntent{ModelGazeActiveCamera{}};
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"avatar", {0}}};
+    prepared->nodes.resize(1);
+    prepared->nodes[0].rest_trs = Transform{};
+    auto& avatar = prepared->vrm.emplace();
+    avatar.humanoid.bones.emplace("head", PreparedHumanoidBone{0, {}, {}});
+    auto& look_at = avatar.look_at.emplace();
+    look_at.type = ModelLookAtType::Expression;
+    look_at.horizontal_outer = {90, 1};
+    auto& expressions = avatar.expressions;
+    expressions["custom"].override_blink = ModelExpressionOverride::Blend;
+    expressions["custom"].morph_binds.push_back({0, 0, 1});
+    expressions["happy"].override_blink = ModelExpressionOverride::Block;
+    expressions["happy"].override_mouth = ModelExpressionOverride::Blend;
+    expressions["happy"].morph_binds.push_back({0, 1, 1});
+    prepared->materials.resize(1);
+    prepared->materials[0].base_color = {1, 1, 1, 1};
+    expressions["happy"].color_binds.push_back({0, ModelExpressionColor::Color, {0, 1, 1, 1}});
+    expressions["happy"].texture_binds.push_back({0, {2, 2}, {.4f, .8f}});
+    expressions["blink"].morph_binds.push_back({0, 2, 1});
+    expressions["aa"].is_binary = true;
+    expressions["aa"].morph_binds.push_back({0, 3, 1});
+    expressions["lookRight"].morph_binds.push_back({0, 4, 1});
+    auto library = std::make_shared<PreparedModel>();
+    library->animation_only = true;
+    library->vrma.emplace().clips.push_back(
+        {.name = "face",
+         .duration = 1,
+         .expressions = {{"custom", ModelMorphInterpolation::Linear, {{0, .4f}, {1, .4f}}}}});
+    ModelPoseInputs inputs{
+        prepared, std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(), {}, {}, {}};
+    inputs.ik_evaluator.aim = [](const ModelAimInput&) {
+        return std::optional{ModelAimResult{std::nullopt, std::nullopt, Quaternion{}}};
+    };
+    inputs.animation_libraries.emplace(library_id, library);
+    inputs.morph_defaults = {{{0, 0}, 0}, {{0, 1}, 0}, {{0, 2}, 0}, {{0, 3}, 0}, {{0, 4}, 0}};
+    auto initial = initial_character_model_playback(model);
+    REQUIRE(initial);
+    REQUIRE(sample_character_model_playback_inputs(inputs, semantic, initial.value()));
+    CHECK(inputs.humanoid.expressions.at("custom") == Catch::Approx(.4));
+    RealizedStageFrame::CharacterModelPlayback state{semantic, initial.value(), initial.value()};
+    const StageNodeKey key{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           {{}, {id<StageNodeId>("hero")}}};
+    SpeechSignalFrame speech;
+    speech.include_voice(hero, .6);
+    speech.include_text(hero, .9);
+    RuntimeClockUpdate clock;
+    REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock, speech,
+                                                           false));
+    clock.gameplay_time = 120ms;
+    REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock, speech,
+                                                           false));
+    CHECK(inputs.automatic_expressions.at("blink") == Catch::Approx(1));
+    const float expected = mode == SpeechSyncMode::Always ? 1.f
+                           : mode == SpeechSyncMode::Text ? .9f
+                                                          : .6f;
+    CHECK(inputs.automatic_expressions.at("aa") == Catch::Approx(expected));
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs.emplace(occurrence, std::make_shared<const ModelPoseInputs>(inputs));
+    ModelHumanoidChannels gaze;
+    ModelPoseTargetContext targets;
+    targets.active_camera = Vec3{-1, 0, 1};
+    REQUIRE(evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix, {}, false,
+                                        &targets, &gaze));
+    CHECK(gaze.expressions.at("lookRight") == Catch::Approx(.5));
+    std::map<std::uint32_t, ModelMaterialExpressionSample> materials;
+    const auto visual =
+        evaluate_sampled_model_morphs(model, occurrence, samples, true, &gaze, &materials);
+    REQUIRE(visual);
+    CHECK(visual.value().at({0, 0}) == Catch::Approx(.4));
+    CHECK(visual.value().at({0, 1}) == Catch::Approx(.25));
+    CHECK(visual.value().at({0, 2}) == 0);
+    CHECK(visual.value().at({0, 3}) == (expected * .75f >= .5f ? 1 : 0));
+    CHECK(visual.value().at({0, 4}) == Catch::Approx(.5));
+    REQUIRE(materials.size() == 1);
+    REQUIRE(materials.at(0).colors[0]);
+    CHECK((*materials.at(0).colors[0])[0] == Catch::Approx(.75));
+    REQUIRE(materials.at(0).uv_transform);
+    CHECK((*materials.at(0).uv_transform)[0] == Catch::Approx(.1));
+    CHECK((*materials.at(0).uv_transform)[1] == Catch::Approx(.2));
+    CHECK((*materials.at(0).uv_transform)[2] == Catch::Approx(1.25));
+    const auto authoritative = evaluate_sampled_model_morphs(model, occurrence, samples, false);
+    REQUIRE(authoritative);
+    CHECK(authoritative.value() == inputs.morph_defaults);
+    REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock, speech,
+                                                           true));
+    CHECK(inputs.automatic_expressions.empty());
+}
+
+TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picking and leases",
+          "[vrm][stage-backend]")
+{
+    FakeWorldResources resources;
+    auto& avatar = resources.model.emplace();
+    avatar.path = "project:/assets/.prepared-models/avatar/model.ntpm";
+    auto& rig = avatar.model.vrm.emplace().humanoid;
+    avatar.model.nodes.resize(required_humanoid_bones.size());
+    avatar.model.scenes = {{"Scene", {0}}};
+    for (std::uint32_t i = 0; i < avatar.model.nodes.size(); ++i) {
+        auto& node = avatar.model.nodes[i];
+        node.name = required_humanoid_bones[i];
+        node.rest_trs = Transform{};
+        if (i)
+            avatar.model.nodes[0].children.push_back(i);
+        rig.bones.emplace(node.name, PreparedHumanoidBone{i, {}, {}});
+    }
+    avatar.model.nodes[0].mesh = 0;
+    avatar.model.materials.resize(1);
+    avatar.model.materials[0].base_color = {1, 1, 1, 1};
+    avatar.model.vrm->expressions["happy"].color_binds.push_back(
+        {0, ModelExpressionColor::Color, {1, 0, 0, 1}});
+    auto& happy = avatar.model.vrm->expressions["happy"];
+    happy.morph_binds.push_back({0, 0, 1});
+    happy.texture_binds.push_back({0, {2, 2}, {.4f, .8f}});
+    happy.override_blink = ModelExpressionOverride::Blend;
+    auto& blink = avatar.model.vrm->expressions["blink"];
+    blink.is_binary = true;
+    blink.morph_binds.push_back({0, 1, 1});
+    PreparedModelPrimitive primitive{.material = 0};
+    primitive.vertices = {{{-.5f, -.5f, 0}}, {{.5f, -.5f, 0}}, {{0, .5f, 0}}};
+    primitive.indices = {0, 1, 2};
+    primitive.morph_deltas = {{{2, {0, .1f, 0}}}, {{2, {0, .2f, 0}}}};
+    avatar.model.meshes.push_back({{primitive}, {{"happy", 0}, {"blink", 0}}});
+    avatar.mesh_bounds = prepared_model_geometry_bounds(avatar.model);
+    avatar.buffers = {{{10, 12}}};
+    avatar.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(avatar);
+
+    assets::ModelAsset animation{};
+    animation.path = "project:/assets/.prepared-models/motion/model.ntpm";
+    animation.model.animation_only = true;
+    animation.model.nodes = avatar.model.nodes;
+    animation.model.nodes[0].mesh.reset();
+    auto& library = animation.model.vrma.emplace();
+    library.humanoid = rig;
+    library.clips.push_back(
+        {.name = "Happy",
+         .duration = 1,
+         .expressions = {{"happy", ModelMorphInterpolation::Linear, {{0, 0}, {1, 1}}}}});
+    const auto motion = id<AssetId>("motion");
+    auto definitions = model_vrma_clip_catalog(animation.model, avatar.model);
+    REQUIRE(definitions);
+    auto lease = std::make_shared<TestLeaseControl<assets::ModelAsset>>(animation);
+    resources.animation_libraries.emplace(motion, lease);
+    Model model{id<AssetId>("avatar"), {.scene = 0}, {}, {}};
+    model.active_node_count = static_cast<std::uint32_t>(avatar.model.nodes.size());
+    auto catalog = model_playback_catalog(avatar.model, model.occurrence, {});
+    REQUIRE(catalog);
+    model.playback_catalog = std::move(catalog).value();
+    model.playback_catalog->external_clips.emplace(motion, definitions.value());
+    model.playback_catalog->external_clip_dependencies.insert(motion);
+    model.playback_catalog->external_clip_keys[motion].emplace("Happy", 0);
+    InputRegion region{id<InputRegionId>("hit"), Rect{-.5f, -.5f, 1, 1}};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode prop{.id = id<StageNodeId>("prop")};
+    prop.transform.position = {0, 0, -4};
+    prop.attachments = {model, region};
+    SpatialDefinitions spatial;
+    const auto stage = id<StageId>("world");
+    spatial.stages.emplace(
+        stage,
+        Stage{stage, StageSpace::World3D, {camera, prop}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    const StageMount mount{{owner, id<StageMountSlotId>("main")}, stage};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(spatial, {mount}));
+    const StageNodeKey key{mount.key, {{}, {prop.id}}};
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto publish = [&](std::uint64_t revision) {
+        return backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                 PresentationSnapshotRevision::from_number(revision), {100, 100});
+    };
+    const auto color = [&] {
+        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+            .commands.front()
+            .color;
+    };
+    REQUIRE(publish(1));
+    CHECK(lease->pins() == 0);
+    CHECK(color() == Color{1, 1, 1, 1});
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    // Exercise all eight layers through the real Stage realization boundary.
+    ModelPlayback playback;
+    for (std::uint8_t layer = 0; layer < model_layer_count; ++layer)
+        REQUIRE(playback.play(model.effective_playback_catalog(),
+                              {.clip = 0, .layer = layer, .clip_asset = motion}));
+    REQUIRE(playback.advance(.5, 0));
+    REQUIRE(occurrences.bind_model_playback({{key, playback}}));
+    REQUIRE(publish(2));
+    CHECK(color() == Color{1, .5f, .5f, 1});
+    const auto* committed = backend.frame();
+    const auto committed_color = color();
+    const auto pins = lease->pins();
+    const auto geometry_pins = resources.shared_model->pins();
+    REQUIRE(pins > 0);
+    CHECK(backend.pick({50, 50}) == hit);
+    resources.animation_libraries.erase(motion);
+    CHECK_FALSE(publish(3));
+    CHECK(backend.frame() == committed);
+    CHECK(color() == committed_color);
+    CHECK(backend.pick({50, 50}) == hit);
+    CHECK(lease->pins() == pins);
+    CHECK(resources.shared_model->pins() == geometry_pins);
+    animation.model.vrma->clips.front().duration = 2;
+    auto incompatible = std::make_shared<TestLeaseControl<assets::ModelAsset>>(animation);
+    resources.animation_libraries.emplace(motion, incompatible);
+    CHECK_FALSE(publish(4));
+    CHECK(backend.frame() == committed);
+    CHECK(color() == committed_color);
+    CHECK(backend.pick({50, 50}) == hit);
+    CHECK(lease->pins() == pins);
+    CHECK(incompatible->pins() == 0);
+    CHECK(resources.shared_model->pins() == geometry_pins);
+
+    // Unlike raw Model playback, a Character's next semantic selection does
+    // not contain the outgoing clip. It must still retain its VRMA during
+    // the transition, even if the resource provider no longer offers it.
+    using namespace std::chrono_literals;
+    REQUIRE(occurrences.bind_model_playback({}));
+    animation.model.vrma->clips.front().duration = 1;
+    animation.model.vrma->clips.front().expressions.front().keys = {{0, 1}, {1, 1}};
+    auto character_library = std::make_shared<TestLeaseControl<assets::ModelAsset>>(animation);
+    resources.animation_libraries.insert_or_assign(motion, character_library);
+    model.character = CharacterModelPresentation{id<CharacterId>("hero"),
+                                                 id<CharacterPresentationProfileId>("world")};
+    model.character->expression_fade_ms = 200;
+    model.character->clips.push_back({.clip = 0, .layer = 3, .clip_asset = motion});
+    const auto recompose_character = [&] {
+        prop.attachments = {model, region};
+        spatial.stages.at(stage).nodes = {camera, prop};
+        REQUIRE(occurrences.recompose(spatial, {mount}));
+    };
+    recompose_character();
+    REQUIRE(publish(5));
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 100ms});
+    CHECK(color() == Color{1, 0, 0, 1});
+    REQUIRE(character_library->pins() > 0);
+    resources.animation_libraries.erase(motion);
+    model.character->clips.clear();
+    recompose_character();
+    REQUIRE(publish(6));
+    CHECK(color() == Color{1, 0, 0, 1});
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 200ms});
+    CHECK(color() == Color{1, .5f, .5f, 1});
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 300ms});
+    CHECK(color() == Color{1, 1, 1, 1});
+    REQUIRE(publish(7));
+    backend.retain_only({});
+    CHECK(character_library->pins() == 0);
+
+    // Focused preparation consumes the same native expression evaluator and
+    // retargeted external clips as runtime publication. Inspect the actual
+    // draw commands, including binary conversion after override attenuation.
+    model.character.reset();
+    model.expression_weights = {{"happy", .25}, {"blink", .8}};
+    resources.animation_libraries.insert_or_assign(motion, lease);
+    const auto focused = [&](std::uint64_t revision, std::uint64_t time) {
+        recompose_character();
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        auto candidate = backend.prepare_replacement(resources, snapshot, {100, 100}, {}, time);
+        REQUIRE(candidate);
+        backend.adopt_replacement(*candidate.value());
+    };
+    const auto check_audition = [&](float weight, float binary) {
+        const auto& command =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+                .commands.front();
+        REQUIRE(command.model);
+        REQUIRE(command.model->material_expression);
+        REQUIRE(command.model->material_expression->uv_transform);
+        CHECK(command.color.g == Catch::Approx(1 - weight));
+        CHECK(command.model->morph_weights.at(0) == Catch::Approx(weight));
+        const auto blink_weight = command.model->morph_weights.find(1);
+        CHECK((blink_weight == command.model->morph_weights.end() ? 0.f : blink_weight->second) ==
+              Catch::Approx(binary));
+        const auto& uv = *command.model->material_expression->uv_transform;
+        CHECK(uv[0] == Catch::Approx(.4f * weight));
+        CHECK(uv[1] == Catch::Approx(.8f * weight));
+        CHECK(uv[2] == Catch::Approx(1 + weight));
+    };
+    focused(8, 250);
+    check_audition(.25f, 1);
+    // An explicit authored expression wins over a raw Model clip channel.
+    // Release that one manual weight before auditioning the clip itself.
+    model.expression_weights.erase("happy");
+    model.initial_clips = {{.clip = 0, .layer = 0, .clip_asset = motion}};
+    focused(9, 750);
+    check_audition(.75f, 0);
+    REQUIRE(backend.set_focused_preview_sample_time(250));
+    check_audition(.25f, 1);
+}
+
+TEST_CASE("Retained humanoid damping precedes weighted constraints and never changes picking",
+          "[vrm][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/aim/model.ntpm";
+    asset.model.scenes = {{"Scene", {0}}};
+    asset.model.nodes.resize(3);
+    asset.model.nodes[0].name = "root";
+    asset.model.nodes[1].name = "head";
+    asset.model.nodes[2].name = "tracked";
+    asset.model.nodes[0].children = {1, 2};
+    for (auto& joint : asset.model.nodes)
+        joint.rest_trs = Transform{};
+    asset.model.nodes[2].mesh = 0;
+    asset.model.vrm.emplace().humanoid.bones.emplace("head", PreparedHumanoidBone{1, {}, {}});
+    asset.model.constraints.push_back(
+        {2, 1, ModelConstraintType::Rotation, ModelConstraintAxis::PositiveY, .5f});
+    PreparedModelPrimitive primitive{.material = std::nullopt};
+    primitive.vertices = {{{-.1f, -.1f, 0}}, {{.1f, -.1f, 0}}, {{0, .1f, 0}}};
+    primitive.indices = {0, 1, 2};
+    asset.model.meshes.push_back({{primitive}});
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    asset.buffers = {{{10, 12}}};
+    asset.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
+
+    Model model{id<AssetId>("aim"), {.scene = 0}, {}, {}};
+    model.active_node_count = 3;
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 0};
+    model.playback_catalog->vrm_expression_keys = std::set<std::string>{};
+    model.playback_catalog->gameplay_tracked_ancestors = {0, 2};
+    model.node_keys = {{"root", 0}, {"head", 1}, {"tracked", 2}};
+    InputRegion region{id<InputRegionId>("tracked"), Rect{-.1f, -.1f, .2f, .2f}};
+    region.model_node = 2;
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode other_camera{.id = id<StageNodeId>("other-camera")};
+    other_camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode prop{.id = id<StageNodeId>("prop")};
+    prop.transform.position = {0, 0, -4};
+    const auto stage = id<StageId>("world");
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    const StageMount mount{{owner, id<StageMountSlotId>("world")}, stage};
+    StageOccurrences occurrences;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto publish = [&](std::uint64_t revision, bool snap = false, bool reject = false) {
+        prop.attachments = {model, region};
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(
+            stage, Stage{stage,
+                         StageSpace::World3D,
+                         {camera, other_camera, prop},
+                         {{{{}, {camera.id}}, ViewportOutput{.bounds = {0, 0, .5f, 1}}},
+                          {{{}, {other_camera.id}}, ViewportOutput{.bounds = {.5f, 0, .5f, 1}}}}});
+        auto composed = occurrences.recompose(definitions, {mount});
+        if (!composed)
+            for (const auto& diagnostic : composed.error())
+                UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        REQUIRE(composed);
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        snapshot.snap_audio_filters = snap;
+        auto result = backend.reconcile(snapshot, {100, 100}, [reject](const auto&) {
+            return reject ? Result<void, Diagnostics>::failure(
+                                {{"test.rejected", "Injected admission failure."}})
+                          : Result<void, Diagnostics>::success();
+        });
+        if (!result && !reject)
+            for (const auto& diagnostic : result.error())
+                UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        return result;
+    };
+    const auto sample = [&] {
+        const auto* frame = backend.frame();
+        REQUIRE(frame);
+        REQUIRE(frame->outputs.size() == 2);
+        const auto& first = frame->outputs[0].world->geometry;
+        const auto& second = frame->outputs[1].world->geometry;
+        REQUIRE(first.draws.size() == 1);
+        REQUIRE(first.regions.size() == 1);
+        REQUIRE(second.draws.size() == 1);
+        CHECK(first.draws[0].world == second.draws[0].world);
+        return std::pair{first.draws[0].world, first.regions[0].world};
+    };
+    const auto tick = [&](auto gameplay, auto unscaled, bool paused = false) {
+        backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = unscaled,
+                                           .gameplay_time = gameplay,
+                                           .gameplay_paused = paused});
+        REQUIRE(backend.take_diagnostics().empty());
+    };
+    REQUIRE(publish(1));
+    tick(0ms, 0ms);
+    const auto rest = sample();
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 0, -3}}, 100};
+    REQUIRE(publish(2));
+    const auto initial = sample();
+    CHECK(initial.first == rest.first);
+    CHECK(initial.second != rest.second);
+    // Authoritative half-weight constraint reaches 22.5 degrees immediately.
+    CHECK(initial.second[0] == Catch::Approx(std::cos(22.5f * 3.14159265f / 180.f)).margin(.001));
+    tick(100ms, 100ms);
+    const auto moving = sample();
+    CHECK(moving.second == initial.second);
+    CHECK(moving.first[0] < rest.first[0]);
+    CHECK(moving.first[0] > initial.second[0]);
+    tick(100ms, 200ms, true);
+    CHECK(sample() == moving);
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{-1, 0, -3}}, 100};
+    REQUIRE_FALSE(publish(3, false, true));
+    CHECK(sample() == moving);
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 0, -3}}, 100};
+    REQUIRE(publish(4, true));
+    const auto snapped = sample();
+    CHECK(snapped.first[0] == Catch::Approx(snapped.second[0]).margin(.001));
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{-1, 0, -3}}, 100};
+    REQUIRE(publish(5));
+    const auto pending = sample();
+    CHECK(pending.first != pending.second);
+    StageTransitionBackend transitions(backend);
+    transitions.snap_disposable_model_state();
+    // Skip can settle without a new logical publication or clock advance.
+    tick(100ms, 200ms, true);
+    const auto no_publication_skip = sample();
+    CHECK(no_publication_skip.first[0] ==
+          Catch::Approx(no_publication_skip.second[0]).margin(.001));
+}
+
+TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundaries",
+          "[vrm][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    const auto domain =
+        GENERATE(LayoutClockDomain::Gameplay, LayoutClockDomain::UnscaledPresentation);
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/spring/model.ntpm";
+    asset.model.scenes = {{"Scene", {0}}};
+    asset.model.nodes.resize(3);
+    asset.model.nodes[0].children = {1};
+    asset.model.nodes[1].children = {2};
+    for (auto& joint : asset.model.nodes)
+        joint.rest_trs = Transform{};
+    asset.model.nodes[2].rest_trs->position = {0, -.5f, 0};
+    asset.model.nodes[2].local = *local_matrix(*asset.model.nodes[2].rest_trs);
+    asset.model.nodes[2].mesh = 0;
+    auto& spring = asset.model.spring_bones.emplace().springs.emplace_back();
+    spring.joints = {{.node = 1,
+                      .stiffness = 0,
+                      .gravity_power = 2,
+                      .gravity_direction = {1, 0, 0},
+                      .drag_force = .5f},
+                     {.node = 2}};
+    PreparedModelPrimitive primitive{.material = std::nullopt};
+    primitive.vertices = {{{-.1f, -.1f, 0}}, {{.1f, -.1f, 0}}, {{0, .1f, 0}}};
+    primitive.indices = {0, 1, 2};
+    asset.model.meshes.push_back({{primitive}});
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    asset.buffers = {{{10, 12}}};
+    asset.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
+
+    Model model{id<AssetId>("spring"), {.scene = 0}, {}, {}};
+    model.active_node_count = 3;
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    model.playback_catalog->blocked_tracking_nodes = {1, 2};
+    model.playback_catalog->gameplay_tracked_ancestors = {0};
+    model.node_keys = {{"root", 0}, {"joint", 1}, {"tail", 2}};
+    InputRegion region{id<InputRegionId>("root"), Rect{-.1f, -.1f, .2f, .2f}};
+    region.model_node = 0;
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode other_camera{.id = id<StageNodeId>("other-camera")};
+    other_camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode prop{.id = id<StageNodeId>("prop")};
+    prop.transform.position = {0, 0, -4};
+    prop.attachments = {
+        model, region,
+        StageControllerAttachment{.script = id<ScriptId>("controller"), .clock = domain}};
+    const auto stage = id<StageId>("world");
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    const StageMount mount{{owner, id<StageMountSlotId>("world")}, stage};
+    StageOccurrences occurrences;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto publish = [&](std::uint64_t revision, bool snap = false, bool reject = false) {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(
+            stage, Stage{stage,
+                         StageSpace::World3D,
+                         {camera, other_camera, prop},
+                         {{{{}, {camera.id}}, ViewportOutput{.bounds = {0, 0, .5f, 1}}},
+                          {{{}, {other_camera.id}}, ViewportOutput{.bounds = {.5f, 0, .5f, 1}}}}});
+        REQUIRE(occurrences.recompose(definitions, {mount}));
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        snapshot.snap_audio_filters = snap;
+        return backend.reconcile(snapshot, {100, 100}, [reject](const auto&) {
+            return reject ? Result<void, Diagnostics>::failure(
+                                {{"test.rejected", "Injected admission failure."}})
+                          : Result<void, Diagnostics>::success();
+        });
+    };
+    const auto visual = [&] {
+        const auto* frame = backend.frame();
+        REQUIRE(frame);
+        REQUIRE(frame->outputs.size() == 2);
+        const auto& first = frame->outputs[0].world->geometry;
+        const auto& second = frame->outputs[1].world->geometry;
+        REQUIRE(first.draws.size() == 1);
+        REQUIRE(second.draws.size() == 1);
+        CHECK(first.draws.front().world == second.draws.front().world);
+        REQUIRE(first.regions.size() == 1);
+        CHECK(first.regions.front().world[12] == Catch::Approx(0));
+        CHECK(first.regions.front().world[14] == Catch::Approx(-4));
+        return first.draws.front().world;
+    };
+    const auto tick = [&](auto gameplay, auto unscaled, bool paused = false) {
+        backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = unscaled,
+                                           .gameplay_time = gameplay,
+                                           .gameplay_paused = paused});
+        CHECK(backend.take_diagnostics().empty());
+    };
+    REQUIRE(publish(1));
+    tick(0ms, 0ms);
+    const auto rest = visual();
+    tick(17ms, 17ms);
+    const auto moving = visual();
+    CHECK(moving != rest);
+    tick(17ms, 34ms, true);
+    const auto paused = visual();
+    CHECK((paused == moving) == (domain == LayoutClockDomain::Gameplay));
+    // Passive checkpoint writes reset reactive filters, not spring tails.
+    backend.reset_reactive();
+    CHECK(visual() == paused);
+    REQUIRE(publish(2));
+    CHECK(visual() == paused);
+    // A rejected candidate must not reset or publish the predecessor.
+    prop.transform.position.x = 3;
+    REQUIRE_FALSE(publish(3, false, true));
+    CHECK(visual() == paused);
+    prop.transform.position.x = 0;
+    REQUIRE(publish(4, true));
+    CHECK(visual() == rest);
+    tick(34ms, 51ms);
+    CHECK(visual() != rest);
+    backend.reset_speech();
+    tick(34ms, 51ms);
+    CHECK(visual() == rest);
+
+    // The same admitted Model is used in all focused mode/policy combinations.
+    auto snapshot = *backend.snapshot(PresentationSnapshotRevision::from_number(4));
+    snapshot.snap_audio_filters = false;
+    const auto focused = [&](std::uint64_t revision, bool live) {
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        auto candidate = backend.prepare_replacement(
+            resources, snapshot, {100, 100}, {}, std::nullopt, std::nullopt, std::nullopt, live);
+        REQUIRE(candidate);
+        backend.adopt_replacement(*candidate.value());
+    };
+    const auto uv_time = [&] {
+        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+            .mtoon_elapsed_seconds;
+    };
+    for (const bool live : {true, false}) {
+        focused(live ? 5 : 6, live);
+        tick(0ms, 0ms);
+        tick(17ms, 17ms);
+        CHECK(visual() == rest);
+        CHECK(uv_time() == 0);
+        REQUIRE(backend.set_focused_preview_sample_time(700));
+        CHECK(visual() == rest);
+        CHECK(uv_time() == 0);
+        REQUIRE(backend.set_focused_preview_sample_time(13));
+        CHECK(visual() == rest);
+        CHECK(uv_time() == 0);
+        REQUIRE(backend.set_focused_preview_sample_time(std::nullopt));
+        backend.set_focused_model_live(true);
+        tick(0ms, 0ms);
+        tick(17ms, 17ms);
+        const auto played = visual();
+        CHECK((played != rest) == live);
+        CHECK(uv_time() == Catch::Approx(.017f));
+        tick(17ms, 34ms, true);
+        CHECK((visual() == played) == (!live || domain == LayoutClockDomain::Gameplay));
+        CHECK(uv_time() == Catch::Approx(.034f));
+        tick(34ms, 51ms);
+        CHECK((visual() != rest) == live);
+        CHECK(uv_time() == Catch::Approx(.051f));
+        backend.set_focused_model_live(false);
+        tick(51ms, 68ms);
+        CHECK(visual() == rest);
+        CHECK(uv_time() == 0);
+    }
 }
 
 TEST_CASE("Focused Model auditions crossfade across publications and scrub without history",

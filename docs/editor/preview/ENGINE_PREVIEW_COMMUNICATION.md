@@ -1853,6 +1853,22 @@ disposable layer crossfades. A changed asset or scene starts fresh. Fixed-time
 samples instead use the declared clips without transition history, so scrubbing
 is independent of the order of earlier preview requests.
 
+Model and Model Character audition may additionally supply
+`expressionWeights` (named VRM expressions in the range 0–1) and
+`externalVrma: { assetId, clip }`. The external animation is a pinned resource
+dependency of the transient preview, and native preparation resolves it through
+the same humanoid binding and retargeting rules as authored clips. Model Asset
+auditions cannot combine an external clip with local clip selections.
+
+Spatial focused previews accept `springBonePreview: 'neutral' | 'live'`
+(default `neutral`). Edit and fixed-time Scrub always use the evaluated upstream
+pose without retained spring state and with MToon UV time zero. Explicit Live
+Play advances the normal native presentation clocks; the live spring policy
+enables the existing fixed-step solver, whereas neutral does not. In Live
+Paused the gameplay clock stops but the unscaled presentation clock continues.
+Changing the document resets secondary physics. The viewport's selected gaze
+and IK target helpers are transient Edit overlays, not scene attachments.
+
 ### Declarative Model Character audition
 
 The `character-preview` focused root accepts the Character identity, Profile,

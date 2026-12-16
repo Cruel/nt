@@ -3321,8 +3321,9 @@ TEST_CASE("GameHost advances only admitted loaded-game runtime work")
 }
 
 TEST_CASE("Model Controllers merge parent-first and keep authored tracked regions authoritative",
-          "[model-controller]")
+          "[model-controller][vrm]")
 {
+    const bool humanoid = GENERATE(false, true);
     auto document = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
     document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
         "id":"model-prop","kind":"model","path":"assets/.prepared-models/model-prop/model.ntpm",
@@ -3345,7 +3346,32 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
                      "target":{"kind":"viewport"}}]
     })")
                                      .value());
+    if (humanoid)
+        document.at("stages").at(
+            document.at("stages").size() -
+            1)["nodes"][1]["children"][0]["model"]["playbackCatalog"]["vrmExpressionKeys"] =
+            jsoncons::json::array({"happy"});
     const auto module = [&](std::string id, std::string source) {
+        if (humanoid && id == "parent-controller") {
+            const auto marker = source.find("assert(door:local_matrix()[13] == 0)");
+            source.insert(marker, R"(
+                assert(prop:model_clip({action='set-expression', expression='happy', expression_weight=.25}))
+                assert(prop:model_clip({action='set-gaze', gaze={kind='stageNode',
+                    address={terminal={'camera'}}, offset={1,0,0}}}))
+                assert(math.abs(door:local_matrix()[1] - math.sqrt(.5)) < .001)
+                assert(prop:set_wind({1,2,3}))
+                assert(not prop:commit_model_clip({action='set-gaze', gaze={kind='pointer'}}))
+            )");
+        }
+        if (humanoid && id == "child-controller") {
+            const auto marker = source.find("assert(door:local_matrix()[13] == 1)");
+            source.insert(marker, R"(
+                assert(ctx:root():model_clip({action='set-expression', expression='happy', expression_weight=.75}))
+                assert(not ctx:root():model_clip({action='set-expression', expression='missing', expression_weight=.75}))
+                assert(ctx:root():model_clip({action='set-gaze', gaze={kind='pointer'}}))
+                assert(ctx:root():set_wind({4,5,6}))
+            )");
+        }
         document["resources"]["scripts"].push_back(jsoncons::json::object(
             {{"id", std::move(id)},
              {"source",
@@ -3407,9 +3433,24 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
     const core::PreparedModelBounds box{{-.25f, -.25f, -.25f}, {.25f, .25f, .25f}};
     auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>(1, box);
     core::StageEvaluationSamples samples;
-    samples.model_pose_inputs.emplace(
-        prop->occurrence,
-        std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{prepared, bounds, {}, {}}));
+    auto input =
+        std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{prepared, bounds, {}, {}});
+    if (humanoid) {
+        prepared->nodes[0].rest_trs = core::Transform{};
+        prepared->vrm.emplace().humanoid.bones.emplace("head",
+                                                       core::PreparedHumanoidBone{0, {}, {}});
+        prepared->vrm->expressions.emplace("happy", core::PreparedVrmExpression{});
+        prepared->spring_bones.emplace();
+        input->ik_evaluator.aim = [](const core::ModelAimInput& aim) {
+            if (aim.target == Vec3{1, 0, 6})
+                return std::optional{core::ModelAimResult{std::nullopt, std::nullopt,
+                                                          core::euler_yxz_degrees({0, 45, 0})}};
+            return std::optional{
+                core::ModelAimResult{std::nullopt, std::nullopt, core::Quaternion{}}};
+        };
+        samples.model_pointer_targets.emplace(stage.key, Vec3{0, 0, -5});
+    }
+    samples.model_pose_inputs.emplace(prop->occurrence, input);
     samples.models.emplace(
         prop->occurrence,
         std::make_shared<std::vector<core::WorldModelPrimitive>>(
@@ -3424,6 +3465,15 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
     CHECK(result.batches.empty());
     REQUIRE(host.samples().contains(prop->occurrence));
     CHECK(host.samples().at(prop->occurrence).model_nodes.at(0).position == Vec3{2, 0, 0});
+    if (humanoid) {
+        const auto& sample = host.samples().at(prop->occurrence);
+        REQUIRE(sample.model_gaze);
+        CHECK(std::holds_alternative<core::ModelStageNodeTarget>(sample.model_gaze->target));
+        REQUIRE(sample.model_pointer_gaze);
+        CHECK(std::holds_alternative<core::ModelGazePointer>(sample.model_pointer_gaze->target));
+        CHECK(sample.model_humanoid.expressions.at("happy") == .75f);
+        CHECK(sample.model_wind == Vec3{4, 5, 6});
+    }
     samples.controllers = host.samples();
     auto frame = core::evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 100, 100},
                                              snapshot.desired, samples);

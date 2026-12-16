@@ -518,3 +518,81 @@ within the 175-second bound; it was interrupted during the subsequent
 compiled-wire verification rather than failing a reported assertion
 (`/tmp/nt837-cold-compiler-retry.log`). Do not count the complete
 corpus as passed.
+
+## Reconciliation with current master
+
+The original-base migration and measured evidence were retained in
+local checkpoint commit `e6b0bf315`. The sealed Release CLI and player
+were also copied to `/tmp/nt837-post-migration-binaries` before merging
+master `1a0d88f80` into the issue worktree (32 newer commits).
+All 30 scratch-draft source and output hashes were checked before use.
+The 14 conflicts were resolved, preserving the newer humanoid/VRMA
+playback, Character and Stage authoring, Save Contract, focused preview
+and thumbnail behavior. New JSON operations use jsoncons with explicit
+map/array construction and iterator ranges. Updated the current VRM
+ADR and roadmap dependency references; historical before-profile
+references remain unchanged. No schema/protocol version change was
+introduced by this reconciliation.
+
+The merged Linux Debug configuration succeeded. All 21 affected
+translation units in the initial targeted syntax batch passed after
+fixing the three failing units (explicit array traversal, iterator
+lifetimes, object construction) and rechecking them. The pinned
+formatter completed 927 files. JSON and module boundary policies,
+schema-version policy and all three checker self-tests passed.
+The first bounded linked rebuild completed 159/251 steps with no
+compile errors before the four-minute cutoff
+(`/tmp/nt837-merged-build1.log`); content, domain, runtime,
+presentation and Lua libraries linked. A subsequent focused build
+completed all 13 remaining content/domain test steps, and both full
+suites passed: content 202 cases/4,847 assertions, domain 66
+cases/1,424 assertions
+(`/tmp/nt837-merged-content-domain-build.log`,
+`/tmp/nt837-merged-content-tests.log`,
+`/tmp/nt837-merged-domain-tests.log`).
+
+The merge is still in progress on the issue branch; master was not
+changed. Complete the linked runtime/presentation/tooling/CLI rebuild,
+VRM/preview integration tests and merged-state Web/Release checks
+before closing or integrating. The earlier byte-identical package
+comparison certifies the original-base migration, not the combined
+32-commit feature delta.
+
+The second bounded Debug build completed 67/81 steps, then the
+remaining 14 linked successfully. Full runtime (143 cases/3,739
+assertions), presentation (321/68,868) and tooling (59/1,569)
+suites passed. The new humanoid audition certification initially
+terminated because synthetic project record insertion relocated the
+sorted DOM members referenced by preview settings. Retaining copies
+of settings and resolution fixes the lifetime; the existing
+humanoid audition regression now passes. The seven post-fix focused
+preparation, narrative metrics/routes/coverage, humanoid audition,
+working validation worker and working VRM certifications all passed
+(`/tmp/nt837-merged-postfix-certs.log`).
+
+The additional Debug host/script/asset build identified missing
+direct jsoncons include dependencies in test targets. Asset, asset
+telemetry (optional profiler), render backend, UI and UI backend
+tests now link the shared JSON interface privately; a refreshed
+compilation-database scan found no missing direct JSON header
+include paths. The host suite's first attempt without Xvfb failed
+SDL initialization. Under Xvfb it exposed a legacy negative test
+fixture which implicitly created a missing array; explicit array
+construction preserves the malformed-input rejection assertion.
+The full corrected host suite passed 229 cases/26,577 assertions,
+Lua execution 279/9,279 and assets 259/7,467. All eight Debug
+suites together passed 1,558 cases and 123,770 assertions.
+The editor typecheck and production-closure checker unit tests
+(13/13) passed with Node 24.18.0. Logs are retained as
+`/tmp/nt837-merged-{runtime,presentation,tooling,script,assets}-tests.log`,
+`/tmp/nt837-merged-host-retest.log`,
+`/tmp/nt837-merged-editor-typecheck2.log` and
+`/tmp/nt837-merged-closure.log`.
+
+The bounded full C++ source-policy invocation produced no final
+status; it is not counted as passed. Merged-state optimized Release
+and Web rebuilds, optional additional certification targets and
+complete cold compiler/runtime artifact certification remain
+outstanding. Feature Lab is already applicable and covered by the
+original-base package/validation comparison; recheck the combined
+source snapshot before final integration.

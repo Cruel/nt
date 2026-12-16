@@ -174,11 +174,14 @@ Json semantic_cue(const Json& cue)
     } else if (kind == "audio-filter") {
         result.merge_or_update(static_cast<const Json&>(lower_audio_filter_fields(cue)));
     } else if (kind == "model-playback") {
-        result.merge_or_update(static_cast<const Json&>(
-            fields(cue, {"owner",       "target",  "action",  "clip",    "loopMode", "clock",
-                         "rate",        "paused",  "replace", "seconds", "node",     "transform",
-                         "additive",    "layer",   "mode",    "weight",  "mask",     "morphTarget",
-                         "morphWeight", "visible", "fadeMs"})));
+        result.merge_or_update(static_cast<const Json&>(fields(
+            cue, {"owner",  "target",    "action",      "clip",        "loopMode",
+                  "clock",  "rate",      "paused",      "replace",     "seconds",
+                  "node",   "transform", "additive",    "layer",       "mode",
+                  "weight", "mask",      "morphTarget", "morphWeight", "visible",
+                  "fadeMs", "gaze",      "ik",          "expression",  "expressionWeight"})));
+        if (cue.contains("clipAsset"))
+            result["clipAsset"] = reference(cue.at("clipAsset"), "asset");
         if (json_access::value_or(result, "fadeMs", 0u) == 0)
             result.erase("fadeMs");
     } else if (kind == "camera") {

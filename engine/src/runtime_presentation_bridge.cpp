@@ -629,7 +629,15 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::poll_audio()
     return result;
 }
 
-void RuntimePresentationBridge::snap_audio_filters() noexcept { m_audio.snap_filters(); }
+void RuntimePresentationBridge::snap_audio_filters() noexcept
+{
+    // The runtime port's no-publication semantic Skip path must also reset
+    // disposable Model dynamics. Snapshot admission resets those on the
+    // candidate before publication, so internal audio-only calls bypass this.
+    m_audio.snap_filters();
+    if (m_world_transition_backend)
+        m_world_transition_backend->snap_disposable_model_state();
+}
 
 RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one()
 {
@@ -659,7 +667,7 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
 
     // Ordinary pointer input also probes this path. Only an actual Skip
     // may interrupt admitted Audio Filter ramps.
-    snap_audio_filters();
+    m_audio.snap_filters();
     const auto operation = *advanced_value->operation;
     if (const auto* audio = std::get_if<core::AudioOperationId>(&operation))
         m_audio.retire_operation(*audio);
@@ -970,7 +978,7 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
         return committed_audio;
     m_published_snapshot = snapshot;
     if (snapshot.snap_audio_filters && !reconstruct_audio)
-        snap_audio_filters();
+        m_audio.snap_filters();
     m_audio.cancel_inactive_owners(snapshot.active_audio_owners);
     return core::Result<void, core::Diagnostics>::success();
 }
@@ -1042,7 +1050,7 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
             m_coordinator.mark_delivered(id);
     m_published_snapshot = candidate;
     if (candidate.snap_audio_filters && !reconstruct_audio)
-        snap_audio_filters();
+        m_audio.snap_filters();
     m_audio.cancel_inactive_owners(candidate.active_audio_owners);
     m_pending_mandatory_snapshot.reset();
     return core::Result<void, core::Diagnostics>::success();

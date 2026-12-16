@@ -55,6 +55,11 @@ struct FocusedStageOptions {
     std::optional<std::string> character_idle;
     std::optional<std::string> character_gesture;
     std::optional<double> character_speech_preview;
+    std::optional<std::string> gaze_target;
+    std::optional<std::string> vrma;
+    std::optional<std::string> spring_bone_preview;
+    jsoncons::json expression_weights = nullptr;
+    std::optional<std::string> target_node;
     bool explicit_time_ms = false;
 };
 

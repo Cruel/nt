@@ -608,6 +608,11 @@ struct TypedFocusedControllerResources {
     TypedFocusedRoomQueryState queries;
 };
 
+enum class FocusedSpringBonePreview : std::uint8_t {
+    Neutral,
+    Live
+};
+
 struct TypedEditorStagePreviewDocument {
     TypedEditorAuthoredPreviewEnvironment environment;
     std::shared_ptr<const SpatialDefinitions> definitions;
@@ -625,6 +630,7 @@ struct TypedEditorStagePreviewDocument {
     // Presence identifies declarative Model audition. All settled channels
     // are in the privately lowered Model attachment; only fades are transient.
     std::optional<FocusedModelPreviewFadePolicy> model_preview_fades;
+    FocusedSpringBonePreview spring_bone_preview = FocusedSpringBonePreview::Neutral;
     struct CharacterPreview {
         std::shared_ptr<const CompiledProject> project;
         CharacterId character;

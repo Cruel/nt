@@ -5,6 +5,8 @@
 #endif
 #include <noveltea/core/prepared_model_codec.hpp>
 #include <noveltea/core/prepared_model_paths.hpp>
+#include <noveltea/core/model_playback_catalog.hpp>
+#include <noveltea/core/model_ozz_evaluator.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
@@ -842,6 +844,71 @@ TEST_CASE("Procedural VRM and VRMA share the prepared model contract", "[model][
     CHECK(restored.value() == prepared.model);
 #endif
 }
+
+#if NOVELTEA_TEST_OZZ
+TEST_CASE("Prepared VRMA libraries share Model layers and durable clip identity", "[model][vrm]")
+{
+    const fs::path root = NOVELTEA_VRM_FIXTURE_DIR;
+    auto avatar = prepare_model_source(root / "avatar.vrm", root);
+    auto animation = prepare_model_source(root / "animation.vrma", root);
+    REQUIRE(avatar);
+    REQUIRE(animation);
+    REQUIRE(convert_model_clips(animation.value()));
+    const auto& target = avatar.value().model;
+    auto library = std::make_shared<const PreparedModel>(std::move(animation.value().model));
+    auto definitions = model_vrma_clip_catalog(*library, target);
+    REQUIRE(definitions);
+    REQUIRE(definitions.value().size() == 3);
+    CHECK(definitions.value()[0].channels.empty());
+    CHECK(definitions.value()[0].expression_channels == std::set<std::string>{"happy"});
+    CHECK(definitions.value()[2].look_at);
+    CHECK_FALSE(definitions.value()[2].channels.empty());
+    const auto id = AssetId::create("motion").value();
+    const ModelAnimationLibraries libraries{{id, library}};
+    auto catalog = model_playback_catalog(target, {.scene = 0}, {});
+    REQUIRE(catalog);
+    catalog.value().external_clips.emplace(id, definitions.value());
+    const auto evaluator = default_model_clip_evaluator();
+    for (std::uint8_t layer = 0; layer < model_layer_count; ++layer) {
+        ModelPlayback playback;
+        const auto entry =
+            playback.play(catalog.value(), {.clip = 2, .layer = layer, .clip_asset = id});
+        REQUIRE(entry);
+        REQUIRE(playback.advance(.5, 0));
+        const auto bones = playback.sample_clips(target, evaluator, false, libraries);
+        REQUIRE(bones);
+        CHECK((*bones)[2].rotation.has_value());
+        const auto humanoid = playback.sample_humanoid(target, libraries);
+        REQUIRE(humanoid);
+        CHECK(humanoid->expressions.at("happy") == Catch::Approx(.5f));
+        CHECK(humanoid->look_at.has_value());
+        const auto restored = ModelPlayback::restore(playback.save_snapshot());
+        REQUIRE(restored);
+        CHECK(restored.value().sample_clips(target, evaluator, false, libraries) == bones);
+        CHECK(restored.value().sample_humanoid(target, libraries) == humanoid);
+        CHECK_FALSE(playback.sample_clips(target, evaluator));
+        CHECK_FALSE(playback.sample_humanoid(target, {}));
+    }
+    ModelPlayback expressions;
+    const auto step = expressions.play(catalog.value(), {.clip = 0, .layer = 1, .clip_asset = id});
+    REQUIRE(step);
+    REQUIRE(expressions.advance(.5, 0));
+    CHECK(expressions.sample_humanoid(target, libraries)->expressions.at("happy") == 0.f);
+    REQUIRE(expressions.pause(step.value(), true));
+    REQUIRE(
+        expressions.play(catalog.value(), {.clip = 1, .layer = 1, .clip_asset = id}, true, 1000));
+    REQUIRE(expressions.advance(.5, 0));
+    REQUIRE(expressions.sample_humanoid(target, libraries, true));
+    CHECK(expressions.sample_humanoid(target, libraries)->expressions.at("happy") ==
+          Catch::Approx(.5f));
+    CHECK(expressions.sample_humanoid(target, libraries, true)->expressions.at("happy") ==
+          Catch::Approx(.25f));
+    auto incompatible = target;
+    incompatible.vrm.reset();
+    CHECK_FALSE(model_vrma_clip_catalog(*library, incompatible));
+    CHECK_FALSE(expressions.sample_humanoid(incompatible, libraries));
+}
+#endif
 
 TEST_CASE("VRM source admission rejects unsupported extensions and invalid rig or spring data",
           "[model][vrm]")

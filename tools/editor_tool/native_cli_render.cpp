@@ -113,6 +113,22 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             result.stage.character_expression = value;
         else if (flag == "--appearance" && result.stage.subject == "character")
             result.stage.character_appearance = value;
+        else if (flag == "--gaze-target" &&
+                 (result.stage.subject == "model" || result.stage.subject == "character" ||
+                  result.stage.subject == "stage"))
+            result.stage.gaze_target = value;
+        else if (flag == "--vrma" &&
+                 (result.stage.subject == "model" || result.stage.subject == "character" ||
+                  result.stage.subject == "stage")) {
+            const auto separator = value.find(':');
+            const auto asset = value.substr(0, separator);
+            if (!core::AssetId::create(asset) ||
+                (separator != std::string::npos && separator + 1 == value.size()))
+                usage("Expected --vrma <asset-id>[:<clip-name>].");
+            result.stage.vrma = value;
+            result.input_owners.insert("assets/" + asset);
+        } else if (flag == "--target-node" && result.stage.subject == "stage")
+            result.stage.target_node = value;
         else if (flag == "--sample" && result.stage.subject == "text-style")
             result.stage.sample_text = value;
         else if (flag == "--shape" && result.stage.subject == "material") {
@@ -134,6 +150,8 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
     }
     if (!result.status && (result.output.empty() || result.output.extension() != ".png"))
         usage("render requires --output with a .png extension.");
+    if (result.stage.target_node && !result.stage.gaze_target && !result.stage.vrma)
+        usage("--target-node requires --gaze-target or --vrma.");
     return result;
 }
 
@@ -848,8 +866,9 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                      {"timeoutMs", options.timeout_ms},
                      {"sourceRevision", value.source_revision},
                      {"subject",
-                      options.stage.subject == "model" ? "stage" : options.stage.subject},
-                     {"id", options.stage.id},
+                      options.stage.subject == "stage" && value.request_wire.at("kind") == "room-preview"
+                           ? "room" : options.stage.subject == "model" ? "stage" : options.stage.subject},
+                     {"id", value.request_wire.at("recordId")},
                      {"locale", value.locale},
                      {"timeMs", options.stage.time_ms},
                      {"width", value.width},
@@ -915,6 +934,12 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
         add("--expression", *options.stage.character_expression);
     if (options.stage.character_appearance)
         add("--appearance", *options.stage.character_appearance);
+    if (options.stage.gaze_target)
+        add("--gaze-target", *options.stage.gaze_target);
+    if (options.stage.vrma)
+        add("--vrma", *options.stage.vrma);
+    if (options.stage.target_node)
+        add("--target-node", *options.stage.target_node);
     if (options.stage.sample_text)
         add("--sample", *options.stage.sample_text);
     if (options.stage.subject == "material")

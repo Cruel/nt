@@ -89,6 +89,107 @@ beforeEach(() => {
 });
 
 describe('Model Asset Inspector', () => {
+  it('displays native humanoid metadata and auditions expressions, VRMA and springs without commands', async () => {
+    const project = createAuthoringProject();
+    for (const [id, path] of [
+      ['cabinet', 'avatar.vrm'],
+      ['dance', 'dance.vrma'],
+      ['ordinary', 'ordinary.glb'],
+    ] as const) {
+      project.assets[id] = {
+        id,
+        label: id,
+        data: {
+          kind: 'model',
+          source: { type: 'project-file', path: 'assets/models/' + path },
+          aliases: [],
+          imageMetadata: null,
+        },
+      };
+    }
+    const fixture = admitNativeRendererCommandFixture(project);
+    const avatar = {
+      ...metadata,
+      humanoid: { bones: { hips: 0 }, restHipsHeight: 1 },
+      meta: {
+        name: 'Avatar',
+        version: '1',
+        authors: ['Artist'],
+        licenseUrl: 'https://example.com/license',
+        allowRedistribution: false,
+        thumbnailImage: 0,
+        thumbnailDataUrl:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+      },
+      expressions: [
+        {
+          name: 'happy',
+          isBinary: false,
+          morphBindCount: 1,
+          colorBindCount: 0,
+          textureBindCount: 0,
+        },
+      ],
+      springBones: {
+        springCount: 1,
+        jointCount: 1,
+        colliderCount: 0,
+        colliderGroupCount: 0,
+        interactionCount: 0,
+      },
+    };
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async (_session: string, _revision: number, id: string) => ({
+        ok: true,
+        diagnostics: [],
+        model:
+          id === 'cabinet'
+            ? avatar
+            : id === 'dance'
+              ? {
+                  ...metadata,
+                  animationOnly: true,
+                  vrmaClips: [
+                    { name: 'Dance', durationSeconds: 2, hasBoneTracks: true, expressions: [] },
+                  ],
+                }
+              : metadata,
+      })),
+    });
+    render(<InspectorFixture />);
+    await screen.findByText('Humanoid Rig (1/55 bones)');
+    expect(screen.getByText('head · Required · Unmapped')).toBeInTheDocument();
+    expect(screen.getByText('leftEye · Optional · Unmapped')).toBeInTheDocument();
+    expect(screen.getByText('Artist')).toBeInTheDocument();
+    expect(screen.getByAltText('VRM avatar thumbnail')).toHaveAttribute(
+      'src',
+      avatar.meta.thumbnailDataUrl,
+    );
+    expect(screen.getByText('allowRedistribution').nextElementSibling).toHaveTextContent('No');
+    fireEvent.click(screen.getByText('Audition controls'));
+    const read = () => JSON.parse(screen.getByTestId('model-preview-inputs').textContent!);
+    await screen.findByRole('option', { name: 'dance · Dance' });
+    fireEvent.change(screen.getByLabelText('Expression: happy'), { target: { value: '0.7' } });
+    fireEvent.change(screen.getByLabelText('SpringBone preview'), { target: { value: 'live' } });
+    fireEvent.change(screen.getByLabelText('External VRMA clip'), {
+      target: { value: JSON.stringify({ assetId: 'dance', clip: 'Dance' }) },
+    });
+    expect(read()).toMatchObject({
+      expressionWeights: { happy: 0.7 },
+      springBonePreview: 'live',
+      externalVrma: { assetId: 'dance', clip: 'Dance' },
+      clipIndex: null,
+    });
+    fireEvent.change(screen.getByLabelText('Add initial clip'), { target: { value: 'Open' } });
+    expect(read()).not.toHaveProperty('externalVrma');
+    expect(read().layers).toMatchObject([{ clip: 'Open', layer: 0 }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset audition' }));
+    expect(read()).not.toHaveProperty('expressionWeights');
+    expect(read()).not.toHaveProperty('springBonePreview');
+    expect(fixture.patch).not.toHaveBeenCalled();
+    expect(fixture.save).not.toHaveBeenCalled();
+  });
   it('auditions native morph, visibility and layered crossfade inputs without editing the Asset', async () => {
     const project = createAuthoringProject();
     project.assets.cabinet = {

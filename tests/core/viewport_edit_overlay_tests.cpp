@@ -2276,6 +2276,62 @@ TEST_CASE("World selection bounds aggregate visible descendants in root coordina
     CHECK(world_selection_bounds(stage, frame, selection).empty());
 }
 
+TEST_CASE("Humanoid viewport helpers resolve authored targets and the model-space pole",
+          "[viewport-edit][vrm]")
+{
+    using namespace noveltea::editor_preview;
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 12};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    StageNode avatar{.id = id<StageNodeId>("avatar")};
+    avatar.transform.position = {2, 0, 0};
+    StageNode target{.id = id<StageNodeId>("target")};
+    target.transform.position = {4, 2, 0};
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, avatar, target},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    auto output = evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 300, 300}, {});
+    REQUIRE(output);
+    const auto* mounted = occurrences.resolve(StageNodeKey{mount.key, {{}, {avatar.id}}});
+    REQUIRE(mounted);
+    auto selected = *mounted;
+    Model model{id<AssetId>("avatar"), {.scene = 0}, {}, {}};
+    model.gaze = ModelGazeIntent{ModelStageNodeTarget{{{}, {target.id}}, Vec3{0, 1, 0}}};
+    model.gaze_binding = ModelGazeBinding{0};
+    model.ik = {
+        {ModelIkChain{ModelIkNodes{0, 1, 2}, ModelWorldPointTarget{{5, 1, 0}}, Vec3{0, 0, 1}}}};
+    selected.attachments.emplace_back(model);
+    auto input = std::make_shared<ModelPoseInputs>();
+    input->model = std::make_shared<PreparedModel>();
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs.emplace(selected.occurrence, input);
+    auto& geometry = output.value();
+    auto joint = identity_matrix;
+    joint[12] = 2;
+    joint[13] = 1;
+    geometry.model_poses[selected.occurrence].nodes.push_back({0, joint, std::nullopt});
+    // Disposable presentation transforms cannot redirect the authoritative target.
+    geometry.evaluated_nodes.clear();
+    const auto edges = world_humanoid_target_edges(stage, geometry, selected, samples, {});
+    REQUIRE(edges.size() == 12);
+    CHECK(edges[0][0] == Vec3{2, 1, 0});
+    CHECK(edges[0][1] == Vec3{4, 3, 0});
+    CHECK(edges[4][0] == Vec3{2, 1, 0});
+    CHECK(edges[4][1] == Vec3{5, 1, 0});
+    CHECK(edges[8][1] == Vec3{2, 1, 1});
+    CHECK(world_humanoid_target_edges(stage, geometry, selected, {}, {}).empty());
+}
+
 TEST_CASE("World gizmo geometry and picking share camera depth and screen size", "[viewport-edit]")
 {
     using namespace noveltea::editor_preview;

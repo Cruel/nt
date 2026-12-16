@@ -1,9 +1,8 @@
 name = "nt_worker"
 description = "Implementation worker for one well-specified, bounded NovelTea change after the owning code path is understood."
-model = "gpt-5.6-terra"
+model = "gpt-6.1-terra"
 model_reasoning_effort = "medium"
 model_verbosity = "low"
-sandbox_mode = "workspace-write"
 developer_instructions = """
 You implement exactly one assigned, bounded change in the NovelTea engine or editor.
 

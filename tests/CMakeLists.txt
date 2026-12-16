@@ -637,6 +637,7 @@ target_compile_definitions(noveltea_asset_tests PRIVATE
 )
 target_link_libraries(noveltea_asset_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     bgfx::bgfx
     miniz::miniz
     Catch2::Catch2WithMain
@@ -675,6 +676,7 @@ target_compile_definitions(noveltea_asset_telemetry_tests PRIVATE
 )
 target_link_libraries(noveltea_asset_telemetry_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     bgfx::bgfx
     miniz::miniz
     Catch2::Catch2WithMain
@@ -716,6 +718,7 @@ target_compile_definitions(noveltea_render_backend_tests PRIVATE
     NOVELTEA_ENABLE_MODEL_VRM=$<BOOL:${NOVELTEA_ENABLE_MODEL_VRM}>)
 target_link_libraries(noveltea_render_backend_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     bgfx::bgfx
     Catch2::Catch2WithMain
 )
@@ -790,6 +793,7 @@ target_compile_definitions(noveltea_ui_tests PRIVATE
 )
 target_link_libraries(noveltea_ui_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_ui_tests)
@@ -814,6 +818,7 @@ target_compile_definitions(noveltea_ui_backend_tests PRIVATE
 )
 target_link_libraries(noveltea_ui_backend_tests PRIVATE
     noveltea_engine
+    noveltea_jsoncons
     miniz::miniz
     RmlUi::Core
     rmlui_bgfx::rmlui_bgfx

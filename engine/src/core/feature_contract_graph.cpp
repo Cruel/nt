@@ -155,10 +155,11 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                             : feature.ozz_clip_count > 0;
                     entry.edges.insert(feature.asset);
                     entry.requires_model_ozz |=
-                        !feature.ik.empty() ||
+                        !feature.ik.empty() || feature.gaze_binding.has_value() ||
                         (feature.gaze &&
                          !std::holds_alternative<ModelGazeNone>(feature.gaze->target));
                     entry.requires_model_vrm |= !feature.ik.empty() || feature.gaze.has_value() ||
+                                                feature.gaze_binding.has_value() ||
                                                 !feature.expression_weights.empty();
                     for (const auto& clip : feature.initial_clips)
                         if (clip.clip_asset) {
@@ -172,6 +173,13 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                                         !found->second[clip.clip].channels.empty();
                             }
                         }
+                    if (feature.character) {
+                        for (const auto& clip : feature.character->clips)
+                            if (clip.clip_asset)
+                                entry.edges.insert(*clip.clip_asset);
+                        entry.edges.insert(feature.character->gesture_libraries.begin(),
+                                           feature.character->gesture_libraries.end());
+                    }
                     for (const auto& [slot, image] : feature.textures) {
                         (void)slot;
                         entry.edges.insert(image);
@@ -656,6 +664,13 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         if (!profile.model)
             return edges;
         edges.emplace(profile.model->asset);
+        for (const auto& pose : profile.poses)
+            if (pose.model && pose.model->clip_asset)
+                edges.emplace(*pose.model->clip_asset);
+        for (const auto& idle : character.idles)
+            for (const auto& mapping : idle.profiles)
+                if (mapping.profile_id == profile.id && mapping.clip.clip_asset)
+                    edges.emplace(*mapping.clip.clip_asset);
         const auto append_materials = [&](const compiled::CharacterModelMaterials& materials) {
             for (const auto& [slot, app] : materials) {
                 (void)slot;
@@ -667,8 +682,11 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         append_materials(profile.model->material_overrides);
         const auto append_overrides = [&](const auto& semantic) {
             for (const auto& mapping : semantic.profiles)
-                if (mapping.profile_id == profile.id && mapping.model)
+                if (mapping.profile_id == profile.id && mapping.model) {
                     append_materials(mapping.model->material_overrides);
+                    if (mapping.model->clip_asset)
+                        edges.emplace(*mapping.model->clip_asset);
+                }
         };
         for (const auto& expression : character.expressions)
             append_overrides(expression);
@@ -676,17 +694,32 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             append_overrides(appearance);
         for (const auto& gesture : character.gestures)
             for (const auto& mapping : gesture.profiles)
-                if (mapping.profile_id == profile.id)
+                if (mapping.profile_id == profile.id) {
+                    if (mapping.model_clip && mapping.model_clip->clip_asset)
+                        edges.emplace(*mapping.model_clip->clip_asset);
                     for (const auto& cue : mapping.cues)
                         if (const auto* audio =
                                 std::get_if<compiled::CharacterAudioGestureCue>(&cue))
                             edges.emplace(audio->asset);
+                }
         return edges;
+    };
+    const auto character_humanoid_features = [](Node& entry,
+                                                const compiled::CharacterModelProfile& profile) {
+        const bool gaze =
+            profile.gaze && !std::holds_alternative<ModelGazeNone>(profile.gaze->target);
+        const bool rig = gaze || profile.gaze_binding || !profile.ik.empty();
+        entry.requires_model_vrm |= rig || profile.spring_wind.has_value();
+        entry.requires_model_ozz |= rig;
     };
     const auto append_character_roots = [&](const compiled::CharacterDefinition& character) {
         for (const auto& profile : character.profiles) {
             const auto edges = character_profile_edges(character, profile);
             declared.insert(declared.end(), edges.begin(), edges.end());
+            if (profile.model)
+                if (const auto resource = graph.m_nodes.find(profile.model->asset);
+                    resource != graph.m_nodes.end())
+                    character_humanoid_features(resource->second, *profile.model);
         }
     };
     for (const auto& character : characters)
@@ -709,6 +742,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 continue;
             const auto edges = character_profile_edges(*character, *profile);
             entry.edges.insert(edges.begin(), edges.end());
+            if (profile->model)
+                character_humanoid_features(entry, *profile->model);
         }
     };
 
@@ -742,6 +777,21 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             }
             collect_node(entry, node, node.transform, graph.m_animation_mask_images,
                          graph.m_text_icon_assets);
+            // Declared external libraries are package dependencies, not
+            // mounted readiness dependencies until an actual clip is played.
+            for (const auto& attachment : node.attachments)
+                if (const auto* model = std::get_if<Model>(&attachment);
+                    model && model->playback_catalog)
+                    for (const auto& asset : model->playback_catalog->external_clip_dependencies) {
+                        const auto clips = model->playback_catalog->external_clips.find(asset);
+                        if (clips == model->playback_catalog->external_clips.end())
+                            return graph_error<void>("model.selection_invalid",
+                                                     "Missing declared external clip catalog.");
+                        entry.edges.insert(asset);
+                        entry.requires_model_vrm = true;
+                        entry.requires_model_ozz |= std::ranges::any_of(
+                            clips->second, [](const auto& clip) { return !clip.channels.empty(); });
+                    }
             auto children = self(self, entry, node.children, depth + 1, owner, owner_code);
             if (!children)
                 return children;
@@ -1361,6 +1411,21 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
         for (const auto& node : stage.nodes) {
             collect_node(effective, node, node.authored_transform, m_animation_mask_images,
                          m_text_icon_assets);
+            if (const auto playback = snapshot.model_playback.find(node.key);
+                playback != snapshot.model_playback.end()) {
+                const auto collect_clip = [&](const ModelClipEntry& entry) {
+                    if (entry.request.clip_asset) {
+                        effective.edges.insert(*entry.request.clip_asset);
+                        effective.requires_model_vrm = true;
+                        effective.requires_model_ozz |= !entry.definition.channels.empty();
+                    }
+                };
+                for (const auto& [id, entry] : playback->second.entries())
+                    collect_clip(entry);
+                for (const auto& [id, fade] : playback->second.crossfades())
+                    for (const auto& entry : fade.outgoing)
+                        collect_clip(entry);
+            }
             if (const auto desired = snapshot.desired_motion.find(node.key);
                 desired != snapshot.desired_motion.end()) {
                 if (const auto* binding = std::get_if<BoundStageNodeMotion>(&desired->second);

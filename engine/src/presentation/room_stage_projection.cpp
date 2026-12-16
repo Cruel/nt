@@ -1161,6 +1161,11 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                         for (auto& attachment : node.attachments)
                                             if (auto* light = std::get_if<Light>(&attachment))
                                                 *light = *fields->second.light;
+                                    if (fields->second.model)
+                                        for (auto& attachment : node.attachments)
+                                            if (auto* model = std::get_if<Model>(&attachment);
+                                                model && !model->character)
+                                                *model = *fields->second.model;
                                 }
                                 self(self, node.children, std::move(path));
                             }

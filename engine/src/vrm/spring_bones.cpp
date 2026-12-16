@@ -355,13 +355,6 @@ std::optional<SpringFrame> SpringSimulation::advance(const PreparedModel& model,
         return std::nullopt;
     if (plan->segments.empty())
         return SpringFrame{std::move(pose->local)};
-    auto next = *this;
-    if (dt == 0) {
-        if (!evaluate_tails(model, *plan, *pose, next.previous_tails_, next.current_tails_, {},
-                            false))
-            return std::nullopt;
-        return SpringFrame{std::move(pose->local)};
-    }
     const auto previous_root = local_matrix(previous_root_);
     if (!previous_root)
         return std::nullopt;
@@ -373,6 +366,13 @@ std::optional<SpringFrame> SpringSimulation::advance(const PreparedModel& model,
         if (!reset(model, upstream, model_to_world))
             return std::nullopt;
         return SpringFrame{{upstream.begin(), upstream.end()}, 0, true};
+    }
+    auto next = *this;
+    if (dt == 0) {
+        if (!evaluate_tails(model, *plan, *pose, next.previous_tails_, next.current_tails_, {},
+                            false))
+            return std::nullopt;
+        return SpringFrame{std::move(pose->local)};
     }
     const double elapsed = std::min(dt, max_frame_seconds);
     const double available = remainder_ + elapsed;

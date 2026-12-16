@@ -367,9 +367,13 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
             return;
         if (character.contains("expressions"))
             for (auto& expression : character.at("expressions").array_range())
-                for (auto& mapping : expression.at("profiles").array_range())
+                for (auto& mapping : expression.at("profiles").array_range()) {
                     if (!mapping.contains("layers") && field_or(mapping, "fadeMs", 0u) == 0)
                         mapping.erase("fadeMs");
+                    if (mapping.contains("expressionWeights") &&
+                        mapping.at("expressionWeights").empty())
+                        mapping.erase("expressionWeights");
+                }
         if (character.contains("gestures"))
             for (auto& gesture : character.at("gestures").array_range())
                 for (auto& mapping : gesture.at("profiles").array_range()) {
@@ -398,6 +402,25 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     profile.erase("castShadows");
                 if (field_or(profile, "receiveShadows", true))
                     profile.erase("receiveShadows");
+                // Explicit none suppresses a VRMA lookAt track; absence lets it play.
+                if (profile.contains("gaze"))
+                    profile.at("gaze").erase("smoothMs");
+                if (profile.contains("ik")) {
+                    for (auto& chain : profile.at("ik").array_range()) {
+                        chain.erase("smoothMs");
+                        if (field_or(chain, "weight", 1.0) == 1.0)
+                            chain.erase("weight");
+                        if (field_or(chain, "twistAngleDeg", 0.0) == 0.0)
+                            chain.erase("twistAngleDeg");
+                        if (field_or(chain, "soften", 1.0) == 1.0)
+                            chain.erase("soften");
+                    }
+                    if (profile.at("ik").empty())
+                        profile.erase("ik");
+                }
+                if (profile.contains("springWind") &&
+                    profile.at("springWind") == Json::array({0, 0, 0}))
+                    profile.erase("springWind");
                 for (auto& pose : profile.at("poses").array_range()) {
                     if (field_or(pose, "loopMode", "loop") == "loop")
                         pose.erase("loopMode");

@@ -525,11 +525,14 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result.merge_or_update(
             static_cast<const Json&>(material_application(optional(step, "materialApplication"))));
     } else if (type == "model-playback") {
-        result.merge_or_update(static_cast<const Json&>(
-            fields(step, {"owner",       "target",  "action",  "clip",    "loopMode", "clock",
-                          "rate",        "paused",  "replace", "seconds", "node",     "transform",
-                          "additive",    "layer",   "mode",    "weight",  "mask",     "morphTarget",
-                          "morphWeight", "visible", "fadeMs"})));
+        result.merge_or_update(static_cast<const Json&>(fields(
+            step, {"owner",  "target",    "action",      "clip",        "loopMode",
+                   "clock",  "rate",      "paused",      "replace",     "seconds",
+                   "node",   "transform", "additive",    "layer",       "mode",
+                   "weight", "mask",      "morphTarget", "morphWeight", "visible",
+                   "fadeMs", "gaze",      "ik",          "expression",  "expressionWeight"})));
+        if (step.contains("clipAsset"))
+            result["clipAsset"] = ref(step.at("clipAsset"), "asset");
         if (json_access::value_or(result, "fadeMs", 0u) == 0)
             result.erase("fadeMs");
     } else if (type == "set-stage-light") {
