@@ -53,7 +53,9 @@ Use [Build and Verify](../build/BUILD_AND_VERIFY.md) for commands and test tiers
   not incidental source text or command syntax; do not restate an implementation as presence/absence
   checks when the behavior can be exercised through a semantic seam.
 - Keep ordinary implementation work focused on directly affected tests. Unrelated test cleanup
-  belongs in a separately scoped audit or follow-up.
+  belongs in a separately scoped audit or follow-up; use `/noveltea-test-audit`
+  (`.agents/skills/noveltea-test-audit/`) for write-time test gating, focused audits, and
+  whole-subsystem pruning campaigns.
 - Use targeted CTest selections or the quick native tier for ordinary development. Do not
   repeat an exhaustive certification matrix on every implementation slice; run the regression
   and optimized certification tiers at their owning integration boundary, according to

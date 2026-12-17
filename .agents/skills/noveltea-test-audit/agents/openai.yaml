@@ -1,0 +1,5 @@
+interface:
+  display_name: "NovelTea Test Audit"
+  short_description: "Gate, audit, and prune tests and certification suites"
+policy:
+  allow_implicit_invocation: false
