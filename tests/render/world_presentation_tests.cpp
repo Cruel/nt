@@ -2171,6 +2171,201 @@ TEST_CASE("Focused Model auditions crossfade across publications and scrub witho
     CHECK(weight() == Catch::Approx(1));
 }
 
+TEST_CASE("Focused Stage in-place reconciliation preserves live VRM playback, springs, damping "
+          "and resamples fixed time",
+          "[vrm][focused-preview][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/vrm-live/model.ntpm";
+    asset.model.scenes = {{"Scene", {0}}};
+    asset.model.nodes.resize(4);
+    asset.model.nodes[0].name = "root";
+    asset.model.nodes[1].name = "head";
+    asset.model.nodes[2].name = "hair_root";
+    asset.model.nodes[3].name = "hair_tip";
+    asset.model.nodes[0].children = {1, 2};
+    asset.model.nodes[2].children = {3};
+    for (auto& node : asset.model.nodes)
+        node.rest_trs = Transform{};
+    asset.model.nodes[3].rest_trs->position = {0, -.5f, 0};
+    asset.model.nodes[3].local = *local_matrix(*asset.model.nodes[3].rest_trs);
+    asset.model.nodes[0].mesh = 0;
+    asset.model.nodes[3].mesh = 0;
+
+    auto& vrm = asset.model.vrm.emplace();
+    vrm.humanoid.bones.emplace("head", PreparedHumanoidBone{1, {}, {}});
+    vrm.expressions["happy"].morph_binds.push_back({0, 1, 1});
+
+    auto& spring = asset.model.spring_bones.emplace().springs.emplace_back();
+    spring.joints = {{.node = 2,
+                      .stiffness = 0,
+                      .gravity_power = 0,
+                      .gravity_direction = {1, 0, 0},
+                      .drag_force = .5f},
+                     {.node = 3}};
+
+    PreparedModelPrimitive primitive{.material = std::nullopt};
+    primitive.vertices = {{{-.1f, -.1f, 0}}, {{.1f, -.1f, 0}}, {{0, .1f, 0}}};
+    primitive.indices = {0, 1, 2};
+    primitive.morph_deltas = {{{2, {0, .2f, 0}}}, {{2, {0, .3f, 0}}}};
+    asset.model.meshes.push_back({{primitive}, {{"mouth", 0}, {"smile", 0}}});
+    asset.model.clips = {{std::byte{0}}};
+    asset.morph_tracks = {{{0, 0, ModelMorphInterpolation::Linear, {{0, 0}, {1, 1}}}}};
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    asset.buffers = {{{10, 12}}};
+    asset.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
+
+    Model model{id<AssetId>("vrm-live"), {.scene = 0}, {}, {}};
+    model.active_node_count = 4;
+    model.ozz_clip_count = 1;
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{1, {}, {{0, 0}}}}, {}, {true, true, true, true}};
+    model.playback_catalog->parents =
+        std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 0, 2};
+    model.playback_catalog->morph_channels = {{0, 0}, {0, 1}};
+    model.playback_catalog->morph_keys = {{"mouth", {{0, 0}}}, {"smile", {{0, 1}}}};
+    model.playback_catalog->vrm_expression_keys = std::set<std::string>{"happy"};
+    model.playback_catalog->blocked_tracking_nodes = {2, 3};
+    model.node_keys = {{"root", 0}, {"head", 1}, {"hair_root", 2}, {"hair_tip", 3}};
+    model.initial_clips = {{.clip = 0, .loop = MotionTrackLoop::Loop, .layer = 0}};
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{2, 1, -2}}, 200};
+    model.expression_weights = {{"happy", 0.2}};
+
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode avatar{.id = id<StageNodeId>("avatar")};
+    avatar.transform.position = {0, 0, -4};
+
+    const auto stage = id<StageId>("world");
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const StageMount mount{{owner, id<StageMountSlotId>("world")}, stage};
+    StageOccurrences occurrences;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+
+    const auto make_snapshot = [&](std::uint64_t revision) {
+        avatar.attachments = {model};
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage, Stage{stage,
+                                                StageSpace::World3D,
+                                                {camera, avatar},
+                                                {{{{}, {camera.id}}, ViewportOutput{}}}});
+        definitions.stages.at(stage).spring_wind = {2, 0, 0};
+        REQUIRE(occurrences.recompose(definitions, {mount}));
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        return snapshot;
+    };
+    const auto morph_weight = [&](std::uint32_t target) {
+        const auto& commands =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content).commands;
+        REQUIRE_FALSE(commands.empty());
+        const auto& command = commands.front();
+        REQUIRE(command.model);
+        const auto found = command.model->morph_weights.find(target);
+        return found == command.model->morph_weights.end() ? 0.0f : found->second;
+    };
+    const auto hair_tip_world = [&] {
+        const auto& draws = backend.frame()->outputs.front().world->geometry.draws;
+        REQUIRE(draws.size() == 2);
+        return draws[1].world;
+    };
+    const auto tick = [&](auto time) {
+        backend.realize(
+            RuntimeClockUpdate{.unscaled_presentation_time = time, .gameplay_time = time});
+        CHECK(backend.take_diagnostics().empty());
+    };
+
+    // Initial focused publication with live spring preview enabled.
+    auto initial = make_snapshot(1);
+    auto prepared = backend.prepare_replacement(resources, initial, {100, 100}, {}, std::nullopt,
+                                                std::nullopt, std::nullopt, true);
+    REQUIRE(prepared);
+    backend.adopt_replacement(*prepared.value());
+    const auto avatar_occurrence = backend.frame()->snapshot->stages.front().nodes[1].occurrence;
+    const auto rest_hair = hair_tip_world();
+
+    backend.set_focused_model_live(true);
+    tick(0ms);
+    tick(100ms);
+    const auto live_hair = hair_tip_world();
+    CHECK(live_hair != rest_hair);
+    CHECK(live_hair[12] > rest_hair[12]);
+    CHECK(morph_weight(0) == Catch::Approx(0.1f));
+    CHECK(morph_weight(1) == Catch::Approx(0.2f));
+    REQUIRE(backend.frame()->focused_model_playbacks.contains(avatar_occurrence));
+    const auto playback_start =
+        backend.frame()->focused_model_playbacks.at(avatar_occurrence).gameplay_start;
+    REQUIRE(playback_start.has_value());
+    CHECK(*playback_start == 0ms);
+    REQUIRE(backend.frame()->model_springs.contains(avatar_occurrence));
+    REQUIRE(backend.frame()->model_damping.contains(avatar_occurrence));
+
+    // In-place VRM expression + morph edit preserves generation, occurrence,
+    // clip epoch, spring physics, and damping state.
+    const auto live_generation = backend.generation();
+    const auto live_rebuilds = backend.rebuild_counts().first;
+    model.expression_weights["happy"] = 0.85;
+    model.morph_weights["mouth"] = 0.4;
+    auto updated = make_snapshot(2);
+    REQUIRE(backend.reconcile_focused_in_place(updated, {100, 100}));
+    CHECK(backend.generation() == live_generation);
+    CHECK(backend.rebuild_counts().first == live_rebuilds);
+    CHECK(backend.frame()->snapshot->stages.front().nodes[1].occurrence == avatar_occurrence);
+    REQUIRE(backend.frame()->focused_model_playbacks.contains(avatar_occurrence));
+    CHECK(backend.frame()->focused_model_playbacks.at(avatar_occurrence).gameplay_start ==
+          playback_start);
+    CHECK(backend.frame()->model_springs.contains(avatar_occurrence));
+    CHECK(backend.frame()->model_damping.contains(avatar_occurrence));
+    CHECK(hair_tip_world() == live_hair);
+    CHECK(morph_weight(0) == Catch::Approx(0.4f));
+    CHECK(morph_weight(1) == Catch::Approx(0.85f));
+
+    // Subsequent live ticks keep advancing from the preserved epoch and spring velocity.
+    tick(200ms);
+    CHECK(hair_tip_world()[12] > live_hair[12]);
+    CHECK(morph_weight(1) == Catch::Approx(0.85f));
+
+    // Rejected admission fails closed and leaves committed frame, revision, and generation intact.
+    const auto* retained_frame = backend.frame();
+    model.expression_weights["happy"] = 0.1;
+    auto rejected = make_snapshot(3);
+    CHECK_FALSE(backend.reconcile_focused_in_place(rejected, {100, 100}, [](const auto&) {
+        return Result<void, Diagnostics>::failure(
+            {{"test.rejected", "Injected focused admission failure"}});
+    }));
+    CHECK(backend.frame() == retained_frame);
+    CHECK(backend.generation() == live_generation);
+    CHECK(backend.revision() == PresentationSnapshotRevision::from_number(2));
+    CHECK(morph_weight(1) == Catch::Approx(0.85f));
+
+    // Fixed-sample in-place edit re-samples clips and applies the new expression at the
+    // parked timestamp without replacing the backend or bumping generation.
+    model.morph_weights.clear();
+    model.expression_weights["happy"] = 0.5;
+    auto cleared_morph = make_snapshot(4);
+    REQUIRE(backend.reconcile_focused_in_place(cleared_morph, {100, 100}));
+    REQUIRE(backend.set_focused_preview_sample_time(500));
+    REQUIRE(backend.fixed_clock() != nullptr);
+    CHECK(morph_weight(0) == Catch::Approx(0.5f));
+    CHECK(morph_weight(1) == Catch::Approx(0.5f));
+    model.expression_weights["happy"] = 0.9;
+    auto fixed_edit = make_snapshot(5);
+    REQUIRE(backend.reconcile_focused_in_place(fixed_edit, {100, 100}));
+    CHECK(backend.generation() == live_generation);
+    REQUIRE(backend.fixed_clock() != nullptr);
+    CHECK(backend.fixed_clock()->gameplay_time == 500ms);
+    CHECK(morph_weight(0) == Catch::Approx(0.5f));
+    CHECK(morph_weight(1) == Catch::Approx(0.9f));
+}
+
 TEST_CASE("Model Character clip removal fades across runtime publications",
           "[character][stage-backend]")
 {

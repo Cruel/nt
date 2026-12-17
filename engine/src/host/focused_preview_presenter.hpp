@@ -14,8 +14,10 @@
 #include "noveltea/world_presentation.hpp"
 
 #include <functional>
+#include <array>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace noveltea {
@@ -173,6 +175,15 @@ private:
         std::optional<FocusedCharacterAudition> character_audition;
         std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus> hotspot_focus;
         bool static_only = false;
+        std::set<assets::AssetCacheKey> leased_asset_keys;
+        std::string stage_resource_signature;
+        std::vector<core::editor::FocusedEditorManifestProjection> manifest_resources;
+        std::string manifest_resource_revision;
+        std::uint64_t leased_source_generation = 0;
+        bool has_mounted_layouts = false;
+        std::array<bool, 4> adapter_flags{};
+        std::map<core::StageNodeKey, std::vector<core::StageControllerAttachment>>
+            controller_attachments;
         std::optional<core::editor::TypedFocusedControllerResources> controllers;
         std::map<core::AssetId, std::string> controller_audio_paths;
         std::uint64_t controller_request_seq = 0;
@@ -253,7 +264,8 @@ private:
         const core::editor::TypedEditorStagePreviewDocument& document,
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts,
         std::optional<core::RoomId> room = std::nullopt,
-        std::optional<core::StageOccurrences> projected = std::nullopt);
+        std::optional<core::StageOccurrences> projected = std::nullopt,
+        bool defer_script_environment = false);
     void release_state(FocusedState& state) noexcept;
     void
     supersede_candidate(std::unique_ptr<assets::MandatoryAssetRequestGroup>* handoff = nullptr);

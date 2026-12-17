@@ -3857,6 +3857,17 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
                                                      room_stack);
 }
 
+std::string focused_stage_resource_signature(std::string_view data_text)
+{
+    auto parsed = json_access::parse(data_text);
+    if (!parsed || !parsed->is_object())
+        return {};
+    auto document = std::move(parsed).value();
+    document.erase("stages");
+    document.erase("compositions");
+    return json_access::dump(document);
+}
+
 Result<FocusedResourceCatalog, Diagnostics>
 decode_focused_resource_catalog_text(std::string_view data_text,
                                      const FocusedEditorDocumentLimits& limits)

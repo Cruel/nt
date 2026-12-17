@@ -2318,6 +2318,38 @@ StagePresentationBackend::snapshot(core::PresentationSnapshotRevision revision) 
     return found == m_snapshots.end() ? nullptr : &found->second;
 }
 
+namespace {
+
+void seed_fixed_sample_frame(RealizedStageFrame& frame, std::uint64_t sample_time_ms)
+{
+    frame.focused_model_sample_clips = true;
+    for (auto& [_, text] : frame.texts)
+        if (text.preview_pages) {
+            text.preview_playback.seek(text.preview_pages->pacing, sample_time_ms);
+            text.layout = text.preview_pages->layouts[text.preview_playback.page];
+        }
+    seed_fixed_sprite_epochs(frame.sprites);
+    for (auto& [_, motion] : frame.ambient_motions)
+        motion.started_at = std::chrono::microseconds{0};
+    for (auto& [_, playback] : frame.focused_model_playbacks) {
+        playback.base.snap_humanoid_disposable();
+        playback.gameplay_start = playback.ambient_start = std::chrono::microseconds{0};
+    }
+    for (auto& [_, playback] : frame.character_model_playbacks) {
+        playback.playback.snap_humanoid_disposable();
+        playback.sampled_at = std::chrono::microseconds{0};
+    }
+    for (auto& output : frame.outputs)
+        for (auto& group : output.groups)
+            group.started_at = std::chrono::microseconds{0};
+    for (auto& [_, highlight] : frame.highlights)
+        highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
+    for (auto& [_, highlight] : frame.region_highlights)
+        highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
+}
+
+} // namespace
+
 core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
 StagePresentationBackend::prepare_replacement(
     SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
@@ -2356,30 +2388,7 @@ StagePresentationBackend::prepare_replacement(
         // The candidate seed already contains the requested media sample.
         // Establish deterministic epochs without seeking to time zero first.
         auto& frame = *candidate->m_frames.find(snapshot.revision)->second;
-        frame.focused_model_sample_clips = true;
-        for (auto& [_, text] : frame.texts)
-            if (text.preview_pages) {
-                text.preview_playback.seek(text.preview_pages->pacing, *sample_time_ms);
-                text.layout = text.preview_pages->layouts[text.preview_playback.page];
-            }
-        seed_fixed_sprite_epochs(frame.sprites);
-        for (auto& [_, motion] : frame.ambient_motions)
-            motion.started_at = std::chrono::microseconds{0};
-        for (auto& [_, playback] : frame.focused_model_playbacks) {
-            playback.base.snap_humanoid_disposable();
-            playback.gameplay_start = playback.ambient_start = std::chrono::microseconds{0};
-        }
-        for (auto& [_, playback] : frame.character_model_playbacks) {
-            playback.playback.snap_humanoid_disposable();
-            playback.sampled_at = std::chrono::microseconds{0};
-        }
-        for (auto& output : frame.outputs)
-            for (auto& group : output.groups)
-                group.started_at = std::chrono::microseconds{0};
-        for (auto& [_, highlight] : frame.highlights)
-            highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
-        for (auto& [_, highlight] : frame.region_highlights)
-            highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
+        seed_fixed_sample_frame(frame, *sample_time_ms);
         core::RuntimeClockUpdate clock;
         clock.gameplay_time = clock.unscaled_presentation_time =
             std::chrono::milliseconds(*sample_time_ms);
@@ -2545,6 +2554,87 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     ++m_retained_structure_rebuilds;
     const std::array retained{predecessor.value_or(revision), revision};
     retain_only(retained);
+}
+
+core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focused_in_place(
+    const core::RuntimePresentationSnapshot& snapshot, Size viewport, const Admission& admit)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* previous = frame();
+    if (!m_focused_replacement || !previous || !m_revision || m_resources_dirty ||
+        previous->viewport != viewport || !snapshot.stages || snapshot.revision == *m_revision ||
+        previous->snapshot->stages.size() != snapshot.stages->stages.size() ||
+        !std::ranges::equal(
+            previous->snapshot->stages, snapshot.stages->stages,
+            [](const core::MountedStage& old_stage, const core::MountedStage& new_stage) {
+                return old_stage.key == new_stage.key && old_stage.stage == new_stage.stage &&
+                       old_stage.space == new_stage.space;
+            }))
+        return Result::failure(
+            {{.code = "stage.focused_reconciliation_incompatible",
+              .message = "Focused Stage is not compatible with in-place publication."}});
+
+    auto prepared = prepare(snapshot.stages, viewport, snapshot.revision, previous, false,
+                            &snapshot, previous->workspace_viewport);
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    auto candidate_frame = std::move(prepared).value();
+    if (m_fixed_sample) {
+        if (!m_clock || m_clock->gameplay_time < std::chrono::microseconds{0})
+            return Result::failure(
+                {{.code = "stage.focused_reconciliation_incompatible",
+                  .message = "Fixed focused Stage sample clock is unavailable."}});
+        const auto sample_time_ms = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(m_clock->gameplay_time).count());
+        StagePresentationBackend sampler(m_resources, m_surfaces, m_depth_surfaces);
+        sampler.m_focused_replacement = true;
+        sampler.m_live_spring_preview = m_live_spring_preview;
+        sampler.m_focused_live_mode = m_focused_live_mode;
+        sampler.m_focused_model_live = m_focused_model_live;
+        sampler.m_model_preview_fades = m_model_preview_fades;
+        sampler.m_character_audition = m_character_audition;
+        sampler.m_character_audition_live = m_character_audition_live;
+        sampler.m_model_pointer = m_model_pointer;
+        sampler.m_controller_samples = m_controller_samples;
+        sampler.m_frames.emplace(snapshot.revision, candidate_frame);
+        sampler.m_snapshots.emplace(snapshot.revision, snapshot);
+        sampler.m_revision = snapshot.revision;
+        reset_character_speech(candidate_frame->sprites);
+        seed_fixed_sample_frame(*candidate_frame, sample_time_ms);
+        core::RuntimeClockUpdate clock;
+        clock.gameplay_time = clock.unscaled_presentation_time =
+            std::chrono::milliseconds(sample_time_ms);
+        sampler.realize(clock);
+        if (!fixed_sprite_sample_ready(candidate_frame->sprites, sample_time_ms))
+            return failure<void>("stage.preview_sample_unready",
+                                 "Fixed Stage video sample is not ready.");
+        auto diagnostics = std::exchange(sampler.m_diagnostics, {});
+        if (!diagnostics.empty())
+            return Result::failure(std::move(diagnostics));
+    } else {
+        reset_character_speech(candidate_frame->sprites);
+        if (std::ranges::any_of(candidate_frame->sprites, [](const auto& entry) {
+                return entry.second.speech_needs_rebuild;
+            }))
+            rebuild_batches(*candidate_frame, false);
+    }
+    if (admit) {
+        auto admitted = admit(*candidate_frame);
+        if (!admitted)
+            return Result::failure(std::move(admitted).error());
+    }
+    const auto predecessor = *m_revision;
+    m_frames.insert_or_assign(snapshot.revision, std::move(candidate_frame));
+    m_snapshots.insert_or_assign(snapshot.revision, snapshot);
+    m_revision = snapshot.revision;
+    if (!m_reactive.empty())
+        prune_reactive(*snapshot.stages);
+    m_resources_dirty = false;
+    m_input_sample.clear();
+    m_input_sample_resources.reset();
+    const std::array retained{predecessor, snapshot.revision};
+    retain_only(retained);
+    return Result::success();
 }
 
 const RealizedStageFrame*
