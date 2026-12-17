@@ -3979,15 +3979,21 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     REQUIRE(completions.back() == std::pair<std::string, std::string>{"layout-add", "applied"});
     CHECK(world_backend.generation() > after_mat_gen);
 
-    // 8. A same-manifest Stage space change is not an in-place reconciliation.
-    // It must take the asynchronous replacement path instead of being rejected.
+    // 8. A same-manifest Stage space change (starting from a committed Stage with no mounted
+    // layouts and an unchanged resource signature) must bypass in-place reconciliation via the
+    // mounted-Stage space guard and complete asynchronously instead of failing.
     document["layouts"] = jsoncons::json::array();
     document["stages"][0]["nodes"] = jsoncons::json::array();
-    document["stages"][0]["space"] = "canvas-2d";
+    REQUIRE(
+        presenter.apply(make_stage_request("layout-clear", 10, "rev-10", expanded_resources, 2)));
+    drain_async();
+    INFO(last_diagnostic);
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"layout-clear", "applied"});
     const auto before_space_gen = world_backend.generation();
     const auto completions_before_space = completions.size();
+    document["stages"][0]["space"] = "canvas-2d";
     REQUIRE(
-        presenter.apply(make_stage_request("space-change", 10, "rev-10", expanded_resources, 2)));
+        presenter.apply(make_stage_request("space-change", 11, "rev-11", expanded_resources, 2)));
     CHECK(completions.size() == completions_before_space);
     drain_async();
     INFO(last_diagnostic);

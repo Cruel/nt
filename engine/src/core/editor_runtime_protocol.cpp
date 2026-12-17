@@ -4218,8 +4218,20 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_patched_stage_previe
         return ResultType::failure(
             {error("editor_preview.transient_patch_invalid",
                    "Transient patch requires a bounded nonempty ops list.", "/ops")});
-    jsoncons::json patch = jsoncons::json::array();
-    patch.reserve(request.ops.size());
+    // Preserve the authored node hierarchy, including descendants of the target.
+    const auto node_identity = [](const auto& self, const jsoncons::json& node) -> jsoncons::json {
+        jsoncons::json identity = jsoncons::json::array();
+        if (const auto* id = json_access::member(node, "id"))
+            identity.push_back(*id);
+        if (const auto* children = json_access::member(node, "children");
+            children && children->is_array()) {
+            for (const auto& child : children->array_range())
+                identity.push_back(self(self, child));
+        }
+        return identity;
+    };
+    const auto original_identity = node_identity(node_identity, *target_node);
+
     for (std::size_t i = 0; i < request.ops.size(); ++i) {
         const auto& op = request.ops[i];
         if (!is_valid_transient_patch_pointer(op.path, limits.max_json_depth))
@@ -4237,14 +4249,31 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_patched_stage_previe
             jsoncons::json::object({{"op", transient_patch_op_name(op.op)}, {"path", op.path}});
         if (op.op != StageTransientPatchOpKind::Remove)
             entry.insert_or_assign("value", op.value);
-        patch.push_back(std::move(entry));
+        jsoncons::json patch = jsoncons::json::array();
+        patch.push_back(entry);
+        std::error_code patch_ec;
+        jsoncons::jsonpatch::apply_patch(*target_node, patch, patch_ec);
+        if (patch_ec && op.op == StageTransientPatchOpKind::Replace) {
+            // A missing object member may be authored by a replacement. Never
+            // convert an array replacement into an insertion.
+            const auto slash = op.path.rfind('/');
+            std::error_code parent_ec;
+            const auto& parent =
+                jsoncons::jsonpointer::get(*target_node, op.path.substr(0, slash), parent_ec);
+            if (!parent_ec && parent.is_object()) {
+                patch[0]["op"] = "add";
+                patch_ec.clear();
+                jsoncons::jsonpatch::apply_patch(*target_node, patch, patch_ec);
+            }
+        }
+        if (patch_ec)
+            return ResultType::failure(
+                {error("editor_preview.transient_patch_rejected",
+                       "Transient RFC 6902 patch could not be applied.", "/ops")});
     }
-    std::error_code patch_ec;
-    jsoncons::jsonpatch::apply_patch(*target_node, patch, patch_ec);
-    if (patch_ec)
-        return ResultType::failure(
-            {error("editor_preview.transient_patch_rejected",
-                   "Transient RFC 6902 patch could not be applied.", "/ops")});
+    if (node_identity(node_identity, *target_node) != original_identity)
+        return ResultType::failure({error("editor_preview.transient_patch_rejected",
+                                          "Transient patch changes node identity.", "/ops")});
     if (!validate_bounded_json_value(*target_node, limits))
         return ResultType::failure({error("editor_preview.transient_patch_invalid",
                                           "Patched Stage Node exceeds JSON bounds.", "/ops")});

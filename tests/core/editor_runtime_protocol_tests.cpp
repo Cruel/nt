@@ -2368,7 +2368,7 @@ TEST_CASE("Stage transient JSON Patch decodes, patches nested nodes, and fails c
                                        {"path", "/model/expressionWeights/happy"},
                                        {"value", 0.85}}),
                jsoncons::json::object(
-                   {{"op", "add"}, {"path", "/model/expressionWeights/blink"}, {"value", 0.5}}),
+                   {{"op", "replace"}, {"path", "/model/expressionWeights/blink"}, {"value", 0.5}}),
                jsoncons::json::object(
                    {{"op", "replace"}, {"path", "/model/morphWeights/brow~1left"}, {"value", 0.9}}),
                jsoncons::json::object(
@@ -2394,6 +2394,12 @@ TEST_CASE("Stage transient JSON Patch decodes, patches nested nodes, and fails c
     CHECK(model->expression_weights.at("blink") == 0.5);
     CHECK(model->morph_weights.at("brow/left") == 0.9);
     CHECK_FALSE(model->morph_weights.contains("smile"));
+
+    auto rename_child = decoded_patch.value();
+    rename_child.node_path.pop_back();
+    rename_child.ops = {
+        {StageTransientPatchOpKind::Replace, "/children/0/id", jsoncons::json("renamed")}};
+    CHECK_FALSE(decode_patched_stage_preview_document(base_json, rename_child, false));
 
     // Out-of-range expression weight fails compiled Stage validation.
     auto bad_range = decoded_patch.value();
