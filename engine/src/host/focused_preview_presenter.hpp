@@ -23,6 +23,12 @@
 namespace noveltea {
 class RuntimeUI;
 class AudioSystem;
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+namespace core::editor {
+struct StageTransientPatchRequest;
+struct StageTransientClearRequest;
+} // namespace core::editor
+#endif
 namespace host {
 
 enum class FocusedContentKind : std::uint8_t {
@@ -105,6 +111,12 @@ public:
     [[nodiscard]] bool apply(core::editor::FocusedEditorDocumentRequest request);
     [[nodiscard]] bool
     apply_transform_delta(const core::editor::StageTransformDeltaRequest& request);
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] bool
+    apply_stage_transient_patch(const core::editor::StageTransientPatchRequest& request);
+    [[nodiscard]] bool
+    clear_stage_transient_patch(const core::editor::StageTransientClearRequest& request);
+#endif
     [[nodiscard]] bool
     set_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
     [[nodiscard]] bool set_controller_mode(const core::editor::FocusedControllerRequest& request);
@@ -184,6 +196,13 @@ private:
         std::array<bool, 4> adapter_flags{};
         std::map<core::StageNodeKey, std::vector<core::StageControllerAttachment>>
             controller_attachments;
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        std::string committed_stage_data_json;
+        std::optional<core::RuntimePresentationSnapshot> transient_snapshot;
+        bool has_transient_patch = false;
+        std::uint64_t transient_request_seq = 0;
+        std::uint64_t transient_revision_counter = 0;
+#endif
         std::optional<core::editor::TypedFocusedControllerResources> controllers;
         std::map<core::AssetId, std::string> controller_audio_paths;
         std::uint64_t controller_request_seq = 0;

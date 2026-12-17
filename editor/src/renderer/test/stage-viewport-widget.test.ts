@@ -742,6 +742,116 @@ describe('Stage viewport widget gesture transport', () => {
     expect(context.stageDrag.dragId).toBe('active');
   });
 
+  it('forwards Stage transient patch and clear commands with strict generation fencing', () => {
+    const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
+    const start = widget.indexOf('function applyStageTransientPatch(');
+    const end = widget.indexOf('async function applyPreviewDocument(', start);
+    const send = vi.fn();
+    const ccall = vi.fn((_name: string, ..._args: unknown[]) => 1);
+    const base = 'sha256:' + 'a'.repeat(64);
+    const context = vm.createContext({
+      send,
+      Module: { ccall },
+      TextEncoder,
+      protocolVersion: 1,
+      focusedApplySequence: 5,
+      focusedProjectInstanceId: 'project',
+      focusedDocumentLimits: { maxRequestBytes: 10000 },
+      validateFocusedWireValue: vi.fn(),
+      nativeExportAvailable: () => true,
+    });
+    vm.runInContext(widget.slice(start, end), context);
+
+    context.applyStageTransientPatch({
+      requestId: 'patch-1',
+      patch: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: base,
+        generation: 5,
+        requestSeq: 1,
+        nodePath: ['avatar'],
+        ops: [{ op: 'add', path: '/model/expressionWeights/happy', value: 0.6 }],
+      },
+    });
+    expect(ccall).toHaveBeenCalledTimes(1);
+    expect(ccall.mock.calls[0]?.[0]).toBe('noveltea_preview_apply_stage_transient_patch');
+    expect(JSON.parse((ccall.mock.calls[0]?.[3] as unknown[])[0] as string)).toMatchObject({
+      protocol: 'noveltea.stage-transient-patch',
+      protocolVersion: 1,
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      baseRevision: base,
+      generation: 5,
+      requestSeq: 1,
+      nodePath: ['avatar'],
+      ops: [{ op: 'add', path: '/model/expressionWeights/happy', value: 0.6 }],
+    });
+    expect(send).toHaveBeenLastCalledWith({
+      version: 1,
+      type: 'command-result',
+      requestId: 'patch-1',
+      ok: true,
+    });
+
+    context.clearStageTransientPatch({
+      requestId: 'clear-1',
+      clear: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: base,
+        generation: 5,
+        requestSeq: 2,
+      },
+    });
+    expect(ccall).toHaveBeenCalledTimes(2);
+    expect(ccall.mock.calls[1]?.[0]).toBe('noveltea_preview_clear_stage_transient_patch');
+    expect(JSON.parse((ccall.mock.calls[1]?.[3] as unknown[])[0] as string)).toMatchObject({
+      protocol: 'noveltea.stage-transient-clear',
+      protocolVersion: 1,
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      baseRevision: base,
+      generation: 5,
+      requestSeq: 2,
+    });
+    expect(send).toHaveBeenLastCalledWith({
+      version: 1,
+      type: 'command-result',
+      requestId: 'clear-1',
+      ok: true,
+    });
+
+    // Stale generation and native rejections throw for command-result error reporting.
+    expect(() =>
+      context.applyStageTransientPatch({
+        requestId: 'stale',
+        patch: {
+          projectInstanceId: 'project',
+          recordId: 'hall',
+          baseRevision: base,
+          generation: 4,
+          requestSeq: 3,
+          nodePath: ['avatar'],
+          ops: [{ op: 'replace', path: '/light/intensity', value: 1 }],
+        },
+      }),
+    ).toThrow(/stale or invalid/u);
+    ccall.mockReturnValue(0);
+    expect(() =>
+      context.clearStageTransientPatch({
+        requestId: 'reject-clear',
+        clear: {
+          projectInstanceId: 'project',
+          recordId: 'hall',
+          baseRevision: base,
+          generation: 5,
+          requestSeq: 3,
+        },
+      }),
+    ).toThrow(/rejected/u);
+  });
+
   it('samples parent-owned input without ever capturing the pointer in the iframe', () => {
     const h = harness();
     h.configure(true);

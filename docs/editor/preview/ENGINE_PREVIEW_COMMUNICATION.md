@@ -1438,6 +1438,23 @@ failure banner. The coordinator requires the resident native graph proof
 introduced by #672/#673; incomplete evidence selects full replacement. The
 multi-gesture overlay queue is supplied separately by #675.
 
+The editor-only Stage transient patch lane is distinct from an authoritative
+transform delta. MessageChannel commands `apply-stage-transient-patch` and
+`clear-stage-transient-patch` carry a Project instance, Stage record, committed
+SHA-256 base revision, focused apply generation and monotonically increasing
+request sequence. An apply additionally identifies a Stage Node by its ordered
+`nodePath` and supplies a bounded list of RFC 6902 `add`, `replace` or `remove`
+operations, whose RFC 6901 paths are relative to that node. The widget forwards
+the typed version-1 envelope to the editor-viewport-only native exports.
+Native validates the envelope, patch bounds, compiled Stage semantics, resource
+leases and mounted graph compatibility before reconciling the frame in place.
+The committed Stage document, revision and generation remain unchanged; a
+rejected patch does not reset the preview or mutate its authoritative state.
+Clear restores that committed frame in place. A later authoritative Stage apply
+or transform delta supersedes the transient preview. This channel is not a
+general runtime/gameplay mutation API, and does not admit new resources or
+require property-specific native/editor enumeration.
+
 Overlay retirement acknowledges the exact dispatched IDs against their
 originating Stage transaction queue, independently of the current renderer
 Project revision. A verified older apply on the same Project, Stage, lease

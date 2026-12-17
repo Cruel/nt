@@ -41,6 +41,89 @@ export const stageTransformDeltaSchema = strict({
 );
 export type StageTransformDelta = z.infer<typeof stageTransformDeltaSchema>;
 
+const isValidTransientPatchPointer = (pointer: string): boolean => {
+  if (!pointer.startsWith('/') || pointer.length > 16384) return false;
+  const parts = pointer.slice(1).split('/');
+  if (parts.length === 0 || parts.length > 64) return false;
+  if (parts[0] === 'id') return false;
+  return parts.every((part) => !/~(?![01])/u.test(part));
+};
+
+const isBoundedTransientPatchValue = (value: unknown, depth = 0): boolean => {
+  if (depth > 64) return false;
+  if (value === null || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value === 'string') return value.length <= 16384;
+  if (Array.isArray(value)) {
+    return (
+      value.length <= 8192 && value.every((item) => isBoundedTransientPatchValue(item, depth + 1))
+    );
+  }
+  if (typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    const entries = Object.entries(value as Record<string, unknown>);
+    return (
+      entries.length <= 8192 &&
+      entries.every(
+        ([key, child]) => key.length <= 16384 && isBoundedTransientPatchValue(child, depth + 1),
+      )
+    );
+  }
+  return false;
+};
+
+const stageTransientPatchPointerSchema = z
+  .string()
+  .min(1)
+  .max(16384)
+  .refine(isValidTransientPatchPointer, 'Invalid or disallowed RFC 6901 transient patch pointer.');
+
+const stageTransientPatchValueSchema = z
+  .unknown()
+  .refine(
+    (value) => value !== undefined && isBoundedTransientPatchValue(value),
+    'Transient patch value must be bounded finite JSON.',
+  );
+
+export const stageTransientPatchOpSchema = z.discriminatedUnion('op', [
+  strict({
+    op: z.literal('add'),
+    path: stageTransientPatchPointerSchema,
+    value: stageTransientPatchValueSchema,
+  }),
+  strict({
+    op: z.literal('replace'),
+    path: stageTransientPatchPointerSchema,
+    value: stageTransientPatchValueSchema,
+  }),
+  strict({
+    op: z.literal('remove'),
+    path: stageTransientPatchPointerSchema,
+  }),
+]);
+export type StageTransientPatchOp = z.infer<typeof stageTransientPatchOpSchema>;
+
+export const stageTransientPatchSchema = strict({
+  projectInstanceId: z.string().min(1).max(16384),
+  recordId: z.string().min(1).max(16384),
+  baseRevision: sha256Schema,
+  generation: z.number().int().positive().safe(),
+  requestSeq: z.number().int().positive().safe(),
+  nodePath: z.array(entityIdSchema).min(1).max(128),
+  ops: z.array(stageTransientPatchOpSchema).min(1).max(256),
+});
+export type StageTransientPatch = z.infer<typeof stageTransientPatchSchema>;
+
+export const stageTransientClearSchema = strict({
+  projectInstanceId: z.string().min(1).max(16384),
+  recordId: z.string().min(1).max(16384),
+  baseRevision: sha256Schema,
+  generation: z.number().int().positive().safe(),
+  requestSeq: z.number().int().positive().safe(),
+});
+export type StageTransientClear = z.infer<typeof stageTransientClearSchema>;
+
 export const focusedPreviewDocumentKindValues = [
   'layout-preview',
   'shader-preview',

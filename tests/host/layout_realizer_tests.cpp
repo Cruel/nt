@@ -3995,4 +3995,299 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     CHECK(world_backend.generation() > before_space_gen);
 }
 
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+TEST_CASE("FocusedPreviewPresenter applies, clears, fences, and supersedes Stage transient patches",
+          "[focused-preview][transient-patch]")
+{
+    jobs::InlineJobExecutor asset_executor;
+    InlineExecutorShutdown asset_executor_shutdown(asset_executor);
+    auto asset_residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 1024 * 1024,
+        .prepared_cpu_bytes = 1024 * 1024,
+        .gpu_bytes = 1024 * 1024,
+        .audio_bytes = 1024 * 1024,
+        .temporary_bytes = 1024 * 1024,
+    });
+    assets::AssetManager assets;
+    REQUIRE(assets.configure_async_requests(asset_executor, asset_residency));
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add("images/base.png", assets::AssetBytes{1}, "base");
+    source->add("images/other.png", assets::AssetBytes{2}, "other");
+    assets.mount("project", source);
+    FocusedTextureLoader focused_textures;
+    assets.bind_texture_loader(&focused_textures);
+    FocusedRasterResourceLoader raster_resources;
+    assets.bind_material_loader(&raster_resources);
+    assets.bind_shader_program_loader(&raster_resources);
+    FakeLayoutBackend backend;
+    LayoutRealizer layouts(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    AssetWorldPresentationResourceResolver world(assets);
+    std::uint64_t surface_generation = 0;
+    const auto allocate_surface = [&](Rect viewport) {
+        ++surface_generation;
+        return core::Result<RenderSurfaceLease, core::Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {static_cast<std::uint16_t>(surface_generation), surface_generation},
+                {static_cast<std::uint16_t>(viewport.width),
+                 static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend world_backend(world, allocate_surface, allocate_surface);
+    REQUIRE(world_backend.resize({1280.0f, 720.0f}));
+    test_support::MemoryScriptSource script_sources;
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&script_sources}));
+
+    std::vector<std::pair<std::string, std::string>> completions;
+    std::string last_diagnostic;
+    FocusedPreviewPresenter presenter({
+        .assets = assets,
+        .world_resources = world,
+        .stage = world_backend,
+        .admit_stage =
+            [](StagePresentationBackend&, const core::editor::FocusedEditorDocumentRequest&) {
+                return core::Result<void, core::Diagnostics>::success();
+            },
+        .layouts = layouts,
+        .scripts = scripts,
+        .prepare_environment =
+            [](const auto&) {
+                return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
+            },
+        .prepare_layout_environment =
+            [](const auto&) {
+                return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
+            },
+        .prepare_clear_environment =
+            []() { return core::Result<std::function<void()>, core::Diagnostics>::success([] {}); },
+        .prepare_ui_values =
+            [](RuntimeUiGameplayValues values) {
+                return core::Result<RuntimeUiGameplayValues, core::Diagnostics>::success(
+                    std::move(values));
+            },
+        .commit_ui_values = [](RuntimeUiGameplayValues) {},
+        .apply_materials = [](const ShaderMaterialProject&) {},
+        .bind_candidate_materials = [](const ShaderMaterialProject*) {},
+        .bind_input_sink = [](RuntimeUiInputSink*) {},
+        .standalone_layout_style_prefix = [](bool) { return std::string{}; },
+        .complete =
+            [&](const core::editor::FocusedEditorDocumentRequest& request, std::string_view status,
+                const core::Diagnostics& diagnostics) {
+                completions.emplace_back(request.request_id, std::string(status));
+                if (!diagnostics.empty())
+                    last_diagnostic = diagnostics.front().code + ": " + diagnostics.front().message;
+            },
+        .report =
+            [&](const core::Diagnostics& diagnostics) {
+                if (!diagnostics.empty())
+                    last_diagnostic = diagnostics.front().code + ": " + diagnostics.front().message;
+            },
+        .admit_live_stage =
+            [](const RealizedStageFrame&) {
+                return core::Result<void, core::Diagnostics>::success();
+            },
+    });
+
+    const auto drain_async = [&]() {
+        for (std::size_t attempt = 0; attempt < 32; ++attempt) {
+            assets.service_asset_progress_on_owner();
+            (void)asset_executor.advance_one_step();
+            (void)asset_executor.dispatch_owner_completions(
+                std::numeric_limits<std::size_t>::max());
+            assets.service_asset_progress_on_owner();
+            presenter.update();
+        }
+    };
+
+    const jsoncons::json environment = jsoncons::json::object(
+        {{"profile",
+          jsoncons::json::object(
+              {{"name", "desktop"},
+               {"nativeResolution", jsoncons::json::object({{"width", 1280}, {"height", 720}})},
+               {"scalePolicy", jsoncons::json::object({{"ui", "inherit"}, {"text", "inherit"}})}})},
+         {"project",
+          jsoncons::json::object(
+              {{"referenceResolution", jsoncons::json::object({{"width", 1280}, {"height", 720}})},
+               {"worldRasterPolicy", "capped"},
+               {"barColor", "#000000"},
+               {"accessibility",
+                jsoncons::json::object(
+                    {{"uiScale", jsoncons::json::object(
+                                     {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}})},
+                     {"textScale",
+                      jsoncons::json::object(
+                          {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}})}})}})}});
+
+    jsoncons::json document = core::json_access::parse(R"json({
+        "schema": "noveltea.stage-preview",
+        "shaderMaterials": {"schema": "noveltea.shader-materials", "shaders": {}, "materials": {}},
+        "mounts": [{"slotId": "world", "stageId": "world"}],
+        "stages": [{
+            "id": "world",
+            "space": "world-3d",
+            "nodes": [
+                {"id": "camera", "transform": {"position": [0, 1, 5]}, "camera": {"projection": "perspective-3d"}},
+                {
+                    "id": "rig",
+                    "children": [
+                        {"id": "key", "light": {"kind": "directional", "color": "#ffffff", "intensity": 0.65}}
+                    ]
+                },
+                {"id": "panel", "transform": {"position": [0, 0, -2]}, "mesh": {"primitive": "plane", "size": [2, 2, 1], "texture": {"kind": "asset", "id": "base"}}}
+            ]
+        }]
+    })json")
+                                  .value();
+    document["environment"] = environment;
+
+    const std::string rev1 = "sha256:" + std::string(64, 'a');
+    const std::string rev2 = "sha256:" + std::string(64, 'b');
+    const std::string rev3 = "sha256:" + std::string(64, 'c');
+    const std::vector<core::editor::FocusedEditorManifestProjection> base_resources = {
+        {.resource_id = "asset:base",
+         .source_kind = "authoring-asset",
+         .logical_path = "project:/images/base.png",
+         .kind = "image",
+         .sampling = "linear",
+         .asset_id = "base"},
+    };
+    const auto make_request = [&](std::string request_id, std::uint64_t seq, std::string revision) {
+        return core::editor::FocusedEditorDocumentRequest{
+            .request_id = std::move(request_id),
+            .apply_sequence = seq,
+            .project_instance_id = "project",
+            .resource_stage_generation = 1,
+            .kind = core::editor::FocusedEditorDocumentKind::Stage,
+            .record_id = "world",
+            .revision = std::move(revision),
+            .resource_revision = "sha256:" + std::string(64, '1'),
+            .resources = base_resources,
+            .data_json = noveltea::core::json_access::dump(document),
+            .room_adapter = false,
+        };
+    };
+
+    REQUIRE(presenter.apply(make_request("initial", 1, rev1)));
+    drain_async();
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"initial", "applied"});
+    REQUIRE(world_backend.frame());
+    const auto base_generation = world_backend.generation();
+    const auto base_rebuilds = world_backend.rebuild_counts().first;
+    const auto find_node = [&](std::string_view id) -> const core::MountedStageNode* {
+        for (const auto& node : world_backend.frame()->snapshot->stages.front().nodes)
+            if (node.key.address.terminal.back().text() == id)
+                return &node;
+        return nullptr;
+    };
+    REQUIRE(find_node("key") != nullptr);
+    const auto key_occurrence = find_node("key")->occurrence;
+    const auto key_intensity = [&]() {
+        const auto* node = find_node("key");
+        REQUIRE(node != nullptr);
+        const auto* light = std::get_if<core::Light>(&node->attachments.front());
+        REQUIRE(light != nullptr);
+        return light->intensity;
+    };
+
+    // 1. Valid transient patch updates nested node in place without mutating committed owner or
+    // generation.
+    core::editor::StageTransientPatchRequest patch{
+        .project_instance_id = "project",
+        .record_id = "world",
+        .base_revision = rev1,
+        .generation = 1,
+        .request_seq = 1,
+        .node_path = {core::StageNodeId::create("rig").value(),
+                      core::StageNodeId::create("key").value()},
+        .ops = {{core::editor::StageTransientPatchOpKind::Replace, "/light/intensity",
+                 jsoncons::json(1.75)}},
+    };
+    REQUIRE(presenter.apply_stage_transient_patch(patch));
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(world_backend.rebuild_counts().first == base_rebuilds);
+    CHECK(presenter.committed_owner().revision == rev1);
+    CHECK(find_node("key")->occurrence == key_occurrence);
+    CHECK(key_intensity() == 1.75f);
+
+    // 2. Stale generation, non-monotonic requestSeq, wrong revision, invalid values, and unleased
+    // assets fail closed.
+    auto stale_seq = patch;
+    stale_seq.request_seq = 1;
+    CHECK_FALSE(presenter.apply_stage_transient_patch(stale_seq));
+    auto stale_gen = patch;
+    stale_gen.generation = 2;
+    stale_gen.request_seq = 2;
+    CHECK_FALSE(presenter.apply_stage_transient_patch(stale_gen));
+    auto wrong_rev = patch;
+    wrong_rev.base_revision = rev2;
+    wrong_rev.request_seq = 2;
+    CHECK_FALSE(presenter.apply_stage_transient_patch(wrong_rev));
+    auto unleased_asset = patch;
+    unleased_asset.request_seq = 2;
+    unleased_asset.node_path = {core::StageNodeId::create("panel").value()};
+    unleased_asset.ops = {{core::editor::StageTransientPatchOpKind::Replace, "/mesh/texture/id",
+                           jsoncons::json("other")}};
+    CHECK_FALSE(presenter.apply_stage_transient_patch(unleased_asset));
+    CHECK(key_intensity() == 1.75f);
+    CHECK(presenter.committed_owner().revision == rev1);
+
+    // 3. Explicit clear restores m_committed in place with zero generation bump.
+    REQUIRE(presenter.clear_stage_transient_patch({.project_instance_id = "project",
+                                                   .record_id = "world",
+                                                   .base_revision = rev1,
+                                                   .generation = 1,
+                                                   .request_seq = 2}));
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(key_intensity() == 0.65f);
+
+    // 4. Authoritative in-place apply() atomically supersedes an active transient patch and resets
+    // sequence.
+    patch.request_seq = 3;
+    REQUIRE(presenter.apply_stage_transient_patch(patch));
+    CHECK(key_intensity() == 1.75f);
+    document["stages"][0]["nodes"][1]["children"][0]["light"]["intensity"] = 1.1;
+    REQUIRE(presenter.apply(make_request("commit-in-place", 2, rev2)));
+    CHECK(completions.back() == std::pair<std::string, std::string>{"commit-in-place", "applied"});
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(presenter.committed_owner().revision == rev2);
+    CHECK(key_intensity() == 1.1f);
+
+    // 5. Authoritative apply_transform_delta() atomically supersedes an active transient patch
+    // and syncs cached Stage JSON transforms for subsequent transient patches.
+    core::editor::StageTransientPatchRequest patch_gen2 = patch;
+    patch_gen2.base_revision = rev2;
+    patch_gen2.generation = 2;
+    patch_gen2.request_seq = 1;
+    patch_gen2.ops = {{core::editor::StageTransientPatchOpKind::Replace, "/light/intensity",
+                       jsoncons::json(2.25)}};
+    REQUIRE(presenter.apply_stage_transient_patch(patch_gen2));
+    CHECK(key_intensity() == 2.25f);
+
+    core::editor::StageTransformDeltaRequest delta{
+        .request_id = "delta-supersede",
+        .apply_sequence = 3,
+        .resource_stage_generation = 1,
+        .delta = {.project_instance_id = "project",
+                  .record_id = "world",
+                  .base_revision = rev2,
+                  .next_revision = rev3,
+                  .transforms = {{{{}, {core::StageNodeId::create("panel").value()}},
+                                  {.position = {3.0f, 4.0f, -2.0f}}}}}};
+    REQUIRE(presenter.apply_transform_delta(delta));
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(presenter.committed_owner().revision == rev3);
+    CHECK(key_intensity() == 1.1f);
+    REQUIRE(find_node("panel") != nullptr);
+    CHECK(find_node("panel")->authored_transform.position == Vec3{3.0f, 4.0f, -2.0f});
+
+    // Subsequent transient patch at rev3/gen3 retains the delta's committed panel transform.
+    core::editor::StageTransientPatchRequest patch_gen3 = patch_gen2;
+    patch_gen3.base_revision = rev3;
+    patch_gen3.generation = 3;
+    patch_gen3.request_seq = 1;
+    REQUIRE(presenter.apply_stage_transient_patch(patch_gen3));
+    CHECK(key_intensity() == 2.25f);
+    CHECK(find_node("panel")->authored_transform.position == Vec3{3.0f, 4.0f, -2.0f});
+}
+#endif
+
 } // namespace noveltea::host

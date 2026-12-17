@@ -2285,3 +2285,174 @@ TEST_CASE("Preview player V1 strictly admits reset voice and rollback operations
     request["operation"]["enabled"] = "false";
     CHECK_FALSE(decode_preview_player_request_text(noveltea::core::json_access::dump(request)));
 }
+
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+TEST_CASE("Stage transient JSON Patch decodes, patches nested nodes, and fails closed",
+          "[focused-preview][editor-protocol][transient-patch]")
+{
+    const std::string base_revision = "sha256:" + std::string(64, 'a');
+    const jsoncons::json environment = jsoncons::json::object(
+        {{"profile",
+          jsoncons::json::object(
+              {{"name", "project"},
+               {"nativeResolution", jsoncons::json::object({{"width", 1280}, {"height", 720}})},
+               {"scalePolicy", jsoncons::json::object({{"ui", "inherit"}, {"text", "inherit"}})}})},
+         {"project",
+          jsoncons::json::object(
+              {{"referenceResolution", jsoncons::json::object({{"width", 1280}, {"height", 720}})},
+               {"worldRasterPolicy", "capped"},
+               {"barColor", "#000000"},
+               {"accessibility",
+                jsoncons::json::object(
+                    {{"uiScale", jsoncons::json::object(
+                                     {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}})},
+                     {"textScale",
+                      jsoncons::json::object(
+                          {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}})}})}})}});
+    jsoncons::json stage_data = noveltea::core::json_access::parse(R"json({
+        "schema": "noveltea.stage-preview",
+        "shaderMaterials": {"schema": "noveltea.shader-materials", "shaders": {}, "materials": {}},
+        "mounts": [{"slotId": "world", "stageId": "world"}],
+        "stages": [{
+            "id": "world",
+            "space": "world-3d",
+            "nodes": [
+                {"id": "camera", "transform": {"position": [0, 1, 5]}, "camera": {"projection": "perspective-3d"}},
+                {
+                    "id": "rig",
+                    "children": [
+                        {
+                            "id": "avatar",
+                            "model": {
+                                "asset": {"kind": "asset", "id": "hero"},
+                                "scene": 0,
+                                "ozzClipCount": 0,
+                                "structureHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "playbackCatalog": {
+                                    "nodeCount": 1,
+                                    "writableNodes": [0],
+                                    "nodeParents": [null],
+                                    "morphChannels": [{"node": 0, "target": 0}, {"node": 0, "target": 1}],
+                                    "morphKeys": {
+                                        "smile": [{"node": 0, "target": 0}],
+                                        "brow/left": [{"node": 0, "target": 1}]
+                                    },
+                                    "vrmExpressionKeys": ["happy", "blink"],
+                                    "clips": []
+                                },
+                                "expressionWeights": {"happy": 0.25},
+                                "morphWeights": {"smile": 0.1, "brow/left": 0.2}
+                            }
+                        }
+                    ]
+                }
+            ]
+        }]
+    })json")
+                                    .value();
+    stage_data["environment"] = environment;
+    const std::string base_json = noveltea::core::json_access::dump(stage_data);
+
+    const jsoncons::json patch_envelope = jsoncons::json::object(
+        {{"protocol", "noveltea.stage-transient-patch"},
+         {"protocolVersion", 1},
+         {"projectInstanceId", "project"},
+         {"recordId", "world"},
+         {"baseRevision", base_revision},
+         {"generation", 4},
+         {"requestSeq", 1},
+         {"nodePath", jsoncons::json::array({"rig", "avatar"})},
+         {"ops",
+          jsoncons::json::array(
+              {jsoncons::json::object({{"op", "replace"},
+                                       {"path", "/model/expressionWeights/happy"},
+                                       {"value", 0.85}}),
+               jsoncons::json::object(
+                   {{"op", "add"}, {"path", "/model/expressionWeights/blink"}, {"value", 0.5}}),
+               jsoncons::json::object(
+                   {{"op", "replace"}, {"path", "/model/morphWeights/brow~1left"}, {"value", 0.9}}),
+               jsoncons::json::object(
+                   {{"op", "remove"}, {"path", "/model/morphWeights/smile"}})})}});
+    auto decoded_patch = decode_stage_transient_patch_request_text(
+        noveltea::core::json_access::dump(patch_envelope));
+    REQUIRE(decoded_patch);
+    CHECK(decoded_patch.value().generation == 4);
+    CHECK(decoded_patch.value().request_seq == 1);
+    REQUIRE(decoded_patch.value().node_path.size() == 2);
+
+    auto patched = decode_patched_stage_preview_document(base_json, decoded_patch.value(), false);
+    REQUIRE(patched);
+    const auto& stages = patched.value().definitions->stages;
+    const auto stage_it = stages.find(StageId::create("world").value());
+    REQUIRE(stage_it != stages.end());
+    REQUIRE(stage_it->second.nodes.size() == 2);
+    REQUIRE(stage_it->second.nodes[1].children.size() == 1);
+    const auto* model =
+        std::get_if<Model>(&stage_it->second.nodes[1].children[0].attachments.front());
+    REQUIRE(model != nullptr);
+    CHECK(model->expression_weights.at("happy") == 0.85);
+    CHECK(model->expression_weights.at("blink") == 0.5);
+    CHECK(model->morph_weights.at("brow/left") == 0.9);
+    CHECK_FALSE(model->morph_weights.contains("smile"));
+
+    // Out-of-range expression weight fails compiled Stage validation.
+    auto bad_range = decoded_patch.value();
+    bad_range.ops = {{StageTransientPatchOpKind::Replace, "/model/expressionWeights/happy",
+                      jsoncons::json(1.5)}};
+    CHECK_FALSE(decode_patched_stage_preview_document(base_json, bad_range, false));
+
+    // Unknown nodePath fails closed.
+    auto missing_node = decoded_patch.value();
+    missing_node.node_path = {StageNodeId::create("rig").value(),
+                              StageNodeId::create("missing").value()};
+    CHECK_FALSE(decode_patched_stage_preview_document(base_json, missing_node, false));
+
+    // Request decoder rejects disallowed "/id" mutation, malformed pointers, extra ops, and bad
+    // tokens.
+    const auto reject_patch = [&](auto mutator) {
+        auto envelope = patch_envelope;
+        mutator(envelope);
+        CHECK_FALSE(
+            decode_stage_transient_patch_request_text(noveltea::core::json_access::dump(envelope)));
+    };
+    reject_patch([](auto& e) { e["generation"] = 0; });
+    reject_patch([](auto& e) { e["requestSeq"] = 0; });
+    reject_patch([](auto& e) { e["baseRevision"] = "not-a-sha"; });
+    reject_patch([](auto& e) { e["nodePath"] = jsoncons::json::array(); });
+    reject_patch([](auto& e) { e["ops"] = jsoncons::json::array(); });
+    reject_patch([](auto& e) {
+        e["ops"] = jsoncons::json::array(
+            {jsoncons::json::object({{"op", "replace"}, {"path", "/id"}, {"value", "renamed"}})});
+    });
+    reject_patch([](auto& e) {
+        e["ops"] = jsoncons::json::array({jsoncons::json::object(
+            {{"op", "replace"}, {"path", "/model/bad~2escape"}, {"value", 0.5}})});
+    });
+    reject_patch([](auto& e) {
+        e["ops"] = jsoncons::json::array({jsoncons::json::object(
+            {{"op", "remove"}, {"path", "/model/morphWeights/smile"}, {"value", 0.1}})});
+    });
+    reject_patch([](auto& e) {
+        e["ops"] = jsoncons::json::array({jsoncons::json::object(
+            {{"op", "move"}, {"path", "/model/morphWeights/smile"}, {"value", 0.1}})});
+    });
+
+    const jsoncons::json clear_envelope =
+        jsoncons::json::object({{"protocol", "noveltea.stage-transient-clear"},
+                                {"protocolVersion", 1},
+                                {"projectInstanceId", "project"},
+                                {"recordId", "world"},
+                                {"baseRevision", base_revision},
+                                {"generation", 4},
+                                {"requestSeq", 2}});
+    auto decoded_clear = decode_stage_transient_clear_request_text(
+        noveltea::core::json_access::dump(clear_envelope));
+    REQUIRE(decoded_clear);
+    CHECK(decoded_clear.value().generation == 4);
+    CHECK(decoded_clear.value().request_seq == 2);
+    auto bad_clear = clear_envelope;
+    bad_clear["requestSeq"] = 0;
+    CHECK_FALSE(
+        decode_stage_transient_clear_request_text(noveltea::core::json_access::dump(bad_clear)));
+}
+#endif

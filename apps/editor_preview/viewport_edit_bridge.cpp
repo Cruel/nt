@@ -2911,6 +2911,24 @@ EMSCRIPTEN_KEEPALIVE int noveltea_preview_apply_stage_transform_delta(const char
     return 1;
 }
 
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_apply_stage_transient_patch(const char* encoded)
+{
+    if (!g_engine || !encoded)
+        return 0;
+    auto decoded = core::editor::decode_stage_transient_patch_request_text(encoded);
+    return decoded && EngineTooling::apply_stage_transient_patch(*g_engine, decoded.value()) ? 1
+                                                                                             : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_clear_stage_transient_patch(const char* encoded)
+{
+    if (!g_engine || !encoded)
+        return 0;
+    auto decoded = core::editor::decode_stage_transient_clear_request_text(encoded);
+    return decoded && EngineTooling::clear_stage_transient_patch(*g_engine, decoded.value()) ? 1
+                                                                                             : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE int noveltea_preview_set_focused_controller_mode(const char* encoded)
 {
     if (!g_engine || !encoded)

@@ -188,6 +188,57 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
 // An empty signature means the wire document cannot be compared safely.
 [[nodiscard]] std::string focused_stage_resource_signature(std::string_view data_text);
 
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+enum class StageTransientPatchOpKind : std::uint8_t {
+    Add,
+    Replace,
+    Remove,
+};
+
+struct StageTransientPatchOp {
+    StageTransientPatchOpKind op = StageTransientPatchOpKind::Replace;
+    std::string path;
+    jsoncons::json value = jsoncons::json::null();
+};
+
+struct StageTransientPatchRequest {
+    std::string project_instance_id;
+    std::string record_id;
+    std::string base_revision;
+    std::uint64_t generation = 0;
+    std::uint64_t request_seq = 0;
+    std::vector<StageNodeId> node_path;
+    std::vector<StageTransientPatchOp> ops;
+};
+
+struct StageTransientClearRequest {
+    std::string project_instance_id;
+    std::string record_id;
+    std::string base_revision;
+    std::uint64_t generation = 0;
+    std::uint64_t request_seq = 0;
+};
+
+[[nodiscard]] Result<StageTransientPatchRequest, Diagnostics>
+decode_stage_transient_patch_request_text(std::string_view request_text,
+                                          const FocusedEditorDocumentLimits& limits = {});
+
+[[nodiscard]] Result<StageTransientClearRequest, Diagnostics>
+decode_stage_transient_clear_request_text(std::string_view request_text,
+                                          const FocusedEditorDocumentLimits& limits = {});
+
+[[nodiscard]] Result<TypedEditorStagePreviewDocument, Diagnostics>
+decode_patched_stage_preview_document(std::string_view base_stage_data_json,
+                                      const StageTransientPatchRequest& request,
+                                      bool composition_adapter = false,
+                                      const FocusedEditorDocumentLimits& limits = {});
+
+// Synchronize cached compiled Stage JSON after an in-place StageTransformDelta.
+// Returns an empty string if the cached JSON cannot be updated safely.
+[[nodiscard]] std::string update_stage_json_direct_transforms(std::string_view base_stage_data_json,
+                                                              const StageTransformDelta& delta);
+#endif
+
 // Host focused preparation uses the same typed Asset/Layout resource codec
 // as compiled Projects, without synthesizing gameplay programs or entrypoints.
 struct FocusedResourceCatalog {

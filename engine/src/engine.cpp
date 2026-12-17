@@ -6757,6 +6757,32 @@ bool EngineTooling::apply_stage_transform_delta(
     return true;
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+bool EngineTooling::apply_stage_transient_patch(
+    Engine& engine, const core::editor::StageTransientPatchRequest& request)
+{
+    if (!focused_stage_view(engine))
+        return false;
+    auto& impl = *engine.m_impl;
+    if (!impl.m_preview_host.apply_stage_transient_patch(request))
+        return false;
+    impl.m_focused_stage_sampled_frame.reset();
+    return true;
+}
+
+bool EngineTooling::clear_stage_transient_patch(
+    Engine& engine, const core::editor::StageTransientClearRequest& request)
+{
+    if (!focused_stage_view(engine))
+        return false;
+    auto& impl = *engine.m_impl;
+    if (!impl.m_preview_host.clear_stage_transient_patch(request))
+        return false;
+    impl.m_focused_stage_sampled_frame.reset();
+    return true;
+}
+#endif
+
 bool EngineTooling::set_focused_controller_mode(
     Engine& engine, const core::editor::FocusedControllerRequest& request)
 {

@@ -8,6 +8,10 @@
 #include "noveltea/core/prepared_model_paths.hpp"
 #include "noveltea/render/material_codec.hpp"
 
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include <jsoncons_ext/jsonpatch/jsonpatch.hpp>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -16,6 +20,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -3867,6 +3872,417 @@ std::string focused_stage_resource_signature(std::string_view data_text)
     document.erase("compositions");
     return json_access::dump(document);
 }
+
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+namespace {
+
+constexpr std::size_t k_max_transient_patch_ops = 256U;
+
+bool is_valid_sha256_revision(std::string_view value) noexcept
+{
+    if (value.size() != 71 || !value.starts_with("sha256:"))
+        return false;
+    for (const char c : value.substr(7)) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+            return false;
+    }
+    return true;
+}
+
+bool is_valid_transient_patch_pointer(std::string_view pointer_text, std::size_t max_depth)
+{
+    std::error_code ec;
+    const auto pointer = jsoncons::jsonpointer::json_pointer::parse(pointer_text, ec);
+    return !ec && !pointer.tokens().empty() && pointer.tokens().size() <= max_depth &&
+           pointer.tokens().front() != "id";
+}
+
+bool validate_bounded_json_value(const jsoncons::json& value,
+                                 const FocusedEditorDocumentLimits& limits,
+                                 std::size_t depth = 0) noexcept
+{
+    if (depth > limits.max_json_depth)
+        return false;
+    if (value.is_string()) {
+        const auto text = json_access::get<std::string_view>(value);
+        return text && text->size() <= limits.max_string_bytes;
+    }
+    if (value.is_double()) {
+        const auto number = json_access::get<double>(value);
+        return number && std::isfinite(*number);
+    }
+    if (value.is_array()) {
+        if (value.size() > limits.max_items_per_array)
+            return false;
+        for (const auto& item : value.array_range())
+            if (!validate_bounded_json_value(item, limits, depth + 1))
+                return false;
+        return true;
+    }
+    if (value.is_object()) {
+        if (value.size() > limits.max_items_per_array)
+            return false;
+        for (const auto& entry : value.object_range()) {
+            if (entry.key().size() > limits.max_string_bytes)
+                return false;
+            if (!validate_bounded_json_value(entry.value(), limits, depth + 1))
+                return false;
+        }
+        return true;
+    }
+    return true;
+}
+
+jsoncons::json* find_stage_node_mut(jsoncons::json& document, std::string_view record_id,
+                                    const std::vector<StageNodeId>& node_path,
+                                    bool composition_adapter)
+{
+    if (node_path.empty() || !document.is_object())
+        return nullptr;
+    const char* collection_key = composition_adapter ? "compositions" : "stages";
+    auto collection_it = document.find(collection_key);
+    if (collection_it == document.object_range().end() || !collection_it->value().is_array())
+        return nullptr;
+    jsoncons::json* owner = nullptr;
+    for (auto& item : collection_it->value().array_range()) {
+        if (!item.is_object())
+            continue;
+        if (json_access::member_as<std::string_view>(item, "id") == record_id) {
+            owner = &item;
+            break;
+        }
+    }
+    if (!owner)
+        return nullptr;
+    auto nodes_it = owner->find("nodes");
+    if (nodes_it == owner->object_range().end() || !nodes_it->value().is_array())
+        return nullptr;
+    jsoncons::json* current_array = &nodes_it->value();
+    jsoncons::json* current_node = nullptr;
+    for (std::size_t depth = 0; depth < node_path.size(); ++depth) {
+        current_node = nullptr;
+        for (auto& candidate : current_array->array_range()) {
+            if (!candidate.is_object())
+                continue;
+            if (json_access::member_as<std::string_view>(candidate, "id") ==
+                node_path[depth].text()) {
+                current_node = &candidate;
+                break;
+            }
+        }
+        if (!current_node)
+            return nullptr;
+        if (depth + 1 < node_path.size()) {
+            auto children_it = current_node->find("children");
+            if (children_it == current_node->object_range().end() ||
+                !children_it->value().is_array())
+                return nullptr;
+            current_array = &children_it->value();
+        }
+    }
+    return current_node;
+}
+
+const char* transient_patch_op_name(StageTransientPatchOpKind op) noexcept
+{
+    switch (op) {
+    case StageTransientPatchOpKind::Add:
+        return "add";
+    case StageTransientPatchOpKind::Replace:
+        return "replace";
+    case StageTransientPatchOpKind::Remove:
+        return "remove";
+    }
+    return "replace";
+}
+
+Vec3 authored_euler_yxz_degrees(Quaternion rotation)
+{
+    constexpr float k_degrees = 180.0f / std::numbers::pi_v<float>;
+    Transform transform;
+    transform.rotation = rotation;
+    const auto matrix = local_matrix(transform);
+    if (!matrix)
+        return {};
+    const auto& m = *matrix;
+    const float x = std::asin(std::clamp(-m[9], -1.0f, 1.0f));
+    if (std::abs(std::cos(x)) > 1e-5f)
+        return {x * k_degrees, std::atan2(m[8], m[10]) * k_degrees,
+                std::atan2(m[1], m[5]) * k_degrees};
+    return {x * k_degrees, std::atan2(-m[2], m[0]) * k_degrees, 0.0f};
+}
+
+} // namespace
+
+Result<StageTransientPatchRequest, Diagnostics>
+decode_stage_transient_patch_request_text(std::string_view request_text,
+                                          const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<StageTransientPatchRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Stage transient patch exceeds size limit.")});
+    const auto parsed = json_access::parse(request_text);
+    const auto& document = parsed ? *parsed : jsoncons::json::null();
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-stage-transient-patch");
+    if (!decoder.object(document, "/",
+                        {"protocol", "protocolVersion", "projectInstanceId", "recordId",
+                         "baseRevision", "generation", "requestSeq", "nodePath", "ops"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    const auto read_string = [&](const auto& object, const std::string& path,
+                                 std::string_view field, std::string& target) {
+        const auto* value = decoder.member(object, field, path);
+        if (!value)
+            return;
+        auto string = decoder.string(*value, wire::pointer_child(path, field));
+        if (!string || string->empty() || string->size() > limits.max_string_bytes) {
+            decoder.error(wire::k_code_type, "Expected bounded nonempty string.",
+                          wire::pointer_child(path, field));
+            return;
+        }
+        target = std::move(*string);
+    };
+    std::string protocol;
+    read_string(document, "/", "protocol", protocol);
+    if (protocol != "noveltea.stage-transient-patch" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported Stage transient patch protocol.", "/");
+    StageTransientPatchRequest request;
+    read_string(document, "/", "projectInstanceId", request.project_instance_id);
+    read_string(document, "/", "recordId", request.record_id);
+    read_string(document, "/", "baseRevision", request.base_revision);
+    if (!request.base_revision.empty() && !is_valid_sha256_revision(request.base_revision))
+        decoder.error(wire::k_code_type, "Invalid Stage transient patch baseRevision.",
+                      "/baseRevision");
+    constexpr std::uint64_t max_safe_integer = 9007199254740991;
+    const auto read_positive_int = [&](std::string_view field) -> std::uint64_t {
+        const auto* value = decoder.member(document, field, "/");
+        const auto number = value ? nonnegative_integer(*value) : std::nullopt;
+        if (!number || *number == 0 || *number > max_safe_integer) {
+            decoder.error(wire::k_code_number, "Expected positive safe integer.",
+                          wire::pointer_child("/", field));
+            return 0;
+        }
+        return *number;
+    };
+    request.generation = read_positive_int("generation");
+    request.request_seq = read_positive_int("requestSeq");
+    const auto* node_path = decoder.member(document, "nodePath", "/");
+    if (!node_path || !node_path->is_array() || node_path->empty() ||
+        node_path->size() > max_stage_node_depth) {
+        decoder.error(wire::k_code_type, "Expected bounded nonempty Stage nodePath.", "/nodePath");
+    } else {
+        std::size_t index = 0;
+        for (const auto& part : node_path->array_range()) {
+            if (auto id = decoder.id<StageNodeId>(part, wire::pointer_index("/nodePath", index++)))
+                request.node_path.push_back(std::move(*id));
+        }
+    }
+    const auto* ops = decoder.member(document, "ops", "/");
+    const std::size_t max_ops = std::min(limits.max_items_per_array, k_max_transient_patch_ops);
+    if (!ops || !ops->is_array() || ops->empty() || ops->size() > max_ops) {
+        decoder.error(wire::k_code_type, "Expected bounded nonempty transient patch ops array.",
+                      "/ops");
+    } else {
+        std::size_t index = 0;
+        for (const auto& entry : ops->array_range()) {
+            const auto op_path = wire::pointer_index("/ops", index++);
+            if (!decoder.object(entry, op_path, {"op", "path", "value"}))
+                continue;
+            const auto* op_field = decoder.member(entry, "op", op_path);
+            const auto kind = op_field ? decoder.enumeration<StageTransientPatchOpKind>(
+                                             *op_field, wire::pointer_child(op_path, "op"),
+                                             {{"add", StageTransientPatchOpKind::Add},
+                                              {"replace", StageTransientPatchOpKind::Replace},
+                                              {"remove", StageTransientPatchOpKind::Remove}})
+                                       : std::nullopt;
+            StageTransientPatchOp decoded_op;
+            if (kind)
+                decoded_op.op = *kind;
+            read_string(entry, op_path, "path", decoded_op.path);
+            if (!decoded_op.path.empty() &&
+                !is_valid_transient_patch_pointer(decoded_op.path, limits.max_json_depth)) {
+                decoder.error(wire::k_code_type,
+                              "Invalid or disallowed RFC 6901 pointer in transient patch op.",
+                              wire::pointer_child(op_path, "path"));
+            }
+            const auto* value_field = json_access::member(entry, "value");
+            if (kind && *kind == StageTransientPatchOpKind::Remove) {
+                if (value_field)
+                    decoder.error(wire::k_code_type,
+                                  "Transient patch remove op must not carry a value.",
+                                  wire::pointer_child(op_path, "value"));
+            } else if (kind) {
+                if (!value_field) {
+                    decoder.error(wire::k_code_missing,
+                                  "Transient patch add/replace op requires a value.",
+                                  wire::pointer_child(op_path, "value"));
+                } else if (!validate_bounded_json_value(*value_field, limits)) {
+                    decoder.error(wire::k_code_type,
+                                  "Transient patch op value exceeds bounds or is non-finite.",
+                                  wire::pointer_child(op_path, "value"));
+                } else {
+                    decoded_op.value = *value_field;
+                }
+            }
+            request.ops.push_back(std::move(decoded_op));
+        }
+    }
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(request));
+}
+
+Result<StageTransientClearRequest, Diagnostics>
+decode_stage_transient_clear_request_text(std::string_view request_text,
+                                          const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<StageTransientClearRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Stage transient clear exceeds size limit.")});
+    const auto parsed = json_access::parse(request_text);
+    const auto& document = parsed ? *parsed : jsoncons::json::null();
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-stage-transient-clear");
+    if (!decoder.object(document, "/",
+                        {"protocol", "protocolVersion", "projectInstanceId", "recordId",
+                         "baseRevision", "generation", "requestSeq"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    const auto read_string = [&](std::string_view field, std::string& target) {
+        const auto* value = decoder.member(document, field, "/");
+        if (!value)
+            return;
+        auto string = decoder.string(*value, wire::pointer_child("/", field));
+        if (!string || string->empty() || string->size() > limits.max_string_bytes) {
+            decoder.error(wire::k_code_type, "Expected bounded nonempty string.",
+                          wire::pointer_child("/", field));
+            return;
+        }
+        target = std::move(*string);
+    };
+    std::string protocol;
+    read_string("protocol", protocol);
+    if (protocol != "noveltea.stage-transient-clear" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported Stage transient clear protocol.", "/");
+    StageTransientClearRequest request;
+    read_string("projectInstanceId", request.project_instance_id);
+    read_string("recordId", request.record_id);
+    read_string("baseRevision", request.base_revision);
+    if (!request.base_revision.empty() && !is_valid_sha256_revision(request.base_revision))
+        decoder.error(wire::k_code_type, "Invalid Stage transient clear baseRevision.",
+                      "/baseRevision");
+    constexpr std::uint64_t max_safe_integer = 9007199254740991;
+    const auto read_positive_int = [&](std::string_view field) -> std::uint64_t {
+        const auto* value = decoder.member(document, field, "/");
+        const auto number = value ? nonnegative_integer(*value) : std::nullopt;
+        if (!number || *number == 0 || *number > max_safe_integer) {
+            decoder.error(wire::k_code_number, "Expected positive safe integer.",
+                          wire::pointer_child("/", field));
+            return 0;
+        }
+        return *number;
+    };
+    request.generation = read_positive_int("generation");
+    request.request_seq = read_positive_int("requestSeq");
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(request));
+}
+
+Result<TypedEditorStagePreviewDocument, Diagnostics> decode_patched_stage_preview_document(
+    std::string_view base_stage_data_json, const StageTransientPatchRequest& request,
+    bool composition_adapter, const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
+    if (base_stage_data_json.empty() || base_stage_data_json.size() > limits.max_request_bytes)
+        return ResultType::failure({error("editor_preview.transient_base_missing",
+                                          "Committed Stage preview JSON is unavailable.")});
+    auto parsed = json_access::parse(base_stage_data_json);
+    if (!parsed || !parsed->is_object())
+        return ResultType::failure(
+            {error("editor_preview.malformed_json", "Malformed base Stage preview JSON.")});
+    auto document = std::move(parsed).value();
+    auto* target_node =
+        find_stage_node_mut(document, request.record_id, request.node_path, composition_adapter);
+    if (!target_node)
+        return ResultType::failure(
+            {error("editor_preview.transient_target_missing",
+                   "Transient patch target Stage Node was not found.", "/nodePath")});
+    const std::size_t max_ops = std::min(limits.max_items_per_array, k_max_transient_patch_ops);
+    if (request.ops.empty() || request.ops.size() > max_ops)
+        return ResultType::failure(
+            {error("editor_preview.transient_patch_invalid",
+                   "Transient patch requires a bounded nonempty ops list.", "/ops")});
+    jsoncons::json patch = jsoncons::json::array();
+    patch.reserve(request.ops.size());
+    for (std::size_t i = 0; i < request.ops.size(); ++i) {
+        const auto& op = request.ops[i];
+        if (!is_valid_transient_patch_pointer(op.path, limits.max_json_depth))
+            return ResultType::failure(
+                {error("editor_preview.transient_patch_rejected",
+                       "Invalid or disallowed RFC 6901 pointer in transient patch op.",
+                       compiled::wire::detail::pointer_index("/ops", i))});
+        if (op.op != StageTransientPatchOpKind::Remove &&
+            !validate_bounded_json_value(op.value, limits))
+            return ResultType::failure(
+                {error("editor_preview.transient_patch_invalid",
+                       "Transient patch op value exceeds bounds or is non-finite.",
+                       compiled::wire::detail::pointer_index("/ops", i))});
+        jsoncons::json entry =
+            jsoncons::json::object({{"op", transient_patch_op_name(op.op)}, {"path", op.path}});
+        if (op.op != StageTransientPatchOpKind::Remove)
+            entry.insert_or_assign("value", op.value);
+        patch.push_back(std::move(entry));
+    }
+    std::error_code patch_ec;
+    jsoncons::jsonpatch::apply_patch(*target_node, patch, patch_ec);
+    if (patch_ec)
+        return ResultType::failure(
+            {error("editor_preview.transient_patch_rejected",
+                   "Transient RFC 6902 patch could not be applied.", "/ops")});
+    if (!validate_bounded_json_value(*target_node, limits))
+        return ResultType::failure({error("editor_preview.transient_patch_invalid",
+                                          "Patched Stage Node exceeds JSON bounds.", "/ops")});
+    return decode_editor_stage_preview_document_json(document, limits, composition_adapter, false);
+}
+
+std::string update_stage_json_direct_transforms(std::string_view base_stage_data_json,
+                                                const StageTransformDelta& delta)
+{
+    if (base_stage_data_json.empty())
+        return {};
+    auto parsed = json_access::parse(base_stage_data_json);
+    if (!parsed || !parsed->is_object())
+        return {};
+    auto document = std::move(parsed).value();
+    const auto vec = [](Vec3 value) { return jsoncons::json::array({value.x, value.y, value.z}); };
+    for (const auto& [address, tr] : delta.transforms) {
+        if (!address.composition_instances.empty() || address.terminal.empty())
+            return {};
+        auto* target_node = find_stage_node_mut(document, delta.record_id, address.terminal, false);
+        if (!target_node)
+            return {};
+        const char* billboard = "none";
+        if (tr.billboard == Billboard::YAxis)
+            billboard = "y-axis";
+        else if (tr.billboard == Billboard::Full)
+            billboard = "full";
+        jsoncons::json transform_json =
+            jsoncons::json::object({{"position", vec(tr.position)},
+                                    {"rotationDeg", vec(authored_euler_yxz_degrees(tr.rotation))},
+                                    {"scale", vec(tr.scale)},
+                                    {"pivot", vec(tr.pivot)},
+                                    {"billboard", billboard}});
+        target_node->insert_or_assign("transform", std::move(transform_json));
+    }
+    return json_access::dump(document);
+}
+#endif
 
 Result<FocusedResourceCatalog, Diagnostics>
 decode_focused_resource_catalog_text(std::string_view data_text,

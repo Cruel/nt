@@ -29,6 +29,10 @@ namespace noveltea {
 
 namespace core::editor {
 struct StageTransformDeltaRequest;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+struct StageTransientPatchRequest;
+struct StageTransientClearRequest;
+#endif
 struct FocusedPreviewSampleTimeRequest;
 struct FocusedControllerRequest;
 struct FocusedEditorManifestProjection;
@@ -196,6 +200,14 @@ public:
     [[nodiscard]] static bool apply_stage_transform_delta(
         Engine& engine, const core::editor::StageTransformDeltaRequest& request,
         std::optional<core::StageTransformSamples> remaining_samples = std::nullopt);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] static bool
+    apply_stage_transient_patch(Engine& engine,
+                                const core::editor::StageTransientPatchRequest& request);
+    [[nodiscard]] static bool
+    clear_stage_transient_patch(Engine& engine,
+                                const core::editor::StageTransientClearRequest& request);
+#endif
     [[nodiscard]] static bool
     set_focused_controller_mode(Engine& engine,
                                 const core::editor::FocusedControllerRequest& request);

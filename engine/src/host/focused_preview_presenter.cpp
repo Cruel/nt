@@ -3210,7 +3210,24 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     if (!candidate)
         return false;
     auto snapshot = std::make_shared<const core::StageSnapshot>(candidate.value().snapshot());
-    if (!m_dependencies.stage.apply_focused_transform_snapshot(snapshot))
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (m_committed.has_transient_patch) {
+        const auto* frame = m_dependencies.stage.frame();
+        if (!frame)
+            return false;
+        auto publication = *m_committed.snapshot;
+        publication.revision =
+            core::PresentationSnapshotRevision::from_number(request.apply_sequence);
+        publication.stages = snapshot;
+        if (!m_dependencies.stage.reconcile_focused_in_place(publication, frame->viewport,
+                                                             m_dependencies.admit_live_stage))
+            return false;
+        m_committed.snapshot->revision = publication.revision;
+        m_committed.has_transient_patch = false;
+        m_committed.transient_snapshot.reset();
+    } else
+#endif
+        if (!m_dependencies.stage.apply_focused_transform_snapshot(snapshot))
         return false;
     m_committed.occurrences = std::move(candidate).value();
     m_committed.snapshot->stages = std::move(snapshot);
@@ -3220,10 +3237,153 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     m_committed.sample_generation = request.apply_sequence;
     m_committed.sample_request_seq = 0;
     m_committed.controller_request_seq = 0;
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    m_committed.transient_request_seq = 0;
+    if (!m_committed.committed_stage_data_json.empty())
+        m_committed.committed_stage_data_json = core::editor::update_stage_json_direct_transforms(
+            m_committed.committed_stage_data_json, delta);
+#endif
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     return true;
 }
+
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+bool FocusedPreviewPresenter::apply_stage_transient_patch(
+    const core::editor::StageTransientPatchRequest& request)
+{
+    auto& state = m_committed;
+    const auto& owner = state.owner;
+    if (state.static_only || owner.kind != FocusedContentKind::Stage || owner.room_adapter ||
+        std::ranges::any_of(state.adapter_flags, [](bool flag) { return flag; }) || m_candidate ||
+        m_non_room_candidate || !state.snapshot || !state.snapshot->stages ||
+        state.has_mounted_layouts || state.committed_stage_data_json.empty() ||
+        owner.project_instance_id != request.project_instance_id ||
+        owner.record_id != request.record_id || owner.revision != request.base_revision ||
+        request.generation == 0 || request.generation != state.sample_generation ||
+        request.generation != m_latest_apply_sequence ||
+        request.request_seq <= state.transient_request_seq ||
+        state.resource_stage_generation != m_resource_generation)
+        return false;
+    const auto source_generation = m_dependencies.assets.source_generation_on_owner();
+    if (source_generation.value != state.leased_source_generation)
+        return false;
+    auto decoded = core::editor::decode_patched_stage_preview_document(
+        state.committed_stage_data_json, request, owner.composition_adapter);
+    if (!decoded)
+        return false;
+    core::editor::FocusedEditorDocumentRequest synthetic;
+    synthetic.apply_sequence = owner.apply_sequence;
+    synthetic.project_instance_id = owner.project_instance_id;
+    synthetic.resource_stage_generation = state.resource_stage_generation;
+    synthetic.kind = core::editor::FocusedEditorDocumentKind::Stage;
+    synthetic.record_id = owner.record_id;
+    synthetic.revision = owner.revision;
+    synthetic.resource_revision = state.manifest_resource_revision;
+    synthetic.resources = state.manifest_resources;
+    synthetic.room_adapter = false;
+    synthetic.composition_adapter = owner.composition_adapter;
+    synthetic.static_only = false;
+    std::vector<core::editor::TypedFocusedRoomLayoutDefinition> mounted_layouts;
+    auto prepared = prepare_stage_state(synthetic, decoded.value(), mounted_layouts, std::nullopt,
+                                        std::nullopt, true);
+    if (!prepared)
+        return false;
+    auto prepared_state = std::move(*prepared.value_if());
+    if (!mounted_layouts.empty() || !prepared_state.materials || !prepared_state.snapshot ||
+        !prepared_state.snapshot->stages) {
+        release_state(prepared_state);
+        return false;
+    }
+    auto asset_requests = build_asset_requests(synthetic, *prepared_state.materials,
+                                               source_generation, &prepared_state);
+    if (!asset_requests) {
+        release_state(prepared_state);
+        return false;
+    }
+    std::set<assets::AssetCacheKey> keys;
+    for (const auto& descriptor : *asset_requests.value_if())
+        keys.insert(descriptor.cache_key);
+    const auto controller_attachments =
+        focused_controller_attachments(*prepared_state.snapshot->stages);
+    const bool compatible =
+        std::ranges::equal(
+            state.snapshot->stages->stages, prepared_state.snapshot->stages->stages,
+            [](const core::MountedStage& old_stage, const core::MountedStage& new_stage) {
+                return old_stage.key == new_stage.key && old_stage.stage == new_stage.stage &&
+                       old_stage.space == new_stage.space;
+            }) &&
+        prepared_state.sample_time_ms == state.sample_time_ms &&
+        controller_attachments == state.controller_attachments &&
+        std::ranges::includes(state.leased_asset_keys, keys);
+    if (!compatible) {
+        release_state(prepared_state);
+        return false;
+    }
+    const auto* frame = m_dependencies.stage.frame();
+    if (!frame) {
+        release_state(prepared_state);
+        return false;
+    }
+    constexpr std::uint64_t k_transient_revision_base = std::uint64_t{1} << 62;
+    const auto next_counter = state.transient_revision_counter + 1;
+    auto transient_snapshot = *prepared_state.snapshot;
+    transient_snapshot.revision =
+        core::PresentationSnapshotRevision::from_number(k_transient_revision_base + next_counter);
+    auto publication = transient_snapshot;
+    if (m_controller_host && m_controller_mode != core::editor::FocusedControllerMode::Neutral)
+        publication.stages = m_controller_host->compose_transients(publication.stages);
+    auto reconciled = m_dependencies.stage.reconcile_focused_in_place(
+        publication, frame->viewport, m_dependencies.admit_live_stage);
+    release_state(prepared_state);
+    if (!reconciled)
+        return false;
+    state.transient_revision_counter = next_counter;
+    state.transient_request_seq = request.request_seq;
+    state.transient_snapshot = std::move(transient_snapshot);
+    state.has_transient_patch = true;
+    if (m_dependencies.world_presentation_changed)
+        m_dependencies.world_presentation_changed();
+    return true;
+}
+
+bool FocusedPreviewPresenter::clear_stage_transient_patch(
+    const core::editor::StageTransientClearRequest& request)
+{
+    auto& state = m_committed;
+    const auto& owner = state.owner;
+    if (state.static_only || owner.kind != FocusedContentKind::Stage || owner.room_adapter ||
+        std::ranges::any_of(state.adapter_flags, [](bool flag) { return flag; }) || m_candidate ||
+        m_non_room_candidate || !state.snapshot || !state.snapshot->stages ||
+        owner.project_instance_id != request.project_instance_id ||
+        owner.record_id != request.record_id || owner.revision != request.base_revision ||
+        request.generation == 0 || request.generation != state.sample_generation ||
+        request.generation != m_latest_apply_sequence ||
+        request.request_seq <= state.transient_request_seq ||
+        state.resource_stage_generation != m_resource_generation)
+        return false;
+    if (!state.has_transient_patch) {
+        state.transient_request_seq = request.request_seq;
+        return true;
+    }
+    const auto* frame = m_dependencies.stage.frame();
+    if (!frame)
+        return false;
+    auto publication = *state.snapshot;
+    if (m_controller_host && m_controller_mode != core::editor::FocusedControllerMode::Neutral)
+        publication.stages = m_controller_host->compose_transients(publication.stages);
+    auto reconciled = m_dependencies.stage.reconcile_focused_in_place(
+        publication, frame->viewport, m_dependencies.admit_live_stage);
+    if (!reconciled)
+        return false;
+    state.transient_request_seq = request.request_seq;
+    state.has_transient_patch = false;
+    state.transient_snapshot.reset();
+    if (m_dependencies.world_presentation_changed)
+        m_dependencies.world_presentation_changed();
+    return true;
+}
+#endif
 
 bool FocusedPreviewPresenter::set_sample_time(
     const core::editor::FocusedPreviewSampleTimeRequest& request)
@@ -3301,6 +3461,10 @@ void FocusedPreviewPresenter::reset_controller_preview()
     m_controller_clock.reset();
     m_dependencies.stage.set_controller_samples({});
     m_dependencies.stage.set_focused_model_live(false);
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    m_committed.has_transient_patch = false;
+    m_committed.transient_snapshot.reset();
+#endif
     if (m_committed.snapshot) {
         auto restored = publish_controller_snapshot(m_committed.occurrences.snapshot());
         if (!restored)
@@ -3528,7 +3692,15 @@ void FocusedPreviewPresenter::accept_controller_frame(StageControllerFrameResult
     // No gameplay command or terminal input from this host is dispatched.
     m_dependencies.report(std::move(result.diagnostics));
     m_dependencies.stage.set_controller_samples(m_controller_host->samples());
-    const auto composed = m_controller_host->compose_transients(m_committed.snapshot->stages);
+    const auto base_stages =
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        (m_committed.has_transient_patch && m_committed.transient_snapshot &&
+         m_committed.transient_snapshot->stages)
+            ? m_committed.transient_snapshot->stages
+            :
+#endif
+            m_committed.snapshot->stages;
+    const auto composed = m_controller_host->compose_transients(base_stages);
     const auto* frame = m_dependencies.stage.frame();
     if (frame && frame->snapshot && *frame->snapshot == *composed)
         return;
@@ -4104,6 +4276,12 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
     if (prepared_state.snapshot && prepared_state.snapshot->stages)
         prepared_state.controller_attachments =
             focused_controller_attachments(*prepared_state.snapshot->stages);
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (!request.room_adapter && !request.static_only &&
+        request.kind == core::editor::FocusedEditorDocumentKind::Stage &&
+        !std::ranges::any_of(prepared_state.adapter_flags, [](bool flag) { return flag; }))
+        prepared_state.committed_stage_data_json = request.data_json;
+#endif
 
     prepared_state.leased_source_generation = source_generation.value;
     if (compatible_resources && !prepared_state.has_mounted_layouts &&
@@ -4153,6 +4331,12 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         m_committed.sample_generation = request.apply_sequence;
         m_committed.sample_request_seq = 0;
         m_committed.controller_request_seq = 0;
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        m_committed.committed_stage_data_json = std::move(prepared_state.committed_stage_data_json);
+        m_committed.has_transient_patch = false;
+        m_committed.transient_snapshot.reset();
+        m_committed.transient_request_seq = 0;
+#endif
         if (m_dependencies.world_presentation_changed)
             m_dependencies.world_presentation_changed();
         notify_controller_state();

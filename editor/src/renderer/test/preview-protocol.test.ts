@@ -387,6 +387,67 @@ describe('preview protocol validation', () => {
       expect(isEditorToPreviewMessage({ ...command, delta: bad })).toBe(false);
     expect(isEditorToPreviewMessage({ ...command, version: 2 })).toBe(false);
   });
+  it('admits only bounded, node-path-scoped Stage transient patch and clear messages', () => {
+    const baseRevision = 'sha256:' + 'a'.repeat(64);
+    const patch = {
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      baseRevision,
+      generation: 3,
+      requestSeq: 1,
+      nodePath: ['root', 'avatar'],
+      ops: [
+        { op: 'add', path: '/model/expressionWeights/happy', value: 0.75 },
+        { op: 'replace', path: '/light/intensity', value: 1.5 },
+        { op: 'remove', path: '/model/morphWeights/blink' },
+      ],
+    };
+    const patchCommand = {
+      version: 1,
+      type: 'apply-stage-transient-patch',
+      requestId: 'patch-1',
+      patch,
+    };
+    expect(isEditorToPreviewMessage(patchCommand)).toBe(true);
+    for (const badPatch of [
+      { ...patch, generation: 0 },
+      { ...patch, requestSeq: 0 },
+      { ...patch, baseRevision: 'not-a-sha' },
+      { ...patch, nodePath: [] },
+      { ...patch, ops: [] },
+      { ...patch, ops: [{ op: 'replace', path: '/id', value: 'renamed' }] },
+      { ...patch, ops: [{ op: 'replace', path: 'no-leading-slash', value: 1 }] },
+      { ...patch, ops: [{ op: 'replace', path: '/model/bad~2escape', value: 1 }] },
+      { ...patch, ops: [{ op: 'replace', path: '/light/intensity', value: Number.POSITIVE_INFINITY }] },
+      { ...patch, ops: [{ op: 'remove', path: '/light/intensity', value: 1 }] },
+      { ...patch, ops: [{ op: 'move', path: '/light/intensity', from: '/a' }] },
+    ])
+      expect(isEditorToPreviewMessage({ ...patchCommand, patch: badPatch })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...patchCommand, extra: true })).toBe(false);
+
+    const clear = {
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      baseRevision,
+      generation: 3,
+      requestSeq: 2,
+    };
+    const clearCommand = {
+      version: 1,
+      type: 'clear-stage-transient-patch',
+      requestId: 'clear-1',
+      clear,
+    };
+    expect(isEditorToPreviewMessage(clearCommand)).toBe(true);
+    for (const badClear of [
+      { ...clear, generation: 0 },
+      { ...clear, requestSeq: 0 },
+      { ...clear, baseRevision: 'invalid' },
+      { ...clear, projectInstanceId: '' },
+    ])
+      expect(isEditorToPreviewMessage({ ...clearCommand, clear: badClear })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...clearCommand, extra: true })).toBe(false);
+  });
   it('admits only finite, correlated Stage viewport drag payloads', () => {
     const command = {
       version: 1,

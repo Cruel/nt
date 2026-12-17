@@ -1165,6 +1165,20 @@ bool PreviewHost::apply_stage_transform_delta(
     return m_focused_presenter->apply_transform_delta(request);
 }
 
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+bool PreviewHost::apply_stage_transient_patch(
+    const core::editor::StageTransientPatchRequest& request)
+{
+    return m_focused_presenter->apply_stage_transient_patch(request);
+}
+
+bool PreviewHost::clear_stage_transient_patch(
+    const core::editor::StageTransientClearRequest& request)
+{
+    return m_focused_presenter->clear_stage_transient_patch(request);
+}
+#endif
+
 bool PreviewHost::set_focused_preview_sample_time(
     const core::editor::FocusedPreviewSampleTimeRequest& request)
 {

@@ -1526,6 +1526,64 @@ thead, tbody, tfoot {
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
     }
 
+    function applyStageTransientPatch(message) {
+      const patch = message.patch;
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch) ||
+          patch.projectInstanceId !== focusedProjectInstanceId ||
+          !Number.isSafeInteger(patch.generation) || patch.generation !== focusedApplySequence ||
+          !Number.isSafeInteger(patch.requestSeq) || patch.requestSeq <= 0 ||
+          !Array.isArray(patch.nodePath) || patch.nodePath.length === 0 ||
+          !Array.isArray(patch.ops) || patch.ops.length === 0 ||
+          !nativeExportAvailable('noveltea_preview_apply_stage_transient_patch')) {
+        throw new Error('Stage transient patch is stale or invalid.');
+      }
+      const envelope = {
+        protocol: 'noveltea.stage-transient-patch',
+        protocolVersion: 1,
+        projectInstanceId: patch.projectInstanceId,
+        recordId: patch.recordId,
+        baseRevision: patch.baseRevision,
+        generation: patch.generation,
+        requestSeq: patch.requestSeq,
+        nodePath: patch.nodePath,
+        ops: patch.ops,
+      };
+      validateFocusedWireValue(envelope);
+      const encoded = JSON.stringify(envelope);
+      if (new TextEncoder().encode(encoded).byteLength > focusedDocumentLimits.maxRequestBytes ||
+          !Module.ccall('noveltea_preview_apply_stage_transient_patch', 'number', ['string'], [encoded])) {
+        throw new Error('Native Stage transient patch was rejected.');
+      }
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
+    function clearStageTransientPatch(message) {
+      const clear = message.clear;
+      if (!clear || typeof clear !== 'object' || Array.isArray(clear) ||
+          clear.projectInstanceId !== focusedProjectInstanceId ||
+          !Number.isSafeInteger(clear.generation) || clear.generation !== focusedApplySequence ||
+          !Number.isSafeInteger(clear.requestSeq) || clear.requestSeq <= 0 ||
+          !nativeExportAvailable('noveltea_preview_clear_stage_transient_patch')) {
+        throw new Error('Stage transient clear is stale or invalid.');
+      }
+      const envelope = {
+        protocol: 'noveltea.stage-transient-clear',
+        protocolVersion: 1,
+        projectInstanceId: clear.projectInstanceId,
+        recordId: clear.recordId,
+        baseRevision: clear.baseRevision,
+        generation: clear.generation,
+        requestSeq: clear.requestSeq,
+      };
+      validateFocusedWireValue(envelope);
+      const encoded = JSON.stringify(envelope);
+      if (new TextEncoder().encode(encoded).byteLength > focusedDocumentLimits.maxRequestBytes ||
+          !Module.ccall('noveltea_preview_clear_stage_transient_patch', 'number', ['string'], [encoded])) {
+        throw new Error('Native Stage transient clear was rejected.');
+      }
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
     async function applyPreviewDocument(message) {
       const document = message.document;
       const kind = document && document.kind ? document.kind : 'unknown';
@@ -2675,6 +2733,10 @@ thead, tbody, tfoot {
           await applyFocusedEditorDocument(message);
         } else if (message.type === 'apply-stage-transform-delta') {
           applyStageTransformDelta(message);
+        } else if (message.type === 'apply-stage-transient-patch') {
+          applyStageTransientPatch(message);
+        } else if (message.type === 'clear-stage-transient-patch') {
+          clearStageTransientPatch(message);
         } else if (message.type === 'set-focused-controller-mode') {
           setFocusedControllerMode(message);
         } else if (message.type === 'set-focused-preview-sample-time') {

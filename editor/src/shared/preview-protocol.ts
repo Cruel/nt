@@ -15,9 +15,13 @@ import {
   appliedPreviewDocumentResultSchema,
   focusedRecordPreviewDocumentSchema,
   stageTransformDeltaSchema,
+  stageTransientClearSchema,
+  stageTransientPatchSchema,
   type AppliedPreviewDocumentResult,
   type FocusedRecordPreviewDocument,
   type StageTransformDelta,
+  type StageTransientClear,
+  type StageTransientPatch,
 } from './focused-preview-contracts';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
 import { compiledCompositionSchemas } from './project-schema/authoring-composition-contract';
@@ -1508,6 +1512,18 @@ export type EditorToPreviewMessage =
       requestId: string;
       applySequence: number;
       delta: StageTransformDelta;
+    }
+  | {
+      version: 1;
+      type: 'apply-stage-transient-patch';
+      requestId: string;
+      patch: StageTransientPatch;
+    }
+  | {
+      version: 1;
+      type: 'clear-stage-transient-patch';
+      requestId: string;
+      clear: StageTransientClear;
     }
   | {
       version: 1;
@@ -3244,6 +3260,18 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         Number.isSafeInteger(value.applySequence) &&
         value.applySequence > 0 &&
         stageTransformDeltaSchema.safeParse(value.delta).success
+      );
+    case 'apply-stage-transient-patch':
+      return (
+        Object.keys(value).every((key) =>
+          ['version', 'type', 'requestId', 'patch'].includes(key),
+        ) && stageTransientPatchSchema.safeParse(value.patch).success
+      );
+    case 'clear-stage-transient-patch':
+      return (
+        Object.keys(value).every((key) =>
+          ['version', 'type', 'requestId', 'clear'].includes(key),
+        ) && stageTransientClearSchema.safeParse(value.clear).success
       );
     case 'set-focused-preview-sample-time':
       return (

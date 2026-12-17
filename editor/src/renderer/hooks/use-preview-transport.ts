@@ -34,6 +34,8 @@ import type {
   AppliedPreviewDocumentResult,
   FocusedRecordPreviewDocument,
   StageTransformDelta,
+  StageTransientClear,
+  StageTransientPatch,
 } from '../../shared/focused-preview-contracts';
 
 type EditorCommandWithoutRequest = EditorToPreviewMessage extends infer Message
@@ -783,6 +785,10 @@ export function usePreviewTransport({
             timeoutMs: FOCUSED_PREVIEW_COMMAND_TIMEOUT_MS,
           },
         ),
+      applyStageTransientPatch: (patch: StageTransientPatch) =>
+        send({ type: 'apply-stage-transient-patch', patch }),
+      clearStageTransientPatch: (clear: StageTransientClear) =>
+        send({ type: 'clear-stage-transient-patch', clear }),
       setStageViewportEdit: async (configuration: StageViewportEditConfig | null) => {
         const sequence = ++stageConfigSequence.current;
         const port = portRef.current;

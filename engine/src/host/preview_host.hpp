@@ -178,6 +178,12 @@ public:
     poll_focused_apply(std::string_view request_id, std::uint64_t apply_sequence);
     [[nodiscard]] bool
     apply_stage_transform_delta(const core::editor::StageTransformDeltaRequest& request);
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] bool
+    apply_stage_transient_patch(const core::editor::StageTransientPatchRequest& request);
+    [[nodiscard]] bool
+    clear_stage_transient_patch(const core::editor::StageTransientClearRequest& request);
+#endif
     [[nodiscard]] bool
     set_focused_preview_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
     [[nodiscard]] bool
