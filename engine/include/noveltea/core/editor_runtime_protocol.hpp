@@ -184,6 +184,10 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
                                           bool composition_preview = false,
                                           bool room_stack = false);
 
+// Canonical non-Stage resource closure for schema-blind focused reconciliation.
+// An empty signature means the wire document cannot be compared safely.
+[[nodiscard]] std::string focused_stage_resource_signature(std::string_view data_text);
+
 // Host focused preparation uses the same typed Asset/Layout resource codec
 // as compiled Projects, without synthesizing gameplay programs or entrypoints.
 struct FocusedResourceCatalog {

@@ -1815,6 +1815,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                 if (!diagnostics.empty())
                     last_diagnostic = diagnostics.front().code + ": " + diagnostics.front().message;
             },
+        .admit_live_stage =
+            [&](const RealizedStageFrame&) {
+                if (!stage_admission_succeeds)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        {{.code = "test.stage_admission_failed",
+                          .message = "Injected live Stage failure"}});
+                return core::Result<void, core::Diagnostics>::success();
+            },
         .controller_trace_sink =
             [&](std::string detail) { controller_trace.push_back(std::move(detail)); },
     });
@@ -2328,6 +2336,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         })json")
                           .value();
         canvas["environment"] = environment;
+        canvas.erase("sampleTimeMs");
         canvas["shaderMaterials"] =
             jsoncons::json(jsoncons::json::object({{"schema", "noveltea.shader-materials"},
                                                    {"shaders", jsoncons::json::object()},
@@ -2440,7 +2449,34 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         CHECK(quarantined);
         REQUIRE(presenter.set_controller_mode({6, 6, Action::Play, inputs}));
         REQUIRE(presenter.realize_controller_preview(clock));
-        REQUIRE(presenter.set_sample_time({6, 1, 250}));
+        // A schema-blind node edit must not dispose the active Lua controller
+        // or replace the Stage playback generation.
+        const auto live_generation = world_backend.generation();
+        canvas["stages"][0]["nodes"][0]["transform"] =
+            jsoncons::json::object({{"position", jsoncons::json::array({12, 0, 0})}});
+        auto live_edit =
+            make_request(core::editor::FocusedEditorDocumentKind::Stage, "canvas", canvas, 7);
+        live_edit.room_adapter = false;
+        REQUIRE(presenter.apply(std::move(live_edit)));
+        CHECK(completions.back().second == "applied");
+        CHECK(world_backend.generation() == live_generation);
+        CHECK(presenter.controller_mode() == Mode::LivePlay);
+        CHECK(presenter.realize_controller_preview(clock));
+        // Changing the controller attachment must take the replacement path.
+        canvas["stages"][0]["nodes"][1]["controller"]["script"]["id"] = "alternate";
+        auto alternate = canvas["controllerResources"]["scripts"][0];
+        alternate["id"] = "alternate";
+        canvas["controllerResources"]["scripts"].push_back(alternate);
+        auto controller_edit =
+            make_request(core::editor::FocusedEditorDocumentKind::Stage, "canvas", canvas, 8);
+        controller_edit.room_adapter = false;
+        REQUIRE(presenter.apply(std::move(controller_edit)));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back().second == "applied");
+        CHECK(world_backend.generation() != live_generation);
+        CHECK(presenter.controller_mode() == Mode::Neutral);
+        REQUIRE(presenter.set_sample_time({8, 1, 250}));
         CHECK(presenter.controller_mode() == Mode::Neutral);
         CHECK(node_count() == 2);
         CHECK_FALSE(presenter.realize_controller_preview(clock));
@@ -2747,6 +2783,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         // the shared Composition definition's default changes.
         document["schema"] = "noveltea.stage-preview";
         document.erase("compositionContext");
+        document.erase("sampleTimeMs");
         document["mounts"] = jsoncons::json::array(
             {jsoncons::json::object({{"slotId", "record"}, {"stageId", "record"}})});
         document["stages"] = jsoncons::json::array({jsoncons::json::object(
@@ -2787,10 +2824,69 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         submit_stage(11);
         check_siblings({7, 8, 0});
 
+        // A node-only revision must not replace the Stage backend or its
+        // playback generation. Rejected admission must leave the old frame.
+        const auto retained_generation = world_backend.generation();
+        document["stages"][0]["nodes"][0]["transform"] =
+            jsoncons::json::object({{"position", jsoncons::json::array({2, 3, 4})}});
+        submit_stage(12);
+        CHECK(world_backend.generation() == retained_generation);
+        CHECK(world_backend.frame()
+                  ->snapshot->stages.front()
+                  .nodes.front()
+                  .authored_transform.position == Vec3{2, 3, 4});
+        const auto* retained_frame = world_backend.frame();
+        stage_admission_succeeds = false;
+        document["stages"][0]["nodes"][0]["transform"]["position"] =
+            jsoncons::json::array({3, 4, 5});
+        auto rejected =
+            make_request(core::editor::FocusedEditorDocumentKind::Stage, "stage", document, 13);
+        rejected.room_adapter = false;
+        CHECK_FALSE(presenter.apply(std::move(rejected)));
+        CHECK(completions.back().second == "failed");
+        CHECK(world_backend.frame() == retained_frame);
+        stage_admission_succeeds = true;
+
+        // Adding and removing asset-free nodes must retain the live backend.
+        document["stages"][0]["nodes"].push_back(jsoncons::json::object(
+            {{"id", "extra"},
+             {"transform",
+              jsoncons::json::object({{"position", jsoncons::json::array({8, 9, 10})}})}}));
+        submit_stage(14);
+        CHECK(world_backend.generation() == retained_generation);
+        CHECK(world_backend.frame()->snapshot->stages.front().nodes.size() == 6);
+        document["stages"][0]["nodes"].erase(document["stages"][0]["nodes"].array_range().end() -
+                                             1);
+        submit_stage(15);
+        CHECK(world_backend.generation() == retained_generation);
+        CHECK(world_backend.frame()->snapshot->stages.front().nodes.size() == 5);
+
+        // A resource-manifest revision must force a replacement even if the
+        // authored node graph and its asset-key set remain unchanged.
+        auto resource_edit =
+            make_request(core::editor::FocusedEditorDocumentKind::Stage, "stage", document, 16);
+        resource_edit.room_adapter = false;
+        resource_edit.resource_revision = "changed-manifest";
+        REQUIRE(presenter.apply(std::move(resource_edit)));
+        presenter.update();
+        REQUIRE(completions.back().second == "applied");
+        CHECK(world_backend.generation() != retained_generation);
+
+        // A parked timeline sample can still accept node-property edits
+        // without replacing its backend when the sample time is unchanged.
+        document["sampleTimeMs"] = 250;
+        submit_stage(17);
+        const auto fixed_generation = world_backend.generation();
+        document["stages"][0]["nodes"][0]["transform"]["position"] =
+            jsoncons::json::array({4, 5, 6});
+        submit_stage(18);
+        CHECK(world_backend.generation() == fixed_generation);
+        document.erase("sampleTimeMs");
+
         document["mounts"] = jsoncons::json::array(
             {jsoncons::json::object({{"slotId", "first"}, {"stageId", "record"}}),
              jsoncons::json::object({{"slotId", "second"}, {"stageId", "record"}})});
-        submit_stage(12);
+        submit_stage(19);
         const auto& stages = world_backend.frame()->snapshot->stages;
         REQUIRE(stages.size() == 2);
         CHECK(stages[0].key.slot.text() == "first");
@@ -3533,6 +3629,355 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     const auto changes_before_clear = world_presentation_changes;
     presenter.clear();
     CHECK(world_presentation_changes == changes_before_clear + 1);
+}
+
+TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place and falls back on "
+          "resource changes",
+          "[focused-preview]")
+{
+    jobs::InlineJobExecutor asset_executor;
+    InlineExecutorShutdown asset_executor_shutdown(asset_executor);
+    auto asset_residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 1024 * 1024,
+        .prepared_cpu_bytes = 1024 * 1024,
+        .gpu_bytes = 1024 * 1024,
+        .audio_bytes = 1024 * 1024,
+        .temporary_bytes = 1024 * 1024,
+    });
+    assets::AssetManager assets;
+    REQUIRE(assets.configure_async_requests(asset_executor, asset_residency));
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add("images/base.png", assets::AssetBytes{1}, "base");
+    source->add("images/other.png", assets::AssetBytes{2}, "other");
+    assets.mount("project", source);
+    FocusedTextureLoader focused_textures;
+    assets.bind_texture_loader(&focused_textures);
+    FocusedRasterResourceLoader raster_resources;
+    assets.bind_material_loader(&raster_resources);
+    assets.bind_shader_program_loader(&raster_resources);
+    FakeLayoutBackend backend;
+    LayoutRealizer layouts(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    AssetWorldPresentationResourceResolver world(assets);
+    std::uint64_t surface_generation = 0;
+    const auto allocate_surface = [&](Rect viewport) {
+        ++surface_generation;
+        return core::Result<RenderSurfaceLease, core::Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {static_cast<std::uint16_t>(surface_generation), surface_generation},
+                {static_cast<std::uint16_t>(viewport.width),
+                 static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend world_backend(world, allocate_surface, allocate_surface);
+    REQUIRE(world_backend.resize({1280.0f, 720.0f}));
+    test_support::MemoryScriptSource script_sources;
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&script_sources}));
+
+    std::vector<std::pair<std::string, std::string>> completions;
+    std::string last_diagnostic;
+    bool live_stage_admission_succeeds = true;
+    FocusedPreviewPresenter presenter({
+        .assets = assets,
+        .world_resources = world,
+        .stage = world_backend,
+        .admit_stage =
+            [](StagePresentationBackend&, const core::editor::FocusedEditorDocumentRequest&) {
+                return core::Result<void, core::Diagnostics>::success();
+            },
+        .layouts = layouts,
+        .scripts = scripts,
+        .prepare_environment =
+            [](const auto&) {
+                return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
+            },
+        .prepare_layout_environment =
+            [](const auto&) {
+                return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
+            },
+        .prepare_clear_environment =
+            []() { return core::Result<std::function<void()>, core::Diagnostics>::success([] {}); },
+        .prepare_ui_values =
+            [](RuntimeUiGameplayValues values) {
+                return core::Result<RuntimeUiGameplayValues, core::Diagnostics>::success(
+                    std::move(values));
+            },
+        .commit_ui_values = [](RuntimeUiGameplayValues) {},
+        .apply_materials = [](const ShaderMaterialProject&) {},
+        .bind_candidate_materials = [](const ShaderMaterialProject*) {},
+        .bind_input_sink = [](RuntimeUiInputSink*) {},
+        .standalone_layout_style_prefix = [](bool) { return std::string{}; },
+        .complete =
+            [&](const core::editor::FocusedEditorDocumentRequest& request, std::string_view status,
+                const core::Diagnostics& diagnostics) {
+                completions.emplace_back(request.request_id, std::string(status));
+                if (!diagnostics.empty())
+                    last_diagnostic = diagnostics.front().code + ": " + diagnostics.front().message;
+            },
+        .report =
+            [&](const core::Diagnostics& diagnostics) {
+                if (!diagnostics.empty())
+                    last_diagnostic = diagnostics.front().code + ": " + diagnostics.front().message;
+            },
+        .admit_live_stage =
+            [&](const RealizedStageFrame&) {
+                if (!live_stage_admission_succeeds)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        {{.code = "test.live_admission_failed",
+                          .message = "Injected live Stage admission failure"}});
+                return core::Result<void, core::Diagnostics>::success();
+            },
+    });
+
+    const auto drain_async = [&]() {
+        for (std::size_t attempt = 0; attempt < 32; ++attempt) {
+            assets.service_asset_progress_on_owner();
+            (void)asset_executor.advance_one_step();
+            (void)asset_executor.dispatch_owner_completions(
+                std::numeric_limits<std::size_t>::max());
+            assets.service_asset_progress_on_owner();
+            presenter.update();
+        }
+    };
+
+    const jsoncons::json environment = jsoncons::json::object(
+        {{"profile",
+          jsoncons::json::object(
+              {{"name", "desktop"},
+               {"nativeResolution", jsoncons::json::object({{"width", 1280}, {"height", 720}})},
+               {"scalePolicy", jsoncons::json::object({{"ui", "inherit"}, {"text", "inherit"}})}})},
+         {"project",
+          jsoncons::json::object(
+              {{"referenceResolution", jsoncons::json::object({{"width", 1280}, {"height", 720}})},
+               {"worldRasterPolicy", "capped"},
+               {"barColor", "#000000"},
+               {"accessibility",
+                jsoncons::json::object(
+                    {{"uiScale", jsoncons::json::object(
+                                     {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}})},
+                     {"textScale",
+                      jsoncons::json::object(
+                          {{"enabled", true}, {"minimum", 0.75}, {"maximum", 2.0}})}})}})}});
+
+    jsoncons::json document = core::json_access::parse(R"json({
+        "schema": "noveltea.stage-preview",
+        "shaderMaterials": {"schema": "noveltea.shader-materials", "shaders": {}, "materials": {}},
+        "mounts": [{"slotId": "world", "stageId": "world"}],
+        "stages": [{
+            "id": "world",
+            "space": "world-3d",
+            "nodes": [
+                {"id": "camera", "transform": {"position": [0, 1, 5]}, "camera": {"projection": "perspective-3d"}},
+                {"id": "key", "light": {"kind": "directional", "color": "#ffffff", "intensity": 0.65}},
+                {"id": "panel", "transform": {"position": [0, 0, -2]}, "mesh": {"primitive": "plane", "size": [2, 2, 1], "texture": {"kind": "asset", "id": "base"}}}
+            ]
+        }]
+    })json")
+                                  .value();
+    document["environment"] = environment;
+
+    const std::vector<core::editor::FocusedEditorManifestProjection> base_resources = {
+        {.resource_id = "shader:variant-marker",
+         .source_kind = "shader-compiled-output",
+         .logical_path = "project:/shaders/variant-marker.bin",
+         .shader_variant = core::editor::EditorPreviewShaderVariant::Glsl330},
+        {.resource_id = "asset:base",
+         .source_kind = "authoring-asset",
+         .logical_path = "project:/images/base.png",
+         .kind = "image",
+         .sampling = "linear",
+         .asset_id = "base"},
+    };
+    auto make_stage_request =
+        [&](std::string request_id, std::uint64_t seq, std::string revision,
+            std::vector<core::editor::FocusedEditorManifestProjection> resources,
+            std::uint64_t resource_gen = 1) {
+            return core::editor::FocusedEditorDocumentRequest{
+                .request_id = std::move(request_id),
+                .apply_sequence = seq,
+                .project_instance_id = "project",
+                .resource_stage_generation = resource_gen,
+                .kind = core::editor::FocusedEditorDocumentKind::Stage,
+                .record_id = "world",
+                .revision = std::move(revision),
+                .resource_revision = "sha256:" + std::string(64, '1'),
+                .resources = std::move(resources),
+                .data_json = noveltea::core::json_access::dump(document),
+                .room_adapter = false,
+            };
+        };
+
+    // Initial commit takes the async replacement path.
+    const bool initial_accepted =
+        presenter.apply(make_stage_request("initial", 1, "rev-1", base_resources));
+    INFO(last_diagnostic);
+    INFO((completions.empty() ? std::string("no completion") : completions.back().second));
+    REQUIRE(initial_accepted);
+    CHECK(completions.empty());
+    drain_async();
+    INFO(last_diagnostic);
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"initial", "applied"});
+    REQUIRE(world_backend.frame());
+    const auto base_generation = world_backend.generation();
+    const auto base_rebuilds = world_backend.rebuild_counts().first;
+    const auto base_env_count = script::detail::ScriptRuntimeAccess::environment_count(scripts);
+    const auto panel_occurrence =
+        world_backend.frame()->snapshot->stages.front().nodes[2].occurrence;
+
+    // 1. Same-manifest light + transform edit (including a shader_variant manifest entry)
+    // reconciles synchronously in place without presenter.update() or generation bump.
+    document["stages"][0]["nodes"][1]["light"]["intensity"] = 1.25;
+    document["stages"][0]["nodes"][2]["transform"]["position"] =
+        jsoncons::json::array({1.5, 0.25, -2.0});
+    REQUIRE(presenter.apply(make_stage_request("in-place-props", 2, "rev-2", base_resources)));
+    CHECK(completions.back() == std::pair<std::string, std::string>{"in-place-props", "applied"});
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(world_backend.rebuild_counts().first == base_rebuilds);
+    CHECK(script::detail::ScriptRuntimeAccess::environment_count(scripts) == base_env_count);
+    CHECK(presenter.committed_owner().revision == "rev-2");
+    REQUIRE(world_backend.frame()->snapshot->stages.front().nodes.size() == 3);
+    CHECK(world_backend.frame()->snapshot->stages.front().nodes[2].occurrence == panel_occurrence);
+    CHECK(world_backend.frame()->snapshot->stages.front().nodes[2].authored_transform.position ==
+          Vec3{1.5f, 0.25f, -2.0f});
+    const auto* edited_light = std::get_if<core::Light>(
+        &world_backend.frame()->snapshot->stages.front().nodes[1].attachments.front());
+    REQUIRE(edited_light != nullptr);
+    CHECK(edited_light->intensity == 1.25f);
+
+    // 2. Adding and removing asset-free nodes reconciles synchronously in place
+    // and preserves surviving StageOccurrenceIds.
+    document["stages"][0]["nodes"].push_back(jsoncons::json::object(
+        {{"id", "fill"},
+         {"light", jsoncons::json::object(
+                       {{"kind", "hemisphere"}, {"skyColor", "#ffffff"}, {"intensity", 0.4}})}}));
+    REQUIRE(presenter.apply(make_stage_request("add-node", 3, "rev-3", base_resources)));
+    CHECK(completions.back() == std::pair<std::string, std::string>{"add-node", "applied"});
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(world_backend.frame()->snapshot->stages.front().nodes.size() == 4);
+    CHECK(world_backend.frame()->snapshot->stages.front().nodes[2].occurrence == panel_occurrence);
+
+    document["stages"][0]["nodes"].erase(document["stages"][0]["nodes"].array_range().end() - 1);
+    REQUIRE(presenter.apply(make_stage_request("remove-node", 4, "rev-4", base_resources)));
+    CHECK(completions.back() == std::pair<std::string, std::string>{"remove-node", "applied"});
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(world_backend.frame()->snapshot->stages.front().nodes.size() == 3);
+    CHECK(world_backend.frame()->snapshot->stages.front().nodes[2].occurrence == panel_occurrence);
+
+    // 3. Failed live admission fails closed: leaves frame, generation, and committed owner intact.
+    const auto* committed_frame = world_backend.frame();
+    live_stage_admission_succeeds = false;
+    document["stages"][0]["nodes"][1]["light"]["intensity"] = 2.0;
+    CHECK_FALSE(presenter.apply(make_stage_request("rejected", 5, "rev-5", base_resources)));
+    CHECK(completions.back() == std::pair<std::string, std::string>{"rejected", "failed"});
+    CHECK(world_backend.frame() == committed_frame);
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(presenter.committed_owner().revision == "rev-4");
+    live_stage_admission_succeeds = true;
+    document["stages"][0]["nodes"][1]["light"]["intensity"] = 1.25;
+
+    // 4. Introducing an unleased asset falls back to async MandatoryAssetRequestGroup +
+    // prepare_replacement().
+    auto expanded_resources = base_resources;
+    expanded_resources.push_back({.resource_id = "asset:other",
+                                  .source_kind = "authoring-asset",
+                                  .logical_path = "project:/images/other.png",
+                                  .kind = "image",
+                                  .sampling = "linear",
+                                  .asset_id = "other"});
+    document["stages"][0]["nodes"][2]["mesh"]["texture"] =
+        jsoncons::json::object({{"kind", "asset"}, {"id", "other"}});
+    const auto completions_before_asset = completions.size();
+    REQUIRE(presenter.apply(make_stage_request("new-asset", 6, "rev-6", expanded_resources)));
+    CHECK(completions.size() == completions_before_asset);
+    drain_async();
+    INFO(last_diagnostic);
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"new-asset", "applied"});
+    const auto after_asset_gen = world_backend.generation();
+    CHECK(after_asset_gen > base_generation);
+
+    // 5. Changing resource_stage_generation falls back to replacement.
+    const auto completions_before_gen = completions.size();
+    REQUIRE(presenter.apply(make_stage_request("new-res-gen", 7, "rev-7", expanded_resources, 2)));
+    CHECK(completions.size() == completions_before_gen);
+    drain_async();
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"new-res-gen", "applied"});
+    const auto after_res_gen = world_backend.generation();
+    CHECK(after_res_gen > after_asset_gen);
+
+    // 6. Changing shaderMaterials falls back to replacement.
+    document["shaderMaterials"] = jsoncons::json::object(
+        {{"schema", "noveltea.shader-materials"},
+         {"shaders",
+          jsoncons::json::object(
+              {{"fx",
+                jsoncons::json::object(
+                    {{"interface_contract", "noveltea.material-preset:engine-2d:1"},
+                     {"interface_fingerprint",
+                      "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9"},
+                     {"stages",
+                      jsoncons::json::object(
+                          {{"vertex",
+                            jsoncons::json::object(
+                                {{"compiled",
+                                  jsoncons::json::object(
+                                      {{"glsl-330", jsoncons::json::object(
+                                                        {{"runtimePath",
+                                                          "system:/shaders/test.vs.bin"}})}})}})},
+                           {"fragment",
+                            jsoncons::json::object(
+                                {{"compiled",
+                                  jsoncons::json::object(
+                                      {{"glsl-330",
+                                        jsoncons::json::object(
+                                            {{"runtimePath",
+                                              "system:/shaders/test.fs.bin"}})}})}})}})},
+                     {"samplers", jsoncons::json::object()},
+                     {"roles", jsoncons::json::array({"engine-2d"})},
+                     {"role_bindings", jsoncons::json::object()}})}})},
+         {"materials",
+          jsoncons::json::object(
+              {{"edited", jsoncons::json::object({{"role", "engine-2d"}, {"shader", "fx"}})}})}});
+    const auto completions_before_mat = completions.size();
+    REQUIRE(presenter.apply(make_stage_request("mat-edit", 8, "rev-8", expanded_resources, 2)));
+    CHECK(completions.size() == completions_before_mat);
+    drain_async();
+    INFO(last_diagnostic);
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"mat-edit", "applied"});
+    const auto after_mat_gen = world_backend.generation();
+    CHECK(after_mat_gen > after_res_gen);
+
+    // 7. Adding a LayoutSurface falls back to replacement.
+    document["layouts"] = jsoncons::json::array({jsoncons::json::object(
+        {{"schema", "noveltea.layout-preview"},
+         {"contentMode", "layout"},
+         {"layoutId", "hud"},
+         {"environment", environment},
+         {"layoutKind", "document"},
+         {"templateId", nullptr},
+         {"sourceUrl", "project:/__noveltea_inline_layout_hud.rml"},
+         {"defaultParent", nullptr},
+         {"scopedStyles", false},
+         {"rml", jsoncons::json::object({{"kind", "inline"}, {"text", "<rml><body/></rml>"}})},
+         {"rcss", jsoncons::json::object({{"kind", "inline"}, {"text", ""}})},
+         {"lua", jsoncons::json::object({{"kind", "inline"}, {"text", ""}})},
+         {"script", jsoncons::json::object({{"enabled", false}, {"namespace", nullptr}})},
+         {"scalePolicy", jsoncons::json::object({{"ui", "inherit"}, {"text", "inherit"}})},
+         {"cursors", jsoncons::json::object({{"defaultCursor", "default"},
+                                             {"pointerCursor", "pointer"},
+                                             {"hotspotCursor", "pointer"},
+                                             {"named", jsoncons::json::array()}})},
+         {"shaderMaterials", jsoncons::json::object({{"schema", "noveltea.shader-materials"},
+                                                     {"shaders", jsoncons::json::object()},
+                                                     {"materials", jsoncons::json::object()}})}})});
+    document["stages"][0]["nodes"][2]["layoutSurface"] = jsoncons::json::object(
+        {{"layout", jsoncons::json::object({{"kind", "layout"}, {"id", "hud"}})},
+         {"surface", "hud-surface"}});
+    const auto completions_before_layout = completions.size();
+    REQUIRE(presenter.apply(make_stage_request("layout-add", 9, "rev-9", expanded_resources, 2)));
+    CHECK(completions.size() == completions_before_layout);
+    drain_async();
+    INFO(last_diagnostic);
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"layout-add", "applied"});
+    CHECK(world_backend.generation() > after_mat_gen);
 }
 
 } // namespace noveltea::host

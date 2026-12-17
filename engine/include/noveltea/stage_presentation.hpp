@@ -343,6 +343,11 @@ public:
         std::optional<FocusedCharacterAudition> character_audition = std::nullopt,
         bool live_spring_preview = false);
     void adopt_replacement(StagePresentationBackend& prepared);
+    // Publish a compatible focused Stage revision using the committed leases and
+    // playback clocks. Failed preparation/admission leaves the live frame intact.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    reconcile_focused_in_place(const core::RuntimePresentationSnapshot& snapshot, Size viewport,
+                               const Admission& admit = {});
     // Focused-only publication: evaluate new authored transforms using the
     // current frame's leases, without changing its resource generation.
     [[nodiscard]] core::Result<void, core::Diagnostics>
