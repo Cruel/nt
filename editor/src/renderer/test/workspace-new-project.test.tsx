@@ -303,6 +303,46 @@ describe('WorkspacePage new project modal', () => {
     });
   });
 
+  it('routes undo and redo from non-text controls but preserves text editing', async () => {
+    const project = createAuthoringProject({ id: 'shortcut-undo', name: 'Shortcut Undo' });
+    project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
+    admitNativeRendererCommandFixture(project, 'shortcut-undo');
+    render(<WorkspacePage />);
+    await act(async () => {
+      expect(
+        (
+          await useCommandStore.getState().executeCommandAsync({
+            type: 'entity.duplicateRecord',
+            label: 'Duplicate Room',
+            payload: { collection: 'rooms', sourceId: 'hall', targetId: 'hall-copy' },
+            originSaveUnitId: 'structure:rooms',
+            persistencePolicy: 'auto-commit',
+          })
+        ).ok,
+      ).toBe(true);
+    });
+    const exists = () =>
+      !!(useProjectStore.getState().document as typeof project).rooms['hall-copy'];
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      input.type = 'text';
+      input.focus();
+      expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
+      expect(exists()).toBe(true);
+      for (const type of ['range', 'checkbox']) {
+        input.type = type;
+        input.focus();
+        expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(false);
+        await waitFor(() => expect(exists()).toBe(false));
+        expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true, shiftKey: true })).toBe(false);
+        await waitFor(() => expect(exists()).toBe(true));
+      }
+    } finally {
+      input.remove();
+    }
+  });
+
   it('closes orphaned Room tabs when Undo removes a duplicated Room', async () => {
     const project = createAuthoringProject({ id: 'tab-undo', name: 'Tab Undo' });
     project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };

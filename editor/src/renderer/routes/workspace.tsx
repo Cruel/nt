@@ -272,6 +272,18 @@ function projectOpenDiagnosticDetails(diagnostics: readonly ToolDiagnostic[]) {
   return details;
 }
 
+const nonTextInputTypes = new Set([
+  'range',
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'color',
+  'file',
+  'image',
+]);
+
 export function WorkspacePage() {
   const { t } = useTranslation('workspace');
   useEffect(() => startProjectConfigurationAutosave(), []);
@@ -2290,7 +2302,10 @@ export function WorkspacePage() {
       }
       const isTextInput =
         !!target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+        (target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          (target.tagName === 'INPUT' &&
+            !nonTextInputTypes.has(((target as HTMLInputElement).type || 'text').toLowerCase())));
       if (isTextInput) return;
       if (event.key.toLowerCase() === 'z') {
         event.preventDefault();
