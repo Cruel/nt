@@ -252,3 +252,151 @@ it('preserves ModelMorphWeightsFields live-mode and non-scrub NumberField caller
   fireEvent.blur(numberInput);
   expect(onNumberChange).toHaveBeenCalledWith({ smile: 0.9 });
 });
+
+it('prevents mid-drag and post-release snap-back during 1.0 -> release -> immediate drag to 0.5 while R1 lands', () => {
+  const onChange = vi.fn();
+  const onScrub = vi.fn();
+  const onScrubCancel = vi.fn();
+  const options = [{ key: 'happy', label: 'happy', defaultWeight: 0 }];
+
+  const { rerender } = render(
+    <ModelMorphWeightsFields
+      expression
+      min={0}
+      max={1}
+      options={options}
+      value={{ happy: 0 }}
+      onChange={onChange}
+      onScrub={onScrub}
+      onScrubCancel={onScrubCancel}
+    />,
+  );
+
+  const slider = screen.getByLabelText('happy') as HTMLInputElement;
+  const numeric = screen.getByLabelText('happy value') as HTMLInputElement;
+
+  // 1. Drag to 1.0 and release before authoritative value updates.
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '1' } });
+  fireEvent.pointerUp(slider);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange).toHaveBeenLastCalledWith({ happy: 1 });
+  expect(slider.value).toBe('1');
+  expect(numeric.value).toBe('1');
+
+  // 2. Immediately grab thumb before 1.0 settles: must stay at 1.0 (not drop to stale 0).
+  fireEvent.pointerDown(slider);
+  expect(slider.value).toBe('1');
+  expect(numeric.value).toBe('1');
+
+  // 3. Drag to 0.5; while pointer is down, R1 (value=1.0) lands mid-drag.
+  fireEvent.change(slider, { target: { value: '0.5' } });
+  expect(slider.value).toBe('0.5');
+  rerender(
+    <ModelMorphWeightsFields
+      expression
+      min={0}
+      max={1}
+      options={options}
+      value={{ happy: 1 }}
+      onChange={onChange}
+      onScrub={onScrub}
+      onScrubCancel={onScrubCancel}
+    />,
+  );
+  expect(slider.value).toBe('0.5');
+  expect(numeric.value).toBe('0.5');
+
+  // 4. Release at 0.5 -> commits 0.5 cleanly without cancel.
+  fireEvent.pointerUp(slider);
+  expect(onChange).toHaveBeenCalledTimes(2);
+  expect(onChange).toHaveBeenLastCalledWith({ happy: 0.5 });
+  expect(onScrubCancel).not.toHaveBeenCalled();
+  expect(slider.value).toBe('0.5');
+
+  // 5. Immediate second sequence: release 0.8 -> immediately drag to 0.2 and release
+  // BEFORE 0.8 settles -> when older 0.8 lands, newer 0.2 pendingCommit must NOT snap back to 0.8.
+  rerender(
+    <ModelMorphWeightsFields
+      expression
+      min={0}
+      max={1}
+      options={options}
+      value={{ happy: 0.5 }}
+      onChange={onChange}
+      onScrub={onScrub}
+      onScrubCancel={onScrubCancel}
+    />,
+  );
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '0.8' } });
+  fireEvent.pointerUp(slider);
+  expect(onChange).toHaveBeenLastCalledWith({ happy: 0.8 });
+  expect(slider.value).toBe('0.8');
+
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '0.2' } });
+  fireEvent.pointerUp(slider);
+  expect(onChange).toHaveBeenLastCalledWith({ happy: 0.2 });
+  expect(slider.value).toBe('0.2');
+
+  // Older 0.8 commit arrives first: display must remain 0.2.
+  rerender(
+    <ModelMorphWeightsFields
+      expression
+      min={0}
+      max={1}
+      options={options}
+      value={{ happy: 0.8 }}
+      onChange={onChange}
+      onScrub={onScrub}
+      onScrubCancel={onScrubCancel}
+    />,
+  );
+  expect(slider.value).toBe('0.2');
+  expect(numeric.value).toBe('0.2');
+
+  // Newer 0.2 commit arrives: settles cleanly at 0.2.
+  rerender(
+    <ModelMorphWeightsFields
+      expression
+      min={0}
+      max={1}
+      options={options}
+      value={{ happy: 0.2 }}
+      onChange={onChange}
+      onScrub={onScrub}
+      onScrubCancel={onScrubCancel}
+    />,
+  );
+  expect(slider.value).toBe('0.2');
+
+  // 6. Dragging from pending 1.0 back to stale prop 0.2 before 1.0 settles must commit 0.2
+  // (not mis-detect as a net-zero drag against stale value=0.2).
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '1' } });
+  fireEvent.pointerUp(slider);
+  expect(onChange).toHaveBeenLastCalledWith({ happy: 1 });
+
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '0.2' } });
+  fireEvent.pointerUp(slider);
+  expect(onChange).toHaveBeenLastCalledWith({ happy: 0.2 });
+  expect(onScrubCancel).not.toHaveBeenCalled();
+  expect(slider.value).toBe('0.2');
+
+  // When the earlier 1.0 lands, slider stays at 0.2 until the 0.2 commit settles.
+  rerender(
+    <ModelMorphWeightsFields
+      expression
+      min={0}
+      max={1}
+      options={options}
+      value={{ happy: 1 }}
+      onChange={onChange}
+      onScrub={onScrub}
+      onScrubCancel={onScrubCancel}
+    />,
+  );
+  expect(slider.value).toBe('0.2');
+});

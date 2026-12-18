@@ -391,6 +391,15 @@
         const picked=Module.ccall('noveltea_viewport_edit_pick','string',['number','number'],[x,y]);
         return picked ? JSON.parse(picked) : [];
       };
+      // Reference picking is not a transform gesture, even when native
+      // begin would admit a drag on the hit node.
+      if (config.pickOnly) {
+        const picked=pick();
+        if (picked.length) send({version:protocolVersion,type:'stage-viewport-selection',
+          configurationId:config.configurationId,routeId:config.routeId,
+          selectionPath:picked,selectionPaths:[picked]});
+        return;
+      }
       if (config.space==='world-3d' && event.altKey &&
           nativeExportAvailable('noveltea_viewport_edit_pick_model_node')) {
         const result=Module.ccall('noveltea_viewport_edit_pick_model_node','string',['number','number'],[x,y]);
@@ -703,6 +712,7 @@
     let focusedActiveStagingController = null;
     let focusedProjectInstanceId = '';
     let focusedResourceStageGeneration = 0;
+    let activeStageTransientPatch = null;
     const focusedDocumentLimits = {
       maxRequestBytes: 16 * 1024 * 1024,
       maxSourceBytes: 4 * 1024 * 1024,
@@ -1453,6 +1463,13 @@ thead, tbody, tfoot {
             stageEditConfiguration.revision === delta.baseRevision) {
           stageEditConfiguration = { ...stageEditConfiguration, revision: delta.nextRevision };
         }
+        replayActiveStageTransientPatch({
+          disposition: 'applied',
+          projectInstanceId: delta.projectInstanceId,
+          recordId: delta.recordId,
+          revision: delta.nextRevision,
+          applySequence: message.applySequence,
+        });
         send({
           version: protocolVersion,
           type: 'focused-document-applied',
@@ -1554,6 +1571,13 @@ thead, tbody, tfoot {
           !Module.ccall('noveltea_preview_apply_stage_transient_patch', 'number', ['string'], [encoded])) {
         throw new Error('Native Stage transient patch was rejected.');
       }
+      activeStageTransientPatch = {
+        projectInstanceId: patch.projectInstanceId,
+        recordId: patch.recordId,
+        nodePath: [...patch.nodePath],
+        ops: [...patch.ops],
+        requestSeq: patch.requestSeq,
+      };
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
     }
 
@@ -1581,7 +1605,64 @@ thead, tbody, tfoot {
           !Module.ccall('noveltea_preview_clear_stage_transient_patch', 'number', ['string'], [encoded])) {
         throw new Error('Native Stage transient clear was rejected.');
       }
+      activeStageTransientPatch = null;
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
+    function markStageTransientCommitted(message) {
+      const clear = message.clear;
+      if (!clear || typeof clear !== 'object' || Array.isArray(clear) ||
+          typeof clear.projectInstanceId !== 'string' ||
+          typeof clear.recordId !== 'string' ||
+          !Number.isSafeInteger(clear.requestSeq) || clear.requestSeq <= 0) {
+        throw new Error('Stage transient commit marker is invalid.');
+      }
+      if (typeof activeStageTransientPatch !== 'undefined' &&
+          activeStageTransientPatch &&
+          activeStageTransientPatch.projectInstanceId === clear.projectInstanceId &&
+          activeStageTransientPatch.recordId === clear.recordId &&
+          clear.requestSeq >= activeStageTransientPatch.requestSeq) {
+        activeStageTransientPatch = null;
+      }
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
+    function replayActiveStageTransientPatch(completion) {
+      if (typeof activeStageTransientPatch === 'undefined' || !activeStageTransientPatch) return false;
+      if (!completion || completion.disposition !== 'applied') return false;
+      if (activeStageTransientPatch.projectInstanceId !== completion.projectInstanceId ||
+          activeStageTransientPatch.recordId !== completion.recordId) {
+        activeStageTransientPatch = null;
+        return false;
+      }
+      if (completion.applySequence !== focusedApplySequence ||
+          !nativeExportAvailable('noveltea_preview_apply_stage_transient_patch')) {
+        return false;
+      }
+      try {
+        const envelope = {
+          protocol: 'noveltea.stage-transient-patch',
+          protocolVersion: 1,
+          projectInstanceId: completion.projectInstanceId,
+          recordId: completion.recordId,
+          baseRevision: completion.revision,
+          generation: completion.applySequence,
+          requestSeq: activeStageTransientPatch.requestSeq,
+          nodePath: activeStageTransientPatch.nodePath,
+          ops: activeStageTransientPatch.ops,
+        };
+        validateFocusedWireValue(envelope);
+        const encoded = JSON.stringify(envelope);
+        if (new TextEncoder().encode(encoded).byteLength > focusedDocumentLimits.maxRequestBytes ||
+            !Module.ccall('noveltea_preview_apply_stage_transient_patch', 'number', ['string'], [encoded])) {
+          activeStageTransientPatch = null;
+          return false;
+        }
+        return true;
+      } catch {
+        activeStageTransientPatch = null;
+        return false;
+      }
     }
 
     async function applyPreviewDocument(message) {
@@ -2737,6 +2818,8 @@ thead, tbody, tfoot {
           applyStageTransientPatch(message);
         } else if (message.type === 'clear-stage-transient-patch') {
           clearStageTransientPatch(message);
+        } else if (message.type === 'mark-stage-transient-committed') {
+          markStageTransientCommitted(message);
         } else if (message.type === 'set-focused-controller-mode') {
           setFocusedControllerMode(message);
         } else if (message.type === 'set-focused-preview-sample-time') {
@@ -2959,6 +3042,7 @@ thead, tbody, tfoot {
             return;
           }
         } else if (stageEditConfiguration) setStageEditConfiguration(null);
+        replayActiveStageTransientPatch(completion);
         hideFailure();
         send({
           version: protocolVersion,

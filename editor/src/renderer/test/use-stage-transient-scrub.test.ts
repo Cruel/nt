@@ -324,4 +324,116 @@ describe('useStageTransientScrub', () => {
     unmount();
     expect(secondLease.clear).toHaveBeenCalledTimes(1);
   });
+
+  it('re-dispatches active drag ops onto R1 when prior 1.0 commit lands mid-drag (1.0 -> release -> immediate 0.5)', async () => {
+    const { lease, apply, clear } = createLease();
+    const { result, rerender } = renderHook(
+      ({ identity }) => useStageTransientScrub(lease, identity, ['avatar']),
+      {
+        initialProps: { identity: baseIdentity },
+      },
+    );
+
+    // 1. Drag to 1.0 on REV_1 and commit synchronously on release.
+    act(() => {
+      result.current.previewOps([
+        { op: 'add', path: '/model/expressionWeights', value: { happy: 1.0 } },
+      ]);
+    });
+    await act(async () => {
+      await flushRaf();
+    });
+    act(() => {
+      result.current.markCommitted(true);
+    });
+    expect(apply).toHaveBeenCalledTimes(1);
+
+    // 2. Immediately begin dragging to 0.5 before REV_2 (the 1.0 commit) lands.
+    act(() => {
+      result.current.previewOps([
+        { op: 'add', path: '/model/expressionWeights', value: { happy: 0.5 } },
+      ]);
+    });
+    await act(async () => {
+      await flushRaf();
+    });
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply.mock.calls[1]![0]).toMatchObject({
+      baseRevision: REV_1,
+      generation: 7,
+      ops: [{ op: 'add', path: '/model/expressionWeights', value: { happy: 0.5 } }],
+    });
+
+    // 3. REV_2 (the 1.0 commit) lands mid-drag: WASM clears m_committed.has_transient_patch,
+    // so the hook must immediately re-dispatch 0.5 onto REV_2 without waiting for another rAF.
+    rerender({
+      identity: { ...baseIdentity, revision: REV_2 },
+    });
+    expect(clear).not.toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledTimes(3);
+    expect(apply.mock.calls[2]![0]).toMatchObject({
+      baseRevision: REV_2,
+      generation: 7,
+      ops: [{ op: 'add', path: '/model/expressionWeights', value: { happy: 0.5 } }],
+    });
+
+    // 4. Also re-dispatches when revision + generation both advance (full replacement commit).
+    const REV_3 = `sha256:${'3'.repeat(64)}`;
+    rerender({
+      identity: { ...baseIdentity, revision: REV_3, generation: 8 },
+    });
+    expect(clear).not.toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledTimes(4);
+    expect(apply.mock.calls[3]![0]).toMatchObject({
+      baseRevision: REV_3,
+      generation: 8,
+      ops: [{ op: 'add', path: '/model/expressionWeights', value: { happy: 0.5 } }],
+    });
+  });
+
+  it('flushes active drag ops onto the new revision on .finally() when a prior patch was in flight', async () => {
+    const { lease, apply, clear } = createLease();
+    const firstInFlight = deferred();
+    apply.mockImplementationOnce(() => firstInFlight.promise).mockResolvedValue(undefined);
+
+    const { result, rerender } = renderHook(
+      ({ identity }) => useStageTransientScrub(lease, identity, ['avatar']),
+      {
+        initialProps: { identity: baseIdentity },
+      },
+    );
+
+    // Drag to 0.5 while its REV_1 transient patch is still in flight.
+    act(() => {
+      result.current.previewOps([
+        { op: 'add', path: '/model/expressionWeights', value: { happy: 0.5 } },
+      ]);
+    });
+    await act(async () => {
+      await flushRaf();
+    });
+    expect(apply).toHaveBeenCalledTimes(1);
+
+    // REV_2 lands while the REV_1 transient patch is still in flight.
+    rerender({
+      identity: { ...baseIdentity, revision: REV_2 },
+    });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(clear).not.toHaveBeenCalled();
+
+    // Once the in-flight REV_1 patch settles, .finally() immediately flushes 0.5 onto REV_2.
+    await act(async () => {
+      firstInFlight.resolve();
+      await firstInFlight.promise;
+      await Promise.resolve();
+    });
+
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply.mock.calls[1]![0]).toMatchObject({
+      baseRevision: REV_2,
+      generation: 7,
+      ops: [{ op: 'add', path: '/model/expressionWeights', value: { happy: 0.5 } }],
+    });
+    expect(clear).not.toHaveBeenCalled();
+  });
 });

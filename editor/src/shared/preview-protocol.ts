@@ -65,6 +65,7 @@ export interface StageViewportEditConfig {
   orientation?: 'local' | 'world';
   axis?: 'free' | 'x' | 'y' | 'z';
   hostInput?: boolean;
+  pickOnly?: boolean;
   showGrid?: boolean;
   pivotEdit?: boolean;
   snap?: StageViewportSnapConfig;
@@ -539,6 +540,8 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
         value.selectionPath.length > 0 &&
         (value.selectionPaths === undefined ||
           (Array.isArray(value.selectionPaths) && value.selectionPaths.length === 1)))) &&
+    (value.pickOnly === undefined ||
+      (typeof value.pickOnly === 'boolean' && value.ownerKind !== 'room-preview')) &&
     (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
     (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
     (value.pivotEdit === undefined || typeof value.pivotEdit === 'boolean') &&
@@ -1522,6 +1525,12 @@ export type EditorToPreviewMessage =
   | {
       version: 1;
       type: 'clear-stage-transient-patch';
+      requestId: string;
+      clear: StageTransientClear;
+    }
+  | {
+      version: 1;
+      type: 'mark-stage-transient-committed';
       requestId: string;
       clear: StageTransientClear;
     }
@@ -3268,6 +3277,7 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         ) && stageTransientPatchSchema.safeParse(value.patch).success
       );
     case 'clear-stage-transient-patch':
+    case 'mark-stage-transient-committed':
       return (
         Object.keys(value).every((key) =>
           ['version', 'type', 'requestId', 'clear'].includes(key),

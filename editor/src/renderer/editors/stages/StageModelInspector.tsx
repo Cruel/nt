@@ -171,6 +171,12 @@ export function StageModelInspector({
   );
   const [busy, setBusy] = useState(false);
   const commitQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const commitSeqRef = useRef(0);
+  const pendingPatchSeqRef = useRef(0);
+  const latestValueRef = useRef(node.model);
+  latestValueRef.current = node.model;
+  const pendingPatchRef = useRef<Partial<ModelAttachment>>({});
+  const pendingPatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const asset = node.model?.asset.$ref.id ?? pendingAsset;
   const record = project.assets[asset];
   const bindings = record?.data.modelBindings ?? [];
@@ -225,13 +231,20 @@ export function StageModelInspector({
       onError(String(error));
     }
   };
-  const commit = (next: StageNodeData['model']) => {
+  const commit = (next: StageNodeData['model'], explicitSeq?: number) => {
     if (disabled) return Promise.resolve();
     const isStructural = !next || !model;
     if (isStructural && busy) return Promise.resolve();
+    let seq: number;
+    if (explicitSeq !== undefined) {
+      seq = explicitSeq;
+    } else {
+      commitSeqRef.current += 1;
+      seq = commitSeqRef.current;
+      transientScrub?.markCommitted(true);
+    }
     const run = async () => {
       if (isStructural) setBusy(true);
-      transientScrub?.markCommitted(true);
       try {
         let transform: StageNodeData['transform'];
         if (next) {
@@ -255,14 +268,18 @@ export function StageModelInspector({
             throw new Error(t('modelInspector.revisionChanged'));
         }
         if (await onCommit(next, transform)) {
-          onError(null);
-          if (!next) setPendingAsset('');
+          if (seq === commitSeqRef.current) {
+            onError(null);
+            if (!next) setPendingAsset('');
+          }
         } else {
-          transientScrub?.cancel();
+          if (seq === commitSeqRef.current) transientScrub?.cancel();
         }
       } catch (error) {
-        transientScrub?.cancel();
-        onError(error instanceof Error ? error.message : String(error));
+        if (seq === commitSeqRef.current) {
+          transientScrub?.cancel();
+          onError(error instanceof Error ? error.message : String(error));
+        }
       } finally {
         if (isStructural) setBusy(false);
       }
@@ -272,7 +289,23 @@ export function StageModelInspector({
     return queued;
   };
   const edit = (change: Partial<ModelAttachment>) => {
-    if (model) void commit({ ...model, ...change });
+    const current = latestValueRef.current;
+    if (disabled || !current) return;
+    commitSeqRef.current += 1;
+    pendingPatchSeqRef.current = commitSeqRef.current;
+    transientScrub?.markCommitted(true);
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...change };
+    if (pendingPatchTimerRef.current !== null) return;
+    pendingPatchTimerRef.current = setTimeout(() => {
+      pendingPatchTimerRef.current = null;
+      const merged = pendingPatchRef.current;
+      const patchSeq = pendingPatchSeqRef.current;
+      pendingPatchRef.current = {};
+      const base = latestValueRef.current;
+      if (base && Object.keys(merged).length > 0) {
+        void commit({ ...base, ...merged }, patchSeq);
+      }
+    }, 0);
   };
   const setMaterialOverride = (key: string, patch: Partial<SlotOverride>) => {
     if (!model) return;
@@ -782,13 +815,22 @@ export function StageModelInspector({
                   disabled={!writable}
                   onScrub={
                     transientScrub
-                      ? (morphWeights) =>
+                      ? (morphWeights) => {
+                          commitSeqRef.current += 1;
                           transientScrub.previewOps([
                             { op: 'add', path: '/model/morphWeights', value: morphWeights },
-                          ])
+                          ]);
+                        }
                       : undefined
                   }
-                  onScrubCancel={transientScrub?.cancel}
+                  onScrubCancel={
+                    transientScrub
+                      ? () => {
+                          commitSeqRef.current += 1;
+                          transientScrub.cancel();
+                        }
+                      : undefined
+                  }
                   onChange={(morphWeights) =>
                     edit({
                       morphWeights: Object.keys(morphWeights).length ? morphWeights : undefined,
@@ -822,17 +864,26 @@ export function StageModelInspector({
                   disabled={!writable}
                   onScrub={
                     transientScrub
-                      ? (expressionWeights) =>
+                      ? (expressionWeights) => {
+                          commitSeqRef.current += 1;
                           transientScrub.previewOps([
                             {
                               op: 'add',
                               path: '/model/expressionWeights',
                               value: expressionWeights,
                             },
-                          ])
+                          ]);
+                        }
                       : undefined
                   }
-                  onScrubCancel={transientScrub?.cancel}
+                  onScrubCancel={
+                    transientScrub
+                      ? () => {
+                          commitSeqRef.current += 1;
+                          transientScrub.cancel();
+                        }
+                      : undefined
+                  }
                   onChange={(expressionWeights) =>
                     edit({
                       expressionWeights: Object.keys(expressionWeights).length
@@ -843,6 +894,7 @@ export function StageModelInspector({
                 />
               ) : null}
               <HumanoidModelFields
+                autoApplyIk
                 value={model}
                 nodes={resolved?.writable ?? []}
                 humanoid={!!metadata.meta}

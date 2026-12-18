@@ -248,39 +248,138 @@ function ScrubWeightField({
   onCommit: (value: number) => void;
 }) {
   const [draft, setDraft] = useState<number | null>(null);
+  const [pendingCommit, setPendingCommit] = useState<{
+    value: number;
+    baseValue: number;
+    gestureSeq: number;
+    awaitingPriorCommit: boolean;
+  } | null>(null);
   const [editingNumber, setEditingNumber] = useState(false);
   const [numberText, setNumberText] = useState('');
   const baselineRef = useRef<number | null>(null);
   const draftRef = useRef<number | null>(null);
+  const scrubbedRef = useRef(false);
   const pointerActiveRef = useRef(false);
+  const gestureSeqRef = useRef(0);
+  const activeGestureSeqRef = useRef(0);
+  const pendingCommitRef = useRef(pendingCommit);
+  pendingCommitRef.current = pendingCommit;
+  const supersededCommitsRef = useRef<
+    Array<{ value: number; baseValue: number; gestureSeq: number; awaitingPriorCommit: boolean }>
+  >([]);
+  const pointerSupersededRef = useRef<{
+    value: number;
+    baseValue: number;
+    gestureSeq: number;
+    awaitingPriorCommit: boolean;
+  } | null>(null);
   const onScrubCancelRef = useRef(onScrubCancel);
   onScrubCancelRef.current = onScrubCancel;
   const onCommitRef = useRef(onCommit);
   onCommitRef.current = onCommit;
+
+  const supersedePendingCommit = () => {
+    const current = pendingCommitRef.current;
+    if (current) {
+      supersededCommitsRef.current.push(current);
+      return current;
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    if (pointerActiveRef.current) return;
+    if (!pendingCommit) {
+      if (supersededCommitsRef.current.length > 0) {
+        const idx = supersededCommitsRef.current.findIndex(
+          (entry) => Math.abs(value - entry.value) < 1e-6,
+        );
+        if (idx >= 0) {
+          supersededCommitsRef.current.splice(0, idx + 1);
+        }
+      }
+      return;
+    }
+    if (pendingCommit.gestureSeq !== activeGestureSeqRef.current) {
+      setPendingCommit(null);
+      return;
+    }
+    const movedFromBase = Math.abs(value - pendingCommit.baseValue) >= 1e-6;
+    if (movedFromBase) {
+      const supersededIdx = supersededCommitsRef.current.findIndex(
+        (entry) =>
+          entry.gestureSeq < pendingCommit.gestureSeq && Math.abs(value - entry.value) < 1e-6,
+      );
+      if (supersededIdx >= 0) {
+        supersededCommitsRef.current.splice(0, supersededIdx + 1);
+        setPendingCommit((prev) =>
+          prev && prev.gestureSeq === pendingCommit.gestureSeq
+            ? { ...prev, baseValue: value, awaitingPriorCommit: false }
+            : prev,
+        );
+        return;
+      }
+      supersededCommitsRef.current = [];
+      setPendingCommit(null);
+      return;
+    }
+    if (!pendingCommit.awaitingPriorCommit && Math.abs(value - pendingCommit.value) < 1e-6) {
+      supersededCommitsRef.current = [];
+      setPendingCommit(null);
+    }
+  }, [value, pendingCommit]);
 
   const abortScrub = useCallback(() => {
     const wasActive = baselineRef.current !== null || pointerActiveRef.current;
     pointerActiveRef.current = false;
     baselineRef.current = null;
     draftRef.current = null;
+    scrubbedRef.current = false;
+    pointerSupersededRef.current = null;
+    activeGestureSeqRef.current = ++gestureSeqRef.current;
+    supersededCommitsRef.current = [];
     setDraft(null);
+    setPendingCommit(null);
     if (wasActive) onScrubCancelRef.current?.();
   }, []);
 
   const finishScrub = useCallback(() => {
     const baseline = baselineRef.current;
     const next = draftRef.current;
+    const didScrub = scrubbedRef.current;
+    const priorPending = pointerSupersededRef.current;
     pointerActiveRef.current = false;
     if (baseline === null) return;
     baselineRef.current = null;
     draftRef.current = null;
+    scrubbedRef.current = false;
+    pointerSupersededRef.current = null;
     setDraft(null);
+    const gestureSeq = ++gestureSeqRef.current;
+    activeGestureSeqRef.current = gestureSeq;
     if (next !== null && next !== baseline) {
+      const awaitingPriorCommit =
+        supersededCommitsRef.current.length > 0 && Math.abs(value - next) < 1e-6;
+      setPendingCommit({
+        value: next,
+        baseValue: value,
+        gestureSeq,
+        awaitingPriorCommit,
+      });
       onCommitRef.current(next);
-    } else {
+    } else if (didScrub) {
+      supersededCommitsRef.current = [];
+      setPendingCommit(null);
       onScrubCancelRef.current?.();
+    } else if (priorPending && Math.abs(value - priorPending.value) >= 1e-6) {
+      // Bare click without dragging while an earlier commit is still settling.
+      activeGestureSeqRef.current = priorPending.gestureSeq;
+      setPendingCommit(priorPending);
+    } else {
+      supersededCommitsRef.current = [];
+      setPendingCommit(null);
     }
-  }, []);
+  }, [value]);
 
   useEffect(() => {
     if (disabled && (baselineRef.current !== null || pointerActiveRef.current)) {
@@ -303,11 +402,23 @@ function ScrubWeightField({
     };
   }, [finishScrub, abortScrub]);
 
-  const displayValue = draft ?? value;
+  const displayValue = pointerActiveRef.current
+    ? (draft ?? value)
+    : (draft ??
+      (pendingCommit?.gestureSeq === activeGestureSeqRef.current ? pendingCommit.value : value));
   const commitNumericInput = (raw: string) => {
     const next = Number(raw);
-    if (raw.trim() !== '' && Number.isFinite(next) && next >= min && next <= max && next !== value)
+    if (
+      raw.trim() !== '' &&
+      Number.isFinite(next) &&
+      next >= min &&
+      next <= max &&
+      next !== displayValue
+    ) {
+      activeGestureSeqRef.current = ++gestureSeqRef.current;
+      setPendingCommit(null);
       onCommit(next);
+    }
   };
 
   return (
@@ -357,8 +468,15 @@ function ScrubWeightField({
         value={displayValue}
         onPointerDown={() => {
           if (disabled) return;
+          const startValue = displayValue;
+          pointerSupersededRef.current = supersedePendingCommit();
           pointerActiveRef.current = true;
-          if (baselineRef.current === null) baselineRef.current = value;
+          scrubbedRef.current = false;
+          activeGestureSeqRef.current = ++gestureSeqRef.current;
+          baselineRef.current = startValue;
+          draftRef.current = startValue;
+          setDraft(startValue);
+          setPendingCommit(null);
         }}
         onPointerUp={() => {
           if (pointerActiveRef.current) finishScrub();
@@ -370,7 +488,16 @@ function ScrubWeightField({
           if (disabled) return;
           const next = event.currentTarget.valueAsNumber;
           if (!Number.isFinite(next)) return;
-          if (baselineRef.current === null) baselineRef.current = value;
+          if (!pointerActiveRef.current) {
+            const startValue = displayValue;
+            supersedePendingCommit();
+            activeGestureSeqRef.current = ++gestureSeqRef.current;
+            if (baselineRef.current === null) baselineRef.current = startValue;
+            setPendingCommit(null);
+          } else if (baselineRef.current === null) {
+            baselineRef.current = displayValue;
+          }
+          scrubbedRef.current = true;
           draftRef.current = next;
           setDraft(next);
           onScrub(next);

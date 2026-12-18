@@ -326,6 +326,7 @@ struct Staging {
     Json revisions = Json::object();
     Json source_digests = Json::object();
     std::map<std::string, std::size_t> source_sizes;
+    std::map<std::string, std::string> source_sha256;
     Json manifest = Json::array();
     std::size_t source_bytes = 0;
     std::size_t resource_bytes = 0;
@@ -340,9 +341,29 @@ struct Staging {
         write_bytes(sources, path, bytes);
         source_bytes += bytes.size();
         source_sizes[path] = bytes.size();
-        revisions[path] = verified_revision.empty() ? authoring::exact_source_revision(bytes)
-                                                    : std::string(verified_revision);
-        source_digests[path] = digest(bytes);
+        const auto rev = verified_revision.empty() ? authoring::exact_source_revision(bytes)
+                                                   : std::string(verified_revision);
+        revisions[path] = rev;
+        source_digests[path] = rev;
+    }
+
+    // Verify an unchanged pinned binary source read-only directly against root
+    // without copying it into staging.sources or hard-linking the project inode
+    // (hard-linking mutates st_nlink/st_ctime and fires IN_ATTRIB on Linux
+    // SourceAuthority inode watches).
+    void stage_direct_pinned_source(const fs::path& root, const std::string& path,
+                                    const std::string& revision)
+    {
+        if (revisions.contains(path))
+            throw Failure(4, "Conflicting focused resource path: " + path);
+        const auto bytes = read_pinned(root, path, revision);
+        if (bytes.size() > Limits{}.max_resource_bytes ||
+            bytes.size() > Limits{}.max_total_resource_bytes - source_bytes)
+            throw Failure(4, "Focused source snapshot exceeds byte limit.");
+        source_bytes += bytes.size();
+        source_sizes[path] = bytes.size();
+        revisions[path] = revision;
+        source_digests[path] = revision;
     }
 
     void record_resource_manifest(const std::string& path, std::size_t size, std::string hash,
@@ -401,16 +422,20 @@ struct Staging {
                                            Json entry,
                                            std::size_t max_bytes = Limits{}.max_resource_bytes)
     {
+        const auto staged = checked_path(sources, source_path);
         const auto size_it = source_sizes.find(source_path);
-        const auto* digest_it = json_access::member(source_digests, source_path);
-        if (size_it == source_sizes.end() || !digest_it || !digest_it->is_string() ||
-            digest_it->as_string_view() == "absent") {
-            const auto bytes = read_bounded(checked_path(sources, source_path), max_bytes, 4);
+        if (size_it == source_sizes.end()) {
+            const auto bytes = read_bounded(staged, max_bytes, 4);
             stage_resource(path, bytes, std::move(entry));
             return;
         }
-        stage_resource_from_file(path, checked_path(sources, source_path), size_it->second,
-                                 digest_it->as<std::string>(), std::move(entry), max_bytes);
+        auto sha_it = source_sha256.find(source_path);
+        if (sha_it == source_sha256.end()) {
+            const auto bytes = read_bounded(staged, max_bytes, 4);
+            sha_it = source_sha256.emplace(source_path, digest(bytes)).first;
+        }
+        stage_resource_from_file(path, staged, size_it->second, sha_it->second, std::move(entry),
+                                 max_bytes);
     }
 };
 
@@ -833,20 +858,68 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (snapshot.locale != locale)
             throw Failure(4, "Focused source snapshot was admitted for another locale.");
 
+        std::set<std::string> model_paths;
+        std::set<std::string> non_model_asset_paths;
+        if (const auto* assets = json_access::member(project, "assets");
+            assets && assets->is_object()) {
+            for (const auto& [_, record] : assets->object_range()) {
+                const auto* data = json_access::member(record, "data");
+                if (!data || !data->is_object())
+                    continue;
+                const auto* source = json_access::member(*data, "source");
+                const auto* source_path =
+                    source && source->is_object() ? json_access::member(*source, "path") : nullptr;
+                const auto kind = json_access::value_or(*data, "kind", std::string{});
+                if (kind == "model") {
+                    if (source_path && source_path->is_string())
+                        model_paths.insert(source_path->as<std::string>());
+                    if (const auto* deps = json_access::member(*data, "modelDependencies");
+                        deps && deps->is_array()) {
+                        for (const auto& dep : deps->array_range())
+                            if (dep.is_string())
+                                model_paths.insert(dep.as<std::string>());
+                    }
+                } else if (source_path && source_path->is_string()) {
+                    non_model_asset_paths.insert(source_path->as<std::string>());
+                }
+            }
+        }
+        bool has_overlaid_model = false;
+        for (const auto& path : model_paths) {
+            if (snapshot.text_overlays.contains(path) || snapshot.shader_overlays.contains(path)) {
+                has_overlaid_model = true;
+                break;
+            }
+        }
+        std::set<std::string> direct_model_paths;
+        if (!has_overlaid_model) {
+            for (const auto& path : model_paths)
+                if (!non_model_asset_paths.contains(path))
+                    direct_model_paths.insert(path);
+        }
+
         for (const auto& [path, revision] : snapshot.source_revisions) {
             check_cancelled(cancelled);
-            const auto bytes = read_pinned(root, path, revision);
             if (const auto text = snapshot.text_overlays.find(path);
-                text != snapshot.text_overlays.end())
+                text != snapshot.text_overlays.end()) {
+                (void)read_pinned(root, path, revision);
                 staging.stage_source(path, text->second);
-            else if (const auto shader = snapshot.shader_overlays.find(path);
-                     shader != snapshot.shader_overlays.end())
+            } else if (const auto shader = snapshot.shader_overlays.find(path);
+                       shader != snapshot.shader_overlays.end()) {
+                (void)read_pinned(root, path, revision);
                 staging.stage_source(path, shader->second);
-            else if (revision != "absent")
+            } else if (revision != "absent" && direct_model_paths.contains(path)) {
+                staging.stage_direct_pinned_source(root, path, revision);
+            } else if (revision != "absent") {
+                const auto bytes = read_pinned(root, path, revision);
                 staging.stage_source(path, bytes, revision);
-            else
+            } else {
+                (void)read_pinned(root, path, revision);
                 staging.source_digests[path] = "absent";
+            }
         }
+        const auto& model_source_root = has_overlaid_model ? staging.sources : root;
+        const auto model_cache_dir = root / ".noveltea/cache/prepared-models";
         for (const auto& [path, _] : snapshot.text_overlays)
             if (!staging.revisions.contains(path))
                 throw Failure(4, "Unpinned focused text overlay: " + path);
@@ -906,7 +979,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, "VRMA selection requires a Model Asset.",
                               "model.clip_unavailable");
             const auto prepared = prepare_pinned_model_asset(
-                asset, staging.sources, staging.revisions, "/assets/" + id + "/data");
+                asset, model_source_root, staging.revisions, "/assets/" + id + "/data",
+                &model_cache_dir, false);
             if (!prepared.model.animation_only || !prepared.model.vrma)
                 throw Failure(4, "Selected Model Asset is not VRMA.", "model.clip_unavailable");
             const auto& clips = prepared.model.vrma->clips;
@@ -1053,8 +1127,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (world) {
                 const auto asset_id = profile->at("asset").at("$ref").at("id").as<std::string>();
                 const auto prepared = prepare_pinned_model_asset(
-                    project.at("assets").at(asset_id).at("data"), staging.sources,
-                    staging.revisions, "/assets/" + asset_id + "/data");
+                    project.at("assets").at(asset_id).at("data"), model_source_root,
+                    staging.revisions, "/assets/" + asset_id + "/data", &model_cache_dir, false);
                 const auto& model = prepared.model;
                 std::optional<std::string> scene_name;
                 if (profile->contains("scene"))
@@ -1171,7 +1245,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (data.at("kind") != "model")
                 throw Failure(4, "Expected a Model Asset.");
             const auto prepared = prepare_pinned_model_asset(
-                data, staging.sources, staging.revisions, "/assets/" + options.id);
+                data, model_source_root, staging.revisions, "/assets/" + options.id,
+                &model_cache_dir, false);
             const auto& model = prepared.model;
             std::uint32_t scene_index;
             if (options.model_scene) {
@@ -1539,7 +1614,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (standalone_model && options.model_scene)
             preview_scene = std::pair{options.id, *options.model_scene};
         const auto pinned_model_lowerer = pinned_model_attachment_lowerer(
-            project, staging.sources, staging.revisions, preview_scene);
+            project, model_source_root, staging.revisions, preview_scene, model_cache_dir);
         std::string audition_path;
         bool audition_found = false;
         if (!options.model_audition.is_null()) {
@@ -1564,7 +1639,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!assets.contains(asset))
                 throw Failure(4, "Model audition Asset is unavailable.");
             const auto prepared = prepare_pinned_model_asset(
-                assets.at(asset).at("data"), staging.sources, staging.revisions, audition_path);
+                assets.at(asset).at("data"), model_source_root, staging.revisions, audition_path,
+                &model_cache_dir, false);
             if (prepared.binding_source.source_revision !=
                 audition.at("sourceRevision").as<std::string>())
                 throw Failure(4, "Model audition source revision changed.");
@@ -2357,22 +2433,22 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                        {"assetId", id.text()},
                                        {"kind", asset.at("kind")}});
             if (kind == core::compiled::AssetKind::Model) {
-                const auto cache_dir = root / ".noveltea/build/prepared-models";
                 const auto cache_key =
-                    interactive ? focused_model_cache_key(id.text(), physical_asset, physical_path,
-                                                          staging.revisions)
-                                : std::nullopt;
-                if (cache_key && try_stage_cached_model_files(cache_dir, *cache_key, id.text(),
-                                                              path, entry, staging, cancelled))
+                    focused_model_cache_key(id.text(), physical_asset, physical_path,
+                                            staging.revisions);
+                if (cache_key &&
+                    try_stage_cached_model_files(model_cache_dir, *cache_key, id.text(), path,
+                                                 entry, staging, cancelled))
                     continue;
                 const auto prepared =
-                    prepare_pinned_model_asset(physical_asset, staging.sources, staging.revisions,
-                                               "/assets/" + id.text() + "/data");
+                    prepare_pinned_model_asset(physical_asset, model_source_root, staging.revisions,
+                                               "/assets/" + id.text() + "/data", &model_cache_dir,
+                                               true);
                 const auto files = authoring::prepare_model_files(id.text(), prepared);
                 if (!files)
                     throw Failure(4, files.error().message, files.error().code);
                 if (cache_key)
-                    write_cached_model_files(cache_dir, *cache_key, files.value());
+                    write_cached_model_files(model_cache_dir, *cache_key, files.value());
                 for (const auto& file : files.value()) {
                     check_cancelled(cancelled);
                     const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),

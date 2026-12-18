@@ -72,7 +72,16 @@ export function useStageTransientScrub(
   const frameRef = useRef<number | null>(null);
   const inFlightRef = useRef(false);
   const pendingOpsRef = useRef<readonly StageTransientPatchOp[] | null>(null);
+  const activeOpsRef = useRef<readonly StageTransientPatchOp[] | null>(null);
   const dispatchedTargetRef = useRef<ActiveTransientTarget | null>(null);
+  const prevIdentityRef = useRef({
+    lease,
+    projectInstanceId,
+    recordId,
+    revision,
+    generation,
+    nodePathKey,
+  });
   const lastSequenceRef = useRef(0);
   const epochRef = useRef(0);
 
@@ -97,8 +106,26 @@ export function useStageTransientScrub(
       .catch(() => undefined);
   }, []);
 
+  const notifyCommittedDispatched = useCallback((target: ActiveTransientTarget) => {
+    const clear: StageTransientClear = {
+      projectInstanceId: target.projectInstanceId,
+      recordId: target.recordId,
+      baseRevision: target.baseRevision,
+      generation: target.generation,
+      requestSeq: ++nextTransientRequestSeq,
+    };
+    void target.lease
+      .send((controller) =>
+        controller.markStageTransientCommitted
+          ? controller.markStageTransientCommitted(clear)
+          : Promise.resolve(),
+      )
+      .catch(() => undefined);
+  }, []);
+
   const cancel = useCallback(() => {
     epochRef.current += 1;
+    activeOpsRef.current = null;
     cancelScheduled();
     const dispatched = dispatchedTargetRef.current;
     dispatchedTargetRef.current = null;
@@ -135,14 +162,20 @@ export function useStageTransientScrub(
       })
       .finally(() => {
         inFlightRef.current = false;
-        // Flush the latest coalesced patch immediately upon settlement without
+        // Flush the latest coalesced patch (or re-dispatch active scrub ops onto
+        // an advanced revision/generation) immediately upon settlement without
         // waiting for another animation frame.
-        if (
-          epochRef.current === epoch &&
-          pendingOpsRef.current &&
-          pendingOpsRef.current.length > 0 &&
-          targetRef.current === target
-        ) {
+        const nextTarget = targetRef.current;
+        if (!nextTarget) return;
+        const nextOps =
+          pendingOpsRef.current ??
+          (dispatchedTargetRef.current !== nextTarget ? activeOpsRef.current : null);
+        if (nextOps && nextOps.length > 0) {
+          pendingOpsRef.current = nextOps;
+          if (frameRef.current !== null) {
+            cancelAnimationFrame(frameRef.current);
+            frameRef.current = null;
+          }
           flush();
         }
       });
@@ -151,6 +184,7 @@ export function useStageTransientScrub(
   const previewOps = useCallback(
     (ops: readonly StageTransientPatchOp[]) => {
       if (ops.length === 0 || !targetRef.current) return;
+      activeOpsRef.current = ops;
       pendingOpsRef.current = ops;
       if (inFlightRef.current || frameRef.current !== null) return;
       frameRef.current = requestAnimationFrame(flush);
@@ -167,15 +201,95 @@ export function useStageTransientScrub(
       // Stop queueing new transient frames while leaving the active transient
       // pose in place in WASM until the authoritative commit supersedes it.
       epochRef.current += 1;
+      activeOpsRef.current = null;
       cancelScheduled();
+      const dispatched = dispatchedTargetRef.current;
+      if (dispatched) notifyCommittedDispatched(dispatched);
     },
-    [cancel, cancelScheduled],
+    [cancel, cancelScheduled, notifyCommittedDispatched],
   );
 
-  // Cancel and clear any active transient patch when unmounting or switching
-  // lease, project/record, presentation generation, or target nodePath.
-  // If the same lease/project/record already advanced to a newer revision,
-  // WASM's authoritative apply atomically superseded the transient patch.
+  // Reconcile active transient patches when identity or target changes:
+  // - Switching lease, project/record, or nodePath cancels the old patch
+  //   (skipping clear RPC if the same lease/project/record already superseded it).
+  // - Advancing revision (with or without a generation bump) on the same
+  //   (lease, projectInstanceId, recordId, nodePath) clears WASM's transient
+  //   slot on the new commit; if a new drag is actively in progress
+  //   (activeOpsRef !== null), immediately re-dispatch it onto the new revision.
+  // - A generation change without a revision advance clears the old generation.
+  useEffect(() => {
+    const prev = prevIdentityRef.current;
+    prevIdentityRef.current = {
+      lease,
+      projectInstanceId,
+      recordId,
+      revision,
+      generation,
+      nodePathKey,
+    };
+
+    const sameScope =
+      prev.lease === lease &&
+      prev.projectInstanceId === projectInstanceId &&
+      prev.recordId === recordId &&
+      prev.nodePathKey === nodePathKey;
+
+    if (!sameScope) {
+      const dispatched = dispatchedTargetRef.current;
+      if (
+        dispatched &&
+        lease === dispatched.lease &&
+        projectInstanceId === dispatched.projectInstanceId &&
+        recordId === dispatched.recordId &&
+        revision !== null &&
+        revision !== dispatched.baseRevision
+      ) {
+        epochRef.current += 1;
+        activeOpsRef.current = null;
+        cancelScheduled();
+        dispatchedTargetRef.current = null;
+        return;
+      }
+      cancel();
+      return;
+    }
+
+    if (prev.revision !== revision) {
+      const activeOps = activeOpsRef.current;
+      epochRef.current += 1;
+      dispatchedTargetRef.current = null;
+      if (activeOps && activeOps.length > 0 && targetRef.current) {
+        if (frameRef.current !== null) {
+          cancelAnimationFrame(frameRef.current);
+          frameRef.current = null;
+        }
+        pendingOpsRef.current = activeOps;
+        if (!inFlightRef.current) {
+          flush();
+        }
+      } else {
+        cancelScheduled();
+      }
+      return;
+    }
+
+    if (prev.generation !== generation) {
+      cancel();
+    }
+  }, [
+    lease,
+    projectInstanceId,
+    recordId,
+    revision,
+    generation,
+    nodePathKey,
+    cancel,
+    cancelScheduled,
+    flush,
+  ]);
+
+  // Clear any still-active transient patch on unmount unless it was already
+  // superseded by a newer revision on the same lease/project/record.
   useEffect(() => {
     return () => {
       const dispatched = dispatchedTargetRef.current;
@@ -188,24 +302,14 @@ export function useStageTransientScrub(
         latestRevisionRef.current !== dispatched.baseRevision
       ) {
         epochRef.current += 1;
+        activeOpsRef.current = null;
         cancelScheduled();
         dispatchedTargetRef.current = null;
         return;
       }
       cancel();
     };
-  }, [lease, projectInstanceId, recordId, generation, nodePathKey, cancel, cancelScheduled]);
-
-  // Clear local tracking when the committed revision advances on the same live
-  // generation without triggering the cleanup above.
-  useEffect(() => {
-    const dispatched = dispatchedTargetRef.current;
-    if (dispatched && dispatched.baseRevision !== revision) {
-      epochRef.current += 1;
-      cancelScheduled();
-      dispatchedTargetRef.current = null;
-    }
-  }, [revision, cancelScheduled]);
+  }, [cancel, cancelScheduled]);
 
   return useMemo(
     () => ({

@@ -792,6 +792,8 @@ export function usePreviewTransport({
         send({ type: 'apply-stage-transient-patch', patch }),
       clearStageTransientPatch: (clear: StageTransientClear) =>
         send({ type: 'clear-stage-transient-patch', clear }),
+      markStageTransientCommitted: (clear: StageTransientClear) =>
+        send({ type: 'mark-stage-transient-committed', clear }),
       setStageViewportEdit: async (configuration: StageViewportEditConfig | null) => {
         const sequence = ++stageConfigSequence.current;
         const port = portRef.current;

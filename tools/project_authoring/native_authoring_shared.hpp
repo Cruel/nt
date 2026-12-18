@@ -14,13 +14,16 @@ using ModelAttachmentLowerer =
 [[nodiscard]] core::ModelBinding decode_authoring_model_binding(const jsoncons::json& value);
 [[nodiscard]] authoring::ModelPreparation
 prepare_pinned_model_asset(const jsoncons::json& data, const std::filesystem::path& root,
-                           const jsoncons::json& revisions, const std::string& owner_path);
+                           const jsoncons::json& revisions, const std::string& owner_path,
+                           const std::filesystem::path* cache_dir = nullptr,
+                           bool need_image_bytes = true);
 // The returned callable borrows the immutable project and revision map for
 // one compiler invocation. It caches physical preparation by Asset ID.
 [[nodiscard]] ModelAttachmentLowerer pinned_model_attachment_lowerer(
     const jsoncons::json& project, const std::filesystem::path& root,
     const jsoncons::json& revisions,
-    std::optional<std::pair<std::string, std::uint32_t>> preview_scene = std::nullopt);
+    std::optional<std::pair<std::string, std::uint32_t>> preview_scene = std::nullopt,
+    std::optional<std::filesystem::path> cache_dir = std::nullopt);
 
 // Shared-definition draft for the staged native compiler. The returned value
 // deliberately has no Compiled Project schema header or runnable programs.

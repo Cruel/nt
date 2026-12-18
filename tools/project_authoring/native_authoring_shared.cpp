@@ -17,7 +17,11 @@
 #include <noveltea/core/player_bootstrap.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <fstream>
 #include <map>
@@ -2000,10 +2004,630 @@ core::ModelBinding decode_authoring_model_binding(const Json& value)
     return result;
 }
 
+namespace {
+constexpr std::array<char, 8> prepared_model_prep_cache_magic = {'N', 'T', 'M', 'P',
+                                                                 'R', 'E', 'P', '1'};
+constexpr std::size_t prepared_model_prep_cache_max_bytes = 256 * 1024 * 1024;
+constexpr std::uint32_t prepared_model_prep_cache_max_count = 1'000'000;
+
+std::optional<std::string> pinned_model_prep_cache_key(const Json& data, const Json& revisions)
+{
+    if (!data.is_object() || !data.contains("source") || !data.at("source").is_object() ||
+        !data.at("source").contains("path") || !data.at("source").at("path").is_string())
+        return std::nullopt;
+    const auto relative = data.at("source").at("path").as<std::string>();
+    const auto* source_rev = json_access::member(revisions, relative);
+    if (!source_rev || !source_rev->is_string())
+        return std::nullopt;
+    Json dep_revisions = Json::object();
+    if (const auto* deps = json_access::member(data, "modelDependencies");
+        deps && deps->is_array()) {
+        for (const auto& dep : deps->array_range()) {
+            if (!dep.is_string())
+                return std::nullopt;
+            const auto dep_path = dep.as<std::string>();
+            const auto* dep_rev = json_access::member(revisions, dep_path);
+            if (!dep_rev || !dep_rev->is_string())
+                return std::nullopt;
+            dep_revisions[dep_path] = *dep_rev;
+        }
+    }
+    const Json payload = Json::object({
+        {"schema", "noveltea.private.prepared-model-prep-cache.v1"},
+        {"ozz",
+#if NOVELTEA_ENABLE_OZZ_ANIMATION
+         true
+#else
+         false
+#endif
+        },
+        {"asset", data},
+        {"sourceRevision", *source_rev},
+        {"dependencyRevisions", std::move(dep_revisions)},
+    });
+    const auto dumped = json_access::dump(payload);
+    return core::sha256_hex(std::as_bytes(std::span(dumped)));
+}
+
+struct PrepCacheWriter {
+    std::vector<std::byte> out;
+
+    void write_raw(const void* data, std::size_t n)
+    {
+        if (n == 0)
+            return;
+        const auto offset = out.size();
+        out.resize(offset + n);
+        std::memcpy(out.data() + offset, data, n);
+    }
+
+    void u8(std::uint8_t v) { write_raw(&v, sizeof(v)); }
+    void boolean(bool v) { u8(v ? 1u : 0u); }
+    void u32(std::uint32_t v) { write_raw(&v, sizeof(v)); }
+    void f32(float v) { write_raw(&v, sizeof(v)); }
+
+    void str(std::string_view s)
+    {
+        u32(static_cast<std::uint32_t>(s.size()));
+        write_raw(s.data(), s.size());
+    }
+
+    void bytes(std::span<const std::byte> b)
+    {
+        u32(static_cast<std::uint32_t>(b.size()));
+        write_raw(b.data(), b.size());
+    }
+
+    void u32_vec(const std::vector<std::uint32_t>& v)
+    {
+        u32(static_cast<std::uint32_t>(v.size()));
+        if (!v.empty())
+            write_raw(v.data(), v.size() * sizeof(std::uint32_t));
+    }
+
+    void f32_vec(const std::vector<float>& v)
+    {
+        u32(static_cast<std::uint32_t>(v.size()));
+        if (!v.empty())
+            write_raw(v.data(), v.size() * sizeof(float));
+    }
+
+    void opt_u32(const std::optional<std::uint32_t>& v)
+    {
+        boolean(v.has_value());
+        if (v)
+            u32(*v);
+    }
+
+    void opt_f32(const std::optional<float>& v)
+    {
+        boolean(v.has_value());
+        if (v)
+            f32(*v);
+    }
+
+    void diagnostic(const core::Diagnostic& d, int depth = 0)
+    {
+        str(d.code);
+        str(d.message);
+        u8(static_cast<std::uint8_t>(d.severity));
+        str(d.source_path);
+        str(d.json_pointer);
+        if (depth >= 16) {
+            u32(0);
+            return;
+        }
+        u32(static_cast<std::uint32_t>(d.causes.size()));
+        for (const auto& cause : d.causes)
+            diagnostic(cause, depth + 1);
+    }
+};
+
+struct PrepCacheReader {
+    std::span<const std::byte> in;
+    std::size_t pos = 0;
+    bool ok = true;
+
+    bool read_raw(void* dst, std::size_t n)
+    {
+        if (!ok || n > in.size() - pos) {
+            ok = false;
+            return false;
+        }
+        if (n > 0)
+            std::memcpy(dst, in.data() + pos, n);
+        pos += n;
+        return true;
+    }
+
+    std::uint8_t u8()
+    {
+        std::uint8_t v = 0;
+        read_raw(&v, sizeof(v));
+        return v;
+    }
+
+    bool boolean()
+    {
+        const auto v = u8();
+        if (v > 1)
+            ok = false;
+        return v == 1;
+    }
+
+    std::uint32_t u32()
+    {
+        std::uint32_t v = 0;
+        read_raw(&v, sizeof(v));
+        return v;
+    }
+
+    float f32()
+    {
+        float v = 0;
+        read_raw(&v, sizeof(v));
+        return v;
+    }
+
+    std::uint32_t count(std::uint32_t limit = prepared_model_prep_cache_max_count)
+    {
+        const auto n = u32();
+        if (n > limit) {
+            ok = false;
+            return 0;
+        }
+        return n;
+    }
+
+    std::string str(std::uint32_t limit = 4 * 1024 * 1024)
+    {
+        const auto n = count(limit);
+        if (!ok || n > in.size() - pos) {
+            ok = false;
+            return {};
+        }
+        std::string s(n, '\0');
+        if (n > 0)
+            read_raw(s.data(), n);
+        return s;
+    }
+
+    std::span<const std::byte> bytes_view(std::size_t limit = prepared_model_prep_cache_max_bytes)
+    {
+        const auto n = u32();
+        if (!ok || n > limit || n > in.size() - pos) {
+            ok = false;
+            return {};
+        }
+        const auto view = in.subspan(pos, n);
+        pos += n;
+        return view;
+    }
+
+    std::vector<std::uint32_t> u32_vec()
+    {
+        const auto n = count();
+        if (!ok || static_cast<std::size_t>(n) * sizeof(std::uint32_t) > in.size() - pos) {
+            ok = false;
+            return {};
+        }
+        std::vector<std::uint32_t> v(n);
+        if (n > 0)
+            read_raw(v.data(), static_cast<std::size_t>(n) * sizeof(std::uint32_t));
+        return v;
+    }
+
+    std::vector<float> f32_vec()
+    {
+        const auto n = count();
+        if (!ok || static_cast<std::size_t>(n) * sizeof(float) > in.size() - pos) {
+            ok = false;
+            return {};
+        }
+        std::vector<float> v(n);
+        if (n > 0)
+            read_raw(v.data(), static_cast<std::size_t>(n) * sizeof(float));
+        return v;
+    }
+
+    std::optional<std::uint32_t> opt_u32()
+    {
+        if (!boolean())
+            return std::nullopt;
+        return u32();
+    }
+
+    std::optional<float> opt_f32()
+    {
+        if (!boolean())
+            return std::nullopt;
+        return f32();
+    }
+
+    core::Diagnostic diagnostic(int depth = 0)
+    {
+        core::Diagnostic d;
+        d.code = str();
+        d.message = str();
+        const auto sev = u8();
+        if (sev > static_cast<std::uint8_t>(core::ErrorSeverity::Fatal)) {
+            ok = false;
+            return d;
+        }
+        d.severity = static_cast<core::ErrorSeverity>(sev);
+        d.source_path = str();
+        d.json_pointer = str();
+        const auto cause_count = count(64);
+        if (depth >= 16 && cause_count > 0) {
+            ok = false;
+            return d;
+        }
+        d.causes.reserve(cause_count);
+        for (std::uint32_t i = 0; i < cause_count && ok; ++i)
+            d.causes.push_back(diagnostic(depth + 1));
+        return d;
+    }
+};
+
+std::optional<authoring::ModelPreparation>
+try_load_prepared_model_cache(const std::filesystem::path& cache_dir, const std::string& key)
+{
+    namespace fs = std::filesystem;
+    try {
+        const auto entry_path = cache_dir / ("prep-" + key + ".bin");
+        const auto st = fs::symlink_status(entry_path);
+        if (fs::is_symlink(st) || !fs::is_regular_file(st))
+            return std::nullopt;
+        const auto file_size = fs::file_size(entry_path);
+        if (file_size < prepared_model_prep_cache_magic.size() ||
+            file_size > prepared_model_prep_cache_max_bytes)
+            return std::nullopt;
+        std::ifstream input(entry_path, std::ios::binary);
+        if (!input)
+            return std::nullopt;
+        std::vector<std::byte> raw(static_cast<std::size_t>(file_size));
+        if (!input.read(reinterpret_cast<char*>(raw.data()),
+                        static_cast<std::streamsize>(raw.size())) ||
+            input.peek() != std::char_traits<char>::eof() || input.bad())
+            return std::nullopt;
+
+        PrepCacheReader r{raw};
+        std::array<char, 8> magic{};
+        if (!r.read_raw(magic.data(), magic.size()) || magic != prepared_model_prep_cache_magic)
+            return std::nullopt;
+        if (r.str(256) != key || !r.ok)
+            return std::nullopt;
+
+        const auto encoded_model = r.bytes_view();
+        if (!r.ok || !core::prepared_model_has_current_layout(encoded_model))
+            return std::nullopt;
+        auto decoded_model = core::decode_prepared_model(encoded_model);
+        if (!decoded_model)
+            return std::nullopt;
+
+        authoring::ModelPreparation prepared;
+        prepared.model = std::move(decoded_model).value();
+        prepared.source_hash = r.str(256);
+
+        // ModelBindingSource
+        auto& bs = prepared.binding_source;
+        bs.source_revision = r.str(256);
+        const auto scene_count = r.count(core::model_limits::asset_scenes);
+        bs.scenes.reserve(scene_count);
+        for (std::uint32_t i = 0; i < scene_count && r.ok; ++i) {
+            core::ModelNamedScene scene;
+            scene.name = r.str();
+            scene.roots = r.u32_vec();
+            scene.clips = r.u32_vec();
+            scene.materials = r.u32_vec();
+            bs.scenes.push_back(std::move(scene));
+        }
+        const auto bs_node_count = r.count(core::model_limits::asset_nodes);
+        bs.nodes.reserve(bs_node_count);
+        for (std::uint32_t i = 0; i < bs_node_count && r.ok; ++i) {
+            core::ModelNamedNode node;
+            node.name = r.str();
+            node.children = r.u32_vec();
+            node.mesh = r.opt_u32();
+            bs.nodes.push_back(std::move(node));
+        }
+        const auto bs_clip_count = r.count(core::model_limits::clips);
+        bs.clips.reserve(bs_clip_count);
+        for (std::uint32_t i = 0; i < bs_clip_count && r.ok; ++i)
+            bs.clips.push_back(r.str());
+        const auto bs_mat_count = r.count(65536);
+        bs.materials.reserve(bs_mat_count);
+        for (std::uint32_t i = 0; i < bs_mat_count && r.ok; ++i)
+            bs.materials.push_back(r.str());
+        const auto bs_morph_mesh_count = r.count(65536);
+        bs.morph_targets.reserve(bs_morph_mesh_count);
+        for (std::uint32_t i = 0; i < bs_morph_mesh_count && r.ok; ++i) {
+            const auto target_count = r.count(core::model_limits::morph_targets);
+            std::vector<std::string> targets;
+            targets.reserve(target_count);
+            for (std::uint32_t j = 0; j < target_count && r.ok; ++j)
+                targets.push_back(r.str());
+            bs.morph_targets.push_back(std::move(targets));
+        }
+
+        // ModelNodeMetadata
+        const auto node_meta_count = r.count(core::model_limits::asset_nodes);
+        prepared.nodes.reserve(node_meta_count);
+        for (std::uint32_t i = 0; i < node_meta_count && r.ok; ++i) {
+            authoring::ModelNodeMetadata meta;
+            meta.camera = r.opt_u32();
+            if (r.boolean()) {
+                core::PreparedModelBounds b;
+                for (float& v : b.min)
+                    v = r.f32();
+                for (float& v : b.max)
+                    v = r.f32();
+                meta.local_bounds = b;
+            }
+            meta.decomposable = r.boolean();
+            if (r.boolean()) {
+                core::Transform t;
+                t.position = {r.f32(), r.f32(), r.f32()};
+                t.rotation = {r.f32(), r.f32(), r.f32(), r.f32()};
+                t.scale = {r.f32(), r.f32(), r.f32()};
+                t.pivot = {r.f32(), r.f32(), r.f32()};
+                const auto bb = r.u8();
+                if (bb > static_cast<std::uint8_t>(core::Billboard::Full)) {
+                    r.ok = false;
+                    break;
+                }
+                t.billboard = static_cast<core::Billboard>(bb);
+                meta.rest_transform = t;
+            }
+            prepared.nodes.push_back(std::move(meta));
+        }
+
+        // ModelClipMetadata
+        const auto clip_count = r.count(core::model_limits::clips);
+        prepared.clips.reserve(clip_count);
+        for (std::uint32_t i = 0; i < clip_count && r.ok; ++i) {
+            authoring::ModelClipMetadata clip;
+            clip.name = r.str();
+            clip.duration = r.f32();
+            const auto ch_count = r.count();
+            clip.channels.reserve(ch_count);
+            for (std::uint32_t j = 0; j < ch_count && r.ok; ++j) {
+                authoring::ModelClipChannel ch;
+                ch.node = r.u32();
+                const auto path_v = r.u8();
+                const auto interp_v = r.u8();
+                if (path_v > static_cast<std::uint8_t>(authoring::ModelChannelPath::Scale) ||
+                    interp_v >
+                        static_cast<std::uint8_t>(authoring::ModelInterpolation::CubicSpline)) {
+                    r.ok = false;
+                    break;
+                }
+                ch.path = static_cast<authoring::ModelChannelPath>(path_v);
+                ch.interpolation = static_cast<authoring::ModelInterpolation>(interp_v);
+                ch.times = r.f32_vec();
+                ch.values = r.f32_vec();
+                clip.channels.push_back(std::move(ch));
+            }
+            const auto sr_count = r.count(core::model_limits::asset_scenes);
+            clip.scene_roots.reserve(sr_count);
+            for (std::uint32_t j = 0; j < sr_count && r.ok; ++j)
+                clip.scene_roots.push_back(r.u32_vec());
+            const auto mt_count = r.count();
+            clip.morph_tracks.reserve(mt_count);
+            for (std::uint32_t j = 0; j < mt_count && r.ok; ++j) {
+                core::ModelMorphTrack track;
+                track.node = r.u32();
+                track.target = r.u32();
+                const auto interp_v = r.u8();
+                if (interp_v >
+                    static_cast<std::uint8_t>(core::ModelMorphInterpolation::CubicSpline)) {
+                    r.ok = false;
+                    break;
+                }
+                track.interpolation = static_cast<core::ModelMorphInterpolation>(interp_v);
+                const auto key_count = r.count();
+                track.keys.reserve(key_count);
+                for (std::uint32_t k = 0; k < key_count && r.ok; ++k) {
+                    core::ModelMorphKeyframe kf;
+                    kf.time = r.f32();
+                    kf.value = r.f32();
+                    kf.in_tangent = r.f32();
+                    kf.out_tangent = r.f32();
+                    track.keys.push_back(kf);
+                }
+                clip.morph_tracks.push_back(std::move(track));
+            }
+            prepared.clips.push_back(std::move(clip));
+        }
+
+        // ModelCameraMetadata
+        const auto cam_count = r.count(65536);
+        prepared.cameras.reserve(cam_count);
+        for (std::uint32_t i = 0; i < cam_count && r.ok; ++i) {
+            authoring::ModelCameraMetadata cam;
+            cam.name = r.str();
+            cam.perspective = r.boolean();
+            cam.yfov = r.f32();
+            cam.aspect_ratio = r.opt_f32();
+            cam.xmag = r.f32();
+            cam.ymag = r.f32();
+            cam.znear = r.f32();
+            cam.zfar = r.opt_f32();
+            prepared.cameras.push_back(std::move(cam));
+        }
+
+        // Diagnostics
+        const auto diag_count = r.count(4096);
+        prepared.diagnostics.reserve(diag_count);
+        for (std::uint32_t i = 0; i < diag_count && r.ok; ++i)
+            prepared.diagnostics.push_back(r.diagnostic());
+
+        if (!r.ok || r.pos != raw.size())
+            return std::nullopt;
+        return prepared;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+void write_prepared_model_cache(const std::filesystem::path& cache_dir, const std::string& key,
+                                const authoring::ModelPreparation& prepared)
+{
+    namespace fs = std::filesystem;
+    try {
+        const auto target_path = cache_dir / ("prep-" + key + ".bin");
+        if (fs::exists(target_path))
+            return;
+        const auto encoded_model = core::encode_prepared_model(prepared.model);
+        if (!encoded_model)
+            return;
+
+        PrepCacheWriter w;
+        w.out.reserve(encoded_model.value().size() + 64 * 1024);
+        w.write_raw(prepared_model_prep_cache_magic.data(), prepared_model_prep_cache_magic.size());
+        w.str(key);
+        w.bytes(encoded_model.value());
+        w.str(prepared.source_hash);
+
+        // ModelBindingSource
+        const auto& bs = prepared.binding_source;
+        w.str(bs.source_revision);
+        w.u32(static_cast<std::uint32_t>(bs.scenes.size()));
+        for (const auto& scene : bs.scenes) {
+            w.str(scene.name);
+            w.u32_vec(scene.roots);
+            w.u32_vec(scene.clips);
+            w.u32_vec(scene.materials);
+        }
+        w.u32(static_cast<std::uint32_t>(bs.nodes.size()));
+        for (const auto& node : bs.nodes) {
+            w.str(node.name);
+            w.u32_vec(node.children);
+            w.opt_u32(node.mesh);
+        }
+        w.u32(static_cast<std::uint32_t>(bs.clips.size()));
+        for (const auto& name : bs.clips)
+            w.str(name);
+        w.u32(static_cast<std::uint32_t>(bs.materials.size()));
+        for (const auto& name : bs.materials)
+            w.str(name);
+        w.u32(static_cast<std::uint32_t>(bs.morph_targets.size()));
+        for (const auto& targets : bs.morph_targets) {
+            w.u32(static_cast<std::uint32_t>(targets.size()));
+            for (const auto& name : targets)
+                w.str(name);
+        }
+
+        // ModelNodeMetadata
+        w.u32(static_cast<std::uint32_t>(prepared.nodes.size()));
+        for (const auto& meta : prepared.nodes) {
+            w.opt_u32(meta.camera);
+            w.boolean(meta.local_bounds.has_value());
+            if (meta.local_bounds) {
+                for (float v : meta.local_bounds->min)
+                    w.f32(v);
+                for (float v : meta.local_bounds->max)
+                    w.f32(v);
+            }
+            w.boolean(meta.decomposable);
+            w.boolean(meta.rest_transform.has_value());
+            if (meta.rest_transform) {
+                const auto& t = *meta.rest_transform;
+                w.f32(t.position.x);
+                w.f32(t.position.y);
+                w.f32(t.position.z);
+                w.f32(t.rotation.x);
+                w.f32(t.rotation.y);
+                w.f32(t.rotation.z);
+                w.f32(t.rotation.w);
+                w.f32(t.scale.x);
+                w.f32(t.scale.y);
+                w.f32(t.scale.z);
+                w.f32(t.pivot.x);
+                w.f32(t.pivot.y);
+                w.f32(t.pivot.z);
+                w.u8(static_cast<std::uint8_t>(t.billboard));
+            }
+        }
+
+        // ModelClipMetadata
+        w.u32(static_cast<std::uint32_t>(prepared.clips.size()));
+        for (const auto& clip : prepared.clips) {
+            w.str(clip.name);
+            w.f32(clip.duration);
+            w.u32(static_cast<std::uint32_t>(clip.channels.size()));
+            for (const auto& ch : clip.channels) {
+                w.u32(ch.node);
+                w.u8(static_cast<std::uint8_t>(ch.path));
+                w.u8(static_cast<std::uint8_t>(ch.interpolation));
+                w.f32_vec(ch.times);
+                w.f32_vec(ch.values);
+            }
+            w.u32(static_cast<std::uint32_t>(clip.scene_roots.size()));
+            for (const auto& roots : clip.scene_roots)
+                w.u32_vec(roots);
+            w.u32(static_cast<std::uint32_t>(clip.morph_tracks.size()));
+            for (const auto& track : clip.morph_tracks) {
+                w.u32(track.node);
+                w.u32(track.target);
+                w.u8(static_cast<std::uint8_t>(track.interpolation));
+                w.u32(static_cast<std::uint32_t>(track.keys.size()));
+                for (const auto& kf : track.keys) {
+                    w.f32(kf.time);
+                    w.f32(kf.value);
+                    w.f32(kf.in_tangent);
+                    w.f32(kf.out_tangent);
+                }
+            }
+        }
+
+        // ModelCameraMetadata
+        w.u32(static_cast<std::uint32_t>(prepared.cameras.size()));
+        for (const auto& cam : prepared.cameras) {
+            w.str(cam.name);
+            w.boolean(cam.perspective);
+            w.f32(cam.yfov);
+            w.opt_f32(cam.aspect_ratio);
+            w.f32(cam.xmag);
+            w.f32(cam.ymag);
+            w.f32(cam.znear);
+            w.opt_f32(cam.zfar);
+        }
+
+        // Diagnostics
+        w.u32(static_cast<std::uint32_t>(prepared.diagnostics.size()));
+        for (const auto& d : prepared.diagnostics)
+            w.diagnostic(d);
+
+        fs::create_directories(cache_dir);
+        const auto tmp_path =
+            cache_dir /
+            (".tmp-prep-" + key.substr(0, 16) + "-" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
+        std::ofstream stream(tmp_path, std::ios::binary | std::ios::trunc);
+        stream.write(reinterpret_cast<const char*>(w.out.data()),
+                     static_cast<std::streamsize>(w.out.size()));
+        stream.close();
+        std::error_code ec;
+        if (!stream) {
+            fs::remove(tmp_path, ec);
+            return;
+        }
+        fs::rename(tmp_path, target_path, ec);
+        if (ec)
+            fs::remove(tmp_path, ec);
+    } catch (const std::exception&) {
+        // Best-effort cache write; ignore read-only directories or races.
+    }
+}
+} // namespace
+
 authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
                                                        const std::filesystem::path& root,
                                                        const Json& revisions,
-                                                       const std::string& owner_path)
+                                                       const std::string& owner_path,
+                                                       const std::filesystem::path* cache_dir,
+                                                       bool need_image_bytes)
 {
     namespace fs = std::filesystem;
     using namespace core;
@@ -2019,6 +2643,23 @@ authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
     };
     if (!revisions.contains(relative))
         fail("model.source_revision", "Model source is not pinned: " + relative);
+    const auto cache_key =
+        (cache_dir && !cache_dir->empty()) ? pinned_model_prep_cache_key(data, revisions)
+                                           : std::nullopt;
+    if (cache_key && !need_image_bytes) {
+        std::error_code ec;
+        const auto absolute = fs::canonical(root / source_path, ec);
+        const auto boundary = fs::canonical(root, ec);
+        if (!ec && fs::is_regular_file(absolute, ec) &&
+            fs::file_size(absolute, ec) <= model_limits::source_bytes) {
+            const auto [end, file] =
+                std::mismatch(boundary.begin(), boundary.end(), absolute.begin(), absolute.end());
+            if (end == boundary.end() && file != absolute.end()) {
+                if (auto cached = try_load_prepared_model_cache(*cache_dir, *cache_key))
+                    return std::move(*cached);
+            }
+        }
+    }
     auto prepared = prepare_model_source(root / source_path, root);
     if (!prepared)
         fail(prepared.error().code, prepared.error().message);
@@ -2073,6 +2714,8 @@ authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
         prepared.value().model.clips.push_back(std::move(*bytes));
     }
 #endif
+    if (cache_key)
+        write_prepared_model_cache(*cache_dir, *cache_key, prepared.value());
     return std::move(prepared).value();
 }
 
@@ -2149,7 +2792,8 @@ static std::string model_structure_hash(const authoring::ModelPreparation& prepa
 ModelAttachmentLowerer
 pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path& root,
                                 const Json& revisions,
-                                std::optional<std::pair<std::string, std::uint32_t>> preview_scene)
+                                std::optional<std::pair<std::string, std::uint32_t>> preview_scene,
+                                std::optional<std::filesystem::path> cache_dir)
 {
     namespace fs = std::filesystem;
     using namespace core;
@@ -2211,6 +2855,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         std::erase_if(vrma_assets, [&](const auto& id) { return !declared.contains(id); });
     }
     return [&project, root, &revisions, preview_scene, vrma_assets = std::move(vrma_assets),
+            cache_dir = std::move(cache_dir),
             cache = std::map<std::string, PreparedAsset>{},
             animation_cache = std::map<std::string, ModelPreparation>{}](
                const Json& authored, const std::string& path) mutable -> Json {
@@ -2232,8 +2877,12 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         auto found = cache.find(id);
         if (found == cache.end()) {
             const auto& data = assets.at(id).at("data");
+            const auto* cache_ptr = cache_dir ? &*cache_dir : nullptr;
             PreparedAsset record{
-                prepare_pinned_model_asset(data, root, revisions, path), {}, {}, {}};
+                prepare_pinned_model_asset(data, root, revisions, path, cache_ptr, false),
+                {},
+                {},
+                {}};
             std::set<std::string> keys;
             for (const auto& raw : array(data, "modelBindings").array_range()) {
                 auto binding = decode_authoring_model_binding(raw);
@@ -2740,11 +3389,13 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         return;
                     auto found = animation_cache.find(external_id);
                     if (found == animation_cache.end())
-                        found = animation_cache
-                                    .emplace(external_id, prepare_pinned_model_asset(
-                                                              assets.at(external_id).at("data"),
-                                                              root, revisions, path))
-                                    .first;
+                        found =
+                            animation_cache
+                                .emplace(external_id,
+                                         prepare_pinned_model_asset(
+                                             assets.at(external_id).at("data"), root, revisions,
+                                             path, cache_dir ? &*cache_dir : nullptr, false))
+                                .first;
                     const auto& library = found->second.model;
                     auto definitions = model_vrma_clip_catalog(library, record.prepared.model);
                     if (!definitions) {
