@@ -1157,7 +1157,7 @@ export function StageEditor({
             inputs={stage.data.kind === 'composition' ? stage.data.inputs : undefined}
             edit={edit}
             lease={lease}
-            generation={generation}
+            generation={residentGeneration}
             previewDurationMs={modelAudition ? audition?.durationMs : undefined}
             autoPlay={!!modelAudition && !layeredAudition}
             liveModelAudition={!!layeredAudition}

@@ -1100,6 +1100,10 @@ describe('Stage editor viewport command boundary', () => {
       fireEvent.change(screen.getByLabelText('happy'), { target: { value: '0.7' } });
       fireEvent.blur(screen.getByLabelText('happy'));
       await waitFor(() => expect(read().expressionWeights).toEqual({ happy: 0.7 }));
+      expect(timeline.getByRole('spinbutton')).toBeEnabled();
+      fireEvent.change(timeline.getByRole('spinbutton'), { target: { value: '300' } });
+      await waitFor(() => expect(host.sample.mock.calls.at(-1)?.[2]).toBe(300));
+      fireEvent.change(timeline.getByRole('spinbutton'), { target: { value: '250' } });
       expect(host.sample).not.toHaveBeenCalledWith(expect.any(Number), expect.any(Number), null);
       host.deferApply = false;
       act(() => host.publish!());
