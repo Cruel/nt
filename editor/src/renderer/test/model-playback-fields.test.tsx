@@ -7,7 +7,7 @@ import {
 } from '@/editors/ModelPlaybackFields';
 import { ModelMorphWeightsFields } from '@/editors/stages/ModelPlaybackFields';
 
-it('buffers layer, crossfade, morph and visibility edits until validated Apply', () => {
+it('automatically commits valid layer, crossfade, morph and visibility edits', () => {
   const value: ModelPlaybackFieldsValue = {
     owner: 'active-room',
     target: { slotId: 'world', address: { compositionInstances: [], terminal: ['model'] } },
@@ -17,21 +17,17 @@ it('buffers layer, crossfade, morph and visibility edits until validated Apply',
   const onCommit = vi.fn();
   const change = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
-  const apply = () => fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
   render(<ModelPlaybackFields value={value} onCommit={onCommit} />);
   change('Animation layer', '3');
   change('Blend mode', 'additive');
   change('Layer weight', '0.5');
   change('Subtree mask (comma-separated)', 'arm, hand');
   change('Crossfade (ms)', '250');
-  expect(onCommit).not.toHaveBeenCalled();
+  const count = onCommit.mock.calls.length;
   change('Layer weight', '2');
-  apply();
-  expect(onCommit).not.toHaveBeenCalled();
+  expect(onCommit).toHaveBeenCalledTimes(count);
   change('Layer weight', '0.5');
-  apply();
-  expect(onCommit).toHaveBeenCalledTimes(1);
-  expect(onCommit.mock.calls[0]![0]).toMatchObject({
+  expect(onCommit.mock.lastCall?.[0]).toMatchObject({
     ...value,
     layer: 3,
     mode: 'additive',
@@ -42,9 +38,7 @@ it('buffers layer, crossfade, morph and visibility edits until validated Apply',
   change('Action', 'set-morph-weight');
   change('Morph binding or name', 'smile');
   change('Morph weight', '0.75');
-  expect(onCommit).toHaveBeenCalledTimes(1);
-  apply();
-  expect(onCommit.mock.calls[1]![0]).toEqual({
+  expect(onCommit.mock.lastCall?.[0]).toEqual({
     owner: value.owner,
     target: value.target,
     action: 'set-morph-weight',
@@ -54,16 +48,13 @@ it('buffers layer, crossfade, morph and visibility edits until validated Apply',
   change('Action', 'set-node-visibility');
   change('Model Node binding or name', 'door');
   fireEvent.click(screen.getByLabelText('Visible', { exact: true }));
-  expect(onCommit).toHaveBeenCalledTimes(2);
-  apply();
-  expect(onCommit.mock.calls[2]![0]).toEqual({
+  expect(onCommit.mock.lastCall?.[0]).toEqual({
     owner: value.owner,
     target: value.target,
     action: 'set-node-visibility',
     node: 'door',
     visible: false,
   });
-  expect(onCommit).toHaveBeenCalledTimes(3);
 });
 
 it('edits humanoid intents and drops stale action fields while preserving cue identity', () => {
@@ -79,16 +70,11 @@ it('edits humanoid intents and drops stale action fields while preserving cue id
   render(<ModelPlaybackFields value={value} onCommit={onCommit} />);
   const change = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
-  const apply = () => fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
-  apply();
-  expect(onCommit.mock.lastCall?.[0]).toEqual(value);
+  expect(onCommit).not.toHaveBeenCalled();
   change('Action', 'set-gaze');
   change('Target', 'anchor');
-  apply();
-  expect(onCommit).toHaveBeenCalledTimes(1);
   change('Anchor', 'look-at');
   change('Smoothing (ms)', '200');
-  apply();
   expect(onCommit.mock.lastCall?.[0]).toEqual({
     owner: value.owner,
     target: value.target,
@@ -99,8 +85,6 @@ it('edits humanoid intents and drops stale action fields while preserving cue id
   fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
   const chain = within(screen.getByRole('group', { name: 'Chain 1' }));
   fireEvent.change(chain.getByLabelText('Binding'), { target: { value: 'explicit' } });
-  apply();
-  expect(onCommit).toHaveBeenCalledTimes(2);
   for (const [label, index] of [
     ['Start node', '0'],
     ['Middle node', '1'],
@@ -109,7 +93,6 @@ it('edits humanoid intents and drops stale action fields while preserving cue id
     fireEvent.change(chain.getByLabelText(label!), { target: { value: index } });
   fireEvent.change(chain.getByLabelText('World point X'), { target: { value: '3' } });
   fireEvent.change(chain.getByLabelText('Weight'), { target: { value: '0.5' } });
-  apply();
   expect(onCommit.mock.lastCall?.[0]).toEqual({
     owner: value.owner,
     target: value.target,
@@ -125,7 +108,6 @@ it('edits humanoid intents and drops stale action fields while preserving cue id
   change('Action', 'set-expression');
   change('VRM expressions', 'happy');
   change('Weight', '0');
-  apply();
   const expression = onCommit.mock.lastCall?.[0];
   expect(expression).toEqual({
     owner: value.owner,
@@ -137,7 +119,6 @@ it('edits humanoid intents and drops stale action fields while preserving cue id
   const next = replaceModelPlayback({ ...value, id: 'cue', atMs: 123 }, expression);
   expect(next).toEqual({ ...expression, id: 'cue', atMs: 123 });
   change('Action', 'clear-ik');
-  apply();
   expect(onCommit.mock.lastCall?.[0]).toEqual({
     owner: value.owner,
     target: value.target,

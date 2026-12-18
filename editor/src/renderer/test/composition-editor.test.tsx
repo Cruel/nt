@@ -758,7 +758,6 @@ data:
     const gaze = within(screen.getByRole('group', { name: 'Authoritative gaze' }));
     fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'worldPoint' } });
     fireEvent.change(gaze.getByLabelText('World point X'), { target: { value: '2' } });
-    fireEvent.click(gaze.getByRole('button', { name: 'Apply gaze' }));
     await waitFor(() => expect(read().gaze).toEqual({ kind: 'worldPoint', position: [2, 0, 0] }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add chain' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
@@ -774,7 +773,7 @@ data:
     fireEvent.change(chain.getByLabelText('Twist angle (degrees)'), { target: { value: '30' } });
     fireEvent.change(chain.getByLabelText('Soften'), { target: { value: '0.8' } });
     fireEvent.click(chain.getByLabelText('Pole vector (unit length)'));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply IK' }));
+    expect(screen.queryByRole('button', { name: 'Apply IK' })).not.toBeInTheDocument();
     await waitFor(() =>
       expect(read().ik).toMatchObject([
         {

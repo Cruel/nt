@@ -776,7 +776,6 @@ export function ModelCharacterProfileFields({
       />
       {(model?.springBones || profile.springWind) && (
         <SpringWindFields
-          key={JSON.stringify(profile.springWind)}
           value={profile.springWind}
           onChange={(springWind) => onChange({ springWind })}
         />

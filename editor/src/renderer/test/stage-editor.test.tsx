@@ -17,7 +17,10 @@ import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { usePendingInputStore } from '@/workbench/pending-input-store';
-import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
+import {
+  admitNativeRendererCommandFixture,
+  holdFirstNativeProjectPatch,
+} from '../test-support/native-acknowledged-command-fixture';
 import type {
   StageViewportEditConfig,
   ViewportTransform,
@@ -226,14 +229,12 @@ describe('Stage editor viewport command boundary', () => {
     render(<StageEditor tab={tab} />);
     const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data.springWind;
     fireEvent.change(screen.getByLabelText('SpringBone world wind X'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply wind' }));
     await waitFor(() => expect(read()).toEqual([2, 0, 0]));
     await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
     expect(read()).toBeUndefined();
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read()).toEqual([2, 0, 0]);
     fireEvent.change(screen.getByLabelText('SpringBone world wind X'), { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply wind' }));
     await waitFor(() => expect(read()).toBeUndefined());
   });
   beforeEach(() => {
@@ -1106,13 +1107,72 @@ describe('Stage editor viewport command boundary', () => {
       fireEvent.click(screen.getByText('Gaze and inverse kinematics'));
       const gaze = within(screen.getByRole('group', { name: 'Authoritative gaze' }));
       await waitFor(() => expect(gaze.getByLabelText('Target')).toBeEnabled());
+      fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'stageNode' } });
+      fireEvent.click(gaze.getByRole('button', { name: 'Pick node in viewport' }));
+      await waitFor(() =>
+        expect(host.configure.mock.lastCall?.[0]).toMatchObject({
+          tool: 'select',
+          selectionPath: [],
+        }),
+      );
+      const cancelledConfig = host.configure.mock.lastCall![0]!;
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(host.configure.mock.lastCall?.[0]?.pickOnly).toBe(false));
+      fireEvent.click(gaze.getByRole('button', { name: 'Pick node in viewport' }));
+      await waitFor(() => expect(host.configure.mock.lastCall?.[0]?.pickOnly).toBe(true));
+      const rightClickConfig = host.configure.mock.lastCall![0]!;
+      fireEvent.pointerDown(window, { button: 2 });
+      await waitFor(() => expect(host.configure.mock.lastCall?.[0]?.pickOnly).toBe(false));
+      fireEvent.click(gaze.getByRole('button', { name: 'Pick node in viewport' }));
+      await waitFor(() => expect(host.configure.mock.lastCall?.[0]?.pickOnly).toBe(true));
+      const pickConfig = host.configure.mock.lastCall![0]!;
+      expect(pickConfig.configurationId).not.toBe(rightClickConfig.configurationId);
+      expect(pickConfig.configurationId).not.toBe(cancelledConfig.configurationId);
+      act(() =>
+        dispatchStageViewportEvent(cancelledConfig.routeId, {
+          version: 1,
+          type: 'stage-viewport-selection',
+          routeId: cancelledConfig.routeId,
+          configurationId: cancelledConfig.configurationId,
+          selectionPath: ['sprite'],
+        }),
+      );
+      expect(gaze.getByRole('button', { name: 'Pick node in viewport' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      act(() =>
+        dispatchStageViewportEvent(pickConfig.routeId, {
+          version: 1,
+          type: 'stage-viewport-selection',
+          routeId: pickConfig.routeId,
+          configurationId: pickConfig.configurationId,
+          selectionPath: ['sprite'],
+        }),
+      );
+      expect(gaze.getByRole('button', { name: 'Select Stage Node…' })).toHaveTextContent('sprite');
+      expect(screen.getByRole('button', { name: 'sprite' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
       fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'activeCamera' } });
-      fireEvent.click(gaze.getByRole('button', { name: 'Apply gaze' }));
       await waitFor(() => expect(read().gaze).toEqual({ kind: 'activeCamera' }));
       await waitFor(() => expect(screen.getByRole('button', { name: 'Add chain' })).toBeEnabled());
       fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Apply IK' }));
+      expect(screen.queryByRole('button', { name: 'Apply IK' })).not.toBeInTheDocument();
       await waitFor(() => expect(read().ik).toMatchObject([{ binding: { limb: 'leftArm' } }]));
+      const held = holdFirstNativeProjectPatch();
+      const chain = within(screen.getByRole('group', { name: 'Chain 1' }));
+      fireEvent.change(chain.getByLabelText('Weight'), { target: { value: '0.5' } });
+      await waitFor(() => expect(held.isHeld()).toBe(true));
+      fireEvent.change(chain.getByLabelText('World point X'), { target: { value: '3' } });
+      fireEvent.change(gaze.getByLabelText('Smoothing (ms)'), { target: { value: '200' } });
+      await act(async () => held.release());
+      await waitFor(() =>
+        expect(read().ik).toMatchObject([{ weight: 0.5, target: { position: [3, 0, 0] } }]),
+      );
+      await waitFor(() => expect(read().gaze).toMatchObject({ smoothMs: 200 }));
+
       await waitFor(() =>
         expect(
           within(screen.getByLabelText('Add external VRMA clip')).getByRole('option', {
@@ -1129,10 +1189,10 @@ describe('Stage editor viewport command boundary', () => {
         }),
       );
       const humanoid = structuredClone(read());
-      for (let i = 0; i < 5; i++)
+      for (let i = 0; i < 7; i++)
         await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
       expect(read()).toEqual(final);
-      for (let i = 0; i < 5; i++)
+      for (let i = 0; i < 7; i++)
         await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
       expect(read()).toEqual(humanoid);
     } finally {

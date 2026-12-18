@@ -1,4 +1,13 @@
 {
+  "stageNodePicker": {
+    "label": "⟦Node⟧",
+    "select": "⟦Select Stage Node…⟧",
+    "search": "⟦Search nodes…⟧",
+    "pick": "⟦Pick node in viewport⟧",
+    "clear": "⟦Clear reference⟧",
+    "unresolved": "⟦Unresolved node reference⟧",
+    "prompt": "⟦Click a Stage Node · Esc to cancel⟧"
+  },
   "reactiveDrivers": {
     "title": "⟦Reactive Drivers⟧",
     "speech": "⟦Speech reactive⟧",

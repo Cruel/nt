@@ -807,6 +807,12 @@ derived preview host, not the legacy Room WebGL renderer. The Layers tree
 distinguishes nodes authored directly in the Stage from Composition-owned
 descendants, which can be inspected but not written from the Stage tab.
 
+Stage model gaze and IK target references use a searchable occurrence hierarchy
+or a temporary viewport selection mode. Picking consumes the occurrence path
+without changing the inspector selection or submitting a transform command.
+Composition boundaries are converted into the structured node address. Valid
+gaze and IK edits commit automatically; incomplete configurations remain local drafts.
+
 The Stage viewport transaction boundary captures the acknowledged project
 instance, session, project revision, native working revision, and direct
 authored node ID path at gesture start. A release submits a sparse local

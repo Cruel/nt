@@ -175,6 +175,8 @@ export function StageModelInspector({
   const pendingPatchSeqRef = useRef(0);
   const latestValueRef = useRef(node.model);
   latestValueRef.current = node.model;
+  const latestCommitRef = useRef(onCommit);
+  latestCommitRef.current = onCommit;
   const pendingPatchRef = useRef<Partial<ModelAttachment>>({});
   const pendingPatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const asset = node.model?.asset.$ref.id ?? pendingAsset;
@@ -231,7 +233,11 @@ export function StageModelInspector({
       onError(String(error));
     }
   };
-  const commit = (next: StageNodeData['model'], explicitSeq?: number) => {
+  const commit = (
+    next: StageNodeData['model'],
+    explicitSeq?: number,
+    patch?: Partial<ModelAttachment>,
+  ) => {
     if (disabled) return Promise.resolve();
     const isStructural = !next || !model;
     if (isStructural && busy) return Promise.resolve();
@@ -244,6 +250,11 @@ export function StageModelInspector({
       transientScrub?.markCommitted(true);
     }
     const run = async () => {
+      if (patch) {
+        const base = latestValueRef.current;
+        if (!base) return;
+        next = { ...base, ...patch };
+      }
       if (isStructural) setBusy(true);
       try {
         let transform: StageNodeData['transform'];
@@ -267,7 +278,7 @@ export function StageModelInspector({
           )
             throw new Error(t('modelInspector.revisionChanged'));
         }
-        if (await onCommit(next, transform)) {
+        if (await latestCommitRef.current(next, transform)) {
           if (seq === commitSeqRef.current) {
             onError(null);
             if (!next) setPendingAsset('');
@@ -303,7 +314,7 @@ export function StageModelInspector({
       pendingPatchRef.current = {};
       const base = latestValueRef.current;
       if (base && Object.keys(merged).length > 0) {
-        void commit({ ...base, ...merged }, patchSeq);
+        void commit({ ...base, ...merged }, patchSeq, merged);
       }
     }, 0);
   };
@@ -894,7 +905,6 @@ export function StageModelInspector({
                 />
               ) : null}
               <HumanoidModelFields
-                autoApplyIk
                 value={model}
                 nodes={resolved?.writable ?? []}
                 humanoid={!!metadata.meta}

@@ -53,6 +53,7 @@ function harness(previewMode = 'stage') {
     previewMode,
     focusedPendingRequests,
     focusedApplySequence: 0,
+    replayActiveStageTransientPatch: vi.fn(),
     replaceFocusedDiagnostics: vi.fn(),
     hideFailure: vi.fn(),
     document: { getElementById: () => canvas },
@@ -138,6 +139,37 @@ function harness(previewMode = 'stage') {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('picks a reference on pointer down without starting a transform or marquee', () => {
+    const h = harness();
+    h.api.setStageEditConfiguration({
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + 'a'.repeat(64),
+      nodePath: [],
+      selectionPath: [],
+      tool: 'select',
+      pickOnly: true,
+    });
+    h.ccall.mockImplementation((name) => (name.endsWith('_pick') ? '["target"]' : 1));
+    h.ccall.mockClear();
+    h.api.stagePointerDown(h.event());
+    expect(h.send.mock.calls[0]?.[0]).toMatchObject({
+      type: 'stage-viewport-selection',
+      selectionPath: ['target'],
+    });
+    expect(
+      h.ccall.mock.calls.some(
+        ([name]) =>
+          name.endsWith('_begin') || name.endsWith('_marquee') || name.endsWith('_set_selection'),
+      ),
+    ).toBe(false);
+    expect(h.capture.size).toBe(0);
+    h.api.stagePointerUp(h.event());
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
   it('aligns previewMode on focused Room admission so Room Edit works from default runtime boot', () => {
     const h = harness('runtime');
     const revision = 'sha256:' + 'a'.repeat(64);

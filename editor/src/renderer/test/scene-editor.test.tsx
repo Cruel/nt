@@ -93,7 +93,6 @@ describe('SceneEditor', () => {
       target: { value: 'open' },
     });
     fireEvent.change(screen.getByLabelText('Rate', { exact: true }), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
     await waitFor(() =>
       expect(read()).toMatchObject({
         type: 'model-playback',
@@ -109,7 +108,6 @@ describe('SceneEditor', () => {
     fireEvent.change(screen.getByLabelText('Action', { exact: true }), {
       target: { value: 'seek' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
     await waitFor(() => expect(read()).toMatchObject({ action: 'seek', seconds: 0, clip: 'open' }));
     expect(read()).not.toHaveProperty('rate');
     await act(async () => expect((await projectEdits.undo()).ok).toBe(true));

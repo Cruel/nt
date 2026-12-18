@@ -1,4 +1,13 @@
 {
+  "stageNodePicker": {
+    "label": "Nó",
+    "select": "Selecionar nó do Stage…",
+    "search": "Buscar nós…",
+    "pick": "Selecionar nó na viewport",
+    "clear": "Limpar referência",
+    "unresolved": "Referência de nó não resolvida",
+    "prompt": "Clique em um nó do Stage · Esc para cancelar"
+  },
   "reactiveDrivers": {
     "title": "Drivers reativos",
     "speech": "Reativo à fala",

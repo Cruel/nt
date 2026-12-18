@@ -1,3 +1,8 @@
+import {
+  StageNodePickerContext,
+  addressFromPath,
+  type StageNodeAddress,
+} from './StageNodeSelector';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
@@ -156,6 +161,36 @@ export function StageEditor({
     },
     [selectNodes],
   );
+  const [picking, setPicking] = useState<string | null>(null);
+  const pickerRef = useRef<{ id: string; callback: (address: StageNodeAddress) => void } | null>(
+    null,
+  );
+  const cancelPick = useCallback((id: string) => {
+    if (pickerRef.current?.id !== id) return;
+    pickerRef.current = null;
+    setPicking(null);
+    setSelectionEpoch((value) => value + 1);
+  }, []);
+  const beginPick = useCallback((id: string, callback: (address: StageNodeAddress) => void) => {
+    pickerRef.current = { id, callback };
+    setPicking(id);
+    setSelectionEpoch((value) => value + 1);
+  }, []);
+  useEffect(() => {
+    if (!picking) return;
+    const cancel = (event: KeyboardEvent | MouseEvent) => {
+      if (event instanceof KeyboardEvent ? event.key !== 'Escape' : event.button !== 2) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelPick(picking);
+    };
+    window.addEventListener('keydown', cancel, true);
+    window.addEventListener('pointerdown', cancel, true);
+    return () => {
+      window.removeEventListener('keydown', cancel, true);
+      window.removeEventListener('pointerdown', cancel, true);
+    };
+  }, [picking, cancelPick]);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
   const [lease, setLease] = useState<PreviewHostLease | null>(null);
   const [proof, setProof] = useState<{
@@ -305,7 +340,7 @@ export function StageEditor({
       !!resolveMountedInputHandle(project, stageId, JSON.parse(selection.key), 'pivot'));
   const multiple = selectedKeys.length > 1;
   const canvasGroup = multiple && space === 'canvas-2d';
-  const singleTool = tool === 'pivot' && !rawPivotEligible ? 'select' : tool;
+  const singleTool = picking || (tool === 'pivot' && !rawPivotEligible) ? 'select' : tool;
   const viewportTool = canvasGroup || (multiple && singleTool === 'pivot') ? 'move' : singleTool;
   useEffect(() => {
     if (!edit || hotspotFocus) return;
@@ -436,12 +471,26 @@ export function StageEditor({
         )
           .map((path) => JSON.stringify(path))
           .filter((key) => layersRef.current.some((layer) => layer.key === key));
+        const picker = pickerRef.current;
+        if (!!picker !== !!configuration.pickOnly) return;
+        if (picker) {
+          const key = keys.at(-1);
+          if (key) {
+            cancelPick(picker.id);
+            picker.callback(addressFromPath(JSON.parse(key) as string[]));
+          }
+          return;
+        }
         selectNodes(keys, false);
         setModelDrill(
           event.modelNode !== undefined && keys.length === 1 && space === 'world-3d'
             ? { key: keys[0]!, index: event.modelNode, revision: configuration.revision }
             : null,
         );
+        return;
+      }
+      if (pickerRef.current) {
+        if (event.phase === 'begin') finish(configuration.configurationId, event.dragId);
         return;
       }
       if (event.phase === 'begin') {
@@ -550,7 +599,18 @@ export function StageEditor({
       setActiveReadout(null);
       void lease.send((controller) => controller.setStageViewportEdit(null)).catch(() => undefined);
     };
-  }, [edit, lease, projectInstanceId, selectNodes, stageId, collection, space, inputs, tab.id]);
+  }, [
+    edit,
+    lease,
+    projectInstanceId,
+    selectNodes,
+    stageId,
+    collection,
+    space,
+    inputs,
+    tab.id,
+    cancelPick,
+  ]);
   useEffect(() => {
     if (
       !edit ||
@@ -566,6 +626,7 @@ export function StageEditor({
       return;
     const previous = configRef.current;
     const modelNode =
+      !picking &&
       modelDrill?.revision === proof.result.revision &&
       modelDrill.key === selectedKeysRef.current.at(-1)
         ? modelDrill.index
@@ -574,6 +635,7 @@ export function StageEditor({
       previous &&
       previous.modelNode === modelNode &&
       previous.tool === singleTool &&
+      previous.pickOnly === !!picking &&
       previous.pivotEdit === pivotEnabled &&
       previous.axis === axis &&
       previous.space === space &&
@@ -586,11 +648,11 @@ export function StageEditor({
     const configuredSelection = layersRef.current.find(
       (layer) => layer.key === selectedKeysRef.current.at(-1),
     );
-    const selectionPath = configuredSelection
-      ? (JSON.parse(configuredSelection.key) as string[])
-      : [];
+    const selectionPath =
+      !picking && configuredSelection ? (JSON.parse(configuredSelection.key) as string[]) : [];
     const configuration: StageViewportEditConfig = {
-      configurationId: previous?.configurationId ?? crypto.randomUUID(),
+      configurationId:
+        previous && !picking && !previous.pickOnly ? previous.configurationId : crypto.randomUUID(),
       routeId: lease.leaseId,
       projectInstanceId,
       recordId: stageId,
@@ -599,13 +661,14 @@ export function StageEditor({
       ...(space === 'world-3d' ? { showGrid } : {}),
       revision: proof.result.revision,
       tool: singleTool,
+      pickOnly: !!picking,
       axis,
       orientation,
       pivotEdit: pivotEnabled,
       snap,
       selectionPath,
       ...(modelNode !== undefined ? { modelNode } : {}),
-      ...(selectedKeysRef.current.length > 1
+      ...(!picking && selectedKeysRef.current.length > 1
         ? {
             selectionPaths: selectedKeysRef.current
               .filter((key) => layersRef.current.some((layer) => layer.key === key))
@@ -613,6 +676,7 @@ export function StageEditor({
           }
         : {}),
       nodePath:
+        !picking &&
         configuredSelection &&
         (!configuredSelection.compositionId ||
           (collection === 'stages' &&
@@ -899,7 +963,10 @@ export function StageEditor({
                 onClick={() =>
                   setSnapBySpace((previous) => ({
                     ...previous,
-                    [snapSpace]: { ...previous[snapSpace], enabled: !previous[snapSpace].enabled },
+                    [snapSpace]: {
+                      ...previous[snapSpace],
+                      enabled: !previous[snapSpace].enabled,
+                    },
                   }))
                 }
               >
@@ -1133,7 +1200,6 @@ export function StageEditor({
           {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
             <fieldset disabled={!edit} className="mb-3">
               <SpringWindFields
-                key={JSON.stringify(stage.data.springWind)}
                 value={stage.data.springWind}
                 onChange={(wind) => {
                   if (stage.data.kind !== 'stage') return;
@@ -1236,99 +1302,103 @@ export function StageEditor({
               {space === 'world-3d' &&
                 project &&
                 (!selection.compositionId || selection.node.model) && (
-                  <StageModelInspector
-                    key={`model:${selection.key}`}
-                    node={selection.node}
-                    pickedNode={
-                      modelDrill?.key === selection.key &&
-                      modelDrill.revision === proof?.result.revision
-                        ? modelDrill.index
-                        : undefined
-                    }
-                    project={project}
-                    auditionLayers={
-                      layeredAudition &&
-                      JSON.stringify(layeredAudition.nodePath) === selection.key &&
-                      layeredAudition.assetId === selection.node.model?.asset.$ref.id
-                        ? layeredAudition.layers
-                        : undefined
-                    }
-                    onAuditionLayers={
-                      selection.compositionId || selectedKeys.length !== 1
-                        ? undefined
-                        : (layers, assetId, sourceRevision, durationMs) => {
-                            setAudition({
-                              request: {
-                                nodePath: JSON.parse(selection.key) as string[],
-                                assetId,
-                                sourceRevision,
-                                layers,
-                              },
-                              durationMs,
-                            });
-                            setEdit(false);
-                          }
-                    }
-                    onAudition={
-                      selection.compositionId
-                        ? undefined
-                        : (clip, assetId, sourceRevision, durationMs) => {
-                            setAudition({
-                              request: {
-                                nodePath: JSON.parse(selection.key) as string[],
-                                assetId,
-                                sourceRevision,
-                                clip,
-                              },
-                              durationMs,
-                            });
-                            setEdit(false);
-                          }
-                    }
-                    disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
-                    transientScrub={
-                      edit && !selection.compositionId && selectedKeys.length === 1
-                        ? transientScrub
-                        : undefined
-                    }
-                    onError={setError}
-                    onCommit={async (model, transform) => {
-                      if (selection.compositionId || !edit) return false;
-                      const result = await commitSpatialNodeField(
-                        collection,
-                        stageId,
-                        JSON.parse(selection.key) as string[],
-                        'model',
-                        selection.node.model,
-                        model,
-                        t('stageModel.editCommand'),
-                        transform
-                          ? { before: selection.node.transform, after: transform }
-                          : undefined,
-                      );
-                      if (!result.ok)
-                        setError(result.diagnostics[0]?.message ?? t('stageModel.unavailable'));
-                      return result.ok;
-                    }}
-                    onRegion={async (field, value) => {
-                      if (selection.compositionId || !edit) return false;
-                      const result = await commitSpatialNodeField(
-                        collection,
-                        stageId,
-                        JSON.parse(selection.key) as string[],
-                        field,
-                        selection.node[field],
-                        value,
-                        t('stageModel.editCommand'),
-                      );
-                      setError(
-                        result.ok
-                          ? null
-                          : (result.diagnostics[0]?.message ?? t('stageModel.unavailable')),
-                      );
-                      return result.ok;
-                    }}
-                  />
+                  <StageNodePickerContext.Provider
+                    value={{ nodes: layers, picking, begin: beginPick, cancel: cancelPick }}
+                  >
+                    <StageModelInspector
+                      key={`model:${selection.key}`}
+                      node={selection.node}
+                      pickedNode={
+                        modelDrill?.key === selection.key &&
+                        modelDrill.revision === proof?.result.revision
+                          ? modelDrill.index
+                          : undefined
+                      }
+                      project={project}
+                      auditionLayers={
+                        layeredAudition &&
+                        JSON.stringify(layeredAudition.nodePath) === selection.key &&
+                        layeredAudition.assetId === selection.node.model?.asset.$ref.id
+                          ? layeredAudition.layers
+                          : undefined
+                      }
+                      onAuditionLayers={
+                        selection.compositionId || selectedKeys.length !== 1
+                          ? undefined
+                          : (layers, assetId, sourceRevision, durationMs) => {
+                              setAudition({
+                                request: {
+                                  nodePath: JSON.parse(selection.key) as string[],
+                                  assetId,
+                                  sourceRevision,
+                                  layers,
+                                },
+                                durationMs,
+                              });
+                              setEdit(false);
+                            }
+                      }
+                      onAudition={
+                        selection.compositionId
+                          ? undefined
+                          : (clip, assetId, sourceRevision, durationMs) => {
+                              setAudition({
+                                request: {
+                                  nodePath: JSON.parse(selection.key) as string[],
+                                  assetId,
+                                  sourceRevision,
+                                  clip,
+                                },
+                                durationMs,
+                              });
+                              setEdit(false);
+                            }
+                      }
+                      disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
+                      transientScrub={
+                        edit && !selection.compositionId && selectedKeys.length === 1
+                          ? transientScrub
+                          : undefined
+                      }
+                      onError={setError}
+                      onCommit={async (model, transform) => {
+                        if (selection.compositionId || !edit) return false;
+                        const result = await commitSpatialNodeField(
+                          collection,
+                          stageId,
+                          JSON.parse(selection.key) as string[],
+                          'model',
+                          selection.node.model,
+                          model,
+                          t('stageModel.editCommand'),
+                          transform
+                            ? { before: selection.node.transform, after: transform }
+                            : undefined,
+                        );
+                        if (!result.ok)
+                          setError(result.diagnostics[0]?.message ?? t('stageModel.unavailable'));
+                        return result.ok;
+                      }}
+                      onRegion={async (field, value) => {
+                        if (selection.compositionId || !edit) return false;
+                        const result = await commitSpatialNodeField(
+                          collection,
+                          stageId,
+                          JSON.parse(selection.key) as string[],
+                          field,
+                          selection.node[field],
+                          value,
+                          t('stageModel.editCommand'),
+                        );
+                        setError(
+                          result.ok
+                            ? null
+                            : (result.diagnostics[0]?.message ?? t('stageModel.unavailable')),
+                        );
+                        return result.ok;
+                      }}
+                    />
+                  </StageNodePickerContext.Provider>
                 )}
               {!selection.compositionId && project && (
                 <StageAttachmentInspector

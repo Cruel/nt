@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isValidEntityId } from '../../shared/project-schema/authoring-common';
 import type { SceneStepData } from '../../shared/project-schema/authoring-scenes';
@@ -269,7 +269,13 @@ export function ModelPlaybackFields({
   onCommit: (value: ModelPlaybackFieldsValue) => void;
 }) {
   // Reset on an acknowledged Undo/Redo or an externally edited command.
-  return <PlaybackDraft key={JSON.stringify(value)} value={value} onCommit={onCommit} />;
+  return (
+    <PlaybackDraft
+      key={(value as { id?: string }).id ?? 'playback'}
+      value={value}
+      onCommit={onCommit}
+    />
+  );
 }
 
 function PlaybackDraft({
@@ -304,7 +310,37 @@ function PlaybackDraft({
     draft.clipAsset && typeof draft.clip === 'string'
       ? vrmaClipOptionKey({ assetId: draft.clipAsset.$ref.id, clip: draft.clip })
       : '';
-  const apply = () => {
+  const acknowledged = JSON.stringify(value);
+  const pending = useRef<string[]>([]);
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  const skip = useRef(true);
+  const lastAcknowledged = useRef(acknowledged);
+  useEffect(() => {
+    if (lastAcknowledged.current === acknowledged) return;
+    lastAcknowledged.current = acknowledged;
+    const key = JSON.stringify(clean(value));
+    const index = pending.current.lastIndexOf(key);
+    if (index >= 0) {
+      pending.current.splice(0, index + 1);
+      return;
+    }
+    pending.current = [];
+    skip.current = true;
+    setDraft(value);
+    setIkDraft(value.ik?.map(ikDraftFromCommand) ?? []);
+    setExternalRequested(!!value.clipAsset);
+    setAddress(
+      [...value.target.address.compositionInstances, value.target.address.terminal]
+        .map((path) => path.join('/'))
+        .join(' : '),
+    );
+  }, [acknowledged]);
+  useEffect(() => {
+    if (skip.current) {
+      skip.current = false;
+      return;
+    }
     try {
       const paths = address.split(':').map((path) =>
         path
@@ -318,21 +354,24 @@ function PlaybackDraft({
         paths.some((path) => path.length > 128 || path.some((id) => !isValidEntityId(id)))
       )
         throw new Error('Enter a valid mount slot and Stage Node address.');
-      onCommit(
-        clean({
-          ...draft,
-          ...(draft.action === 'set-ik' ? { ik: ikDraft.map(ikCommandFromDraft) } : {}),
-          target: {
-            slotId: draft.target.slotId,
-            address: { compositionInstances: paths.slice(0, -1), terminal: paths.at(-1)! },
-          },
-        }),
-      );
+      const next = clean({
+        ...draft,
+        ...(draft.action === 'set-ik' ? { ik: ikDraft.map(ikCommandFromDraft) } : {}),
+        target: {
+          slotId: draft.target.slotId,
+          address: { compositionInstances: paths.slice(0, -1), terminal: paths.at(-1)! },
+        },
+      });
+      const key = JSON.stringify(next);
+      if (key !== (pending.current.at(-1) ?? JSON.stringify(clean(value)))) {
+        pending.current.push(key);
+        commitRef.current(next);
+      }
       setError(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
-  };
+  }, [draft, ikDraft, address]);
   return (
     <fieldset className="space-y-2 text-xs">
       <legend>Model playback</legend>
@@ -753,9 +792,6 @@ function PlaybackDraft({
           {error}
         </p>
       )}
-      <button type="button" className="rounded border px-2 py-1" onClick={apply}>
-        Apply Model playback
-      </button>
     </fieldset>
   );
 }

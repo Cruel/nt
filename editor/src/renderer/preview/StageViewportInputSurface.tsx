@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { EnginePreviewController } from '@/hooks/use-engine-preview';
 import {
@@ -51,6 +52,7 @@ export function StageViewportInputSurface({
       }),
     [subscribeConfiguration],
   );
+  const { t } = useTranslation('workspace');
   const configuration = useSyncExternalStore(subscribe, controller.stageInputConfiguration);
   const ref = useRef<HTMLDivElement>(null);
   const activateRef = useRef(activate);
@@ -536,6 +538,14 @@ export function StageViewportInputSurface({
       style={{ cursor: 'default' }}
       className="absolute inset-0 z-10 touch-none select-none outline-none"
     >
+      {configuration.pickOnly && (
+        <div
+          role="status"
+          className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-popover/95 px-3 py-1 text-xs text-popover-foreground shadow-md"
+        >
+          {t('stageNodePicker.prompt')}
+        </div>
+      )}
       <StageViewportReadoutBadge
         routeId={routeId}
         configurationId={configuration.configurationId}

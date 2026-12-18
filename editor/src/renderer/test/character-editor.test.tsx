@@ -171,7 +171,7 @@ describe('CharacterEditor', () => {
     const location = within(screen.getByText('Location').parentElement!).getByRole('combobox');
     const user = userEvent.setup();
     await user.click(location);
-    await user.click(screen.getByRole('option', { name: /Foyer \(foyer\)/u }));
+    await user.click(await screen.findByRole('option', { name: /Foyer \(foyer\)/u }));
     await waitFor(() => expect(held.isHeld()).toBe(true));
     const enabled = screen.getByRole('checkbox', { name: 'Enabled' });
     fireEvent.click(enabled);
@@ -746,14 +746,12 @@ describe('CharacterEditor', () => {
     const gaze = within(pane.getByRole('group', { name: 'Authoritative gaze' }));
     await waitFor(() => expect(gaze.getByLabelText('Target')).toBeEnabled());
     fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'activeCamera' } });
-    click('Apply gaze');
     await waitFor(() => expect(read().gaze).toEqual({ kind: 'activeCamera' }));
     await flush();
     await waitFor(() => expect(pane.getByRole('button', { name: 'Add chain' })).toBeEnabled());
     click('Add chain');
     const chain = within(pane.getByRole('group', { name: 'Chain 1' }));
     fireEvent.change(chain.getByLabelText('World point X'), { target: { value: '1' } });
-    click('Apply IK');
     await waitFor(() =>
       expect(read().ik).toMatchObject([
         { binding: { limb: 'leftArm' }, target: { kind: 'worldPoint', position: [1, 0, 0] } },
@@ -761,7 +759,6 @@ describe('CharacterEditor', () => {
     );
     await flush();
     await choose('SpringBone world wind X', '2');
-    click('Apply wind');
     await waitFor(() => expect(read().springWind).toEqual([2, 0, 0]));
     await flush();
     await waitFor(() =>

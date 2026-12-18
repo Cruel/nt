@@ -134,7 +134,6 @@ describe('DialogueEditor', () => {
     fireEvent.change(screen.getByLabelText('Model Clip binding or name'), {
       target: { value: 'open' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
     await waitFor(() =>
       expect(read()).toMatchObject({
         id: original.id,

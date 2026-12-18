@@ -63,7 +63,7 @@
       "evidence": "src/renderer/test/comfyui-workflows-editor.test.tsx"
     },
     "dialogues": {
-      "disposition": "native fields; semantic dialogue graph edits and atomic Model playback cue Apply",
+      "disposition": "native fields; semantic dialogue graph edits and automatic validated atomic Model playback cue commits",
       "evidence": "src/renderer/test/dialogue-editor.test.tsx"
     },
     "interactables": {
@@ -111,11 +111,11 @@
       "evidence": "src/renderer/test/room-editor.test.tsx"
     },
     "shared": {
-      "disposition": "shared native Scene/Dialogue field controls; local Model playback command drafts including humanoid intents and external VRMA selection with validated atomic owner-scoped Apply",
+      "disposition": "shared native Scene/Dialogue field controls; local Model playback command drafts including humanoid intents and external VRMA selection with automatic validated atomic owner-scoped commits",
       "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/dialogue-editor.test.tsx, src/renderer/test/model-playback-fields.test.tsx"
     },
     "scenes": {
-      "disposition": "native fields and semantic timeline/event operations including atomic Model playback instruction Apply",
+      "disposition": "native fields and semantic timeline/event operations including automatic validated atomic Model playback instruction commits",
       "evidence": "src/renderer/test/scene-editor.test.tsx"
     },
     "scripts": {
@@ -127,8 +127,8 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release",
-      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx"
+      "disposition": "local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release; local Stage Node reference search and viewport picking into automatically committed valid gaze and IK edits",
+      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx, src/renderer/test/stage-node-selector.test.tsx"
     },
     "tests": {
       "disposition": "native test fields and semantic step edits",
@@ -509,7 +509,7 @@
     },
     "ModelPlaybackFields.tsx": {
       "onChange": 29,
-      "onClick": 3,
+      "onClick": 2,
       "onCommit": 1,
       "onFocus": 1
     },
@@ -600,7 +600,7 @@
     },
     "stages/HumanoidModelFields.tsx": {
       "onChange": 25,
-      "onClick": 6
+      "onClick": 3
     },
     "stages/ModelPlaybackFields.tsx": {
       "onBlur": 3,
@@ -645,6 +645,11 @@
       "onCommit": 3,
       "onValue": 1,
       "onValueChange": 2
+    },
+    "stages/StageNodeSelector.tsx": {
+      "onChange": 2,
+      "onClick": 3,
+      "onOpenChange": 1
     },
     "stages/StageModelInspector.tsx": {
       "onBlur": 2,
