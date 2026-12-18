@@ -3199,7 +3199,6 @@ bool FocusedPreviewPresenter::apply_transform_delta(
         request.resource_stage_generation != m_committed.resource_stage_generation ||
         !m_committed.snapshot)
         return false;
-    reset_controller_preview();
     const auto& stages = m_committed.occurrences.snapshot().stages;
     const auto stage = std::ranges::find_if(
         stages, [&](const auto& mounted) { return mounted.stage.text() == delta.record_id; });
@@ -3210,6 +3209,8 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     if (!candidate)
         return false;
     auto snapshot = std::make_shared<const core::StageSnapshot>(candidate.value().snapshot());
+    // Keep controller-spawned children in the rendered frame only.
+    auto rendered = m_controller_host ? m_controller_host->compose_transients(snapshot) : snapshot;
 #if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
     if (m_committed.has_transient_patch) {
         const auto* frame = m_dependencies.stage.frame();
@@ -3218,7 +3219,7 @@ bool FocusedPreviewPresenter::apply_transform_delta(
         auto publication = *m_committed.snapshot;
         publication.revision =
             core::PresentationSnapshotRevision::from_number(request.apply_sequence);
-        publication.stages = snapshot;
+        publication.stages = rendered;
         if (!m_dependencies.stage.reconcile_focused_in_place(publication, frame->viewport,
                                                              m_dependencies.admit_live_stage))
             return false;
@@ -3227,7 +3228,7 @@ bool FocusedPreviewPresenter::apply_transform_delta(
         m_committed.transient_snapshot.reset();
     } else
 #endif
-        if (!m_dependencies.stage.apply_focused_transform_snapshot(snapshot))
+        if (!m_dependencies.stage.apply_focused_transform_snapshot(std::move(rendered)))
         return false;
     m_committed.occurrences = std::move(candidate).value();
     m_committed.snapshot->stages = std::move(snapshot);
@@ -3243,6 +3244,7 @@ bool FocusedPreviewPresenter::apply_transform_delta(
         m_committed.committed_stage_data_json = core::editor::update_stage_json_direct_transforms(
             m_committed.committed_stage_data_json, delta);
 #endif
+    notify_controller_state();
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     return true;
@@ -4293,7 +4295,6 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 return old_stage.key == new_stage.key && old_stage.stage == new_stage.stage &&
                        old_stage.space == new_stage.space;
             }) &&
-        prepared_state.sample_time_ms == m_committed.sample_time_ms &&
         prepared_state.controller_attachments == m_committed.controller_attachments &&
         m_committed.leased_source_generation == source_generation.value &&
         std::ranges::includes(m_committed.leased_asset_keys, keys)) {
@@ -4316,6 +4317,8 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         auto occurrences = std::move(prepared_state.occurrences);
         auto snapshot = std::move(prepared_state.snapshot);
         auto owner = std::move(prepared_state.owner);
+        // The resource signature already matches the authored sampleTimeMs.
+        // Retain any independent playhead seek made since publication.
         m_committed.occurrences = std::move(occurrences);
         m_committed.snapshot = std::move(snapshot);
         m_committed.owner = std::move(owner);

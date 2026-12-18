@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useEffect } from 'react';
 import { StageEditor } from '@/editors/stages/StageEditor';
+import { commitSpatialNodeField } from '@/editors/stages/spatial-record-editing';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
 import { useProjectStore } from '@/project/project-store';
@@ -32,6 +33,7 @@ const host = vi.hoisted(() => ({
     .mockResolvedValue(undefined),
   finish: vi.fn().mockResolvedValue(undefined),
   clear: vi.fn().mockResolvedValue(undefined),
+  controller: vi.fn().mockResolvedValue(undefined),
   sample: vi.fn().mockResolvedValue(undefined),
   inputs: null as unknown,
   deferApply: false,
@@ -57,6 +59,11 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         finishStageViewportDrag: host.finish,
         clearStageViewportOverlays: host.clear,
         setFocusedPreviewSampleTime: host.sample,
+        setFocusedControllerMode: host.controller,
+        isFocusedControllerActive: (generation: number) =>
+          committed?.sampleGeneration === generation &&
+          host.controller.mock.calls.at(-1)?.[2] === 'play',
+        subscribeFocusedControllerState: () => () => undefined,
       }),
   } as unknown as PreviewHostLease;
   return {
@@ -222,6 +229,7 @@ describe('Stage editor viewport command boundary', () => {
     host.finish.mockClear();
     host.clear.mockClear();
     host.sample.mockClear();
+    host.controller.mockClear();
     host.deferApply = false;
     host.publish = null;
     host.fail = null;
@@ -560,6 +568,48 @@ describe('Stage editor viewport command boundary', () => {
     expect(data().nodes[0].dropSurface).toBeUndefined();
     expect(data().nodes[0].inputRegions).toBeUndefined();
     expect(data().continuity ?? 'room-local').toBe('room-local');
+  });
+
+  it('keeps model playback active while publishing the next Stage revision', async () => {
+    const project = structuredClone(useProjectStore.getState().admittedProject!);
+    project.stages.hall!.data.space = 'world-3d';
+    const model = {
+      asset: { $ref: { collection: 'assets', id: 'hero' } },
+      expressionWeights: { happy: 0.7 },
+    } as const;
+    project.stages.hall!.data.nodes = [{ id: 'sprite', model }];
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(host.sample).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Live' }));
+    await waitFor(() => expect(host.controller.mock.calls.at(-1)?.[2]).toBe('play'));
+    host.sample.mockClear();
+    host.deferApply = true;
+    await act(async () => {
+      const result = await commitSpatialNodeField(
+        'stages',
+        'hall',
+        ['sprite'],
+        'model',
+        model,
+        { ...model, expressionWeights: { happy: 0.3 } },
+        'Edit expression',
+      );
+      expect(result.ok).toBe(true);
+    });
+    expect(screen.getByRole('button', { name: 'Live' })).toBeDisabled();
+    expect(host.controller.mock.calls.map((call) => call[2])).toEqual(['play']);
+    expect(host.sample).not.toHaveBeenCalled();
+    act(() => host.publish!());
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
+    expect(host.controller.mock.calls.map((call) => call[2])).toEqual(['play']);
+    expect(host.sample).not.toHaveBeenCalled();
+    const timeline = within(screen.getByRole('region', { name: 'Motion Track timeline' }));
+    fireEvent.change(timeline.getByRole('spinbutton'), { target: { value: '500' } });
+    await waitFor(() => expect(host.sample.mock.calls.at(-1)?.[2]).toBe(500));
   });
 
   it('samples the resident preview without authoring changes or a history entry', async () => {
@@ -1027,9 +1077,18 @@ describe('Stage editor viewport command boundary', () => {
       await choose('Add VRM expression', 'happy');
       await waitFor(() => expect(read().expressionWeights).toEqual({ happy: 0 }));
       await waitFor(() => expect(screen.getByLabelText('happy')).toBeEnabled());
+      const timeline = within(screen.getByRole('region', { name: 'Motion Track timeline' }));
+      fireEvent.change(timeline.getByRole('spinbutton'), { target: { value: '250' } });
+      await waitFor(() => expect(host.sample.mock.calls.at(-1)?.[2]).toBe(250));
+      host.sample.mockClear();
+      host.deferApply = true;
       fireEvent.change(screen.getByLabelText('happy'), { target: { value: '0.7' } });
       fireEvent.blur(screen.getByLabelText('happy'));
       await waitFor(() => expect(read().expressionWeights).toEqual({ happy: 0.7 }));
+      expect(host.sample).not.toHaveBeenCalledWith(expect.any(Number), expect.any(Number), null);
+      host.deferApply = false;
+      act(() => host.publish!());
+      await waitFor(() => expect(host.sample.mock.calls.at(-1)?.[2]).toBe(250));
       fireEvent.click(screen.getByText('Gaze and inverse kinematics'));
       const gaze = within(screen.getByRole('group', { name: 'Authoritative gaze' }));
       await waitFor(() => expect(gaze.getByLabelText('Target')).toBeEnabled());

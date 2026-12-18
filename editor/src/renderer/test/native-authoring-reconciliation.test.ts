@@ -35,6 +35,7 @@ const workerScript = path.resolve(
 // changing source authority and assertions according to wall-clock timing.
 const deterministicPollIntervalMs = 0;
 
+
 // Windows fork crashes can bypass Vitest's per-test result reporting. Emit
 // direct stderr markers only in CI so a native worker exit identifies the
 // active test rather than falsely implicating the whole reconciliation suite.
@@ -155,6 +156,36 @@ describe.skipIf(!addon || !cli)('Fixture G native Editor/CLI sparse YAML round t
 });
 
 describe.skipIf(!addon)('native dirty Project reconciliation and transactional Save (#498)', () => {
+  it('projects a humanoid Stage expression edit into working YAML', async () => {
+    const { root, bridge, working } = await testProject();
+    cleanups.push(async () => {
+      await bridge.closeAndWait();
+      await rm(root, { recursive: true, force: true });
+    });
+    const stage = createDefaultAuthoringRecord('stages', 'lab-humanoid-models', {
+      label: 'Shared humanoid animation',
+      data: defaultStageData('world-3d'),
+    });
+    const added = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+      { op: 'add', path: '/stages/lab-humanoid-models', value: toJsonValue(stage) },
+    ]);
+    expect(added.accepted, added.error).toBe(true);
+    const node = {
+      id: 'constraint-twist',
+      transform: { position: [-0.9, 0, 0], rotationDeg: [0, 15, 0] },
+      model: { asset: 'lab-constraint-twist', expressionWeights: { happy: 0.7 } },
+    };
+    const edited = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+      { op: 'replace', path: '/stages/lab-humanoid-models/data/nodes', value: [node] },
+    ]);
+    expect(edited.accepted, edited.error).toBe(true);
+    const expression = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+      { op: 'replace', path: '/stages/lab-humanoid-models/data/nodes/0/model/expressionWeights', value: { angry: 0.1, surprised: 0.9 } },
+    ]);
+    expect(expression.accepted, expression.error).toBe(true);
+    const result = await working.validateWorking();
+    expect(result.diagnostics.filter((d) => d.message.includes('Cannot project working YAML source'))).toEqual([]);
+  }, 120_000);
   it('saves the Feature Lab Properties & Traits room without treating Interaction warnings as blockers', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-room-save-'));
     await cp(fixture, root, { recursive: true });

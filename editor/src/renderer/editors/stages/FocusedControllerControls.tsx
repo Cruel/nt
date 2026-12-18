@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
@@ -22,6 +22,7 @@ export function FocusedControllerControls({
   timelinePlaying,
   onError,
   modelOnly = false,
+  pending = false,
 }: {
   lease: PreviewHostLease;
   generation: number;
@@ -30,10 +31,12 @@ export function FocusedControllerControls({
   timelinePlaying: boolean;
   onError: (message: string | null) => void;
   modelOnly?: boolean;
+  pending?: boolean;
 }) {
   const { t } = useTranslation('workspace');
   const [state, setState] = useState<FocusedControllerState | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const busy = sending || pending;
   const [inspect, setInspect] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [report, setReport] = useState<DevtoolsDebugReport | null>(null);
@@ -46,6 +49,8 @@ export function FocusedControllerControls({
       }),
     ),
   );
+  const currentGeneration = useRef(generation);
+  currentGeneration.current = generation;
   const mode = state?.mode ?? 'neutral';
   useEffect(() => {
     if (!inspect) return;
@@ -70,7 +75,7 @@ export function FocusedControllerControls({
     void lease
       .send(async (controller) =>
         controller.subscribeFocusedControllerState((next) => {
-          if (!disposed) setState(next?.generation === generation ? next : null);
+          if (!disposed && next && next.generation >= currentGeneration.current) setState(next);
         }),
       )
       .then((stop) => {
@@ -81,18 +86,20 @@ export function FocusedControllerControls({
     return () => {
       disposed = true;
       unsubscribe?.();
-      // The host may be retained even when this tab releases its lease.
+      // A newer acknowledgment owns the same controller after an in-place edit.
+      const generation = currentGeneration.current;
+      if (lease.committedFocusedResult()?.sampleGeneration !== generation) return;
       const sequence = ++nextControllerRequest;
       void lease
         .send((controller) => controller.setFocusedControllerMode(generation, sequence, 'reset'))
         .catch(() => undefined);
     };
-  }, [lease, generation]);
+  }, [lease]);
   const ready = Object.entries(contract?.inputs ?? {}).every(
     ([name, type]) => inputs[name] !== undefined && valueMatches(type, inputs[name], project),
   );
   const command = async (action: FocusedControllerAction) => {
-    setBusy(true);
+    setSending(true);
     try {
       const start = action === 'play' && (mode === 'neutral' || !!state?.settlement);
       const values = start
@@ -108,7 +115,7 @@ export function FocusedControllerControls({
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
     } finally {
-      setBusy(false);
+      setSending(false);
     }
   };
   const result = state?.settlement;

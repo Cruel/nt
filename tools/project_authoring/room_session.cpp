@@ -2062,8 +2062,18 @@ const YamlSourceResult& RoomSession::working_yaml_source() const
         std::vector<YamlValueEdit> edits;
         source_diff(&disk, &working, "", unsaved_patches_, edits);
         edited = edit_yaml_source(disk_source_, edits);
-        if (edited.accepted && Json::parse(edited.source_json) != working)
-            edited.accepted = false;
+        if (edited.accepted) {
+            const auto projected = Json::parse(edited.source_json);
+            std::vector<RoomPatch> differences;
+            json_delta(&projected, &working, "", differences);
+            // YAML mappings are unordered. Flow-mapping insertion can change
+            // member order without changing the authored record's meaning.
+            if (!differences.empty()) {
+                edited.accepted = false;
+                edited.error = "Projected YAML differs from the working record JSON at " +
+                               differences.front().path + ".";
+            }
+        }
     }
     working_yaml_cache_ = std::make_shared<const WorkingYamlCache>(
         WorkingYamlCache{disk_revision_, working_json_, unsaved_patches_, std::move(edited), {}});
@@ -2093,7 +2103,8 @@ ProjectSession::WorkingValidationSources ProjectSession::capture_working_validat
         const auto relative = record.path_.lexically_relative(root_).generic_string();
         const auto& edited = record.working_yaml_source();
         if (!edited.accepted)
-            throw std::runtime_error("Cannot project working YAML source: " + relative);
+            throw std::runtime_error("Cannot project working YAML source: " + relative +
+                                     (edited.error.empty() ? "" : ": " + edited.error));
         if (record.working_yaml_cache_->source_revision.empty())
             record.working_yaml_cache_->source_revision = exact_source_revision(edited.source);
         sources.overlays.insert_or_assign(relative, edited.source);

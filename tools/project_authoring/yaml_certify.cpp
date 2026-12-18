@@ -301,6 +301,95 @@ int main(int argc, char** argv)
         "canonical root flow replacement retains unrelated bytes");
     const auto flow_added = edit_yaml_source(
         generated_flow, {{"/editor/recordMetadata/rooms/second", R"({"tags":[],"color":null})"}});
+    const std::string expression_source =
+        "model:\n  asset: humanoid\n  expressionWeights: {happy: 0.7}\n  clips: []\n";
+    YamlValueEdit remove_happy{"/model/expressionWeights/happy", ""};
+    remove_happy.operation = YamlEditOperation::Remove;
+    const auto expression_changed =
+        edit_yaml_source(expression_source, {remove_happy,
+                                             {"/model/expressionWeights/angry", "0.1"},
+                                             {"/model/expressionWeights/surprised", "0.9"}});
+    require(expression_changed.accepted,
+            "VRM expression flow mapping removal and insertion: " + expression_changed.error);
+    const auto expression_and_rotation =
+        edit_yaml_source("data:\n  nodes:\n    - id: camera\n    - id: fill\n    - id: key\n"
+                         "    - id: constraint-twist\n      transform: {rotationDeg: [0, 15, 0]}\n"
+                         "      model:\n        asset: humanoid\n"
+                         "        expressionWeights: {happy: 0.7}\n        clips: []\n",
+                         {{"/data/nodes/3/transform/rotationDeg/1", "12.71338939666748"},
+                          {"/data/nodes/3/model/expressionWeights/happy", "",
+                           YamlCommentDisposition::Keep, std::nullopt, YamlEditOperation::Remove},
+                          {"/data/nodes/3/model/expressionWeights/angry", "0.1"},
+                          {"/data/nodes/3/model/expressionWeights/surprised", "0.9"}});
+    require(expression_and_rotation.accepted,
+            "VRM Stage dirty checkpoint YAML projection: " + expression_and_rotation.error);
+    if (expression_and_rotation.accepted) {
+        const auto& projected = expression_and_rotation.source_json;
+        require(projected.find("\"happy\"") == std::string::npos &&
+                    projected.find("\"angry\":0.1") != std::string::npos &&
+                    projected.find("\"surprised\":0.9") != std::string::npos,
+                "VRM Stage projection retains exact expression weights");
+    }
+    if (expression_and_rotation.accepted) {
+        const auto actual = jsoncons::json::parse(expression_and_rotation.source_json);
+        const auto& model = actual.at("data").at("nodes").at(3).at("model");
+        require(model.at("expressionWeights").size() == 2 &&
+                    model.at("expressionWeights").contains("angry") &&
+                    model.at("expressionWeights").contains("surprised"),
+                "VRM Stage projected YAML retains the two new expression weights");
+    }
+    {
+        const std::string source =
+            "id: lab-humanoid-models\nlabel: Shared humanoid animation\ndata:\n"
+            "  space: world-3d\n  toneMapping: none\n  nodes:\n"
+            "    - id: camera\n      transform: {position: [0, 0.85, 5]}\n"
+            "      camera: {projection: orthographic-3d, verticalSize: 2.25, near: 0.1, far: 100}\n"
+            "    - id: fill\n"
+            "      light: {kind: hemisphere, skyColor: \"#ffffff\", groundColor: \"#b0b0b0\", "
+            "intensity: 0.35}\n"
+            "    - id: key\n      transform: {rotationDeg: [-20, -30, 0]}\n"
+            "      light: {kind: directional, color: \"#ffffff\", intensity: 0.65}\n"
+            "    - id: constraint-twist\n"
+            "      transform: {position: [-0.9, 0, 0], rotationDeg: [0, 15, 0]}\n"
+            "      model:\n        asset: lab-constraint-twist\n"
+            "        expressionWeights: {happy: 0.7}\n"
+            "        ik:\n          - binding: {limb: leftArm}\n"
+            "            target: {kind: worldPoint, position: [-0.55, 1.2, 0.35]}\n"
+            "            poleVector: [0, 0, 1]\n"
+            "        clips:\n"
+            "          - {clip: Idle_Talking_Loop, clipAsset: lab-idle-talking, loopMode: loop, "
+            "clock: gameplay}\n"
+            "    - id: seed-san\n"
+            "      transform: {position: [0.9, 0, 0], rotationDeg: [0, -15, 0]}\n"
+            "      model:\n        asset: lab-seed-san\n"
+            "        gaze: {kind: worldPoint, position: [0, 1.4, 4]}\n"
+            "        clips:\n"
+            "          - {clip: Idle_Talking_Loop, clipAsset: lab-idle-talking, loopMode: loop, "
+            "clock: ambient}\n"
+            "  outputs:\n    - camera: {compositionInstances: [], terminal: [camera]}\n"
+            "      target: {kind: viewport}\n";
+        const auto before = open_yaml_source(source);
+        const auto result = edit_yaml_source(
+            source,
+            expression_and_rotation.accepted
+                ? std::vector<YamlValueEdit>{{"/data/nodes/3/transform/rotationDeg/1",
+                                              "12.71338939666748"},
+                                             {"/data/nodes/3/model/expressionWeights/happy", "",
+                                              YamlCommentDisposition::Keep, std::nullopt,
+                                              YamlEditOperation::Remove},
+                                             {"/data/nodes/3/model/expressionWeights/angry", "0.1"},
+                                             {"/data/nodes/3/model/expressionWeights/surprised",
+                                              "0.9"}}
+                : std::vector<YamlValueEdit>{});
+        auto expected = jsoncons::json::parse(before.source_json);
+        auto& node = expected["data"]["nodes"][3];
+        node["transform"]["rotationDeg"][1] = 12.71338939666748;
+        node["model"]["expressionWeights"].erase("happy");
+        node["model"]["expressionWeights"]["angry"] = 0.1;
+        node["model"]["expressionWeights"]["surprised"] = 0.9;
+        require(result.accepted && jsoncons::json::parse(result.source_json) == expected,
+                "Complete humanoid Stage YAML projection preserves working JSON");
+    }
     require(flow_added.accepted &&
                 flow_added.source.find(R"("first":{"tags":[],"color":null})") !=
                     std::string::npos &&

@@ -39,6 +39,8 @@ export function inspectModelAssetOnce(session: string, revision: number, assetId
 export function useModelAssetCatalog(
   enabled: boolean,
   preferredIds: readonly string[] = [],
+  onlyAsset?: string,
+  onError?: (message: string) => void,
 ): Catalog {
   const project = useProjectStore((state) => state.document);
   const session = useProjectStore((state) => state.projectSessionId);
@@ -47,7 +49,7 @@ export function useModelAssetCatalog(
   type Candidate = { id: string; label: string; identity: string; paths: string[] };
   const candidates: Candidate[] = isAuthoringProjectView(project)
     ? Object.values(project.assets)
-        .filter((asset) => asset.data.kind === 'model')
+        .filter((asset) => asset.data.kind === 'model' && (onlyAsset === undefined || asset.id === onlyAsset))
         .sort((left, right) => Number(preferred.has(right.id)) - Number(preferred.has(left.id)))
         .map(({ id, label, data }) => ({
           id,
@@ -119,7 +121,8 @@ export function useModelAssetCatalog(
           invalidated.current.delete(identity);
           cache.current[identity] = result;
           setEntries({ ...cache.current });
-        } catch {
+        } catch (error) {
+          if (current()) onError?.(String(error));
           // Unadmitted sources remain unavailable until native inspection succeeds.
         }
       }
@@ -153,4 +156,9 @@ export function useModelAssetCatalog(
 
 export function useVrmaClips(enabled: boolean) {
   return useModelAssetCatalog(enabled).vrmaClips;
+}
+
+export function useModelAssetInspection(asset: string, onError: (message: string) => void) {
+  const catalog = useModelAssetCatalog(!!asset, [], asset, onError);
+  return { result: catalog.inspections[asset] ?? null };
 }

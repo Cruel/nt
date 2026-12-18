@@ -122,6 +122,54 @@ afterEach(() => {
 });
 
 describe('FocusedPreviewFreshnessCoordinator', () => {
+  it('retains acknowledged Stage content while a subsequent property edit is applying', async () => {
+    const coordinator = new FocusedPreviewFreshnessCoordinator();
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: { kind: 'stage', space: 'canvas-2d', nodes: [] },
+    };
+    const first = { ...appliedResult, kind: 'stage-preview' as const, recordId: 'hall' };
+    let completeSecond!: (value: AppliedPreviewDocumentResult) => void;
+    const second = new Promise<AppliedPreviewDocumentResult>((resolve) => {
+      completeSecond = resolve;
+    });
+    const apply = vi.fn().mockReturnValue(second);
+    const lease = createLease(apply, 'previous-stage-content', first);
+    const next = { ...first, revision: `sha256:${'1'.repeat(64)}` };
+    adapterBuild.mockResolvedValueOnce({
+      ...focusedDocument,
+      kind: next.kind,
+      recordId: next.recordId,
+      projectRevision: 2,
+      revision: next.revision,
+    });
+    const submit = (projectRevision: number) =>
+      coordinator.submit({
+        project,
+        projectSessionId: '11111111-1111-4111-8111-111111111111',
+        projectInstanceId: 'project-one',
+        projectRevision,
+        affectedPaths: ['/'],
+        graph: nativeRoomGraph(projectRevision, 'old', projectRevision, {}, 7),
+        root: { kind: 'stage-preview', recordId: 'hall' },
+        inputs: {},
+        lease,
+      });
+    try {
+      const previousKey = lease.committedContentKey();
+      submit(2);
+      await runNextFrame();
+      await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+      expect(lease.committedFocusedResult()).toEqual(first);
+      expect(lease.committedContentKey()).toBe(previousKey);
+      completeSecond(next);
+      await vi.waitFor(() => expect(lease.committedFocusedResult()).toEqual(next));
+    } finally {
+      coordinator.dispose();
+    }
+  });
   function nativeRoomGraph(
     projectRevision: number,
     assetId: string,

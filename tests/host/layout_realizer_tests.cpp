@@ -2452,10 +2452,27 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         // A schema-blind node edit must not dispose the active Lua controller
         // or replace the Stage playback generation.
         const auto live_generation = world_backend.generation();
+        core::Transform camera;
+        camera.position = {12, 0, 0};
+        REQUIRE(presenter.apply_transform_delta(
+            {.request_id = "live-transform",
+             .apply_sequence = 7,
+             .resource_stage_generation = 0,
+             .delta = {.project_instance_id = "project",
+                       .record_id = "record",
+                       .base_revision = presenter.committed_owner().revision,
+                       .next_revision = "sha256:" + std::string(64, 'c'),
+                       .transforms = {
+                           {{{}, {*core::StageNodeId::create("camera").value_if()}}, camera}}}}));
+        CHECK(presenter.controller_mode() == Mode::LivePlay);
+        CHECK(world_backend.generation() == live_generation);
+        REQUIRE(node_count() == 3);
+        CHECK(world_backend.frame()->snapshot->stages.front().nodes.back().transient);
+        REQUIRE(presenter.realize_controller_preview(clock));
         canvas["stages"][0]["nodes"][0]["transform"] =
-            jsoncons::json::object({{"position", jsoncons::json::array({12, 0, 0})}});
+            jsoncons::json::object({{"position", jsoncons::json::array({24, 0, 0})}});
         auto live_edit =
-            make_request(core::editor::FocusedEditorDocumentKind::Stage, "canvas", canvas, 7);
+            make_request(core::editor::FocusedEditorDocumentKind::Stage, "canvas", canvas, 8);
         live_edit.room_adapter = false;
         REQUIRE(presenter.apply(std::move(live_edit)));
         CHECK(completions.back().second == "applied");
@@ -2468,7 +2485,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         alternate["id"] = "alternate";
         canvas["controllerResources"]["scripts"].push_back(alternate);
         auto controller_edit =
-            make_request(core::editor::FocusedEditorDocumentKind::Stage, "canvas", canvas, 8);
+            make_request(core::editor::FocusedEditorDocumentKind::Stage, "canvas", canvas, 9);
         controller_edit.room_adapter = false;
         REQUIRE(presenter.apply(std::move(controller_edit)));
         presenter.update();
@@ -2476,7 +2493,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         REQUIRE(completions.back().second == "applied");
         CHECK(world_backend.generation() != live_generation);
         CHECK(presenter.controller_mode() == Mode::Neutral);
-        REQUIRE(presenter.set_sample_time({8, 1, 250}));
+        REQUIRE(presenter.set_sample_time({9, 1, 250}));
         CHECK(presenter.controller_mode() == Mode::Neutral);
         CHECK(node_count() == 2);
         CHECK_FALSE(presenter.realize_controller_preview(clock));
@@ -3823,6 +3840,11 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     const auto panel_occurrence =
         world_backend.frame()->snapshot->stages.front().nodes[2].occurrence;
 
+    // The editor playhead may pin the live preview after its initial
+    // publication. A subsequent authoring edit still arrives with a null
+    // initial sample and must retain the runtime playhead, not replace it.
+    REQUIRE(presenter.set_sample_time({1, 1, 250}));
+
     // 1. Same-manifest light + transform edit (including a shader_variant manifest entry)
     // reconciles synchronously in place without presenter.update() or generation bump.
     document["stages"][0]["nodes"][1]["light"]["intensity"] = 1.25;
@@ -3833,6 +3855,8 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     CHECK(world_backend.generation() == base_generation);
     CHECK(world_backend.rebuild_counts().first == base_rebuilds);
     CHECK(script::detail::ScriptRuntimeAccess::environment_count(scripts) == base_env_count);
+    REQUIRE(world_backend.fixed_clock());
+    CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{250});
     CHECK(presenter.committed_owner().revision == "rev-2");
     REQUIRE(world_backend.frame()->snapshot->stages.front().nodes.size() == 3);
     CHECK(world_backend.frame()->snapshot->stages.front().nodes[2].occurrence == panel_occurrence);

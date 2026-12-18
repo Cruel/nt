@@ -87,7 +87,7 @@ struct WorkingValidationView {
         if (value == "project.yaml" || value == "editor.yaml" || value == "traits.yaml")
             return true;
         static const std::regex record(
-            R"(^records/(animations|archetypes|assets|characters|dialogues|interactables|interactions|maps|materials|rooms|scenes|scripts|tests|variables|verbs)/[^/]+\.yaml$)");
+            R"(^records/(animations|archetypes|assets|characters|compositions|dialogues|interactables|interactions|maps|materials|rooms|scenes|scripts|stages|tests|variables|verbs)/[^/]+\.yaml$)");
         static const std::regex layout(R"(^records/layouts/[^/]+/layout\.(yaml|rml|rcss|lua)$)");
         static const std::regex locale(R"(^i18n/(locales|assets)/[^/]+\.yaml$)");
         static const std::regex script(R"(^scripts/.+\.lua$)");

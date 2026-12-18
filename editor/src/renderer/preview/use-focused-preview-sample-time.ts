@@ -16,8 +16,25 @@ export function useFocusedPreviewSampleTime(
   const latestError = useRef(onError);
   latestError.current = onError;
   const scheduleSample = useRef<(() => void) | null>(null);
+  // A pending document suspends sends. Only leaving this playhead releases its clock.
+  const residentGeneration = useRef<number | undefined>(undefined);
+  const previousSample = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    if (!lease) return;
+    return () => {
+      const previous = residentGeneration.current;
+      residentGeneration.current = undefined;
+      previousSample.current = undefined;
+      if (!previous) return;
+      const sequence = ++nextSampleRequest;
+      void lease
+        .send((controller) => controller.setFocusedPreviewSampleTime(previous, sequence, null))
+        .catch(() => undefined);
+    };
+  }, [lease]);
   useEffect(() => {
     if (!lease || !generation) return;
+    residentGeneration.current = generation;
     let current = true;
     let frame: number | null = null;
     let lastSent: number | null | undefined;
@@ -29,13 +46,16 @@ export function useFocusedPreviewSampleTime(
         frame = null;
         const sample = latestSample.current;
         if (sample === lastSent) return;
-        lastSent = sample;
+        const replay = lastSent === undefined && sample === previousSample.current;
+        previousSample.current = lastSent = sample;
         const sequence = ++nextSampleRequest;
         lastSequence = sequence;
         void lease
-          .send((controller) =>
-            controller.setFocusedPreviewSampleTime(generation, sequence, sample),
-          )
+          .send(async (controller) => {
+            // Even a null sample exits Live and clears the model playback epochs.
+            if (replay && controller.isFocusedControllerActive(generation)) return;
+            await controller.setFocusedPreviewSampleTime(generation, sequence, sample);
+          })
           .catch((error: unknown) => {
             if (current && sequence === lastSequence && sample === latestSample.current)
               latestError.current(error instanceof Error ? error.message : String(error));
@@ -48,10 +68,6 @@ export function useFocusedPreviewSampleTime(
       current = false;
       scheduleSample.current = null;
       if (frame !== null) cancelAnimationFrame(frame);
-      const sequence = ++nextSampleRequest;
-      void lease
-        .send((controller) => controller.setFocusedPreviewSampleTime(generation, sequence, null))
-        .catch(() => undefined);
     };
   }, [lease, generation]);
   useEffect(() => {

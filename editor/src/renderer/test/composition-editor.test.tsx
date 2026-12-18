@@ -45,6 +45,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         setStageViewportEdit: preview.configure,
         clearStageViewportOverlays: preview.clear,
         finishStageViewportDrag: preview.finish,
+        isFocusedControllerActive: () => false,
         setFocusedPreviewSampleTime: vi.fn().mockResolvedValue(undefined),
       }),
   } as unknown as PreviewHostLease;

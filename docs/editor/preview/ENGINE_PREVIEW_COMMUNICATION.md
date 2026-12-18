@@ -1330,8 +1330,11 @@ acceptance requires the current committed generation, no pending replacement,
 and a newer request sequence. A numeric sample sets both presentation clocks to
 that time with zero-based motion epochs and disables reactive offsets. Null
 returns to the host clock with fresh live epochs. The Stage Editor retains the
-playhead separately from structural preview inputs and re-sends it after a new
-document acknowledgment.
+playhead separately from the document's initial sample. While an edit awaits
+acknowledgment, the editor suspends playhead sends and disables controller
+commands without clearing the resident clock. After acknowledgment it restores
+the playhead unless the host retained Live Play or Live Paused for that
+generation. An explicit scrub still takes control of the clock.
 
 The Typography workspace uses the same generation-fenced resident command for
 interactive Text Style cards. An explicitly admitted `textStylePlayback` card
@@ -1895,8 +1898,10 @@ pose without retained spring state and with MToon UV time zero. Explicit Live
 Play advances the normal native presentation clocks; the live spring policy
 enables the existing fixed-step solver, whereas neutral does not. In Live
 Paused the gameplay clock stops but the unscaled presentation clock continues.
-Changing the document resets secondary physics. The viewport's selected gaze
-and IK target helpers are transient Edit overlays, not scene attachments.
+Compatible Stage edits, including expression and transform changes, preserve
+model playback and secondary physics in place. A full replacement, such as
+a change of model asset or preview mode, resets them. The viewport's selected
+gaze and IK target helpers are transient Edit overlays.
 
 ### Declarative Model Character audition
 

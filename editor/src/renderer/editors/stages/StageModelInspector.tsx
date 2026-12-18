@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
-import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
 import type { ModelOccurrenceAuditionLayers } from '../../../shared/focused-preview-contracts';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
@@ -10,7 +9,7 @@ import { modelTextureChannelValues } from '../../../shared/project-schema/author
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 import {
-  inspectModelAssetOnce,
+  useModelAssetInspection,
   useModelAssetCatalog,
   vrmaClipOptionKey,
 } from '../assets/useVrmaClips';
@@ -168,36 +167,10 @@ export function StageModelInspector({
     null,
   );
   const [busy, setBusy] = useState(false);
-  const [inspection, setInspection] = useState<{
-    session: string;
-    revision: number;
-    asset: string;
-    result: ModelAssetInspection;
-  } | null>(null);
   const asset = node.model?.asset.$ref.id ?? pendingAsset;
   const record = project.assets[asset];
   const bindings = record?.data.modelBindings ?? [];
-  useEffect(() => {
-    if (!session || revision === null || !asset) return;
-    let active = true;
-    void inspectModelAssetOnce(session, revision, asset).then(
-      (result) => {
-        if (active) setInspection({ session, revision, asset, result });
-      },
-      (error: unknown) => {
-        if (active) onError(String(error));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [session, revision, asset, onError]);
-  const result =
-    inspection?.session === session &&
-    inspection.revision === revision &&
-    inspection.asset === asset
-      ? inspection.result
-      : null;
+  const { result } = useModelAssetInspection(asset, onError);
   const metadata = result?.model;
   const model = node.model;
   const conflict = modelDrawableConflict(node);

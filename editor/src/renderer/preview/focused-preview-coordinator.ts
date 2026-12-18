@@ -656,11 +656,9 @@ export class FocusedPreviewFreshnessCoordinator {
       try {
         const startedAt = performance.now();
         const retired = retirement?.ids ?? [];
-        if (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') {
-          this.lastApplied = null;
-          state.lease.commitContent(null);
-          state.lease.commitFocusedResult(null);
-        }
+        // Keep the last acknowledged content while the host attempts an in-place
+        // Stage reconciliation. A new acknowledgment replaces this proof; a
+        // failed dispatch must not advertise the unacknowledged revision.
         const result = await state.lease.send((controller) =>
           retired.length
             ? controller.applyFocusedEditorDocument(document, sequence, [...retired])
@@ -706,6 +704,11 @@ export class FocusedPreviewFreshnessCoordinator {
         } else if (!current()) return;
         publish(result, contentKey);
       } catch (error) {
+        if (isSpatialPreview && sameStageTarget()) {
+          this.lastApplied = null;
+          state.lease.commitContent(null);
+          state.lease.commitFocusedResult(null);
+        }
         if (
           this.desired?.lease.leaseId === state.lease.leaseId &&
           desiredGeneration === this.desiredGeneration

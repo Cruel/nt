@@ -17,6 +17,7 @@ it('inspects and refreshes native Controller DevTools reports', async () => {
     requestDevtoolsDebugReport: vi.fn().mockResolvedValue(report),
   };
   const lease = {
+    committedFocusedResult: () => ({ sampleGeneration: 7 }),
     send: (command: (host: typeof controller) => Promise<unknown>) => command(controller),
   } as unknown as PreviewHostLease;
   render(
@@ -46,6 +47,7 @@ it('starts with typed inputs, resumes without restarting, and displays the nativ
     setFocusedControllerMode: vi.fn().mockResolvedValue(undefined),
   };
   const lease = {
+    committedFocusedResult: () => ({ sampleGeneration: 7 }),
     send: (command: (host: typeof controller) => Promise<unknown>) => command(controller),
   } as unknown as PreviewHostLease;
   const onError = vi.fn();

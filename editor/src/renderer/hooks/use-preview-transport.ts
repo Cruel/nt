@@ -595,6 +595,9 @@ export function usePreviewTransport({
       stageInputConfiguration,
       subscribeStageInputConfiguration,
       subscribeFocusedControllerState,
+      isFocusedControllerActive: (generation: number) =>
+        controllerState.current?.generation === generation &&
+        controllerState.current.mode !== 'neutral',
       sendStageInput,
       reset: () => send({ type: 'runtime-reset' }),
       runtimeReset: () => send({ type: 'runtime-reset' }),

@@ -695,15 +695,16 @@ export function StageEditor({
         {composition ? 'Composition' : 'Stage'} not found.
       </div>
     );
-  const generation =
+  const residentGeneration =
     proof?.result.sampleGeneration &&
     proof.inputs === inputs &&
-    proof.projectRevision === projectRevision &&
+    proof.result.kind === rootKind &&
     proof.result.projectInstanceId === projectInstanceId &&
     proof.result.recordId === stageId &&
     lease?.committedFocusedResult()?.sampleGeneration === proof.result.sampleGeneration
       ? proof.result.sampleGeneration
       : undefined;
+  const generation = proof?.projectRevision === projectRevision ? residentGeneration : undefined;
   const activity = !composition ? stageActivityContracts(stage.data.nodes)[0] : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -1020,13 +1021,14 @@ export function StageEditor({
           {!edit &&
             !layeredAudition &&
             lease &&
-            generation &&
+            residentGeneration &&
             project &&
             layers.some(({ node }) => node.controller || node.model) && (
               <FocusedControllerControls
-                key={generation}
+                key={`${rootKind}:${stageId}`}
                 lease={lease}
-                generation={generation}
+                generation={residentGeneration}
+                pending={!generation}
                 project={project}
                 contract={activity}
                 timelinePlaying={timelinePlaying}
