@@ -5,6 +5,7 @@ import {
   replaceModelPlayback,
   type ModelPlaybackFieldsValue,
 } from '@/editors/ModelPlaybackFields';
+import { ModelMorphWeightsFields } from '@/editors/stages/ModelPlaybackFields';
 
 it('buffers layer, crossfade, morph and visibility edits until validated Apply', () => {
   const value: ModelPlaybackFieldsValue = {
@@ -142,4 +143,112 @@ it('edits humanoid intents and drops stale action fields while preserving cue id
     target: value.target,
     action: 'clear-ik',
   });
+});
+
+it('scrubs ModelMorphWeightsFields sliders without committing until release and reverts on Escape', () => {
+  const onChange = vi.fn();
+  const onScrub = vi.fn();
+  const onScrubCancel = vi.fn();
+  const options = [{ key: 'happy', label: 'happy', defaultWeight: 0 }];
+
+  const { rerender } = render(
+    <ModelMorphWeightsFields
+      expression
+      min={0}
+      max={1}
+      options={options}
+      value={{ happy: 0.2 }}
+      onChange={onChange}
+      onScrub={onScrub}
+      onScrubCancel={onScrubCancel}
+    />,
+  );
+
+  const slider = screen.getByLabelText('happy') as HTMLInputElement;
+  const numeric = screen.getByLabelText('happy value') as HTMLInputElement;
+  expect(slider.type).toBe('range');
+  expect(slider.value).toBe('0.2');
+  expect(numeric.value).toBe('0.2');
+
+  // Continuous pointer drag streams onScrub without calling onChange.
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '0.45' } });
+  fireEvent.change(slider, { target: { value: '0.8' } });
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onScrub).toHaveBeenCalledTimes(2);
+  expect(onScrub.mock.lastCall?.[0]).toEqual({ happy: 0.8 });
+  expect(numeric.value).toBe('0.8');
+
+  // Pointer release commits once.
+  fireEvent.pointerUp(slider);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange.mock.calls[0]![0]).toEqual({ happy: 0.8 });
+  expect(onScrubCancel).not.toHaveBeenCalled();
+
+  rerender(
+    <ModelMorphWeightsFields
+      expression
+      min={0}
+      max={1}
+      options={options}
+      value={{ happy: 0.8 }}
+      onChange={onChange}
+      onScrub={onScrub}
+      onScrubCancel={onScrubCancel}
+    />,
+  );
+
+  // Net-zero drag invokes onScrubCancel without committing.
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '0.3' } });
+  fireEvent.change(slider, { target: { value: '0.8' } });
+  fireEvent.pointerUp(slider);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onScrubCancel).toHaveBeenCalledTimes(1);
+
+  // Escape mid-drag reverts local UI and invokes onScrubCancel with 0 commits.
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '0.1' } });
+  expect(slider.value).toBe('0.1');
+  fireEvent.keyDown(slider, { key: 'Escape' });
+  expect(slider.value).toBe('0.8');
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onScrubCancel).toHaveBeenCalledTimes(2);
+
+  // Keyboard adjustment streams onScrub and commits once on keyUp.
+  fireEvent.change(slider, { target: { value: '0.65' } });
+  expect(onChange).toHaveBeenCalledTimes(1);
+  fireEvent.keyUp(slider, { key: 'ArrowRight' });
+  expect(onChange).toHaveBeenCalledTimes(2);
+  expect(onChange.mock.lastCall?.[0]).toEqual({ happy: 0.65 });
+});
+
+it('preserves ModelMorphWeightsFields live-mode and non-scrub NumberField callers', () => {
+  const onLiveChange = vi.fn();
+  const { rerender } = render(
+    <ModelMorphWeightsFields
+      live
+      options={[{ key: 'smile', label: 'smile', defaultWeight: 0 }]}
+      value={{ smile: 0.25 }}
+      onChange={onLiveChange}
+    />,
+  );
+  const liveSlider = screen.getByLabelText('smile') as HTMLInputElement;
+  expect(liveSlider.type).toBe('range');
+  fireEvent.change(liveSlider, { target: { value: '0.6' } });
+  expect(onLiveChange).toHaveBeenCalledWith({ smile: 0.6 });
+
+  const onNumberChange = vi.fn();
+  rerender(
+    <ModelMorphWeightsFields
+      options={[{ key: 'smile', label: 'smile', defaultWeight: 0 }]}
+      value={{ smile: 0.25 }}
+      onChange={onNumberChange}
+    />,
+  );
+  const numberInput = screen.getByLabelText('smile') as HTMLInputElement;
+  expect(numberInput.type).toBe('number');
+  fireEvent.change(numberInput, { target: { value: '0.9' } });
+  fireEvent.blur(numberInput);
+  expect(onNumberChange).toHaveBeenCalledWith({ smile: 0.9 });
 });

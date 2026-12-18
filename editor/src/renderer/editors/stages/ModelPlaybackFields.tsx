@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ModelAttachment, ModelSelector, ModelMorphOption } from './model-occurrence-editing';
 import { vrmaClipOptionKey, type VrmaClipOption } from '../assets/useVrmaClips';
@@ -227,6 +228,171 @@ export function ModelPlaybackFields({
   );
 }
 
+function ScrubWeightField({
+  label,
+  value,
+  min,
+  max,
+  disabled,
+  onScrub,
+  onScrubCancel,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  disabled: boolean;
+  onScrub: (value: number) => void;
+  onScrubCancel?: () => void;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const [editingNumber, setEditingNumber] = useState(false);
+  const [numberText, setNumberText] = useState('');
+  const baselineRef = useRef<number | null>(null);
+  const draftRef = useRef<number | null>(null);
+  const pointerActiveRef = useRef(false);
+  const onScrubCancelRef = useRef(onScrubCancel);
+  onScrubCancelRef.current = onScrubCancel;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  const abortScrub = useCallback(() => {
+    const wasActive = baselineRef.current !== null || pointerActiveRef.current;
+    pointerActiveRef.current = false;
+    baselineRef.current = null;
+    draftRef.current = null;
+    setDraft(null);
+    if (wasActive) onScrubCancelRef.current?.();
+  }, []);
+
+  const finishScrub = useCallback(() => {
+    const baseline = baselineRef.current;
+    const next = draftRef.current;
+    pointerActiveRef.current = false;
+    if (baseline === null) return;
+    baselineRef.current = null;
+    draftRef.current = null;
+    setDraft(null);
+    if (next !== null && next !== baseline) {
+      onCommitRef.current(next);
+    } else {
+      onScrubCancelRef.current?.();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (disabled && (baselineRef.current !== null || pointerActiveRef.current)) {
+      abortScrub();
+    }
+  }, [disabled, abortScrub]);
+
+  useEffect(() => {
+    const handlePointerUp = () => {
+      if (pointerActiveRef.current) finishScrub();
+    };
+    const handlePointerCancel = () => {
+      if (pointerActiveRef.current) abortScrub();
+    };
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    return () => {
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+    };
+  }, [finishScrub, abortScrub]);
+
+  const displayValue = draft ?? value;
+  const commitNumericInput = (raw: string) => {
+    const next = Number(raw);
+    if (raw.trim() !== '' && Number.isFinite(next) && next >= min && next <= max && next !== value)
+      onCommit(next);
+  };
+
+  return (
+    <div className="space-y-0.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate">{label}</span>
+        <input
+          aria-label={`${label} value`}
+          className="w-16 rounded border bg-background px-1 text-right text-xs disabled:opacity-50"
+          type="number"
+          min={min}
+          max={max}
+          step="any"
+          disabled={disabled}
+          value={editingNumber ? numberText : String(displayValue)}
+          onFocus={(event) => {
+            setEditingNumber(true);
+            setNumberText(event.currentTarget.value);
+          }}
+          onChange={(event) => setNumberText(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.currentTarget.blur();
+            } else if (event.key === 'Escape') {
+              setEditingNumber(false);
+              setNumberText('');
+              event.currentTarget.blur();
+            }
+          }}
+          onBlur={() => {
+            if (editingNumber) {
+              commitNumericInput(numberText);
+              setEditingNumber(false);
+              setNumberText('');
+            }
+          }}
+        />
+      </div>
+      <input
+        aria-label={label}
+        className="block w-full disabled:opacity-50"
+        type="range"
+        min={min}
+        max={max}
+        step={0.01}
+        disabled={disabled}
+        value={displayValue}
+        onPointerDown={() => {
+          if (disabled) return;
+          pointerActiveRef.current = true;
+          if (baselineRef.current === null) baselineRef.current = value;
+        }}
+        onPointerUp={() => {
+          if (pointerActiveRef.current) finishScrub();
+        }}
+        onPointerCancel={() => {
+          if (pointerActiveRef.current) abortScrub();
+        }}
+        onChange={(event) => {
+          if (disabled) return;
+          const next = event.currentTarget.valueAsNumber;
+          if (!Number.isFinite(next)) return;
+          if (baselineRef.current === null) baselineRef.current = value;
+          draftRef.current = next;
+          setDraft(next);
+          onScrub(next);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && baselineRef.current !== null) {
+            event.preventDefault();
+            event.stopPropagation();
+            abortScrub();
+          }
+        }}
+        onKeyUp={() => {
+          if (!pointerActiveRef.current && baselineRef.current !== null) finishScrub();
+        }}
+        onBlur={() => {
+          if (baselineRef.current !== null) finishScrub();
+        }}
+      />
+    </div>
+  );
+}
+
 export function ModelMorphWeightsFields({
   options,
   value,
@@ -236,6 +402,8 @@ export function ModelMorphWeightsFields({
   max = 4,
   expression = false,
   onChange,
+  onScrub,
+  onScrubCancel,
 }: {
   options: readonly Pick<ModelMorphOption, 'key' | 'label' | 'defaultWeight'>[];
   value: Record<string, number>;
@@ -245,6 +413,8 @@ export function ModelMorphWeightsFields({
   max?: number;
   expression?: boolean;
   onChange: (value: Record<string, number>) => void;
+  onScrub?: (value: Record<string, number>) => void;
+  onScrubCancel?: () => void;
 }) {
   const { t } = useTranslation('workspace');
   return (
@@ -271,6 +441,17 @@ export function ModelMorphWeightsFields({
                   }
                 />
               </label>
+            ) : onScrub ? (
+              <ScrubWeightField
+                label={key}
+                value={weight}
+                min={min}
+                max={max}
+                disabled={disabled}
+                onScrub={(next) => onScrub({ ...value, [key]: next })}
+                onScrubCancel={onScrubCancel}
+                onCommit={(next) => onChange({ ...value, [key]: next })}
+              />
             ) : (
               <NumberField
                 label={key}

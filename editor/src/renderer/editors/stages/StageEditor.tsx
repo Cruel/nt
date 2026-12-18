@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from 'react-i18next';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import {
+  useStageTransientScrub,
+  type StageTransientScrubIdentity,
+} from '@/preview/use-stage-transient-scrub';
 import { subscribeStageViewportEvents } from '@/preview/stage-viewport-events';
 import {
   StageViewportTransactionQueue,
@@ -678,6 +682,35 @@ export function StageEditor({
     pivotEnabled,
     snap,
   ]);
+  const residentGeneration =
+    proof?.result.sampleGeneration &&
+    proof.inputs === inputs &&
+    proof.result.kind === rootKind &&
+    proof.result.projectInstanceId === projectInstanceId &&
+    proof.result.recordId === stageId &&
+    lease?.committedFocusedResult()?.sampleGeneration === proof.result.sampleGeneration
+      ? proof.result.sampleGeneration
+      : undefined;
+  const generation = proof?.projectRevision === projectRevision ? residentGeneration : undefined;
+  const transientScrubIdentity = useMemo<StageTransientScrubIdentity | null>(() => {
+    if (!proof || !residentGeneration) return null;
+    return {
+      projectInstanceId: proof.result.projectInstanceId,
+      recordId: proof.result.recordId,
+      revision: proof.result.revision,
+      generation: residentGeneration,
+    };
+  }, [proof, residentGeneration]);
+  const transientNodePath = useMemo<string[] | null>(() => {
+    if (!edit || selectedKeys.length !== 1 || !selection || selection.compositionId) return null;
+    return JSON.parse(selection.key) as string[];
+  }, [edit, selectedKeys.length, selection]);
+  const transientScrub = useStageTransientScrub(
+    lease,
+    transientScrubIdentity,
+    transientNodePath,
+    setError,
+  );
   if (!composition && hotspotFocus?.stageVisual?.baseline.origin.stageId === stageId && project) {
     return (
       <HotspotFocusWorkspace
@@ -695,16 +728,6 @@ export function StageEditor({
         {composition ? 'Composition' : 'Stage'} not found.
       </div>
     );
-  const residentGeneration =
-    proof?.result.sampleGeneration &&
-    proof.inputs === inputs &&
-    proof.result.kind === rootKind &&
-    proof.result.projectInstanceId === projectInstanceId &&
-    proof.result.recordId === stageId &&
-    lease?.committedFocusedResult()?.sampleGeneration === proof.result.sampleGeneration
-      ? proof.result.sampleGeneration
-      : undefined;
-  const generation = proof?.projectRevision === projectRevision ? residentGeneration : undefined;
   const activity = !composition ? stageActivityContracts(stage.data.nodes)[0] : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -1263,6 +1286,11 @@ export function StageEditor({
                           }
                     }
                     disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
+                    transientScrub={
+                      edit && !selection.compositionId && selectedKeys.length === 1
+                        ? transientScrub
+                        : undefined
+                    }
                     onError={setError}
                     onCommit={async (model, transform) => {
                       if (selection.compositionId || !edit) return false;

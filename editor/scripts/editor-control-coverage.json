@@ -603,9 +603,18 @@
       "onClick": 6
     },
     "stages/ModelPlaybackFields.tsx": {
-      "onBlur": 1,
-      "onChange": 12,
-      "onClick": 4
+      "onBlur": 3,
+      "onChange": 14,
+      "onClick": 4,
+      "onCommit": 1,
+      "onFocus": 1,
+      "onKeyDown": 2,
+      "onKeyUp": 1,
+      "onPointerCancel": 1,
+      "onPointerDown": 1,
+      "onPointerUp": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
     },
     "stages/StageControllerInspector.tsx": {
       "onChange": 2,
@@ -641,7 +650,9 @@
       "onBlur": 2,
       "onChange": 26,
       "onClick": 6,
-      "onRemove": 2
+      "onRemove": 2,
+      "onScrub": 2,
+      "onScrubCancel": 2
     },
     "stages/StageOwnershipPanel.tsx": {
       "onChange": 1,

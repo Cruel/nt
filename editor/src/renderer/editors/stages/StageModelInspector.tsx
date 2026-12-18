@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
+import type { StageTransientScrubController } from '@/preview/use-stage-transient-scrub';
 import type { ModelOccurrenceAuditionLayers } from '../../../shared/focused-preview-contracts';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
@@ -132,6 +133,7 @@ export function StageModelInspector({
   onAudition,
   auditionLayers,
   onAuditionLayers,
+  transientScrub,
 }: {
   node: StageNodeData;
   pickedNode?: number;
@@ -154,6 +156,7 @@ export function StageModelInspector({
     sourceRevision: string,
     durationMs: number,
   ) => void;
+  transientScrub?: StageTransientScrubController;
 }) {
   const { t } = useTranslation('workspace');
   const session = useProjectStore((state) => state.projectSessionId);
@@ -224,6 +227,7 @@ export function StageModelInspector({
   const commit = async (next: StageNodeData['model']) => {
     if (disabled || busy) return;
     setBusy(true);
+    transientScrub?.markCommitted(true);
     try {
       let transform: StageNodeData['transform'];
       if (next) {
@@ -247,8 +251,11 @@ export function StageModelInspector({
       if (await onCommit(next, transform)) {
         onError(null);
         if (!next) setPendingAsset('');
+      } else {
+        transientScrub?.cancel();
       }
     } catch (error) {
+      transientScrub?.cancel();
       onError(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
@@ -763,6 +770,15 @@ export function StageModelInspector({
                   options={resolved?.morphs ?? options.morphs}
                   value={model.morphWeights ?? {}}
                   disabled={!writable}
+                  onScrub={
+                    transientScrub
+                      ? (morphWeights) =>
+                          transientScrub.previewOps([
+                            { op: 'add', path: '/model/morphWeights', value: morphWeights },
+                          ])
+                      : undefined
+                  }
+                  onScrubCancel={transientScrub?.cancel}
                   onChange={(morphWeights) =>
                     edit({
                       morphWeights: Object.keys(morphWeights).length ? morphWeights : undefined,
@@ -794,6 +810,19 @@ export function StageModelInspector({
                   }))}
                   value={model.expressionWeights ?? {}}
                   disabled={!writable}
+                  onScrub={
+                    transientScrub
+                      ? (expressionWeights) =>
+                          transientScrub.previewOps([
+                            {
+                              op: 'add',
+                              path: '/model/expressionWeights',
+                              value: expressionWeights,
+                            },
+                          ])
+                      : undefined
+                  }
+                  onScrubCancel={transientScrub?.cancel}
                   onChange={(expressionWeights) =>
                     edit({
                       expressionWeights: Object.keys(expressionWeights).length

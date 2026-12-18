@@ -23,7 +23,11 @@ import type {
   ViewportTransform,
   ViewportGestureIntent,
 } from '../../shared/preview-protocol';
-import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
+import type {
+  AppliedPreviewDocumentResult,
+  StageTransientClear,
+  StageTransientPatch,
+} from '../../shared/focused-preview-contracts';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { StageOverlayRetirement } from '@/preview/focused-preview-coordinator';
 
@@ -35,6 +39,12 @@ const host = vi.hoisted(() => ({
   clear: vi.fn().mockResolvedValue(undefined),
   controller: vi.fn().mockResolvedValue(undefined),
   sample: vi.fn().mockResolvedValue(undefined),
+  transientPatch: vi
+    .fn<(patch: StageTransientPatch) => Promise<void>>()
+    .mockResolvedValue(undefined),
+  transientClear: vi
+    .fn<(clear: StageTransientClear) => Promise<void>>()
+    .mockResolvedValue(undefined),
   inputs: null as unknown,
   deferApply: false,
   publish: null as (() => void) | null,
@@ -60,6 +70,8 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         clearStageViewportOverlays: host.clear,
         setFocusedPreviewSampleTime: host.sample,
         setFocusedControllerMode: host.controller,
+        applyStageTransientPatch: host.transientPatch,
+        clearStageTransientPatch: host.transientClear,
         isFocusedControllerActive: (generation: number) =>
           committed?.sampleGeneration === generation &&
           host.controller.mock.calls.at(-1)?.[2] === 'play',
@@ -230,6 +242,8 @@ describe('Stage editor viewport command boundary', () => {
     host.clear.mockClear();
     host.sample.mockClear();
     host.controller.mockClear();
+    host.transientPatch.mockClear();
+    host.transientClear.mockClear();
     host.deferApply = false;
     host.publish = null;
     host.fail = null;
@@ -2532,5 +2546,161 @@ describe('Stage editor viewport command boundary', () => {
       position: [0, 0, 0],
       rotationDeg: [0, 0, 45],
     });
+  });
+
+  it('streams rAF-coalesced transient patches while scrubbing VRM expression and morph sliders with one Undo entry on release', async () => {
+    const project = createAuthoringProject({ id: 'native-command', name: 'VRM scrub fixture' });
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero VRM',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/hero.vrm' },
+        aliases: [],
+        imageMetadata: null,
+        modelBindings: [{ kind: 'morph', bindingKey: 'smile', target: { name: 'Smile' } }],
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
+          {
+            id: 'avatar',
+            model: {
+              asset: { $ref: { collection: 'assets', id: 'hero' } },
+              morphWeights: { smile: 0.2 },
+              expressionWeights: { happy: 0.25 },
+            },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    let rejectNextInspect = false;
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async () =>
+        rejectNextInspect
+          ? { ok: false, diagnostics: [{ code: 'model.stale', message: 'Revision changed' }] }
+          : {
+              ok: true,
+              diagnostics: [],
+              model: {
+                sourceRevision: 'sha256:' + 'a'.repeat(64),
+                animationOnly: false,
+                defaultScene: 0,
+                scenes: [{ name: 'Main', roots: [0] }],
+                nodes: [
+                  {
+                    name: 'Head',
+                    children: [],
+                    mesh: 0,
+                    textureMaterials: [],
+                    camera: null,
+                    decomposable: true,
+                  },
+                ],
+                meshes: [
+                  {
+                    morphTargets: [{ name: 'Smile', defaultWeight: 0, sparseDeltaCount: 3 }],
+                  },
+                ],
+                skins: [],
+                clips: [],
+                cameras: [],
+                materials: [],
+                images: [],
+                dependencies: [],
+                bindings: [],
+                meta: {
+                  name: 'Hero',
+                  version: '1',
+                  authors: [],
+                  licenseUrl: 'https://example.com',
+                },
+                humanoid: { bones: { head: 0 }, restHipsHeight: 1 },
+                expressions: [
+                  {
+                    name: 'happy',
+                    isBinary: false,
+                    morphBindCount: 1,
+                    colorBindCount: 0,
+                    textureBindCount: 0,
+                  },
+                ],
+              },
+            },
+      ),
+    });
+    try {
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'avatar' }));
+      const read = () =>
+        useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.model!;
+
+      const happySlider = (await screen.findByLabelText('happy')) as HTMLInputElement;
+      await waitFor(() => expect(happySlider).toBeEnabled());
+      expect(happySlider.type).toBe('range');
+
+      // Drag expression slider: transient patch streams with 0 CommandBus dispatches.
+      const historyBefore = useCommandStore.getState().history.entries.length;
+      fireEvent.pointerDown(happySlider);
+      fireEvent.change(happySlider, { target: { value: '0.4' } });
+      fireEvent.change(happySlider, { target: { value: '0.75' } });
+      await waitFor(() => expect(host.transientPatch).toHaveBeenCalled());
+      expect(host.transientPatch.mock.lastCall?.[0]).toMatchObject({
+        recordId: 'hall',
+        nodePath: ['avatar'],
+        ops: [{ op: 'add', path: '/model/expressionWeights', value: { happy: 0.75 } }],
+      });
+      expect(read().expressionWeights).toEqual({ happy: 0.25 });
+      expect(useCommandStore.getState().history.entries).toHaveLength(historyBefore);
+      expect(host.transientClear).not.toHaveBeenCalled();
+
+      // Release commits once without sending an eager pre-commit clear.
+      host.deferApply = true;
+      fireEvent.pointerUp(happySlider);
+      await waitFor(() => expect(read().expressionWeights).toEqual({ happy: 0.75 }));
+      expect(useCommandStore.getState().history.entries).toHaveLength(historyBefore + 1);
+      expect(host.transientClear).not.toHaveBeenCalled();
+      host.deferApply = false;
+      act(() => host.publish?.());
+      expect(host.transientClear).not.toHaveBeenCalled();
+
+      // Escape mid-drag on morph slider reverts with 0 Undo entries and clears WASM transient patch.
+      const smileSlider = screen.getByLabelText('smile') as HTMLInputElement;
+      expect(smileSlider.type).toBe('range');
+      host.transientPatch.mockClear();
+      fireEvent.pointerDown(smileSlider);
+      fireEvent.change(smileSlider, { target: { value: '0.9' } });
+      await waitFor(() => expect(host.transientPatch).toHaveBeenCalled());
+      expect(host.transientPatch.mock.lastCall?.[0]).toMatchObject({
+        nodePath: ['avatar'],
+        ops: [{ op: 'add', path: '/model/morphWeights', value: { smile: 0.9 } }],
+      });
+      fireEvent.keyDown(smileSlider, { key: 'Escape' });
+      expect(smileSlider.value).toBe('0.2');
+      expect(read().morphWeights).toEqual({ smile: 0.2 });
+      expect(useCommandStore.getState().history.entries).toHaveLength(historyBefore + 1);
+      expect(host.transientClear).toHaveBeenCalledTimes(1);
+
+      // Rejected commit on release clears the transient patch in WASM.
+      host.transientPatch.mockClear();
+      host.transientClear.mockClear();
+      rejectNextInspect = true;
+      fireEvent.pointerDown(smileSlider);
+      fireEvent.change(smileSlider, { target: { value: '0.6' } });
+      await waitFor(() => expect(host.transientPatch).toHaveBeenCalled());
+      fireEvent.pointerUp(smileSlider);
+      await waitFor(() => expect(host.transientClear).toHaveBeenCalledTimes(1));
+      expect(read().morphWeights).toEqual({ smile: 0.2 });
+    } finally {
+      Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
+    }
   });
 });
