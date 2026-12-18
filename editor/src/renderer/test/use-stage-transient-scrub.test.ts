@@ -383,6 +383,7 @@ describe('useStageTransientScrub', () => {
       identity: { ...baseIdentity, revision: REV_3, generation: 8 },
     });
     expect(clear).not.toHaveBeenCalled();
+    await act(async () => {});
     expect(apply).toHaveBeenCalledTimes(4);
     expect(apply.mock.calls[3]![0]).toMatchObject({
       baseRevision: REV_3,

@@ -158,6 +158,47 @@ describe('focused main-owned preparation', () => {
     }
   });
 
+  it('returns superseded and releases resources when a newer edit arrives during registration', async () => {
+    const fixture = hostFixture();
+    let revision = 3;
+    fixture.registration.mockImplementationOnce(async () => {
+      revision = 4;
+      fixture.isCurrent.mockReturnValue(false);
+      return { fetchPaths: {}, release: fixture.release };
+    });
+    await expect(
+      prepareNativeFocusedWorking({
+        ...fixture.options,
+        isSupersededByEdit: () => revision > 3,
+      }),
+    ).resolves.toEqual({ status: 'superseded', workingRevision: 3, diagnostics: [] });
+    expect(fixture.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not treat a Project generation change as edit supersession', async () => {
+    const fixture = hostFixture();
+    fixture.invoke.mockImplementationOnce(async (payload) => {
+      fixture.generation.mockReturnValue(2);
+      fixture.isCurrent.mockReturnValue(false);
+      return fixture.reply(payload);
+    });
+    await expect(
+      prepareNativeFocusedWorking({
+        ...fixture.options,
+        isSupersededByEdit: () => true,
+      }),
+    ).rejects.toThrow(/superseded/);
+    expect(fixture.registration).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale snapshot even when the session is current', async () => {
+    const fixture = hostFixture();
+    fixture.capture.mockResolvedValueOnce({ ...fixture.proof, workingRevision: 2 });
+    await expect(prepareNativeFocusedWorking(fixture.options)).rejects.toThrow(
+      /stale working revision/,
+    );
+  });
+
   it('rejects another preview generation before registering resources', async () => {
     const fixture = hostFixture();
     fixture.invoke.mockImplementationOnce(async (payload) => {

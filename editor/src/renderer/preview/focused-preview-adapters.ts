@@ -35,7 +35,7 @@ interface FocusedPreviewAdapter {
   inputSchema: z.ZodType;
   topologyDependent: boolean;
   owningPath(root: PreviewRootKey): string;
-  build(context: FocusedPreviewBuildContext): Promise<FocusedRecordPreviewDocument>;
+  build(context: FocusedPreviewBuildContext): Promise<FocusedRecordPreviewDocument | null>;
 }
 
 function canonicalize(value: unknown): unknown {
@@ -56,7 +56,7 @@ export async function canonicalFocusedPreviewInputRevision(
 
 async function prepareNativeDocument(
   context: FocusedPreviewBuildContext,
-): Promise<FocusedRecordPreviewDocument> {
+): Promise<FocusedRecordPreviewDocument | null> {
   const { projectSessionId, nativeWorkingRevision, root } = context;
   if (!projectSessionId || nativeWorkingRevision == null)
     throw new Error('Native focused preview requires an acknowledged Project revision.');
@@ -96,6 +96,7 @@ async function prepareNativeDocument(
   );
   if (result.workingRevision !== nativeWorkingRevision)
     throw new Error('Native focused preview returned a stale working revision.');
+  if (result.status === 'superseded') return null;
   if (result.status === 'blocked')
     throw new Error(
       result.diagnostics.map((item) => item.message).join('\n') ||

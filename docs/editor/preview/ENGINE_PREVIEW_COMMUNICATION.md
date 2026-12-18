@@ -1954,3 +1954,8 @@ audio device; ordinary authoring previews do not initialize it. Pause freezes
 both clock domains, and Reset, replacement, or host deactivation retires all
 preview voices and leases. The initialized device is retained until host
 shutdown.
+
+An admitted focused working preparation overtaken by a newer working revision in the same
+Project session returns a superseded disposition without publishing resources. The coordinator
+retains its last acknowledged preview and processes the next desired revision. Project/session
+changes and invalid source evidence remain errors.

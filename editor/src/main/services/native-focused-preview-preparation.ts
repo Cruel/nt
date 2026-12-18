@@ -50,6 +50,7 @@ const hostResultSchema = z.discriminatedUnion('ok', [
 type Diagnostics = z.infer<typeof nativeAuthoringDiagnosticSchema>[];
 
 export type PreparedFocusedWorking =
+  | { status: 'superseded'; workingRevision: number; diagnostics: Diagnostics }
   | { status: 'blocked'; workingRevision: number; diagnostics: Diagnostics }
   | {
       status: 'prepared';
@@ -69,6 +70,7 @@ interface Options {
   previewServer: Pick<EnginePreviewServer, 'captureFocusedGeneration' | 'registerFocusedAssets'>;
   captureSnapshot(): Promise<NativeFocusedWorkingPreparation>;
   isCurrent(): boolean;
+  isSupersededByEdit?(): boolean;
   invoke?: (payload: FocusedHostPreparationRequest) => Promise<unknown>;
 }
 
@@ -83,109 +85,126 @@ export async function prepareNativeFocusedWorking(
     throw new Error('Character preview identity does not match its owning record.');
   const { projectSessionId, expectedWorkingRevision, previewServer } = options;
   const generation = previewServer.captureFocusedGeneration(projectSessionId);
+  const superseded = Symbol();
   const assertCurrent = () => {
     if (
       !options.isCurrent() ||
       previewServer.captureFocusedGeneration(projectSessionId) !== generation
-    )
+    ) {
+      if (
+        previewServer.captureFocusedGeneration(projectSessionId) === generation &&
+        options.isSupersededByEdit?.()
+      )
+        throw superseded;
       throw new Error('Focused preparation was superseded by another edit or Project.');
+    }
   };
   const capture = async () => {
     assertCurrent();
-    const snapshot = nativeFocusedWorkingPreparationSchema.parse(await options.captureSnapshot());
+    const raw = await options.captureSnapshot().catch((error: unknown) => {
+      assertCurrent();
+      throw error;
+    });
+    const snapshot = nativeFocusedWorkingPreparationSchema.parse(raw);
     assertCurrent();
     if (snapshot.workingRevision !== expectedWorkingRevision)
       throw new Error('Focused preparation returned a stale working revision.');
     return snapshot;
   };
-  const snapshot = await capture();
-  if (!snapshot.accepted) {
-    return {
-      status: 'blocked',
-      workingRevision: expectedWorkingRevision,
-      diagnostics: snapshot.diagnostics.length
-        ? snapshot.diagnostics
-        : [
-            {
-              code: 'focused.preparation.rejected',
-              path: '/',
-              severity: 'error',
-              message: snapshot.error,
-            },
-          ],
-    };
-  }
-  const privateRoot = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-working-'));
-  let registration: FocusedAssetRegistration | undefined;
-  let published = false;
   try {
-    assertCurrent();
-    const requestId = randomUUID();
-    const reply = hostResultSchema.parse(
-      await (options.invoke ?? prepareFocusedWorkingArtifact)({
-        expectedWorkingRevision,
-        snapshot,
-        request,
-        projectRoot: options.projectRoot,
-        privateRoot,
-        requestId,
-        shaderVariant: options.shaderVariant,
-      }),
-    );
-    assertCurrent();
-    if (!reply.ok)
+    const snapshot = await capture();
+    if (!snapshot.accepted) {
       return {
         status: 'blocked',
         workingRevision: expectedWorkingRevision,
+        diagnostics: snapshot.diagnostics.length
+          ? snapshot.diagnostics
+          : [
+              {
+                code: 'focused.preparation.rejected',
+                path: '/',
+                severity: 'error',
+                message: snapshot.error,
+              },
+            ],
+      };
+    }
+    const privateRoot = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-working-'));
+    let registration: FocusedAssetRegistration | undefined;
+    let published = false;
+    try {
+      assertCurrent();
+      const requestId = randomUUID();
+      const reply = hostResultSchema.parse(
+        await (options.invoke ?? prepareFocusedWorkingArtifact)({
+          expectedWorkingRevision,
+          snapshot,
+          request,
+          projectRoot: options.projectRoot,
+          privateRoot,
+          requestId,
+          shaderVariant: options.shaderVariant,
+        }),
+      );
+      assertCurrent();
+      if (!reply.ok)
+        return {
+          status: 'blocked',
+          workingRevision: expectedWorkingRevision,
+          diagnostics: reply.diagnostics,
+        };
+      const document = reply.document;
+      if (
+        reply.workingRevision !== expectedWorkingRevision ||
+        reply.admissionSourceRevision !== snapshot.sourceRevision ||
+        document.projectInstanceId !== reply.sourceRevision ||
+        document.requestId !== requestId ||
+        document.recordId !== request.recordId ||
+        document.kind !== `${request.subject}-preview` ||
+        document.applySequence !== 1 ||
+        document.resourceStageGeneration !== 1 ||
+        document.resources.some(
+          (entry) =>
+            entry.sourceKind === 'shader-compiled-output' &&
+            entry.shaderVariant !== options.shaderVariant,
+        )
+      )
+        throw new Error('Focused host preparation identity mismatch.');
+      // Both physical sources and dirty overlays can change while the host is
+      // preparing. Re-admit the same exact source evidence after registration.
+      registration = await previewServer.registerFocusedAssets({
+        projectSessionId,
+        expectedGeneration: generation,
+        privateRoot,
+        resources: document.resources,
+      });
+      assertCurrent();
+      const latest = await capture();
+      if (
+        !latest.accepted ||
+        latest.sourceRevision !== snapshot.sourceRevision ||
+        latest.graphGeneration !== snapshot.graphGeneration
+      )
+        throw new Error('Focused working source evidence changed during preparation.');
+      assertCurrent();
+      published = true;
+      return {
+        status: 'prepared',
+        workingRevision: expectedWorkingRevision,
+        document,
+        resourceRevision: document.resourceRevision,
+        fetchPaths: registration.fetchPaths,
         diagnostics: reply.diagnostics,
       };
-    const document = reply.document;
-    if (
-      reply.workingRevision !== expectedWorkingRevision ||
-      reply.admissionSourceRevision !== snapshot.sourceRevision ||
-      document.projectInstanceId !== reply.sourceRevision ||
-      document.requestId !== requestId ||
-      document.recordId !== request.recordId ||
-      document.kind !== `${request.subject}-preview` ||
-      document.applySequence !== 1 ||
-      document.resourceStageGeneration !== 1 ||
-      document.resources.some(
-        (entry) =>
-          entry.sourceKind === 'shader-compiled-output' &&
-          entry.shaderVariant !== options.shaderVariant,
-      )
-    )
-      throw new Error('Focused host preparation identity mismatch.');
-    // Both physical sources and dirty overlays can change while the host is
-    // preparing. Re-admit the same exact source evidence after registration.
-    registration = await previewServer.registerFocusedAssets({
-      projectSessionId,
-      expectedGeneration: generation,
-      privateRoot,
-      resources: document.resources,
-    });
-    assertCurrent();
-    const latest = await capture();
-    if (
-      !latest.accepted ||
-      latest.sourceRevision !== snapshot.sourceRevision ||
-      latest.graphGeneration !== snapshot.graphGeneration
-    )
-      throw new Error('Focused working source evidence changed during preparation.');
-    assertCurrent();
-    published = true;
-    return {
-      status: 'prepared',
-      workingRevision: expectedWorkingRevision,
-      document,
-      resourceRevision: document.resourceRevision,
-      fetchPaths: registration.fetchPaths,
-      diagnostics: reply.diagnostics,
-    };
-  } finally {
-    if (!published) {
-      if (registration) await registration.release();
-      else await rm(privateRoot, { recursive: true, force: true });
+    } finally {
+      if (!published) {
+        if (registration) await registration.release();
+        else await rm(privateRoot, { recursive: true, force: true });
+      }
     }
+  } catch (error) {
+    if (error === superseded)
+      return { status: 'superseded', workingRevision: expectedWorkingRevision, diagnostics: [] };
+    throw error;
   }
 }

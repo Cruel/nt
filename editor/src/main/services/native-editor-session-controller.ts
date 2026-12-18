@@ -2254,6 +2254,10 @@ export class NativeEditorSessionController {
       shaderVariant,
       previewServer,
       captureSnapshot: () => this.working.prepareFocusedWorking(expectedRevision, request),
+      isSupersededByEdit: () =>
+        generation === this.generation &&
+        this.isAdmitted(projectSessionId) &&
+        (this.working.workingRevision() ?? -1) > expectedRevision,
       isCurrent: () =>
         generation === this.generation &&
         this.isAdmitted(projectSessionId) &&

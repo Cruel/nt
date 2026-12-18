@@ -328,7 +328,7 @@ export class FocusedPreviewFreshnessCoordinator {
   private async build(
     state: FocusedPreviewDesiredState,
     prepared: NonNullable<Awaited<ReturnType<FocusedPreviewFreshnessCoordinator['prepareBuild']>>>,
-  ): Promise<FocusedRecordPreviewDocument> {
+  ): Promise<FocusedRecordPreviewDocument | null> {
     const hostCapabilities: FocusedPreviewHostCapabilities = {
       activeShaderVariant: prepared.activeShaderVariant,
     };
@@ -578,10 +578,11 @@ export class FocusedPreviewFreshnessCoordinator {
         // Native rejection, timeout, or unavailable delta transport: rebuild.
         this.lastApplied = null;
       }
-      let document: FocusedRecordPreviewDocument;
+      let document: FocusedRecordPreviewDocument | null;
       try {
         const startedAt = performance.now();
         document = await this.build(state, prepared);
+        if (!document) return;
         if (state.root.kind === 'stage-preview')
           measureProjectEdit('stage-focused-build', startedAt, {
             path: `/stages/${state.root.recordId}`,
