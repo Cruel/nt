@@ -4269,9 +4269,26 @@ TEST_CASE("FocusedPreviewPresenter applies, clears, fences, and supersedes Stage
     CHECK(world_backend.generation() == base_generation);
     CHECK(key_intensity() == 0.65f);
 
+    // 3b. Scrubbing the timeline sampleTimeMs does not block subsequent transient patches.
+    REQUIRE(presenter.set_sample_time({.generation = 1, .request_seq = 1, .sample_time_ms = 500}));
+    patch.request_seq = 3;
+    patch.ops = {{core::editor::StageTransientPatchOpKind::Replace, "/light/intensity",
+                  jsoncons::json(1.5)}};
+    REQUIRE(presenter.apply_stage_transient_patch(patch));
+    CHECK(world_backend.generation() == base_generation);
+    CHECK(key_intensity() == 1.5f);
+    REQUIRE(presenter.clear_stage_transient_patch({.project_instance_id = "project",
+                                                   .record_id = "world",
+                                                   .base_revision = rev1,
+                                                   .generation = 1,
+                                                   .request_seq = 4}));
+    CHECK(key_intensity() == 0.65f);
+
     // 4. Authoritative in-place apply() atomically supersedes an active transient patch and resets
     // sequence.
-    patch.request_seq = 3;
+    patch.request_seq = 5;
+    patch.ops = {{core::editor::StageTransientPatchOpKind::Replace, "/light/intensity",
+                  jsoncons::json(1.75)}};
     REQUIRE(presenter.apply_stage_transient_patch(patch));
     CHECK(key_intensity() == 1.75f);
     document["stages"][0]["nodes"][1]["children"][0]["light"]["intensity"] = 1.1;

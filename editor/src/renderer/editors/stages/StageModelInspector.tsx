@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
@@ -170,6 +170,7 @@ export function StageModelInspector({
     null,
   );
   const [busy, setBusy] = useState(false);
+  const commitQueueRef = useRef<Promise<void>>(Promise.resolve());
   const asset = node.model?.asset.$ref.id ?? pendingAsset;
   const record = project.assets[asset];
   const bindings = record?.data.modelBindings ?? [];
@@ -195,7 +196,7 @@ export function StageModelInspector({
       /* retain repair controls */
     }
   }
-  const writable = !disabled && !busy && !!result?.ok && !metadata?.animationOnly;
+  const writable = !disabled && !!result?.ok && !metadata?.animationOnly;
   const auditionDuration = (layers: ModelOccurrenceAuditionLayers) =>
     Math.min(
       86_400_000,
@@ -224,42 +225,51 @@ export function StageModelInspector({
       onError(String(error));
     }
   };
-  const commit = async (next: StageNodeData['model']) => {
-    if (disabled || busy) return;
-    setBusy(true);
-    transientScrub?.markCommitted(true);
-    try {
-      let transform: StageNodeData['transform'];
-      if (next) {
-        if (!metadata || !result?.ok || !session || revision === null || conflict)
-          throw new Error(t('stageModel.unavailable'));
-        resolveModelOccurrenceEditor(metadata, bindings, next);
-        transform = modelRootOwnershipTransform(metadata, bindings, node, next);
-        const fresh = await window.noveltea.nativeProjectInspectModelAsset(
-          session,
-          revision,
-          asset,
-        );
-        if (
-          !fresh.ok ||
-          fresh.model?.sourceRevision !== metadata.sourceRevision ||
-          useProjectStore.getState().projectSessionId !== session ||
-          useCommandStore.getState().nativeWorkingRevision !== revision
-        )
-          throw new Error(t('modelInspector.revisionChanged'));
-      }
-      if (await onCommit(next, transform)) {
-        onError(null);
-        if (!next) setPendingAsset('');
-      } else {
+  const commit = (next: StageNodeData['model']) => {
+    if (disabled) return Promise.resolve();
+    const isStructural = !next || !model;
+    if (isStructural && busy) return Promise.resolve();
+    const run = async () => {
+      if (isStructural) setBusy(true);
+      transientScrub?.markCommitted(true);
+      try {
+        let transform: StageNodeData['transform'];
+        if (next) {
+          const activeSession = useProjectStore.getState().projectSessionId;
+          const activeRevision = useCommandStore.getState().nativeWorkingRevision;
+          if (!metadata || !result?.ok || !activeSession || activeRevision === null || conflict)
+            throw new Error(t('stageModel.unavailable'));
+          resolveModelOccurrenceEditor(metadata, bindings, next);
+          transform = modelRootOwnershipTransform(metadata, bindings, node, next);
+          const fresh = await window.noveltea.nativeProjectInspectModelAsset(
+            activeSession,
+            activeRevision,
+            asset,
+          );
+          if (
+            !fresh.ok ||
+            fresh.model?.sourceRevision !== metadata.sourceRevision ||
+            useProjectStore.getState().projectSessionId !== activeSession ||
+            useCommandStore.getState().nativeWorkingRevision !== activeRevision
+          )
+            throw new Error(t('modelInspector.revisionChanged'));
+        }
+        if (await onCommit(next, transform)) {
+          onError(null);
+          if (!next) setPendingAsset('');
+        } else {
+          transientScrub?.cancel();
+        }
+      } catch (error) {
         transientScrub?.cancel();
+        onError(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (isStructural) setBusy(false);
       }
-    } catch (error) {
-      transientScrub?.cancel();
-      onError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
+    };
+    const queued = commitQueueRef.current.then(run, run);
+    commitQueueRef.current = queued;
+    return queued;
   };
   const edit = (change: Partial<ModelAttachment>) => {
     if (model) void commit({ ...model, ...change });

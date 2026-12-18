@@ -29,6 +29,7 @@ import { invokeNovelTeaNativeOperation } from '../../shared/noveltea-cli-subproc
 import {
   modelAssetInspectionSchema,
   modelStageImportPlanSchema,
+  type ModelAssetInspection,
   type ModelStageImportRequest,
   type ModelTextureExtractionRequest,
 } from '../../shared/model-asset-inspection';
@@ -146,6 +147,10 @@ export class NativeEditorSessionController {
   private readonly validationSourceOwners = new Map<string, number>();
   private readonly validationSourceFailures = new Map<string, string>();
   private readonly validationSourceWaiters = new Set<() => void>();
+  private readonly modelInspectionCache = new Map<
+    string,
+    { key: string; result: ModelAssetInspection }
+  >();
   private readonly unsubscribeSourceObservation?: () => void;
 
   constructor(
@@ -897,15 +902,47 @@ export class NativeEditorSessionController {
     return revision;
   }
 
+  private async modelAssetFileFingerprint(
+    projectRoot: string,
+    record: AuthoringProject['assets'][string],
+  ): Promise<string | null> {
+    const data = parseAssetData(record.data);
+    if (!data || data.kind !== 'model') return null;
+    const paths = [data.source.path, ...(data.modelDependencies ?? [])];
+    const stats: string[] = [];
+    for (const relativePath of paths) {
+      try {
+        const resolved = path.resolve(projectRoot, relativePath);
+        const info = await lstat(resolved, { bigint: true });
+        if (!info.isFile()) return null;
+        stats.push(
+          `${relativePath}:${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`,
+        );
+      } catch {
+        return null;
+      }
+    }
+    return `${JSON.stringify(record)}|${stats.join('|')}`;
+  }
+
   async inspectModelAsset(projectSessionId: string, expectedRevision: number, assetId: string) {
     const generation = this.generation;
     if (this.currentRevision(projectSessionId) !== expectedRevision)
       throw new Error('Stale Model Asset inspection revision.');
     const projectRoot = this.authority.requireActiveProjectRoot(projectSessionId);
-    const project = await this.currentWorkingProject(projectSessionId);
-    const record = project.assets[assetId];
+    const snapshotRecord = this.working.snapshot()?.recordSnapshots?.[`assets/${assetId}`];
+    const record =
+      snapshotRecord?.valid && snapshotRecord.normalized
+        ? (snapshotRecord.normalized as AuthoringProject['assets'][string])
+        : (await this.currentWorkingProject(projectSessionId)).assets[assetId];
     if (!record || parseAssetData(record.data)?.kind !== 'model')
       throw new Error('Model Asset does not exist.');
+    const cacheId = `${projectSessionId}:${assetId}`;
+    const fingerprint = await this.modelAssetFileFingerprint(projectRoot, record);
+    if (fingerprint !== null) {
+      const cached = this.modelInspectionCache.get(cacheId);
+      if (cached && cached.key === fingerprint) return cached.result;
+    }
     const result = modelAssetInspectionSchema.parse(
       await invokeNovelTeaNativeOperation('inspect-model-asset', { projectRoot, record }),
     );
@@ -914,6 +951,9 @@ export class NativeEditorSessionController {
       this.currentRevision(projectSessionId) !== expectedRevision
     )
       throw new Error('Model Asset inspection was superseded.');
+    if (fingerprint !== null && result.ok) {
+      this.modelInspectionCache.set(cacheId, { key: fingerprint, result });
+    }
     return result;
   }
 

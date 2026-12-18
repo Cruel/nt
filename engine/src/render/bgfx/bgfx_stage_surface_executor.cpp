@@ -681,7 +681,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                     return Result::failure(
                         {{.code = "stage.surface_submission_failed",
                           .message = "Stage candidate already failed this frame"}});
-                m_retained_stage_sample = true;
+                if (!found->success)
+                    m_retained_stage_sample = true;
             } else if (preflight && initialized(pass.target->surface)) {
                 // Retained transition endpoints are immutable during admission.
                 declaration.first_view = declaration.final_view = layout_surface_view_end;
@@ -968,7 +969,12 @@ void StageSurfaceExecutor::submit_editor_masks(
     for (std::size_t index = 0; index < passes.size(); ++index) {
         const auto& pass = passes[index];
         const auto* world = std::get_if<WorldMeshBatch>(&pass.content);
-        if (!world || !submissions[index] || m_stage_producer_count >= stage_producer_capacity)
+        const bool submitted =
+            submissions[index].has_value() ||
+            std::ranges::any_of(m_stage_surface_submissions, [&](const auto& entry) {
+                return entry.target->surface == pass.target->surface && entry.success;
+            });
+        if (!world || !submitted || m_stage_producer_count >= stage_producer_capacity)
             continue;
         const auto request = std::ranges::find(m_editor_overlays, pass.target->surface,
                                                &EditorWorldOverlayOutput::output);
@@ -1125,7 +1131,12 @@ void StageSurfaceExecutor::submit_editor_gizmo_surfaces(
         .end();
     for (std::size_t index = 0; index < passes.size(); ++index) {
         const auto& pass = passes[index];
-        if (!std::holds_alternative<WorldMeshBatch>(pass.content) || !submissions[index] ||
+        const bool submitted =
+            submissions[index].has_value() ||
+            std::ranges::any_of(m_stage_surface_submissions, [&](const auto& entry) {
+                return entry.target->surface == pass.target->surface && entry.success;
+            });
+        if (!std::holds_alternative<WorldMeshBatch>(pass.content) || !submitted ||
             m_stage_producer_count >= stage_producer_capacity)
             continue;
         const auto draw =

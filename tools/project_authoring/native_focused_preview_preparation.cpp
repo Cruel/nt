@@ -19,6 +19,7 @@
 #include <noveltea/core/rich_text.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -374,6 +375,26 @@ struct Staging {
         record_resource_manifest(path, bytes.size(), std::move(hash), std::move(entry));
     }
 
+    void stage_resource_from_file(const std::string& path, const fs::path& src, std::size_t size,
+                                  std::string hash, Json entry,
+                                  std::size_t max_bytes = Limits{}.max_resource_bytes)
+    {
+        reserve_resource_slot(path, size, entry, max_bytes);
+        const auto dst = checked_path(resources, path);
+        if (fs::exists(dst))
+            throw Failure(4, "Conflicting focused resource path: " + path);
+        fs::create_directories(dst.parent_path());
+        std::error_code ec;
+        fs::create_hard_link(src, dst, ec);
+        if (ec) {
+            ec.clear();
+            fs::copy_file(src, dst, ec);
+            if (ec)
+                throw Failure(6, "Cannot stage private focused resource: " + path);
+        }
+        record_resource_manifest(path, size, std::move(hash), std::move(entry));
+    }
+
     // Reuse already-staged private source bytes and SHA-256 without re-reading
     // or re-hashing large assets such as fonts or textures.
     void stage_resource_from_staged_source(const std::string& path, const std::string& source_path,
@@ -388,24 +409,169 @@ struct Staging {
             stage_resource(path, bytes, std::move(entry));
             return;
         }
-        const auto size = size_it->second;
-        reserve_resource_slot(path, size, entry, max_bytes);
-        const auto src = checked_path(sources, source_path);
-        const auto dst = checked_path(resources, path);
-        if (fs::exists(dst))
-            throw Failure(4, "Conflicting focused resource path: " + path);
-        fs::create_directories(dst.parent_path());
-        std::error_code ec;
-        fs::create_hard_link(src, dst, ec);
-        if (ec) {
-            ec.clear();
-            fs::copy_file(src, dst, ec);
-            if (ec)
-                throw Failure(6, "Cannot stage private focused resource: " + path);
-        }
-        record_resource_manifest(path, size, digest_it->as<std::string>(), std::move(entry));
+        stage_resource_from_file(path, checked_path(sources, source_path), size_it->second,
+                                 digest_it->as<std::string>(), std::move(entry), max_bytes);
     }
 };
+
+std::optional<std::string> focused_model_cache_key(std::string_view asset_id,
+                                                   const Json& physical_asset,
+                                                   const std::string& physical_path,
+                                                   const Json& revisions)
+{
+    const auto* source_rev = json_access::member(revisions, physical_path);
+    if (!source_rev || !source_rev->is_string())
+        return std::nullopt;
+    Json dep_revisions = Json::object();
+    if (const auto* deps = json_access::member(physical_asset, "modelDependencies");
+        deps && deps->is_array()) {
+        for (const auto& dep : deps->array_range()) {
+            if (!dep.is_string())
+                return std::nullopt;
+            const auto dep_path = dep.as<std::string>();
+            const auto* dep_rev = json_access::member(revisions, dep_path);
+            if (!dep_rev || !dep_rev->is_string())
+                return std::nullopt;
+            dep_revisions[dep_path] = *dep_rev;
+        }
+    }
+    const Json payload = Json::object({
+        {"schema", "noveltea.private.prepared-model-cache.v1"},
+        {"ozz",
+#if NOVELTEA_ENABLE_OZZ_ANIMATION
+         true
+#else
+         false
+#endif
+        },
+        {"assetId", std::string(asset_id)},
+        {"asset", physical_asset},
+        {"sourceRevision", *source_rev},
+        {"dependencies", std::move(dep_revisions)},
+    });
+    const auto dumped = json_access::dump(payload);
+    return core::sha256_hex(std::as_bytes(std::span(dumped)));
+}
+
+bool try_stage_cached_model_files(const fs::path& cache_dir, const std::string& key,
+                                  std::string_view asset_id, const std::string& main_path,
+                                  const Json& main_entry, Staging& staging,
+                                  const std::function<bool()>& cancelled)
+{
+    try {
+        const auto entry_dir = cache_dir / key;
+        const auto manifest_path = entry_dir / "manifest.json";
+        if (fs::is_symlink(fs::symlink_status(entry_dir)) ||
+            !fs::is_regular_file(fs::symlink_status(manifest_path)))
+            return false;
+        const auto raw = read_bounded(manifest_path, 4 * 1024 * 1024, 6);
+        const auto parsed = json_access::parse(raw);
+        if (!parsed || !parsed->is_object())
+            return false;
+        const auto& manifest = *parsed;
+        if (json_access::value_or(manifest, "schema", std::string("")) !=
+                "noveltea.private.prepared-model-cache" ||
+            json_access::value_or(manifest, "version", 0) != 1 ||
+            json_access::value_or(manifest, "key", std::string("")) != key ||
+            !manifest.contains("files") || !manifest.at("files").is_array())
+            return false;
+        struct CachedFile {
+            std::string logical_path;
+            fs::path disk_path;
+            std::size_t size;
+            std::string hash;
+        };
+        std::vector<CachedFile> verified;
+        for (const auto& item : manifest.at("files").array_range()) {
+            check_cancelled(cancelled);
+            if (!item.is_object() || !item.contains("path") || !item.at("path").is_string() ||
+                !item.contains("file") || !item.at("file").is_string() || !item.contains("hash") ||
+                !item.at("hash").is_string() || !item.contains("size") ||
+                !item.at("size").is_uint64())
+                return false;
+            const auto disk_name = item.at("file").as<std::string>();
+            if (disk_name.empty() || disk_name.find_first_of("/\\:") != std::string::npos ||
+                disk_name == "." || disk_name == "..")
+                return false;
+            const auto disk_path = entry_dir / disk_name;
+            const auto st = fs::symlink_status(disk_path);
+            if (fs::is_symlink(st) || !fs::is_regular_file(st))
+                return false;
+            const auto expected_size = item.at("size").as<std::size_t>();
+            if (fs::file_size(disk_path) != expected_size)
+                return false;
+            verified.push_back({item.at("path").as<std::string>(), disk_path, expected_size,
+                                item.at("hash").as<std::string>()});
+        }
+        if (verified.empty())
+            return false;
+        for (const auto& file : verified) {
+            check_cancelled(cancelled);
+            if (file.logical_path == main_path) {
+                staging.stage_resource_from_file(file.logical_path, file.disk_path, file.size,
+                                                 file.hash, main_entry);
+            } else {
+                const auto filename = fs::path(file.logical_path).filename().generic_string();
+                staging.stage_resource_from_file(
+                    file.logical_path, file.disk_path, file.size, file.hash,
+                    Json::object(
+                        {{"resourceId", "model-image:" + std::string(asset_id) + ":" + filename},
+                         {"sourceKind", "prepared-model-image"},
+                         {"assetId", std::string(asset_id)},
+                         {"kind", "model-image"}}));
+            }
+        }
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+void write_cached_model_files(const fs::path& cache_dir, const std::string& key,
+                              const std::vector<authoring::PreparedModelFile>& files)
+{
+    try {
+        const auto target_dir = cache_dir / key;
+        if (fs::exists(target_dir / "manifest.json"))
+            return;
+        fs::create_directories(cache_dir);
+        const auto suffix = core::sha256_hex(std::as_bytes(std::span(key))).substr(0, 12);
+        const auto stage_dir =
+            cache_dir /
+            (".tmp-" + key.substr(0, 16) + "-" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+             suffix);
+        std::error_code ec;
+        fs::remove_all(stage_dir, ec);
+        fs::create_directories(stage_dir);
+        Json entries = Json::array();
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            const auto& file = files[i];
+            const std::string disk_name = std::to_string(i) + ".bin";
+            const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),
+                                         file.bytes.size());
+            write_bytes(stage_dir, disk_name, bytes);
+            entries.push_back(Json::object({
+                {"path", file.path},
+                {"file", disk_name},
+                {"size", file.bytes.size()},
+                {"hash", digest(bytes)},
+            }));
+        }
+        const Json manifest = Json::object({
+            {"schema", "noveltea.private.prepared-model-cache"},
+            {"version", 1},
+            {"key", key},
+            {"files", std::move(entries)},
+        });
+        write_bytes(stage_dir, "manifest.json", json_access::dump(manifest));
+        fs::rename(stage_dir, target_dir, ec);
+        if (ec)
+            fs::remove_all(stage_dir, ec);
+    } catch (const std::exception&) {
+        // Caching is a best-effort optimization; ignore read-only roots or races.
+    }
+}
 } // namespace
 
 bool verify_focused_source_revision_map(const std::map<std::string, std::string>& source_revisions,
@@ -2191,12 +2357,22 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                        {"assetId", id.text()},
                                        {"kind", asset.at("kind")}});
             if (kind == core::compiled::AssetKind::Model) {
+                const auto cache_dir = root / ".noveltea/build/prepared-models";
+                const auto cache_key =
+                    interactive ? focused_model_cache_key(id.text(), physical_asset, physical_path,
+                                                          staging.revisions)
+                                : std::nullopt;
+                if (cache_key && try_stage_cached_model_files(cache_dir, *cache_key, id.text(),
+                                                              path, entry, staging, cancelled))
+                    continue;
                 const auto prepared =
                     prepare_pinned_model_asset(physical_asset, staging.sources, staging.revisions,
                                                "/assets/" + id.text() + "/data");
                 const auto files = authoring::prepare_model_files(id.text(), prepared);
                 if (!files)
                     throw Failure(4, files.error().message, files.error().code);
+                if (cache_key)
+                    write_cached_model_files(cache_dir, *cache_key, files.value());
                 for (const auto& file : files.value()) {
                     check_cancelled(cancelled);
                     const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),

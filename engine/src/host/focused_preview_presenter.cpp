@@ -3315,7 +3315,6 @@ bool FocusedPreviewPresenter::apply_stage_transient_patch(
                 return old_stage.key == new_stage.key && old_stage.stage == new_stage.stage &&
                        old_stage.space == new_stage.space;
             }) &&
-        prepared_state.sample_time_ms == state.sample_time_ms &&
         controller_attachments == state.controller_attachments &&
         std::ranges::includes(state.leased_asset_keys, keys);
     if (!compatible) {
