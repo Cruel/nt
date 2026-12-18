@@ -978,9 +978,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (json_access::value_or(asset, "kind", std::string{}) != "model")
                 throw Failure(4, "VRMA selection requires a Model Asset.",
                               "model.clip_unavailable");
-            const auto prepared = prepare_pinned_model_asset(
-                asset, model_source_root, staging.revisions, "/assets/" + id + "/data",
-                &model_cache_dir, false);
+            const auto prepared =
+                prepare_pinned_model_asset(asset, model_source_root, staging.revisions,
+                                           "/assets/" + id + "/data", &model_cache_dir, false);
             if (!prepared.model.animation_only || !prepared.model.vrma)
                 throw Failure(4, "Selected Model Asset is not VRMA.", "model.clip_unavailable");
             const auto& clips = prepared.model.vrma->clips;
@@ -1244,9 +1244,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const auto& data = project.at("assets").at(options.id).at("data");
             if (data.at("kind") != "model")
                 throw Failure(4, "Expected a Model Asset.");
-            const auto prepared = prepare_pinned_model_asset(
-                data, model_source_root, staging.revisions, "/assets/" + options.id,
-                &model_cache_dir, false);
+            const auto prepared =
+                prepare_pinned_model_asset(data, model_source_root, staging.revisions,
+                                           "/assets/" + options.id, &model_cache_dir, false);
             const auto& model = prepared.model;
             std::uint32_t scene_index;
             if (options.model_scene) {
@@ -2433,17 +2433,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                        {"assetId", id.text()},
                                        {"kind", asset.at("kind")}});
             if (kind == core::compiled::AssetKind::Model) {
-                const auto cache_key =
-                    focused_model_cache_key(id.text(), physical_asset, physical_path,
-                                            staging.revisions);
+                const auto cache_key = focused_model_cache_key(id.text(), physical_asset,
+                                                               physical_path, staging.revisions);
                 if (cache_key &&
                     try_stage_cached_model_files(model_cache_dir, *cache_key, id.text(), path,
                                                  entry, staging, cancelled))
                     continue;
-                const auto prepared =
-                    prepare_pinned_model_asset(physical_asset, model_source_root, staging.revisions,
-                                               "/assets/" + id.text() + "/data", &model_cache_dir,
-                                               true);
+                const auto prepared = prepare_pinned_model_asset(
+                    physical_asset, model_source_root, staging.revisions,
+                    "/assets/" + id.text() + "/data", &model_cache_dir, true);
                 const auto files = authoring::prepare_model_files(id.text(), prepared);
                 if (!files)
                     throw Failure(4, files.error().message, files.error().code);

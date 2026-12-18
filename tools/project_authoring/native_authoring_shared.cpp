@@ -2622,12 +2622,10 @@ void write_prepared_model_cache(const std::filesystem::path& cache_dir, const st
 }
 } // namespace
 
-authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
-                                                       const std::filesystem::path& root,
-                                                       const Json& revisions,
-                                                       const std::string& owner_path,
-                                                       const std::filesystem::path* cache_dir,
-                                                       bool need_image_bytes)
+authoring::ModelPreparation
+prepare_pinned_model_asset(const Json& data, const std::filesystem::path& root,
+                           const Json& revisions, const std::string& owner_path,
+                           const std::filesystem::path* cache_dir, bool need_image_bytes)
 {
     namespace fs = std::filesystem;
     using namespace core;
@@ -2643,9 +2641,9 @@ authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
     };
     if (!revisions.contains(relative))
         fail("model.source_revision", "Model source is not pinned: " + relative);
-    const auto cache_key =
-        (cache_dir && !cache_dir->empty()) ? pinned_model_prep_cache_key(data, revisions)
-                                           : std::nullopt;
+    const auto cache_key = (cache_dir && !cache_dir->empty())
+                               ? pinned_model_prep_cache_key(data, revisions)
+                               : std::nullopt;
     if (cache_key && !need_image_bytes) {
         std::error_code ec;
         const auto absolute = fs::canonical(root / source_path, ec);
@@ -2855,8 +2853,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         std::erase_if(vrma_assets, [&](const auto& id) { return !declared.contains(id); });
     }
     return [&project, root, &revisions, preview_scene, vrma_assets = std::move(vrma_assets),
-            cache_dir = std::move(cache_dir),
-            cache = std::map<std::string, PreparedAsset>{},
+            cache_dir = std::move(cache_dir), cache = std::map<std::string, PreparedAsset>{},
             animation_cache = std::map<std::string, ModelPreparation>{}](
                const Json& authored, const std::string& path) mutable -> Json {
         const auto fail = [&](std::string code, std::string message) -> void {
@@ -3389,13 +3386,12 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         return;
                     auto found = animation_cache.find(external_id);
                     if (found == animation_cache.end())
-                        found =
-                            animation_cache
-                                .emplace(external_id,
-                                         prepare_pinned_model_asset(
-                                             assets.at(external_id).at("data"), root, revisions,
-                                             path, cache_dir ? &*cache_dir : nullptr, false))
-                                .first;
+                        found = animation_cache
+                                    .emplace(external_id,
+                                             prepare_pinned_model_asset(
+                                                 assets.at(external_id).at("data"), root, revisions,
+                                                 path, cache_dir ? &*cache_dir : nullptr, false))
+                                    .first;
                     const auto& library = found->second.model;
                     auto definitions = model_vrma_clip_catalog(library, record.prepared.model);
                     if (!definitions) {

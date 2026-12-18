@@ -1528,6 +1528,22 @@ and rejects stale replay. Room, Composition and Layout subjects can use the
 same witness. This exercises the optimized WASM/widget boundary, not the
 independent packaged-editor matched-host latency acceptance gate.
 
+For #848, exercise real Feature Lab VRM expression and morph transient patches,
+clear, and authoritative commit/undo/redo document publication during live playback:
+
+```sh
+scratch=$(mktemp -d)
+build/linux-debug/tools/editor_tool/noveltea-focused-preparation-certify \
+  --emit-interactive-witness tests/projects/feature-lab stage lab-humanoid-models en "$scratch" essl-300
+xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs \
+  ../build/web-editor-preview/apps/editor_preview "$scratch" --native-prepared-only --feature-lab-vrm-scrub
+rm -rf "$scratch"
+```
+
+This witness checks live controller mode, host generation and Stage occurrence
+continuity. Native Stage backend tests separately check clip epochs, spring and
+damping retention; StageEditor tests check CommandBus history and cancellation.
+
 The focused native envelope is closed and versioned:
 
 ```ts

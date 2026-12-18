@@ -1010,6 +1010,127 @@ async function main() {
     });
     assert.equal(ack.disposition, 'applied');
     assert.equal(ack.projectInstanceId, document.projectInstanceId);
+    if (process.argv.includes('--feature-lab-vrm-scrub')) {
+      assert.equal(document.recordId, 'lab-humanoid-models');
+      const generation = sequence;
+      let requestSeq = 0;
+      const inspect = async () => {
+        const result = await send({ type: 'devtools-request-debug-report' });
+        return (
+          await wait(
+            (m) => m.type === 'devtools-debug-report' && m.requestId === result.requestId,
+            'Feature Lab debug report',
+          )
+        ).report;
+      };
+      const base = {
+        projectInstanceId: document.projectInstanceId,
+        recordId: document.recordId,
+        baseRevision: document.revision,
+        generation,
+      };
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          configurationId: 'feature-lab-vrm-edit',
+          routeId: 'feature-lab-vrm',
+          projectInstanceId: document.projectInstanceId,
+          recordId: document.recordId,
+          revision: document.revision,
+          space: 'world-3d',
+          nodePath: ['constraint-twist'],
+          selectionPath: ['constraint-twist'],
+          tool: 'select',
+          axis: 'free',
+          hostInput: true,
+          showGrid: false,
+        },
+      });
+      await send({
+        type: 'set-focused-controller-mode',
+        generation,
+        requestSeq: 1,
+        action: 'play',
+      });
+      const before = await inspect();
+      const verify = async () => {
+        const current = await inspect();
+        assert.equal(current.snapshot.stage.controllerMode, 'live-play');
+        assert.equal(current.snapshot.host.hostGeneration, before.snapshot.host.hostGeneration);
+        assert.deepEqual(current.snapshot.stage.nodes, before.snapshot.stage.nodes);
+      };
+      assert.equal(before.snapshot.stage.controllerMode, 'live-play');
+      assert.ok(
+        before.snapshot.stage.nodes.some((node) => node.authored?.path?.[0] === 'constraint-twist'),
+      );
+      for (const value of [0.1, 0.4, 0.9]) {
+        await send({
+          type: 'apply-stage-transient-patch',
+          patch: {
+            ...base,
+            requestSeq: ++requestSeq,
+            nodePath: ['constraint-twist'],
+            ops: [{ op: 'replace', path: '/model/expressionWeights/happy', value }],
+          },
+        });
+        await verify();
+      }
+      await verify();
+      await send({
+        type: 'apply-stage-transient-patch',
+        patch: {
+          ...base,
+          requestSeq: ++requestSeq,
+          nodePath: ['constraint-twist'],
+          ops: [
+            {
+              op: 'add',
+              path: '/model/morphWeights',
+              value: {
+                'Face_Blendshape.Fcl_EYE_Close': 0.8,
+              },
+            },
+          ],
+        },
+      });
+      await verify();
+      await send({
+        type: 'clear-stage-transient-patch',
+        clear: {
+          ...base,
+          requestSeq: ++requestSeq,
+        },
+      });
+      await verify();
+      // Publish the final authored value, then the undo and redo documents.
+      // The editor CommandBus history itself is covered by StageEditor Vitest.
+      const committed = structuredClone(document);
+      committed.data.stages[0].nodes.find(
+        (node) => node.id === 'constraint-twist',
+      ).model.expressionWeights.happy = 0.9;
+      committed.revision = sha(JSON.stringify(committed.data));
+      await send({
+        type: 'apply-stage-transient-patch',
+        patch: {
+          ...base,
+          requestSeq: ++requestSeq,
+          nodePath: ['constraint-twist'],
+          ops: [{ op: 'replace', path: '/model/expressionWeights/happy', value: 0.9 }],
+        },
+      });
+      for (const next of [committed, document, committed]) {
+        const applied = await send({
+          type: 'apply-focused-editor-document',
+          document: next,
+          retiredOverlayIds: [],
+        });
+        assert.equal(applied.resourceStageGeneration, ack.resourceStageGeneration);
+        await verify();
+      }
+      console.log('PASS: Feature Lab VRM transient patch transport and occurrence continuity');
+      win.destroy();
+      return;
+    }
     if (
       process.argv.includes('--model-audition') ||
       process.argv.includes('--character-audition')

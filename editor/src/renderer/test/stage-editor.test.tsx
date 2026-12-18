@@ -2736,6 +2736,15 @@ describe('Stage editor viewport command boundary', () => {
       act(() => host.publish?.());
       expect(host.transientClear).not.toHaveBeenCalled();
 
+      await act(async () => {
+        expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      });
+      expect(read().expressionWeights).toEqual({ happy: 0.25 });
+      await act(async () => {
+        expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+      });
+      expect(read().expressionWeights).toEqual({ happy: 0.75 });
+
       // Escape mid-drag on morph slider reverts with 0 Undo entries and clears WASM transient patch.
       const smileSlider = screen.getByLabelText('smile') as HTMLInputElement;
       expect(smileSlider.type).toBe('range');
