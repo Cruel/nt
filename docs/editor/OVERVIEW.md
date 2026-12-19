@@ -43,6 +43,9 @@ their visible category and message must use plain, localizable product language 
   remount behavior, and native distribution boundary.
 - `docs/editor/IPC_TRUST_BOUNDARY.md` — main-process sender authorization, strict guarded invoke
   registration, approved editor origins/documents, and navigation denial.
+- `docs/editor/HOTKEYS.md` — authoritative TanStack Hotkeys registry, user-config overrides,
+  three-mode preview frame routing, Electron main adapter & recording lock, focus/scope rules, and
+  Settings → Keyboard Shortcuts.
 - `docs/editor/LOCALIZATION.md` — current locale status, namespace coverage, and translation conventions.
 - `docs/architecture/SCHEMA_VERSION_POLICY.md` — mandatory current-only handling for project,
   metadata, session, tab/draft, preview, cache, package, and export contracts.

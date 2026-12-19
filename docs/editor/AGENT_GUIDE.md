@@ -26,6 +26,9 @@ Use these documents as the main references for editor work:
   requests, lifecycle, clearing, and full-source exceptions.
 - `docs/editor/IPC_TRUST_BOUNDARY.md` owns renderer-to-main sender authorization, runtime argument
   admission, approved editor documents, and navigation denial.
+- `docs/editor/HOTKEYS.md` owns the authoritative TanStack Hotkeys registry, user-config overrides,
+  three-mode preview frame routing, Electron main interception/recording lock, focus/scope rules,
+  and live shortcut label formatting.
 - `docs/editor/OVERVIEW.md` and the subsystem docs it links describe the current workbench behavior.
 - the editor agent guide describes tab-state preservation and preview host ownership.
 - `docs/editor/LOCALIZATION.md` describes localization status and conventions.

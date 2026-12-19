@@ -136,14 +136,16 @@ are admitted only after guarded main-process validation confirms an existing dir
 allowed. Browse uses the native directory picker, and Reset restores automatic cwd resolution. The
 fallback affects only terminals created with no open Project.
 
-Ctrl/Cmd+` is the dedicated Terminal shortcut. It shows Terminal and selects it when another bottom
-panel is active or the panel is hidden; invoking it again while Terminal is active hides the bottom
-panel. The existing Ctrl/Cmd+J bottom-panel toggle is unchanged. While focus is inside xterm, ordinary
-editor shortcuts such as Ctrl/Cmd+P are not claimed by the workspace so shell/TUI bindings reach the
-PTY. Explicit application-level Terminal/bottom-panel shortcuts remain global. xterm selection copy is
-handled without stealing Ctrl+C interrupt: Windows/Linux Ctrl+C copies only when a selection exists and
-otherwise reaches the PTY; on macOS Cmd+C/Cmd+V retain clipboard semantics while Ctrl+C remains the
-terminal interrupt.
+`view.toggleTerminal` (default ``Mod+` ``) is the dedicated Terminal shortcut in the central
+TanStack Hotkeys registry (`docs/editor/HOTKEYS.md`). It shows Terminal and selects it when another
+bottom panel is active or the panel is hidden; invoking it again while Terminal is active hides the
+bottom panel. `view.toggleBottomPanel` (default `Mod+J`) and `window.*` commands remain the only
+other shortcuts allowed while focus is inside `[data-terminal-panel]`. All other editor shortcuts
+(such as `view.commandPalette` or `workbench.closeActiveTab`) are not claimed by the workspace so
+shell/TUI bindings reach the PTY. Both toggles can be rebound in Settings → Keyboard Shortcuts,
+while xterm selection copy and PTY interrupts remain outside the registry: Windows/Linux `Ctrl+C`
+copies only when a selection exists and otherwise reaches the PTY; on macOS `Cmd+C`/`Cmd+V` retain
+clipboard semantics while `Ctrl+C` remains the terminal interrupt.
 
 ## IPC and lifecycle
 

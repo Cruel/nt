@@ -21,6 +21,9 @@ The editor already uses:
 - TypeScript for editor/main/preload/shared code.
 - TanStack Router for renderer routing.
 - TanStack Query for async data/query orchestration where useful.
+- TanStack Hotkeys (`@tanstack/react-hotkeys@1.0.1` in renderer and direct `@tanstack/hotkeys@1.0.1`
+  for framework-agnostic shared/Electron-main matching without pulling React into main or preload);
+  see `docs/editor/HOTKEYS.md`.
 - Zustand for lightweight renderer state stores.
 - Tailwind CSS for styling.
 - shadcn-style local components under `editor/src/renderer/components/ui`.

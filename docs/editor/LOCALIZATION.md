@@ -34,7 +34,7 @@ before being considered production-quality translations.
 | --- | --- | --- | --- | --- |
 | `common` | Shared actions, booleans, generic field labels, loading text, unsaved project label | Source | Machine-unreviewed | Pseudo |
 | `menu` | Custom renderer application menu, window controls, About dialog labels | Source | Machine-unreviewed | Pseudo |
-| `settings` | Editor settings page, theme/language/window/workspace cards, code editor theme dialog | Source | Machine-unreviewed | Pseudo |
+| `settings` | Editor settings page, theme/language/window/workspace/viewport cards, Keyboard Shortcuts registry/recording/conflict UI, code editor theme dialog | Source | Machine-unreviewed | Pseudo |
 | `workspace` | Sidebar utility labels, command palette strings, bottom panel labels, basic empty states, shared Property Manager UI, Project Settings ComfyUI workflow management | Source | Machine-unreviewed | Pseudo |
 
 ## Review Checklist
@@ -80,3 +80,4 @@ reviewer should check:
 | 2026-09-30 | Localized Hotspot Focus draft/command/status copy and the shared dirty-close/apply/save dialog copy. | `pt-BR` remains machine-unreviewed; pseudo coverage remains key-compatible. |
 | 2026-10-08 | Localized unregistered Asset discovery notification, manual categories, and folder-move confirmations. | `pt-BR` remains unreviewed; pseudo coverage remains key-compatible. |
 | 2026-10-08 | Added Asset inspector Attachments, purpose selectors, sharing, previews, relinking, and move copy in the maintained locales. | `pt-BR` remains machine-unreviewed; pseudo remains a development-only check. |
+| 2026-12-19 | Added Settings → Keyboard Shortcuts categories, command labels/descriptions, validation/conflict prompts, Viewport Settings camera-preview shortcut readout, and interpolated save hints across `en-US`, `pt-BR`, and `pseudo`. | `pt-BR` remains machine-unreviewed; pseudo remains key-compatible. |

@@ -29,12 +29,30 @@ There are two communication layers:
   events.
 
 Editor-owned keyboard shortcuts use Electron's
-`webContents.before-input-event` hook rather than the preview MessageChannel.
-When a preview iframe owns focus, the main process recognizes global editor
-commands such as New, Open, Save, close/reopen tab, command palette, and panel
-toggles, prevents delivery to the preview, and forwards a semantic command over
-typed preload IPC. Normal keys and context-sensitive editing shortcuts remain
-with the focused document.
+`webContents.before-input-event` adapter (`docs/editor/HOTKEYS.md`) rather than
+the preview MessageChannel. The main process classifies the actual focused
+child frame via `classifyPreviewShortcutFrame` (`edit`, `interactive`,
+`passive-preview`, or `unrelated`) using the authenticated session origin/token
+and the `previewShortcuts` query parameter synchronized over
+`set-preview-shortcut-mode`:
+
+- **`interactive`** (Play, Layout, Dialogue, Scene, Preview mode, Settings
+  viewport demo): main returns immediately so runtime **Input Actions**,
+  `StageController`s, and RmlUi controls retain 100% keyboard ownership.
+- **`edit`** (Stage, Composition, Room Edit): main intercepts bound `window.*`
+  and modifier/function-key renderer commands and forwards semantic
+  `EditorHotkeyId` values over typed preload IPC, while unmodified keys stay
+  with the viewport input owner so RMB+`WASD/QE` Fly and `Space` pan precede
+  tool shortcuts.
+- **`passive-preview`** (visual-only Character, Material, Typography, and Model
+  Asset Inspector canvases): main intercepts bound `window.*` and modifier
+  `global`/`workbench` shortcuts without leaking unmodified keys or
+  `viewport.*` commands.
+
+Effective `viewport.*` bindings are synced in
+`StageViewportEditConfig.viewportShortcuts` so both `<StageViewportInputSurface>`
+(`hostInput: true`) and `web/widget.html` (`!hostInput`) match user overrides
+identically.
 
 Zustand remains the authoritative editor-side state. The engine owns runtime
 state needed for rendering and hit testing.
@@ -669,7 +687,9 @@ duplicate TypeScript placement model. Camera surfaces use the target raster exte
 interpolation to avoid per-frame allocation.
 A shared user preference
 stores independent Canvas2D and World3D visibility flags and shared percentage of the largest
-fitted authored-aspect rectangle, shortcut, edge and normalized offset; no Project data or absolute pixel position is persisted. The viewport settings
+fitted authored-aspect rectangle, edge and normalized offset (its toggle shortcut lives in the
+central hotkey registry as `viewport.toggleCameraPreview`); no Project data or absolute pixel
+position is persisted. The viewport settings
 demo uses the same native inset and drag control. Preview mode has no inset.
 CSS-size-stable DPR changes are genuine resize transactions: the widget keeps the same iframe,
 document, and runtime state, updates the backing buffer and host framebuffer metrics, and lets RmlUi
@@ -821,8 +841,9 @@ the captured revisions inside the native command queue. Cancel and Undo/Redo
 invalidate unsubmitted gestures synchronously; acknowledged commands follow
 normal history and Save Unit rules.
 
-The Edit mode supports native Canvas and World node manipulation. G/R/T
-select Move/Rotate/Scale; colored axis handles constrain the gesture and the
+The Edit mode supports native Canvas and World node manipulation using the
+configurable `viewport.*` bindings (default `Q`/`W`/`E`/`R`/`T`/`V`/`F`/`P`;
+see `docs/editor/HOTKEYS.md`); colored axis handles constrain the gesture and the
 Inspector receives sparse position, authored YXZ rotation, scale, or pivot values.
 Translation is world-space with inverse-parent conversion, while rotation
 composes quaternions and scale changes the authored local axes. The native
