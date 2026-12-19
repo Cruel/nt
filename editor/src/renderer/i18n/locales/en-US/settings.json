@@ -7,6 +7,8 @@
     "exportDescription": "Machine-wide export tools and default locations.",
     "navigationLabel": "Settings categories",
     "preview": "Preview",
+    "shortcuts": "Keyboard Shortcuts",
+    "shortcutsDescription": "View, search, and customize editor keyboard shortcuts.",
     "templates": "Player Templates",
     "templatesDescription": "Manage installed player templates used by platform exports.",
     "terminal": "Terminal",
@@ -242,6 +244,7 @@
     "cameraPreviewSize": "Preview size",
     "cameraPreviewShortcut": "Toggle preview shortcut",
     "cameraPreviewShortcutUnbound": "Unbound",
+    "configureShortcut": "Configure in Shortcuts",
     "title": "Viewport",
     "description": "Customize gizmos, selection outlines and picking in Canvas2D and World3D editing viewports.",
     "gizmoSize": "Gizmo size",
@@ -308,6 +311,194 @@
       "confirm": "Reset All Settings",
       "description": "This restores every editor setting category to its default values. This action cannot be undone.",
       "title": "Reset all editor settings?"
+    }
+  },
+  "shortcuts": {
+    "title": "Keyboard Shortcuts",
+    "description": "Search and customize editor shortcuts. Changes are saved to your personal editor preferences.",
+    "searchPlaceholder": "Search by command, description, category, ID, or shortcut…",
+    "searchAriaLabel": "Search keyboard shortcuts",
+    "clearSearch": "Clear shortcut search",
+    "noMatches": "No shortcuts match your search.",
+    "resetAll": "Reset all shortcuts",
+    "resetAllDialog": {
+      "title": "Reset all keyboard shortcuts?",
+      "description": "This restores every keyboard shortcut to its default binding, including built-in alternate bindings.",
+      "confirm": "Reset All Shortcuts"
+    },
+    "badges": {
+      "modified": "Modified",
+      "unbound": "Unbound",
+      "nonRebindable": "Fixed"
+    },
+    "scopes": {
+      "global": "Global",
+      "workbench": "Workbench",
+      "window": "Window",
+      "viewport-edit": "Viewport Edit"
+    },
+    "actions": {
+      "record": "Record shortcut for {{command}}",
+      "unbind": "Unbind",
+      "unbindCommand": "Unbind {{command}}",
+      "reset": "Reset",
+      "resetCommand": "Reset {{command}}",
+      "cancel": "Cancel",
+      "assignAndUnbind": "Assign & Unbind Conflicting"
+    },
+    "recording": {
+      "prompt": "Press shortcut…",
+      "held": "{{keys}} + …",
+      "hint": "Press a key combination, Backspace to unbind, or Escape to cancel."
+    },
+    "validation": {
+      "not-rebindable": "This shortcut cannot be rebound.",
+      "invalid-chord": "That key combination cannot be used as a shortcut.",
+      "modifier-only": "Include a non-modifier key with your modifier keys.",
+      "modifier-or-function-key-required": "Shortcuts in this scope require a primary modifier or a function key (F1–F24).",
+      "viewport-reserved-key": "Space and Escape are reserved in Viewport Edit mode.",
+      "whitespace": "Whitespace keys cannot be used as shortcuts.",
+      "alt-graph": "That AltGr key combination cannot be recorded.",
+      "missing-code": "That key press could not be identified."
+    },
+    "notes": {
+      "viewportFlyOverlap": "Note: While holding right-mouse in a 3D viewport, W/A/S/D/Q/E control Fly movement before viewport shortcuts."
+    },
+    "conflict": {
+      "message": "{{shortcut}} is already assigned to {{commands}}."
+    },
+    "categories": {
+      "file": "File",
+      "edit": "Edit",
+      "view": "View & Workbench",
+      "window": "Window",
+      "viewport": "Viewport Edit"
+    },
+    "commands": {
+      "file": {
+        "new": {
+          "label": "New Project",
+          "description": "Create a new NovelTea project."
+        },
+        "open": {
+          "label": "Open Project",
+          "description": "Open an existing NovelTea project."
+        },
+        "save": {
+          "label": "Save",
+          "description": "Save the active editor or document."
+        },
+        "saveAll": {
+          "label": "Save All",
+          "description": "Save all modified editors and project files."
+        },
+        "saveAs": {
+          "label": "Save Project As",
+          "description": "Save a copy of the current project to a new location."
+        }
+      },
+      "edit": {
+        "undo": {
+          "label": "Undo",
+          "description": "Undo the last project or active canvas action."
+        },
+        "redo": {
+          "label": "Redo",
+          "description": "Redo the last undone project or active canvas action."
+        }
+      },
+      "workbench": {
+        "closeActiveTab": {
+          "label": "Close Active Tab",
+          "description": "Close the currently focused workbench tab."
+        },
+        "reopenClosedTab": {
+          "label": "Reopen Closed Tab",
+          "description": "Reopen the most recently closed workbench tab."
+        }
+      },
+      "view": {
+        "commandPalette": {
+          "label": "Command Palette",
+          "description": "Open the quick command and navigation palette."
+        },
+        "toggleBottomPanel": {
+          "label": "Toggle Bottom Panel",
+          "description": "Show or hide the bottom workbench panel."
+        },
+        "toggleTerminal": {
+          "label": "Toggle Terminal",
+          "description": "Show, focus, or hide the embedded terminal."
+        },
+        "toggleSidebar": {
+          "label": "Toggle Sidebar",
+          "description": "Show or hide the primary navigation sidebar."
+        },
+        "togglePreview": {
+          "label": "Toggle Preview",
+          "description": "Show or hide the active editor preview pane."
+        }
+      },
+      "window": {
+        "toggleFullscreen": {
+          "label": "Toggle Fullscreen",
+          "description": "Enter or exit fullscreen window mode."
+        },
+        "toggleDevTools": {
+          "label": "Toggle Developer Tools",
+          "description": "Open or close Chromium Developer Tools."
+        },
+        "zoomIn": {
+          "label": "Zoom In",
+          "description": "Increase the editor interface zoom level."
+        },
+        "zoomOut": {
+          "label": "Zoom Out",
+          "description": "Decrease the editor interface zoom level."
+        },
+        "resetZoom": {
+          "label": "Reset Zoom",
+          "description": "Reset the editor interface zoom level to 100%."
+        }
+      },
+      "viewport": {
+        "select": {
+          "label": "Select / Transform Tool",
+          "description": "Switch the viewport gizmo to the combined select and transform tool."
+        },
+        "move": {
+          "label": "Move Tool",
+          "description": "Switch the viewport gizmo to translate mode."
+        },
+        "rotate": {
+          "label": "Rotate Tool",
+          "description": "Switch the viewport gizmo to rotate mode."
+        },
+        "scale": {
+          "label": "Scale Tool",
+          "description": "Switch the viewport gizmo to scale mode."
+        },
+        "orientation": {
+          "label": "Toggle Gizmo Orientation",
+          "description": "Toggle between World and Local gizmo orientation."
+        },
+        "pivot": {
+          "label": "Toggle Pivot Editing",
+          "description": "Toggle pivot editing mode in Canvas2D viewports."
+        },
+        "frame": {
+          "label": "Frame Selection",
+          "description": "Focus the viewport camera on the current selection."
+        },
+        "cancel": {
+          "label": "Cancel / Clear Selection",
+          "description": "Cancel an active viewport drag or clear the current selection."
+        },
+        "toggleCameraPreview": {
+          "label": "Toggle Camera Preview",
+          "description": "Show or hide the picture-in-picture camera preview in edit viewports."
+        }
+      }
     }
   },
   "theme": {

@@ -2,6 +2,12 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { WorldViewportSettings } from '@/components/WorldViewportSettings';
 import { usePreferencesStore } from '@/stores/preferences-store';
+import { buildSettingsTab } from '@/workbench/editor-registry';
+import {
+  bindWorkbenchNavigationOpenTab,
+  clearWorkbenchRevealTargets,
+  consumeWorkbenchRevealTarget,
+} from '@/workbench/workbench-navigation';
 import { DEFAULT_CAMERA_PREVIEW } from '../../shared/camera-preview-preferences';
 
 vi.mock('@/preview/BuiltinViewportPreview', () => ({
@@ -28,6 +34,8 @@ afterEach(() => {
   usePreferencesStore.getState().resetWorldViewportStyle();
   usePreferencesStore.getState().resetCanvasViewportStyle();
   usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
+  usePreferencesStore.getState().resetAllHotkeys();
+  clearWorkbenchRevealTargets();
 });
 
 it('temporarily reveals the actual hit-region overlay on tolerance changes without toggling the persistent diagnostic', async () => {
@@ -165,4 +173,19 @@ it('stores camera inset visibility per space and shares size while displaying th
   });
   fireEvent.click(screen.getByRole('button', { name: 'World3D' }));
   expect(screen.getByRole('checkbox', { name: 'Show camera preview' })).toBeChecked();
+});
+
+it('navigates to Settings → Keyboard Shortcuts focused on viewport.toggleCameraPreview', () => {
+  const openTab = vi.fn();
+  bindWorkbenchNavigationOpenTab(openTab);
+  render(<WorldViewportSettings />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Configure in Shortcuts' }));
+
+  expect(openTab).toHaveBeenCalledWith(buildSettingsTab(), undefined);
+  expect(consumeWorkbenchRevealTarget(buildSettingsTab())).toMatchObject({
+    id: 'settings.shortcuts.viewport.toggleCameraPreview',
+    focus: true,
+    flash: true,
+  });
 });

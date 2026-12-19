@@ -277,6 +277,21 @@ describe('SettingsPage code editor theme selector', () => {
       'page',
     );
     expect(screen.getByRole('slider', { name: 'Gizmo size' })).toBeInTheDocument();
+    act(() => {
+      invokeWorkbenchTargetHandler('tab:settings', {
+        id: 'settings.shortcuts.viewport.toggleCameraPreview',
+        requestId: 3,
+      });
+    });
+    expect(screen.getByRole('button', { name: 'Keyboard Shortcuts' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(
+      document.querySelector(
+        '[data-workbench-anchor="settings.shortcuts.viewport.toggleCameraPreview"]',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('edits bounded Terminal preferences and validates typed fallback directories', async () => {
@@ -387,6 +402,9 @@ describe('SettingsPage code editor theme selector', () => {
       developerMode: true,
       previewFpsCap: 30,
       editorPreviewLayout: 'horizontal',
+      hotkeys: {
+        'file.save': 'Mod+Alt+S',
+      },
       terminal: {
         fontFamily: 'Fira Code',
         fontSize: 18,
@@ -421,6 +439,7 @@ describe('SettingsPage code editor theme selector', () => {
         previewFpsCap: 0,
         previewDisplay: { mode: 'project' },
         editorPreviewLayout: 'automatic',
+        hotkeys: {},
         terminal: {
           fontFamily: 'JetBrains Mono, monospace',
           fontSize: 13,

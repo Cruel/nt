@@ -11,7 +11,10 @@ import {
   DEFAULT_CAMERA_PREVIEW,
 } from '../../shared/camera-preview-preferences';
 import { resolvePrimaryEditorHotkey } from '../../shared/editor-hotkeys';
-import { detectPlatform, formatForDisplay } from '@tanstack/hotkeys';
+import { detectPlatform } from '@tanstack/hotkeys';
+import { useDefaultHotkeysOptions, useFormatForDisplay } from '@tanstack/react-hotkeys';
+import { buildSettingsTab } from '@/workbench/editor-registry';
+import { navigateToWorkbenchTarget } from '@/workbench/workbench-navigation';
 import { formatNumber } from '@/i18n/formatting';
 import {
   WORLD_VIEWPORT_STYLE_RANGES,
@@ -25,7 +28,8 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
   const cameraPreview = usePreferencesStore((s) => s.cameraPreview);
   const setCameraPreview = usePreferencesStore((s) => s.setCameraPreview);
   const hotkeyOverrides = usePreferencesStore((s) => s.hotkeys);
-  const hotkeyPlatform = detectPlatform();
+  const formatForDisplay = useFormatForDisplay();
+  const hotkeyPlatform = useDefaultHotkeysOptions().platform ?? detectPlatform();
   const cameraPreviewShortcutChord = resolvePrimaryEditorHotkey(
     'viewport.toggleCameraPreview',
     hotkeyOverrides,
@@ -222,13 +226,32 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
                   className="w-full accent-primary"
                 />
               </label>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>{t('viewport.cameraPreviewShortcut')}</span>
-                <kbd className="rounded border bg-muted px-2 py-0.5 font-mono text-[11px]">
-                  {cameraPreviewShortcutChord
-                    ? formatForDisplay(cameraPreviewShortcutChord, { platform: hotkeyPlatform })
-                    : t('viewport.cameraPreviewShortcutUnbound')}
-                </kbd>
+                <div className="flex items-center gap-1.5">
+                  <kbd className="rounded border bg-muted px-2 py-0.5 font-mono text-[11px]">
+                    {cameraPreviewShortcutChord
+                      ? formatForDisplay(cameraPreviewShortcutChord)
+                      : t('viewport.cameraPreviewShortcutUnbound')}
+                  </kbd>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      navigateToWorkbenchTarget({
+                        tab: buildSettingsTab(),
+                        target: {
+                          id: 'settings.shortcuts.viewport.toggleCameraPreview',
+                          focus: true,
+                          flash: true,
+                        },
+                      })
+                    }
+                  >
+                    {t('viewport.configureShortcut')}
+                  </Button>
+                </div>
               </div>
             </fieldset>
             {slider('gizmoSize', 1, 1, ' px')}

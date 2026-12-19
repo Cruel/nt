@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { PageHeader } from '@/components/page-header';
+import { KeyboardShortcutsSettings } from '@/components/KeyboardShortcutsSettings';
 import { WorldViewportSettings } from '@/components/WorldViewportSettings';
 import {
   CategorizedEditorLayout,
@@ -63,6 +64,7 @@ import {
   Code2,
   FolderKanban,
   FolderOpen,
+  Keyboard,
   Monitor,
   Moon,
   PackageOpen,
@@ -107,6 +109,7 @@ export type EditorSettingsCategory =
   | 'appearance'
   | 'window'
   | 'workspace'
+  | 'shortcuts'
   | 'terminal'
   | 'preview'
   | 'viewport3d'
@@ -123,6 +126,8 @@ function editorSettingsCategoryForTarget(targetId: string): EditorSettingsCatego
     return 'appearance';
   if (targetId.startsWith('settings.window')) return 'window';
   if (targetId.startsWith('settings.workspace')) return 'workspace';
+  if (targetId === 'settings.shortcuts' || targetId.startsWith('settings.shortcuts.'))
+    return 'shortcuts';
   if (targetId.startsWith('settings.terminal')) return 'terminal';
   if (targetId.startsWith('settings.preview')) return 'preview';
   if (targetId.startsWith('settings.viewport3d')) return 'viewport3d';
@@ -554,6 +559,12 @@ export function SettingsPage({
       label: t('settings:categories.workspace'),
       description: t('settings:workspace.description'),
       icon: FolderKanban,
+    },
+    {
+      id: 'shortcuts',
+      label: t('settings:categories.shortcuts'),
+      description: t('settings:categories.shortcutsDescription'),
+      icon: Keyboard,
     },
     {
       id: 'terminal',
@@ -1715,6 +1726,8 @@ export function SettingsPage({
           </CardContent>
         </Card>
       ) : null}
+
+      {activeCategory === 'shortcuts' ? <KeyboardShortcutsSettings /> : null}
 
       {activeCategory === 'viewport3d' ? <WorldViewportSettings /> : null}
       {activeCategory === 'export' ? (

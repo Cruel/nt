@@ -7,6 +7,8 @@
     "exportDescription": "Ferramentas de exportação da máquina e locais padrão.",
     "navigationLabel": "Categorias de configurações",
     "preview": "Pré-visualização",
+    "shortcuts": "Atalhos de teclado",
+    "shortcutsDescription": "Veja, pesquise e personalize os atalhos de teclado do editor.",
     "templates": "Templates do player",
     "templatesDescription": "Gerencie os templates de player instalados usados pelas exportações de plataforma.",
     "terminal": "Terminal",
@@ -242,6 +244,7 @@
     "cameraPreviewSize": "Tamanho da prévia",
     "cameraPreviewShortcut": "Atalho da prévia",
     "cameraPreviewShortcutUnbound": "Sem atalho",
+    "configureShortcut": "Configurar em Atalhos",
     "title": "Viewport",
     "description": "Personalize gizmos, contornos de seleção e interação nas viewports de edição Canvas2D e World3D.",
     "gizmoSize": "Tamanho do gizmo",
@@ -308,6 +311,194 @@
       "confirm": "Redefinir todas",
       "description": "Isso restaura todas as categorias de configurações do editor aos valores padrão. Esta ação não pode ser desfeita.",
       "title": "Redefinir todas as configurações do editor?"
+    }
+  },
+  "shortcuts": {
+    "title": "Atalhos de teclado",
+    "description": "Pesquise e personalize os atalhos do editor. As alterações são salvas nas suas preferências pessoais do editor.",
+    "searchPlaceholder": "Pesquisar por comando, descrição, categoria, ID ou atalho…",
+    "searchAriaLabel": "Pesquisar atalhos de teclado",
+    "clearSearch": "Limpar pesquisa de atalhos",
+    "noMatches": "Nenhum atalho corresponde à sua pesquisa.",
+    "resetAll": "Redefinir todos os atalhos",
+    "resetAllDialog": {
+      "title": "Redefinir todos os atalhos de teclado?",
+      "description": "Isso restaura todos os atalhos de teclado aos valores padrão, incluindo os atalhos alternativos integrados.",
+      "confirm": "Redefinir todos os atalhos"
+    },
+    "badges": {
+      "modified": "Modificado",
+      "unbound": "Sem atalho",
+      "nonRebindable": "Fixo"
+    },
+    "scopes": {
+      "global": "Global",
+      "workbench": "Bancada",
+      "window": "Janela",
+      "viewport-edit": "Edição de viewport"
+    },
+    "actions": {
+      "record": "Gravar atalho para {{command}}",
+      "unbind": "Remover",
+      "unbindCommand": "Remover atalho de {{command}}",
+      "reset": "Redefinir",
+      "resetCommand": "Redefinir {{command}}",
+      "cancel": "Cancelar",
+      "assignAndUnbind": "Atribuir e desvincular conflitantes"
+    },
+    "recording": {
+      "prompt": "Pressione um atalho…",
+      "held": "{{keys}} + …",
+      "hint": "Pressione uma combinação de teclas, Backspace para remover ou Escape para cancelar."
+    },
+    "validation": {
+      "not-rebindable": "Este atalho não pode ser alterado.",
+      "invalid-chord": "Essa combinação de teclas não pode ser usada como atalho.",
+      "modifier-only": "Inclua uma tecla que não seja modificadora junto aos modificadores.",
+      "modifier-or-function-key-required": "Atalhos neste escopo exigem um modificador principal ou uma tecla de função (F1–F24).",
+      "viewport-reserved-key": "Espaço e Escape são reservados no modo de edição de viewport.",
+      "whitespace": "Teclas de espaço em branco não podem ser usadas como atalhos.",
+      "alt-graph": "Essa combinação com AltGr não pode ser gravada.",
+      "missing-code": "Não foi possível identificar essa tecla pressionada."
+    },
+    "notes": {
+      "viewportFlyOverlap": "Observação: ao manter o botão direito pressionado em uma viewport 3D, W/A/S/D/Q/E controlam o movimento Fly antes dos atalhos da viewport."
+    },
+    "conflict": {
+      "message": "{{shortcut}} já está atribuído a {{commands}}."
+    },
+    "categories": {
+      "file": "Arquivo",
+      "edit": "Editar",
+      "view": "Visualização e bancada",
+      "window": "Janela",
+      "viewport": "Edição de viewport"
+    },
+    "commands": {
+      "file": {
+        "new": {
+          "label": "Novo projeto",
+          "description": "Criar um novo projeto NovelTea."
+        },
+        "open": {
+          "label": "Abrir projeto",
+          "description": "Abrir um projeto NovelTea existente."
+        },
+        "save": {
+          "label": "Salvar",
+          "description": "Salvar o editor ou documento ativo."
+        },
+        "saveAll": {
+          "label": "Salvar tudo",
+          "description": "Salvar todos os editores e arquivos de projeto modificados."
+        },
+        "saveAs": {
+          "label": "Salvar projeto como",
+          "description": "Salvar uma cópia do projeto atual em um novo local."
+        }
+      },
+      "edit": {
+        "undo": {
+          "label": "Desfazer",
+          "description": "Desfazer a última ação do projeto ou da tela ativa."
+        },
+        "redo": {
+          "label": "Refazer",
+          "description": "Refazer a última ação desfeita do projeto ou da tela ativa."
+        }
+      },
+      "workbench": {
+        "closeActiveTab": {
+          "label": "Fechar aba ativa",
+          "description": "Fechar a aba da bancada atualmente em foco."
+        },
+        "reopenClosedTab": {
+          "label": "Reabrir aba fechada",
+          "description": "Reabrir a aba da bancada fechada mais recentemente."
+        }
+      },
+      "view": {
+        "commandPalette": {
+          "label": "Paleta de comandos",
+          "description": "Abrir a paleta rápida de comandos e navegação."
+        },
+        "toggleBottomPanel": {
+          "label": "Alternar painel inferior",
+          "description": "Mostrar ou ocultar o painel inferior da bancada."
+        },
+        "toggleTerminal": {
+          "label": "Alternar terminal",
+          "description": "Mostrar, focar ou ocultar o terminal integrado."
+        },
+        "toggleSidebar": {
+          "label": "Alternar barra lateral",
+          "description": "Mostrar ou ocultar a barra lateral de navegação principal."
+        },
+        "togglePreview": {
+          "label": "Alternar pré-visualização",
+          "description": "Mostrar ou ocultar o painel de pré-visualização do editor ativo."
+        }
+      },
+      "window": {
+        "toggleFullscreen": {
+          "label": "Alternar tela cheia",
+          "description": "Entrar ou sair do modo de janela em tela cheia."
+        },
+        "toggleDevTools": {
+          "label": "Alternar ferramentas de desenvolvedor",
+          "description": "Abrir ou fechar as ferramentas de desenvolvedor do Chromium."
+        },
+        "zoomIn": {
+          "label": "Aumentar zoom",
+          "description": "Aumentar o nível de zoom da interface do editor."
+        },
+        "zoomOut": {
+          "label": "Diminuir zoom",
+          "description": "Diminuir o nível de zoom da interface do editor."
+        },
+        "resetZoom": {
+          "label": "Redefinir zoom",
+          "description": "Redefinir o nível de zoom da interface do editor para 100%."
+        }
+      },
+      "viewport": {
+        "select": {
+          "label": "Ferramenta Selecionar / Transformar",
+          "description": "Alternar o gizmo da viewport para a ferramenta combinada de seleção e transformação."
+        },
+        "move": {
+          "label": "Ferramenta Mover",
+          "description": "Alternar o gizmo da viewport para o modo de translação."
+        },
+        "rotate": {
+          "label": "Ferramenta Girar",
+          "description": "Alternar o gizmo da viewport para o modo de rotação."
+        },
+        "scale": {
+          "label": "Ferramenta Escala",
+          "description": "Alternar o gizmo da viewport para o modo de escala."
+        },
+        "orientation": {
+          "label": "Alternar orientação do gizmo",
+          "description": "Alternar entre orientação de gizmo Mundo e Local."
+        },
+        "pivot": {
+          "label": "Alternar edição de pivô",
+          "description": "Alternar o modo de edição de pivô em viewports Canvas2D."
+        },
+        "frame": {
+          "label": "Enquadrar seleção",
+          "description": "Focar a câmera da viewport na seleção atual."
+        },
+        "cancel": {
+          "label": "Cancelar / Limpar seleção",
+          "description": "Cancelar um arrasto ativo da viewport ou limpar a seleção atual."
+        },
+        "toggleCameraPreview": {
+          "label": "Alternar prévia da câmera",
+          "description": "Mostrar ou ocultar a prévia picture-in-picture da câmera nas viewports de edição."
+        }
+      }
     }
   },
   "theme": {

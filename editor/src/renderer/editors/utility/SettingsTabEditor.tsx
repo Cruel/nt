@@ -23,9 +23,12 @@ function isEditorSettingsCategory(value: unknown): value is EditorSettingsCatego
     value === 'appearance' ||
     value === 'window' ||
     value === 'workspace' ||
+    value === 'shortcuts' ||
+    value === 'terminal' ||
     value === 'preview' ||
     value === 'viewport3d' ||
     value === 'export' ||
+    value === 'templates' ||
     value === 'comfyui'
   );
 }
