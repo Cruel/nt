@@ -1,3 +1,4 @@
+import { EditorHotkeysProvider } from '@/hotkeys/EditorHotkeysProvider';
 import { useEffect } from 'react';
 import { Outlet, createRootRoute } from '@tanstack/react-router';
 import { AppShell } from '@/components/app-shell';
@@ -77,9 +78,11 @@ function RootLayout() {
   }, [activeTabTitle, project]);
 
   return (
-    <AppShell>
-      <Outlet />
-    </AppShell>
+    <EditorHotkeysProvider>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </EditorHotkeysProvider>
   );
 }
 

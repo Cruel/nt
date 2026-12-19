@@ -119,14 +119,11 @@ import { CommandPaletteDialog } from '@/workspace/CommandPaletteDialog';
 import { ImageThumbnailPrewarmCoordinator } from '@/workspace/image-thumbnail-prewarm';
 import { useRecentProjectsStore } from '@/workspace/recent-projects-store';
 import {
-  dispatchWorkspaceToolbarCommand,
   WORKSPACE_TOOLBAR_COMMAND_EVENT,
   WORKSPACE_SAVE_SETTLED_EVENT,
   beginProjectOpenRequest,
   type WorkspaceToolbarCommandDetail,
 } from '@/workspace/workspace-toolbar-events';
-import { toggleTabPreview } from '@/workbench/preview-visibility-command';
-import { cameraPreviewVisibilityKey } from '../../shared/camera-preview-preferences';
 import { createFileRoute } from '@tanstack/react-router';
 import { LoaderCircle, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -273,18 +270,6 @@ function projectOpenDiagnosticDetails(diagnostics: readonly ToolDiagnostic[]) {
   }
   return details;
 }
-
-const nonTextInputTypes = new Set([
-  'range',
-  'checkbox',
-  'radio',
-  'button',
-  'submit',
-  'reset',
-  'color',
-  'file',
-  'image',
-]);
 
 export function WorkspacePage() {
   const { t } = useTranslation('workspace');
@@ -1838,110 +1823,6 @@ export function WorkspacePage() {
     }),
   );
 
-  function toggleTerminalPanel() {
-    const bottomPanel = useBottomPanelStore.getState();
-    if (bottomPanel.visible && bottomPanel.activePanelId === 'terminal') {
-      setBottomPanelVisible(false);
-      return;
-    }
-    bottomPanel.setActivePanelId('terminal');
-    setBottomPanelVisible(true);
-  }
-
-  useEffect(() =>
-    window.noveltea.onEditorShortcut((command) => {
-      switch (command) {
-        case 'file.new':
-          dispatchWorkspaceToolbarCommand(
-            authoringProjectForEditor(useProjectStore.getState().document)
-              ? 'new-entity'
-              : 'new-project',
-          );
-          break;
-        case 'file.open':
-          dispatchWorkspaceToolbarCommand('open-project');
-          break;
-        case 'file.save':
-          dispatchWorkspaceToolbarCommand('save');
-          break;
-        case 'file.saveAll':
-          dispatchWorkspaceToolbarCommand('save-all');
-          break;
-        case 'file.saveAs':
-          dispatchWorkspaceToolbarCommand('save-as');
-          break;
-        case 'workbench.closeActiveTab':
-          dispatchWorkspaceToolbarCommand('close-active-tab');
-          break;
-        case 'workbench.reopenClosedTab':
-          dispatchWorkspaceToolbarCommand('reopen-closed-tab');
-          break;
-        case 'view.commandPalette':
-          dispatchWorkspaceToolbarCommand('command-palette');
-          break;
-        case 'view.toggleBottomPanel':
-          dispatchWorkspaceToolbarCommand('toggle-bottom-panel');
-          break;
-        case 'view.toggleTerminal':
-          toggleTerminalPanel();
-          break;
-        case 'view.togglePreview': {
-          const workbench = useWorkbenchStore.getState();
-          const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
-          const activeTab = tabId ? workbench.tabsById[tabId] : undefined;
-          if (activeTab) toggleTabPreview(activeTab);
-          break;
-        }
-        case 'edit.undo':
-          void undoProjectCommand();
-          break;
-        case 'edit.redo':
-          void redoProjectCommand();
-          break;
-        case 'viewport.select':
-        case 'viewport.move':
-        case 'viewport.rotate':
-        case 'viewport.scale':
-        case 'viewport.orientation':
-        case 'viewport.pivot':
-        case 'viewport.frame':
-        case 'viewport.cancel': {
-          const workbench = useWorkbenchStore.getState();
-          const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
-          if (tabId && workbench.tabsById[tabId]?.editorType === 'stage-detail') {
-            window.dispatchEvent(
-              new CustomEvent('noveltea:stage-tool', {
-                detail: { tabId, tool: command.slice('viewport.'.length) },
-              }),
-            );
-          }
-          break;
-        }
-        case 'viewport.toggleCameraPreview': {
-          const workbench = useWorkbenchStore.getState();
-          const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
-          const activeTab = tabId ? workbench.tabsById[tabId] : undefined;
-          const currentProject = authoringProjectForEditor(useProjectStore.getState().document);
-          const stageSpace =
-            activeTab?.resource?.collection === 'stages' && activeTab.resource.entityId
-              ? currentProject?.stages?.[activeTab.resource.entityId]?.data.space
-              : undefined;
-          const visibility = cameraPreviewVisibilityKey(stageSpace);
-          const prefs = usePreferencesStore.getState();
-          prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
-          break;
-        }
-        case 'view.toggleSidebar':
-        case 'window.toggleFullscreen':
-        case 'window.toggleDevTools':
-        case 'window.zoomIn':
-        case 'window.zoomOut':
-        case 'window.resetZoom':
-          break;
-      }
-    }),
-  );
-
   function publishSaveResult(result: ProjectSaveCoordinatorResult, label: string) {
     const latestProject = useProjectStore.getState().document;
     // A rejected Save is an operation result, not a new validation revision.
@@ -2299,80 +2180,6 @@ export function WorkspacePage() {
       detail: result,
     });
   }
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented) return;
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      if (event.key === '`') {
-        event.preventDefault();
-        toggleTerminalPanel();
-        return;
-      }
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const insideTerminal = !!target?.closest('[data-terminal-panel]');
-      if (insideTerminal) return;
-      if (event.key.toLowerCase() === 'n') {
-        event.preventDefault();
-        if (authoringProjectForEditor(useProjectStore.getState().document)) {
-          window.dispatchEvent(
-            new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'new-entity' }),
-          );
-        } else {
-          void openNewProjectDialog();
-        }
-      } else if (event.key.toLowerCase() === 'o' && !event.shiftKey) {
-        event.preventDefault();
-        void openProject();
-      } else if (event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        if (event.shiftKey) void saveProjectCopy();
-        else void saveActiveProjectUnit();
-      } else if (event.key.toLowerCase() === 'w') {
-        const workbench = useWorkbenchStore.getState();
-        const group = workbench.groupsById[workbench.activeGroupId];
-        const tabId = group?.activeTabId;
-        if (group && tabId) {
-          event.preventDefault();
-          useCloseGuardStore.getState().requestCloseTab(group.id, tabId);
-        }
-      } else if (event.shiftKey && event.key.toLowerCase() === 't') {
-        event.preventDefault();
-        useWorkbenchStore.getState().reopenLastClosedTab();
-      } else if (event.key.toLowerCase() === 'p') {
-        event.preventDefault();
-        setCommandPaletteOpen(true);
-      }
-      const isTextInput =
-        !!target &&
-        (target.tagName === 'TEXTAREA' ||
-          target.isContentEditable ||
-          (target.tagName === 'INPUT' &&
-            !nonTextInputTypes.has(((target as HTMLInputElement).type || 'text').toLowerCase())));
-      if (isTextInput) return;
-      if (event.key.toLowerCase() === 'z') {
-        event.preventDefault();
-        if (event.shiftKey) void redoProjectCommand();
-        else void undoProjectCommand();
-      } else if (event.key.toLowerCase() === 'y') {
-        event.preventDefault();
-        void redoProjectCommand();
-      }
-    }
-    function onBottomPanelShortcutCapture(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'j')
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      setBottomPanelVisible(!useBottomPanelStore.getState().visible);
-    }
-    window.addEventListener('keydown', onBottomPanelShortcutCapture, true);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onBottomPanelShortcutCapture, true);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  });
 
   useEffect(() => {
     const latest = commandHistory.entries[commandHistory.cursor];

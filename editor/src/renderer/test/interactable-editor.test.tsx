@@ -1,3 +1,5 @@
+import { dispatchEditorHotkey } from '@/hotkeys/editor-hotkey-dispatcher';
+import { useWorkbenchStore } from '@/workbench/workbench-store';
 import {
   admitNativeRendererCommandFixture,
   holdFirstNativeProjectPatch,
@@ -211,12 +213,25 @@ describe('InteractableEditor', () => {
         session.interactableVisual!.maskSources,
       ),
     ).toBeNull();
-    act(() => focus.undo(tab.id));
+    const previousWorkbench = useWorkbenchStore.getState();
+    const groupId = previousWorkbench.activeGroupId;
+    useWorkbenchStore.setState({
+      groupsById: {
+        ...previousWorkbench.groupsById,
+        [groupId]: { ...previousWorkbench.groupsById[groupId]!, activeTabId: tab.id },
+      },
+    });
+    act(() => {
+      expect(dispatchEditorHotkey('edit.undo')).toBe(true);
+    });
     expect(
       useHotspotFocusStore.getState().sessionsByTabId[tab.id]?.history.present[0]
         ?.interactableRegion?.hitTolerance,
     ).toBeUndefined();
-    act(() => focus.redo(tab.id));
+    act(() => {
+      expect(dispatchEditorHotkey('edit.redo')).toBe(true);
+    });
+    useWorkbenchStore.setState({ groupsById: previousWorkbench.groupsById });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() =>
       expect(useHotspotFocusStore.getState().sessionsByTabId[tab.id]).toBeUndefined(),
