@@ -394,6 +394,17 @@ describe('resolveElectronMainHotkeyAction', () => {
       }),
     ).toBeNull();
 
+    expect(
+      resolveElectronMainHotkeyAction({
+        input: input({ key: 'm', code: 'KeyM', control: true, alt: true }),
+        childFrame: true,
+        frameMode: 'edit',
+        overrides: { 'viewport.move': 'Mod+Alt+M' },
+        recording: false,
+        platform: 'linux',
+      }),
+    ).toBeNull();
+
     // Passive preview forwards global/workbench modifier shortcuts and window shortcuts.
     expect(
       resolveElectronMainHotkeyAction({
@@ -418,7 +429,7 @@ describe('resolveElectronMainHotkeyAction', () => {
       }),
     ).toBeNull();
 
-    // Passive preview still allows function-key window shortcuts (e.g. F11).
+    // Passive preview does not forward unmodified function keys.
     expect(
       resolveElectronMainHotkeyAction({
         input: input({ key: 'F11', code: 'F11' }),
@@ -428,6 +439,6 @@ describe('resolveElectronMainHotkeyAction', () => {
         recording: false,
         platform: 'linux',
       }),
-    ).toEqual({ kind: 'window', id: 'window.toggleFullscreen', execute: true });
+    ).toBeNull();
   });
 });

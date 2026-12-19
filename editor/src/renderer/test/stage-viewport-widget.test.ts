@@ -1,3 +1,4 @@
+import { effectiveViewportShortcutBindings } from '../../shared/preview-protocol';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -122,6 +123,7 @@ function harness(previewMode = 'stage') {
       recordId: 'hall',
       revision: 'sha256:' + 'a'.repeat(64),
       nodePath: ['sprite'],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       hostInput,
     });
   return {
@@ -148,6 +150,7 @@ describe('Stage viewport widget gesture transport', () => {
       recordId: 'hall',
       revision: 'sha256:' + 'a'.repeat(64),
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       selectionPath: [],
       tool: 'select',
       pickOnly: true,
@@ -181,6 +184,7 @@ describe('Stage viewport widget gesture transport', () => {
       revision,
       ownerKind: 'room-preview',
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       tool: 'select',
       hostInput: true,
       roomSemantics: true,
@@ -194,6 +198,7 @@ describe('Stage viewport widget gesture transport', () => {
       revision,
       ownerKind: 'room-preview',
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       tool: 'select',
       hostInput: true,
     };
@@ -248,6 +253,7 @@ describe('Stage viewport widget gesture transport', () => {
       revision: 'sha256:' + 'a'.repeat(64),
       ownerKind: 'room-preview',
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       tool: 'select',
       hostInput: true,
     };
@@ -302,6 +308,7 @@ describe('Stage viewport widget gesture transport', () => {
       revision: 'sha256:' + 'a'.repeat(64),
       ownerKind: 'room-preview',
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       tool: 'select',
       hostInput: true,
     };
@@ -377,6 +384,7 @@ describe('Stage viewport widget gesture transport', () => {
       recordId: 'hall',
       revision: 'sha256:' + 'a'.repeat(64),
       nodePath: ['sprite'],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       space: 'world-3d',
       tool: 'rotate',
       orientation: 'world',
@@ -403,6 +411,7 @@ describe('Stage viewport widget gesture transport', () => {
       recordId: 'hall',
       revision: 'sha256:' + 'a'.repeat(64),
       nodePath: ['sprite'],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       selectionPaths: [['other'], ['sprite']],
       space: 'world-3d',
       tool: 'rotate',
@@ -1414,7 +1423,13 @@ describe('Stage viewport widget gesture transport', () => {
       'previewShortcuts=passive-preview',
     );
 
-    // Entering Stage Edit switches URL to previewShortcuts=edit and validates synced descriptors.
+    // Explicit host ownership switches to edit; configuration alone cannot change ownership.
+    api.applyPreviewShortcutMode({
+      version: 1,
+      type: 'set-preview-shortcut-mode',
+      requestId: 'edit',
+      mode: 'edit',
+    });
     api.setStageEditConfiguration({
       configurationId: 'cfg-shortcuts',
       routeId: 'lease-shortcuts',
@@ -1479,7 +1494,13 @@ describe('Stage viewport widget gesture transport', () => {
     expect(ccall.mock.calls[0]?.[0]).toBe('noveltea_viewport_camera');
     expect((ccall.mock.calls[0]?.[3] as unknown[] | undefined)?.[0]).toBe('frame');
 
-    // Leaving Stage Edit restores the underlying passive-preview mode.
+    // Host mode changes take precedence even while an old edit configuration exists.
+    api.applyPreviewShortcutMode({
+      version: 1,
+      type: 'set-preview-shortcut-mode',
+      requestId: 'passive',
+      mode: 'passive-preview',
+    });
     api.setStageEditConfiguration(null);
     expect(String(replaceState.mock.calls.at(-1)?.[2])).toContain(
       'previewShortcuts=passive-preview',

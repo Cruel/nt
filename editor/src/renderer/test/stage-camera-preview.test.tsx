@@ -1,3 +1,4 @@
+import { effectiveViewportShortcutBindings } from '../../shared/preview-protocol';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { StageViewportInputSurface } from '@/preview/StageViewportInputSurface';
@@ -34,6 +35,7 @@ it('forwards ordinary input and persists native preference reports without echoi
     recordId: 'stage',
     revision: 'sha256:' + 'a'.repeat(64),
     nodePath: [],
+    viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
     hostInput: true,
     space: 'world-3d',
   };

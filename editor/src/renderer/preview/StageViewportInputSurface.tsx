@@ -15,12 +15,7 @@ import {
 } from '../../shared/camera-preview-preferences';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { StageViewportReadoutBadge } from './StageViewportReadoutBadge';
-import {
-  matchesEditorHotkeyEvent,
-  VIEWPORT_HOTKEY_IDS,
-  type ViewportHotkeyId,
-} from '../../shared/editor-hotkeys';
-import { detectPlatform } from '@tanstack/hotkeys';
+import { VIEWPORT_HOTKEY_IDS, type ViewportHotkeyId } from '../../shared/editor-hotkeys';
 
 // Never reuse an epoch across remounts of a retained iframe/lease.
 let hoverSequence = 0;
@@ -403,11 +398,27 @@ export function StageViewportInputSurface({
       const key = event.key.toLowerCase();
       if (event.isComposing) return;
       const current = currentConfiguration();
+      if (!current) return;
       if (current?.ownerKind === 'room-preview') {
-        if (key === 'escape') {
+        if (
+          key === 'escape' &&
+          pointer &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !event.shiftKey
+        ) {
           stop(event);
-          if (pointer) cancel();
-          else send({ kind: 'clear-selection' });
+          cancel();
+        } else if (
+          shortcutsEnabledRef.current &&
+          !event.repeat &&
+          current.viewportShortcuts['viewport.cancel'].some((binding) =>
+            matchesStageViewportShortcutBinding(event, binding),
+          )
+        ) {
+          stop(event);
+          send({ kind: 'clear-selection' });
         }
         return;
       }
@@ -430,22 +441,19 @@ export function StageViewportInputSurface({
           spaceDown = true;
           return;
         }
-        if (key === 'escape') {
+        if (key === 'escape' && pointer && !event.shiftKey) {
           stop(event);
-          if (pointer) cancel();
-          else send({ kind: 'clear-selection' });
+          cancel();
           return;
         }
       }
       if (pointer) return;
       if (!shortcutsEnabledRef.current) return;
       const prefs = usePreferencesStore.getState();
-      const platform = detectPlatform();
-      const shortcuts = current?.viewportShortcuts;
       const matchesViewport = (id: ViewportHotkeyId) =>
-        shortcuts
-          ? shortcuts[id].some((binding) => matchesStageViewportShortcutBinding(event, binding))
-          : matchesEditorHotkeyEvent(event, id, prefs.hotkeys, platform);
+        current.viewportShortcuts[id].some((binding) =>
+          matchesStageViewportShortcutBinding(event, binding),
+        );
       if (matchesViewport('viewport.toggleCameraPreview')) {
         stop(event);
         const visibility = cameraPreviewVisibilityKey(current?.space);

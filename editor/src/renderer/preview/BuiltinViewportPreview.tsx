@@ -75,15 +75,16 @@ export function BuiltinViewportPreview({
         message.type === 'stage-viewport-hover' ||
         message.type === 'stage-viewport-shortcut'
       ) {
-        if (!persistentActiveRef.current) return false;
+        if (!persistentActiveRef.current || !activeRef.current) return false;
+        const scene = sceneRef.current;
+        if (!scene || message.routeId !== scene.routeId) return false;
         if (message.type === 'stage-viewport-shortcut' && message.tool === 'toggleCameraPreview') {
+          if (!scene.handle(message)) return false;
           const prefs = usePreferencesStore.getState();
           const visibility = cameraPreviewVisibilityKey(space);
           prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
           return true;
         }
-        const scene = sceneRef.current;
-        if (!scene || message.routeId !== scene.routeId) return false;
         const handled = scene.handle(message);
         return dispatchStageViewportEvent(scene.routeId, message) || handled;
       }

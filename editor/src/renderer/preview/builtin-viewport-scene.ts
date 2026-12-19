@@ -6,6 +6,7 @@ import {
   type StageTransformDelta,
 } from '../../shared/focused-preview-contracts';
 import type { StageNodeWire } from '../../shared/project-schema/compiled-project';
+import { effectiveViewportShortcutBindings } from '../../shared/preview-protocol';
 import type {
   StageViewportEditConfig,
   StageViewportEvent,
@@ -205,7 +206,7 @@ export class BuiltinViewportScene {
   private active: { id: string; paths: string[][] } | null = null;
   private queue: ReleasedGesture[] = [];
   private nodes: StageNodeWire[];
-  private viewportShortcuts?: StageViewportShortcutBindings;
+  private viewportShortcuts: StageViewportShortcutBindings;
   private state: BuiltinViewportState = {
     ready: false,
     error: null,
@@ -220,7 +221,10 @@ export class BuiltinViewportScene {
     private readonly transport: Transport,
     private readonly changed: (state: BuiltinViewportState) => void,
     private readonly space: BuiltinViewportSpace = 'world-3d',
-    viewportShortcuts?: StageViewportShortcutBindings,
+    viewportShortcuts: StageViewportShortcutBindings = effectiveViewportShortcutBindings(
+      {},
+      'linux',
+    ),
   ) {
     this.nodes = initialNodes('perspective-3d', space);
     this.viewportShortcuts = viewportShortcuts;
@@ -276,7 +280,7 @@ export class BuiltinViewportScene {
       pivotEdit: this.state.tool === 'pivot' && this.space === 'canvas-2d',
       orientation: this.state.orientation,
       showGrid: true,
-      ...(this.viewportShortcuts ? { viewportShortcuts: this.viewportShortcuts } : {}),
+      viewportShortcuts: this.viewportShortcuts,
     };
   }
 

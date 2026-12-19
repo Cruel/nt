@@ -635,7 +635,9 @@ export type ElectronMainHotkeyAction =
     };
 
 const CHILD_FRAME_EDIT_IDS = EDITOR_HOTKEY_IDS.filter(
-  (id) => EDITOR_HOTKEY_METADATA[id].owner === 'renderer',
+  (id) =>
+    EDITOR_HOTKEY_METADATA[id].owner === 'renderer' &&
+    EDITOR_HOTKEY_METADATA[id].scope !== 'viewport-edit',
 );
 
 const CHILD_FRAME_PASSIVE_PREVIEW_IDS = EDITOR_HOTKEY_IDS.filter((id) => {
@@ -703,9 +705,8 @@ export function resolveElectronMainHotkeyAction(options: {
   }
 
   if (frameMode === 'passive-preview') {
-    // Passive visual previews allow bound global/window/workbench modifier and
-    // function-key shortcuts only; unmodified keys and viewport commands stay with the frame.
-    if (!hasPrimaryModifier && !isFunctionKey) return null;
+    // Passive visual previews forward only modifier chords.
+    if (!hasPrimaryModifier) return null;
     const windowShortcut = windowAction();
     if (windowShortcut) return windowShortcut;
     const matched = matchEditorHotkeyInput(

@@ -77,7 +77,7 @@ export interface StageViewportEditConfig {
   showGrid?: boolean;
   pivotEdit?: boolean;
   snap?: StageViewportSnapConfig;
-  viewportShortcuts?: StageViewportShortcutBindings;
+  viewportShortcuts: StageViewportShortcutBindings;
 }
 
 export type PreviewShortcutMode = Exclude<PreviewShortcutFrameMode, 'unrelated'>;
@@ -679,8 +679,7 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
     (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
     (value.pivotEdit === undefined || typeof value.pivotEdit === 'boolean') &&
     (value.snap === undefined || isStageViewportSnapConfig(value.snap)) &&
-    (value.viewportShortcuts === undefined ||
-      isStageViewportShortcutBindings(value.viewportShortcuts)) &&
+    isStageViewportShortcutBindings(value.viewportShortcuts) &&
     (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
     (value.orientation === undefined ||
       value.orientation === 'local' ||

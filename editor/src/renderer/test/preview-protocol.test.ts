@@ -139,6 +139,7 @@ describe('preview protocol validation', () => {
       ownerKind: 'room-preview',
       revision,
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       tool: 'select',
     };
     const command = { version: 1, type: 'set-stage-viewport-edit', requestId: 'request' };
@@ -465,9 +466,16 @@ describe('preview protocol validation', () => {
         recordId: 'hall',
         revision: 'sha256:' + 'a'.repeat(64),
         nodePath: ['parent', 'sprite'],
+        viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       },
     };
     expect(isEditorToPreviewMessage(command)).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, viewportShortcuts: undefined },
+      }),
+    ).toBe(false);
     expect(isEditorToPreviewMessage({ ...command, configuration: null })).toBe(true);
     const snap = { enabled: true, moveStep: 8, rotateStepDeg: 15, scaleStep: 0.1 };
     expect(
@@ -589,6 +597,7 @@ describe('preview protocol validation', () => {
       revision: 'sha256:' + 'a'.repeat(64),
       ownerKind: 'stage-preview',
       nodePath: ['mount', 'composition:', 'leaf'],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       tool: 'pivot',
     };
     const command = {

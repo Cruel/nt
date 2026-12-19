@@ -1,3 +1,4 @@
+import { effectiveViewportShortcutBindings } from '../../shared/preview-protocol';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { StageViewportInputSurface } from '@/preview/StageViewportInputSurface';
@@ -19,6 +20,7 @@ describe('Stage viewport hover', () => {
         recordId: 'stage',
         revision: 'sha256:' + 'a'.repeat(64),
         nodePath: [],
+        viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
         hostInput: true,
       };
       let listener: (() => void) | undefined;

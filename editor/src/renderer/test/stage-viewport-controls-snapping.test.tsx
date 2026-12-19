@@ -1,3 +1,4 @@
+import { effectiveViewportShortcutBindings } from '../../shared/preview-protocol';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import type { EnginePreviewController } from '@/hooks/use-engine-preview';
@@ -18,6 +19,7 @@ function setup() {
     recordId: 'stage',
     revision: 'sha256:' + 'a'.repeat(64),
     nodePath: [],
+    viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
     hostInput: true,
     space: 'world-3d',
   };

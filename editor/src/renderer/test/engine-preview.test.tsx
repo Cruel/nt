@@ -1,3 +1,4 @@
+import { effectiveViewportShortcutBindings } from '../../shared/preview-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -348,6 +349,7 @@ describe('EnginePreview', () => {
       recordId: 'hall',
       revision: 'sha256:' + '1'.repeat(64),
       nodePath: ['sprite'],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
     };
     const configured = result.current.setStageViewportEdit(config);
     await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
@@ -528,6 +530,7 @@ describe('EnginePreview', () => {
       ownerKind: 'room-preview',
       revision: rev1,
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       tool: 'select',
     };
     const configured = result.current.setStageViewportEdit(config);

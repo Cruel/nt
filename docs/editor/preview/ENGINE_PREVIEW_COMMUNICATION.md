@@ -1990,3 +1990,7 @@ An admitted focused working preparation overtaken by a newer working revision in
 Project session returns a superseded disposition without publishing resources. The coordinator
 retains its last acknowledged preview and processes the next desired revision. Project/session
 changes and invalid source evidence remain errors.
+
+### Preview keyboard ownership
+
+Authenticated interactive frames (including the Settings viewport demo) retain keyboard input. Passive visual previews forward only bound global, workbench and window modifier chords. Edit frames forward editor commands, while the viewport input owner handles viewport commands using the required effective binding map in each edit configuration. Bare Escape cancels an active gesture independently of that map; idle selection clearing uses the configured Cancel binding.

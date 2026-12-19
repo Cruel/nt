@@ -1,3 +1,4 @@
+import { effectiveViewportShortcutBindings } from '../../shared/preview-protocol';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { usePreferencesStore } from '@/stores/preferences-store';
@@ -16,6 +17,7 @@ describe('top-level Stage viewport input capture', () => {
       recordId: 'stage',
       revision: 'sha256:' + 'a'.repeat(64),
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       hostInput: true,
       space: 'world-3d',
     };
@@ -87,6 +89,10 @@ describe('top-level Stage viewport input capture', () => {
       recordId: 'stage',
       revision: 'sha256:' + 'b'.repeat(64),
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings(
+        usePreferencesStore.getState().hotkeys,
+        'linux',
+      ),
       hostInput: true,
       space: 'world-3d',
     };
@@ -128,6 +134,7 @@ describe('top-level Stage viewport input capture', () => {
       recordId: 'stage',
       revision: 'sha256:' + 'c'.repeat(64),
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       hostInput: true,
       space: 'world-3d',
     };
@@ -151,6 +158,7 @@ describe('top-level Stage viewport input capture', () => {
     fireEvent.keyDown(surface, { key: 'w', code: 'KeyW' });
     fireEvent.keyDown(surface, { key: 'f', code: 'KeyF' });
     fireEvent.keyDown(surface, { key: 'p', code: 'KeyP' });
+    fireEvent.keyDown(surface, { key: 'Escape', code: 'Escape' });
     expect(onToolShortcut).not.toHaveBeenCalled();
     expect(sendStageInput).not.toHaveBeenCalled();
     expect(usePreferencesStore.getState().cameraPreview.worldEnabled).toBe(false);
@@ -166,6 +174,7 @@ describe('top-level Stage viewport input capture', () => {
       recordId: 'stage',
       revision: 'sha256:' + 'a'.repeat(64),
       nodePath: [],
+      viewportShortcuts: effectiveViewportShortcutBindings({}, 'linux'),
       hostInput: true,
     };
     let listener: (() => void) | undefined;

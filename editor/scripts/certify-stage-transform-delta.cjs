@@ -497,6 +497,26 @@ async function main() {
   };
   let sequence = 0;
   const send = async (message, accepted = true) => {
+    // This harness drives pointer commands, not keyboard shortcuts.
+    if (message.type === 'set-stage-viewport-edit' && message.configuration) {
+      message = {
+        ...message,
+        configuration: {
+          viewportShortcuts: {
+            'viewport.select': [],
+            'viewport.move': [],
+            'viewport.rotate': [],
+            'viewport.scale': [],
+            'viewport.orientation': [],
+            'viewport.pivot': [],
+            'viewport.frame': [],
+            'viewport.cancel': [],
+            'viewport.toggleCameraPreview': [],
+          },
+          ...message.configuration,
+        },
+      };
+    }
     const requestId = 'cert-' + ++sequence;
     await evaluate(
       'port.postMessage(' +

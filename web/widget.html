@@ -261,8 +261,8 @@
     }
     function syncPreviewShortcutUrl() {
       const url = new URL(window.location.href);
-      const mode = stageEditConfiguration
-        ? 'edit'
+      const mode = typeof builtinViewportDemo !== 'undefined' && builtinViewportDemo
+        ? 'interactive'
         : (typeof previewShortcutMode !== 'undefined' ? previewShortcutMode : 'interactive');
       if (mode === 'edit' || mode === 'passive-preview')
         url.searchParams.set('previewShortcuts', mode);
@@ -273,7 +273,7 @@
     function setStageEditConfiguration(configuration) {
       if (configuration && configuration.showGrid !== undefined && typeof configuration.showGrid !== 'boolean')
         throw new Error('Invalid Stage grid setting.');
-      if (configuration && configuration.viewportShortcuts !== undefined)
+      if (configuration)
         validateStageViewportShortcuts(configuration.viewportShortcuts);
       if (configuration?.snap !== undefined) {
         const snap=configuration.snap;
@@ -3056,10 +3056,9 @@ thead, tbody, tfoot {
         event.stopImmediatePropagation();
         return;
       }
-      if (key==='escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if (key==='escape' && (stageNavigation || stageDrag) && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
         stop();
-        if (stageNavigation || stageDrag) cancelStageDrag();
-        else publishStageSelection([]);
+        cancelStageDrag();
         return;
       }
       if (stageNavigation || stageDrag) return;
