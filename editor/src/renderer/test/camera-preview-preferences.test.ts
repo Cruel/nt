@@ -6,13 +6,21 @@ import {
 } from '../../shared/camera-preview-preferences';
 
 describe('camera preview preference boundary', () => {
-  it('normalizes invalid or conflicting preferences', () => {
-    expect(normalizeCameraPreview({ size: 99, edge: 'no', offset: -1, shortcut: 'w' })).toEqual({
+  it('normalizes invalid preferences and discards retired legacy shortcut fields', () => {
+    const normalized = normalizeCameraPreview({
+      size: 99,
+      edge: 'no',
+      offset: -1,
+      shortcut: 'w',
+    });
+    expect(normalized).toEqual({
       ...DEFAULT_CAMERA_PREVIEW,
       size: 50,
       offset: 0,
     });
+    expect(normalized).not.toHaveProperty('shortcut');
   });
+
   it('accepts only bounded persistent settings, not geometry', () => {
     expect(isCameraPreviewPlacement({ size: 30, edge: 'bottom', offset: 0.4 })).toBe(true);
     for (const invalid of [

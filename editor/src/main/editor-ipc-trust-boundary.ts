@@ -41,6 +41,7 @@ import { shaderSourceProgramsSchema } from '../shared/project-schema/shader-mate
 import { PROJECT_TEXT_SOURCE_LIMITS } from '../shared/project-text-sources';
 import { userExportConfigSchema } from '../shared/project-schema/platform-export-contracts';
 import { novelTeaUserPreferencesSchema } from '../shared/user-config';
+import { editorHotkeyOverridesSchema } from '../shared/editor-hotkeys';
 import { completeDesktopProjectImportRequestSchema } from '../shared/project-import-handoff';
 import { TERMINAL_LIMITS } from '../shared/terminal';
 import { REPAIR_HARNESSES, validRepairModelId } from '../shared/repair-harness';
@@ -272,6 +273,8 @@ export const validateDirectoryArgumentsSchema = z.tuple([
 export const noArgumentsSchema = z.tuple([]);
 export const saveUserExportConfigArgumentsSchema = z.tuple([userExportConfigSchema]);
 export const saveUserPreferencesArgumentsSchema = z.tuple([novelTeaUserPreferencesSchema]);
+export const hotkeysSyncOverridesArgumentsSchema = z.tuple([editorHotkeyOverridesSchema]);
+export const hotkeysSetRecordingArgumentsSchema = z.tuple([z.boolean()]);
 
 export const selectPackageOutputPathArgumentsSchema = z.tuple([
   z.string().min(1).max(MAX_DIALOG_PATH_LENGTH).nullable(),

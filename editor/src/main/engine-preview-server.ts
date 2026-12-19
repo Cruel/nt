@@ -1,4 +1,4 @@
-import { classifyPreviewShortcutFrame } from '../shared/editor-shortcuts';
+import { classifyPreviewShortcutFrame } from '../shared/editor-hotkeys';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';

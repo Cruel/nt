@@ -14,6 +14,8 @@ import {
   createGuardedIpcRegistrar,
   createProjectArgumentsSchema,
   exportProjectToPlatformArgumentsSchema,
+  hotkeysSetRecordingArgumentsSchema,
+  hotkeysSyncOverridesArgumentsSchema,
   inspectPlayerTemplateArgumentsSchema,
   installEditorNavigationPolicy,
   installPlayerTemplateArgumentsSchema,
@@ -1212,5 +1214,29 @@ describe('renderer-visible IPC failures', () => {
   it('does not replace unrelated service failures', () => {
     const failure = new Error('service failed');
     expect(normalizeEditorIpcBoundaryError(failure)).toBe(failure);
+  });
+});
+
+describe('hotkeys IPC trust-boundary schemas', () => {
+  it('validates sparse hotkey overrides and recording lock strictly', () => {
+    expect(
+      hotkeysSyncOverridesArgumentsSchema.parse([
+        { 'file.saveAll': 'Mod+Alt+S', 'viewport.toggleCameraPreview': 'C', 'file.open': null },
+      ]),
+    ).toEqual([
+      { 'file.saveAll': 'Mod+Alt+S', 'viewport.toggleCameraPreview': 'C', 'file.open': null },
+    ]);
+
+    expect(() =>
+      hotkeysSyncOverridesArgumentsSchema.parse([{ 'unknown.command': 'Mod+K' }]),
+    ).toThrow();
+    expect(() => hotkeysSyncOverridesArgumentsSchema.parse([{ 'viewport.cancel': 'C' }])).toThrow();
+    expect(() => hotkeysSyncOverridesArgumentsSchema.parse([{ 'file.save': 'S' }])).toThrow();
+    expect(() => hotkeysSyncOverridesArgumentsSchema.parse(['not-an-object'])).toThrow();
+
+    expect(hotkeysSetRecordingArgumentsSchema.parse([true])).toEqual([true]);
+    expect(hotkeysSetRecordingArgumentsSchema.parse([false])).toEqual([false]);
+    expect(() => hotkeysSetRecordingArgumentsSchema.parse(['true'])).toThrow();
+    expect(() => hotkeysSetRecordingArgumentsSchema.parse([true, false])).toThrow();
   });
 });

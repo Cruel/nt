@@ -365,4 +365,79 @@ describe('preferences-store', () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ theme: 'dark' }));
     secondDispose();
   });
+
+  it('persists sparse hotkey overrides, strips invalid entries, syncs main, and resets cleanly', async () => {
+    vi.mocked(window.noveltea.loadUserPreferences).mockResolvedValueOnce({
+      hotkeys: {
+        'file.saveAll': 'Mod+Alt+S',
+        'viewport.toggleCameraPreview': 'C',
+        'unknown.command': 'Mod+K',
+        'viewport.cancel': 'X',
+        'file.save': 'S',
+      },
+      cameraPreview: {
+        canvasEnabled: true,
+        worldEnabled: false,
+        size: 35,
+        edge: 'top',
+        offset: 0.5,
+        shortcut: 'g',
+      },
+    });
+    const sync = vi.mocked(window.noveltea.syncHotkeyOverrides);
+    const save = vi.mocked(window.noveltea.saveUserPreferences);
+    sync.mockClear();
+    save.mockClear();
+
+    const dispose = await initializeSharedPreferencesPersistence();
+    expect(usePreferencesStore.getState().hotkeys).toEqual({
+      'file.saveAll': 'Mod+Alt+S',
+      'viewport.toggleCameraPreview': 'C',
+    });
+    expect(usePreferencesStore.getState().cameraPreview).not.toHaveProperty('shortcut');
+    expect(sync).toHaveBeenCalledWith({
+      'file.saveAll': 'Mod+Alt+S',
+      'viewport.toggleCameraPreview': 'C',
+    });
+    expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(false);
+
+    usePreferencesStore.getState().setHotkeyOverride('view.toggleSidebar', null);
+    expect(usePreferencesStore.getState().hotkeys).toEqual({
+      'file.saveAll': 'Mod+Alt+S',
+      'viewport.toggleCameraPreview': 'C',
+      'view.toggleSidebar': null,
+    });
+    expect(sync).toHaveBeenLastCalledWith({
+      'file.saveAll': 'Mod+Alt+S',
+      'viewport.toggleCameraPreview': 'C',
+      'view.toggleSidebar': null,
+    });
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hotkeys: {
+          'file.saveAll': 'Mod+Alt+S',
+          'viewport.toggleCameraPreview': 'C',
+          'view.toggleSidebar': null,
+        },
+      }),
+    );
+
+    // Rejects invalid or non-rebindable overrides without mutating state.
+    usePreferencesStore.getState().setHotkeyOverride('viewport.cancel', 'X');
+    usePreferencesStore.getState().setHotkeyOverride('file.save', 'S');
+    expect(usePreferencesStore.getState().hotkeys['viewport.cancel']).toBeUndefined();
+    expect(usePreferencesStore.getState().hotkeys['file.save']).toBeUndefined();
+
+    usePreferencesStore.getState().resetHotkeyOverride('file.saveAll');
+    expect(usePreferencesStore.getState().hotkeys).toEqual({
+      'viewport.toggleCameraPreview': 'C',
+      'view.toggleSidebar': null,
+    });
+
+    usePreferencesStore.getState().resetToDefaults();
+    expect(usePreferencesStore.getState().hotkeys).toEqual({});
+    expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);
+    expect(sync).toHaveBeenLastCalledWith({});
+    dispose();
+  });
 });

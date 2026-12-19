@@ -44,6 +44,8 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.on(IPC_CHANNELS.EDITOR_SHORTCUT, listener);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.EDITOR_SHORTCUT, listener);
   },
+  syncHotkeyOverrides: (overrides) => invokeGuarded(IPC_CHANNELS.HOTKEYS_SYNC_OVERRIDES, overrides),
+  setHotkeyRecording: (recording) => invokeGuarded(IPC_CHANNELS.HOTKEYS_SET_RECORDING, recording),
   onToolingActivity: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, record: unknown) =>
       callback(record as never);

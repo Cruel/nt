@@ -125,6 +125,7 @@ import {
   beginProjectOpenRequest,
   type WorkspaceToolbarCommandDetail,
 } from '@/workspace/workspace-toolbar-events';
+import { toggleTabPreview } from '@/workbench/preview-visibility-command';
 import { createFileRoute } from '@tanstack/react-router';
 import { LoaderCircle, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -1849,51 +1850,83 @@ export function WorkspacePage() {
   useEffect(() =>
     window.noveltea.onEditorShortcut((command) => {
       switch (command) {
-        case 'new':
+        case 'file.new':
           dispatchWorkspaceToolbarCommand(
             authoringProjectForEditor(useProjectStore.getState().document)
               ? 'new-entity'
               : 'new-project',
           );
           break;
-        case 'open-project':
-        case 'save':
-        case 'save-as':
-        case 'close-active-tab':
-        case 'reopen-closed-tab':
-        case 'command-palette':
-        case 'toggle-bottom-panel':
-          dispatchWorkspaceToolbarCommand(command);
+        case 'file.open':
+          dispatchWorkspaceToolbarCommand('open-project');
           break;
-        case 'toggle-terminal':
+        case 'file.save':
+          dispatchWorkspaceToolbarCommand('save');
+          break;
+        case 'file.saveAll':
+          dispatchWorkspaceToolbarCommand('save-all');
+          break;
+        case 'file.saveAs':
+          dispatchWorkspaceToolbarCommand('save-as');
+          break;
+        case 'workbench.closeActiveTab':
+          dispatchWorkspaceToolbarCommand('close-active-tab');
+          break;
+        case 'workbench.reopenClosedTab':
+          dispatchWorkspaceToolbarCommand('reopen-closed-tab');
+          break;
+        case 'view.commandPalette':
+          dispatchWorkspaceToolbarCommand('command-palette');
+          break;
+        case 'view.toggleBottomPanel':
+          dispatchWorkspaceToolbarCommand('toggle-bottom-panel');
+          break;
+        case 'view.toggleTerminal':
           toggleTerminalPanel();
           break;
-        case 'undo':
+        case 'view.togglePreview': {
+          const workbench = useWorkbenchStore.getState();
+          const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
+          const activeTab = tabId ? workbench.tabsById[tabId] : undefined;
+          if (activeTab) toggleTabPreview(activeTab);
+          break;
+        }
+        case 'edit.undo':
           void undoProjectCommand();
           break;
-        case 'redo':
+        case 'edit.redo':
           void redoProjectCommand();
           break;
-        case 'stage-select':
-        case 'stage-move':
-        case 'stage-rotate':
-        case 'stage-scale':
-        case 'stage-orientation':
-        case 'stage-pivot':
-        case 'stage-frame':
-        case 'stage-cancel': {
+        case 'viewport.select':
+        case 'viewport.move':
+        case 'viewport.rotate':
+        case 'viewport.scale':
+        case 'viewport.orientation':
+        case 'viewport.pivot':
+        case 'viewport.frame':
+        case 'viewport.cancel': {
           const workbench = useWorkbenchStore.getState();
           const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
           if (tabId && workbench.tabsById[tabId]?.editorType === 'stage-detail') {
             window.dispatchEvent(
               new CustomEvent('noveltea:stage-tool', {
-                detail: { tabId, tool: command.slice('stage-'.length) },
+                detail: { tabId, tool: command.slice('viewport.'.length) },
               }),
             );
           }
           break;
         }
-        case 'toggle-sidebar':
+        case 'viewport.toggleCameraPreview': {
+          const prefs = usePreferencesStore.getState();
+          prefs.setCameraPreview({ worldEnabled: !prefs.cameraPreview.worldEnabled });
+          break;
+        }
+        case 'view.toggleSidebar':
+        case 'window.toggleFullscreen':
+        case 'window.toggleDevTools':
+        case 'window.zoomIn':
+        case 'window.zoomOut':
+        case 'window.resetZoom':
           break;
       }
     }),

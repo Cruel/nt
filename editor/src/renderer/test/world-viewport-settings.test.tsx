@@ -127,7 +127,7 @@ it('edits and resets independent profiles with just one preview', () => {
   expect(screen.getByTestId('preview')).toHaveAttribute('data-hit-regions', 'true');
 });
 
-it('stores camera inset visibility per space but shares size and shortcut', () => {
+it('stores camera inset visibility per space and shares size while displaying the hotkey binding', () => {
   render(<WorldViewportSettings />);
   const toggle = screen.getByRole('checkbox', { name: 'Show camera preview' });
   expect(toggle).not.toBeChecked();
@@ -135,14 +135,11 @@ it('stores camera inset visibility per space but shares size and shortcut', () =
   fireEvent.change(screen.getByRole('slider', { name: /Preview size/ }), {
     target: { value: '42' },
   });
-  fireEvent.change(screen.getByRole('combobox', { name: 'Toggle preview shortcut' }), {
-    target: { value: 'c' },
-  });
+  expect(screen.getByText('Toggle preview shortcut')).toBeInTheDocument();
   expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
     worldEnabled: true,
     canvasEnabled: false,
     size: 42,
-    shortcut: 'c',
   });
   fireEvent.click(screen.getByRole('button', { name: 'Canvas2D' }));
   expect(screen.getByRole('checkbox', { name: 'Show camera preview' })).not.toBeChecked();
@@ -152,7 +149,6 @@ it('stores camera inset visibility per space but shares size and shortcut', () =
     canvasEnabled: true,
     worldEnabled: true,
     size: 42,
-    shortcut: 'c',
   });
   fireEvent.click(screen.getByRole('button', { name: 'Restore defaults' }));
   expect(usePreferencesStore.getState().cameraPreview).toMatchObject({

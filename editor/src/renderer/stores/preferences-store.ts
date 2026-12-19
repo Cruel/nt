@@ -25,6 +25,13 @@ import {
   normalizeCameraPreview,
   type CameraPreviewPreferences,
 } from '../../shared/camera-preview-preferences';
+import {
+  normalizeEditorHotkeyOverrides,
+  validateEditorHotkeyBinding,
+  type EditorHotkeyId,
+  type EditorHotkeyOverrides,
+} from '../../shared/editor-hotkeys';
+import type { HotkeyChord } from '@tanstack/hotkeys';
 import type { NovelTeaUserPreferences } from '../../shared/user-config';
 import {
   DEFAULT_TERMINAL_PREFERENCES,
@@ -146,6 +153,7 @@ function sharedPreferencesSnapshot(state: ResettableEditorPreferences): NovelTea
     worldViewportStyle: state.worldViewportStyle,
     canvasViewportStyle: state.canvasViewportStyle,
     cameraPreview: state.cameraPreview,
+    hotkeys: state.hotkeys,
     defaultProjectDirectory: state.defaultProjectDirectory,
     comfyUi: editorLocalComfyUiPreferences(state.comfyUiConfig),
     previewDisplay: state.previewDisplay,
@@ -192,6 +200,7 @@ function sharedPreferencesState(
       candidate.previewRmlUiRasterSnap ?? current.previewRmlUiRasterSnap,
     ),
     cameraPreview: normalizeCameraPreview(candidate.cameraPreview),
+    hotkeys: normalizeEditorHotkeyOverrides(candidate.hotkeys),
     worldViewportStyle: normalizeWorldViewportStyle(candidate.worldViewportStyle),
     canvasViewportStyle: normalizeWorldViewportStyle(
       candidate.canvasViewportStyle ?? candidate.worldViewportStyle,
@@ -240,6 +249,7 @@ export interface ResettableEditorPreferences {
   worldViewportStyle: WorldViewportStyle;
   canvasViewportStyle: WorldViewportStyle;
   cameraPreview: CameraPreviewPreferences;
+  hotkeys: EditorHotkeyOverrides;
   defaultProjectDirectory: string | null;
   comfyUiConfig: ComfyUiConfig;
   previewDisplay: PreviewDisplayPreference;
@@ -257,6 +267,10 @@ interface PreferencesState extends ResettableEditorPreferences {
   lastProjectPath: string | null;
   categorizedEditorSidebarCollapsed: boolean;
   setCameraPreview: (patch: Partial<CameraPreviewPreferences>) => void;
+  setHotkeyOverride: (id: EditorHotkeyId, binding: HotkeyChord | null) => void;
+  setHotkeyOverrides: (overrides: EditorHotkeyOverrides) => void;
+  resetHotkeyOverride: (id: EditorHotkeyId) => void;
+  resetAllHotkeys: () => void;
   setTheme: (theme: Theme) => void;
   toggleProblemsSeverity: (severity: keyof ProblemsSeverityFilters) => void;
   setLanguage: (language: EditorLanguage) => void;
@@ -304,6 +318,7 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     worldViewportStyle: defaultWorldViewportStyle(),
     canvasViewportStyle: defaultWorldViewportStyle(),
     cameraPreview: { ...DEFAULT_CAMERA_PREVIEW },
+    hotkeys: {},
     defaultProjectDirectory: null,
     comfyUiConfig: defaultComfyUiConfig(),
     previewDisplay: { ...DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
@@ -333,6 +348,7 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
     JSON.stringify(state.worldViewportStyle) === JSON.stringify(defaults.worldViewportStyle) &&
     JSON.stringify(state.canvasViewportStyle) === JSON.stringify(defaults.canvasViewportStyle) &&
     JSON.stringify(state.cameraPreview) === JSON.stringify(defaults.cameraPreview) &&
+    Object.keys(state.hotkeys).length === 0 &&
     state.defaultProjectDirectory === defaults.defaultProjectDirectory &&
     state.editorPreviewLayout === defaults.editorPreviewLayout &&
     state.showCategorizedEditorHeaders === defaults.showCategorizedEditorHeaders &&
@@ -377,6 +393,25 @@ export const usePreferencesStore = create<PreferencesState>()(
         set((state) => ({
           cameraPreview: normalizeCameraPreview({ ...state.cameraPreview, ...patch }),
         })),
+      setHotkeyOverride: (id, binding) => {
+        if (!validateEditorHotkeyBinding(id, binding).valid) return;
+        set((state) => ({
+          hotkeys: {
+            ...state.hotkeys,
+            [id]: binding,
+          },
+        }));
+      },
+      setHotkeyOverrides: (overrides) =>
+        set({ hotkeys: normalizeEditorHotkeyOverrides(overrides) }),
+      resetHotkeyOverride: (id) =>
+        set((state) => {
+          if (!Object.hasOwn(state.hotkeys, id)) return state;
+          const next = { ...state.hotkeys };
+          delete next[id];
+          return { hotkeys: next };
+        }),
+      resetAllHotkeys: () => set({ hotkeys: {} }),
       setWorldViewportStyle: (patch) =>
         set((state) => ({
           worldViewportStyle: normalizeWorldViewportStyle({
@@ -493,6 +528,7 @@ export const usePreferencesStore = create<PreferencesState>()(
 export async function initializeSharedPreferencesPersistence(): Promise<() => void> {
   const persisted = await window.noveltea.loadUserPreferences();
   usePreferencesStore.setState(sharedPreferencesState(persisted, usePreferencesStore.getState()));
+  void window.noveltea.syncHotkeyOverrides?.(usePreferencesStore.getState().hotkeys);
   const initialSnapshot = sharedPreferencesSnapshot(usePreferencesStore.getState());
   let serialized = JSON.stringify(initialSnapshot);
   if (JSON.stringify(persisted) !== serialized)
@@ -509,6 +545,9 @@ export async function initializeSharedPreferencesPersistence(): Promise<() => vo
     }
   };
   const unsubscribe = usePreferencesStore.subscribe((state, previous) => {
+    if (state.hotkeys !== previous.hotkeys) {
+      void window.noveltea.syncHotkeyOverrides?.(state.hotkeys);
+    }
     const snapshot = sharedPreferencesSnapshot(state);
     const next = JSON.stringify(snapshot);
     if (next === serialized) return;

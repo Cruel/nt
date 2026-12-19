@@ -489,9 +489,8 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('shows/focuses Terminal with its dedicated shortcut and hides it when already active', () => {
-    let shortcut:
-      | ((command: import('../../shared/editor-shortcuts').EditorShortcutCommand) => void)
-      | null = null;
+    let shortcut: ((command: import('../../shared/editor-hotkeys').EditorHotkeyId) => void) | null =
+      null;
     vi.mocked(window.noveltea.onEditorShortcut).mockImplementation((callback) => {
       shortcut = callback;
       return () => undefined;
@@ -499,12 +498,12 @@ describe('WorkspacePage new project modal', () => {
     useBottomPanelStore.getState().setVisible(false);
     render(<WorkspacePage />);
 
-    act(() => shortcut?.('toggle-terminal'));
+    act(() => shortcut?.('view.toggleTerminal'));
     expect(useBottomPanelStore.getState()).toMatchObject({
       visible: true,
       activePanelId: 'terminal',
     });
-    act(() => shortcut?.('toggle-terminal'));
+    act(() => shortcut?.('view.toggleTerminal'));
     expect(useBottomPanelStore.getState().visible).toBe(false);
   });
 
@@ -2576,7 +2575,7 @@ describe('WorkspacePage new project modal', () => {
     render(<WorkspacePage />);
     const shortcutHandler = vi.mocked(window.noveltea.onEditorShortcut).mock.calls.at(-1)?.[0];
 
-    act(() => shortcutHandler?.('new'));
+    act(() => shortcutHandler?.('file.new'));
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Create NovelTea Project' })).toBeInTheDocument();
@@ -2597,7 +2596,7 @@ describe('WorkspacePage new project modal', () => {
     render(<WorkspacePage />);
     const shortcutHandler = vi.mocked(window.noveltea.onEditorShortcut).mock.calls.at(-1)?.[0];
 
-    act(() => shortcutHandler?.('save'));
+    act(() => shortcutHandler?.('file.save'));
 
     await waitFor(() => expect(useWorkspaceStore.getState().statusMessage).toBe('Nothing to save'));
     expect(window.noveltea.saveProjectContent).not.toHaveBeenCalled();
@@ -2627,7 +2626,7 @@ describe('WorkspacePage new project modal', () => {
         });
       });
       const shortcutHandler = vi.mocked(window.noveltea.onEditorShortcut).mock.calls.at(-1)?.[0];
-      act(() => shortcutHandler?.('save'));
+      act(() => shortcutHandler?.('file.save'));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
@@ -2675,7 +2674,7 @@ describe('WorkspacePage new project modal', () => {
 
     render(<WorkspacePage />);
     const shortcutHandler = vi.mocked(window.noveltea.onEditorShortcut).mock.calls.at(-1)?.[0];
-    act(() => shortcutHandler?.('save'));
+    act(() => shortcutHandler?.('file.save'));
 
     await waitFor(() => expect(native.save).toHaveBeenCalledOnce());
     expect(apply).toHaveBeenCalledOnce();

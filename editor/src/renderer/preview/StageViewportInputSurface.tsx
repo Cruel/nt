@@ -14,7 +14,12 @@ import {
 } from '../../shared/camera-preview-preferences';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { StageViewportReadoutBadge } from './StageViewportReadoutBadge';
-import { resolveEditorShortcutCommand } from '../../shared/editor-shortcuts';
+import {
+  matchesEditorHotkeyEvent,
+  VIEWPORT_HOTKEY_IDS,
+  type ViewportHotkeyId,
+} from '../../shared/editor-hotkeys';
+import { detectPlatform } from '@tanstack/hotkeys';
 
 // Never reuse an epoch across remounts of a retained iframe/lease.
 let hoverSequence = 0;
@@ -428,33 +433,31 @@ export function StageViewportInputSurface({
       }
       if (pointer) return;
       const prefs = usePreferencesStore.getState();
-      if (!event.shiftKey && key === prefs.cameraPreview.shortcut) {
+      const platform = detectPlatform();
+      if (
+        matchesEditorHotkeyEvent(event, 'viewport.toggleCameraPreview', prefs.hotkeys, platform)
+      ) {
         stop(event);
         const visibility = cameraPreviewVisibilityKey(current?.space);
         if (!event.repeat)
           prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
         return;
       }
-      const command = resolveEditorShortcutCommand(
-        {
-          type: 'keyDown',
-          key,
-          control: false,
-          meta: false,
-          alt: false,
-          shift: event.shiftKey,
-        },
-        true,
+      const matchedViewportId = VIEWPORT_HOTKEY_IDS.find(
+        (id): id is Exclude<ViewportHotkeyId, 'viewport.toggleCameraPreview'> =>
+          id !== 'viewport.toggleCameraPreview' &&
+          matchesEditorHotkeyEvent(event, id, prefs.hotkeys, platform),
       );
-      if (!command) return;
+      if (!matchedViewportId) return;
       stop(event);
       if (event.repeat) return;
-      if (command === 'stage-frame') send({ kind: 'frame' });
-      else if (shortcutRef.current) shortcutRef.current(command.slice('stage-'.length));
+      if (matchedViewportId === 'viewport.frame') send({ kind: 'frame' });
+      else if (shortcutRef.current)
+        shortcutRef.current(matchedViewportId.slice('viewport.'.length));
       else if (ownerTabId)
         window.dispatchEvent(
           new CustomEvent('noveltea:stage-tool', {
-            detail: { tabId: ownerTabId, tool: command.slice('stage-'.length) },
+            detail: { tabId: ownerTabId, tool: matchedViewportId.slice('viewport.'.length) },
           }),
         );
     };

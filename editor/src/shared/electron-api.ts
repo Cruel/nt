@@ -39,7 +39,9 @@ interface NovelTeaElectronApiContract {
   onAppWindowBeforeClose(
     callback: (request: import('./terminal').TerminalWindowCloseRequest) => void,
   ): () => void;
-  onEditorShortcut(callback: (command: EditorShortcutCommand) => void): () => void;
+  onEditorShortcut(callback: (command: EditorHotkeyId) => void): () => void;
+  syncHotkeyOverrides(overrides: EditorHotkeyOverrides): Promise<void>;
+  setHotkeyRecording(recording: boolean): Promise<void>;
   onToolingActivity(
     callback: (record: import('./tooling-activity').ToolingActivityRecord) => void,
   ): () => void;
@@ -519,7 +521,7 @@ import type {
   ComfyUiWorkflowLibraryListResponse,
 } from './comfyui-workflows';
 import type { EnginePreviewSession } from './preview-protocol';
-import type { EditorShortcutCommand } from './editor-shortcuts';
+import type { EditorHotkeyId, EditorHotkeyOverrides } from './editor-hotkeys';
 import type {
   ProjectAssetAuditResponse,
   ProjectAssetFileOperationResponse,

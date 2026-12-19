@@ -6,11 +6,12 @@ import { usePreferencesStore } from '@/stores/preferences-store';
 import { BuiltinViewportPreview } from '@/preview/BuiltinViewportPreview';
 import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
 import {
-  CAMERA_PREVIEW_KEYS,
   CAMERA_PREVIEW_SIZE_RANGE,
   cameraPreviewVisibilityKey,
   DEFAULT_CAMERA_PREVIEW,
 } from '../../shared/camera-preview-preferences';
+import { resolvePrimaryEditorHotkey } from '../../shared/editor-hotkeys';
+import { detectPlatform, formatForDisplay } from '@tanstack/hotkeys';
 import { formatNumber } from '@/i18n/formatting';
 import {
   WORLD_VIEWPORT_STYLE_RANGES,
@@ -23,6 +24,12 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
   const { t, i18n } = useTranslation('settings');
   const cameraPreview = usePreferencesStore((s) => s.cameraPreview);
   const setCameraPreview = usePreferencesStore((s) => s.setCameraPreview);
+  const hotkeyOverrides = usePreferencesStore((s) => s.hotkeys);
+  const cameraPreviewShortcutChord = resolvePrimaryEditorHotkey(
+    'viewport.toggleCameraPreview',
+    hotkeyOverrides,
+    detectPlatform(),
+  );
   const [space, setSpace] = useState<'canvas-2d' | 'world-3d'>('world-3d');
   const visibility = cameraPreviewVisibilityKey(space);
   const location = useOptionalWorkbenchEditorLocation();
@@ -214,21 +221,14 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
                   className="w-full accent-primary"
                 />
               </label>
-              <label className="flex items-center justify-between gap-2">
-                {t('viewport.cameraPreviewShortcut')}
-                <select
-                  aria-label={t('viewport.cameraPreviewShortcut')}
-                  className="rounded border bg-background px-2 py-1"
-                  value={cameraPreview.shortcut}
-                  onChange={(e) => setCameraPreview({ shortcut: e.target.value })}
-                >
-                  {CAMERA_PREVIEW_KEYS.map((key) => (
-                    <option key={key} value={key}>
-                      {key.toUpperCase()}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <span>{t('viewport.cameraPreviewShortcut')}</span>
+                <kbd className="rounded border bg-muted px-2 py-0.5 font-mono text-[11px]">
+                  {cameraPreviewShortcutChord
+                    ? formatForDisplay(cameraPreviewShortcutChord, { platform: detectPlatform() })
+                    : '—'}
+                </kbd>
+              </div>
             </fieldset>
             {slider('gizmoSize', 1, 1, ' px')}
             {slider('gizmoThickness', 0.05, 1, '×')}

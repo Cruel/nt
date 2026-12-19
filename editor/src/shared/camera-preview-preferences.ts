@@ -11,25 +11,7 @@ export interface CameraPreviewPreferences {
   size: number;
   edge: CameraPreviewEdge;
   offset: number;
-  shortcut: string;
 }
-export const CAMERA_PREVIEW_KEYS = [
-  'p',
-  'c',
-  'h',
-  'i',
-  'j',
-  'k',
-  'l',
-  'm',
-  'n',
-  'o',
-  'u',
-  'x',
-  'z',
-  'b',
-  'g',
-] as const;
 export const CAMERA_PREVIEW_SIZE_RANGE = { min: 15, max: 50 } as const;
 export const DEFAULT_CAMERA_PREVIEW: CameraPreviewPreferences = {
   canvasEnabled: false,
@@ -37,7 +19,6 @@ export const DEFAULT_CAMERA_PREVIEW: CameraPreviewPreferences = {
   size: 30,
   edge: 'bottom',
   offset: 1,
-  shortcut: 'p',
 };
 export function normalizeCameraPreview(value: unknown): CameraPreviewPreferences {
   const v = (
@@ -56,7 +37,6 @@ export function normalizeCameraPreview(value: unknown): CameraPreviewPreferences
       typeof v.offset === 'number' && Number.isFinite(v.offset)
         ? Math.max(0, Math.min(1, v.offset))
         : 1,
-    shortcut: CAMERA_PREVIEW_KEYS.some((key) => key === v.shortcut) ? v.shortcut! : 'p',
   };
 }
 

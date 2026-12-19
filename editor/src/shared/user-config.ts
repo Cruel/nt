@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { normalizeCameraPreview } from './camera-preview-preferences';
+import { normalizeEditorHotkeyOverrides } from './editor-hotkeys';
 import { normalizeWorldViewportStyle } from './preview-protocol';
 import {
   comfyUiSharedUserConfigSchema,
@@ -14,17 +16,24 @@ import {
 export const NOVELTEA_USER_CONFIG_FORMAT = 'noveltea.user-config' as const;
 export const NOVELTEA_USER_CONFIG_FORMAT_VERSION = 1 as const;
 
-export const novelTeaUserPreferencesSchema = z.record(z.string(), z.unknown()).transform((value) =>
-  'worldViewportStyle' in value || 'canvasViewportStyle' in value
-    ? {
-        ...value,
-        worldViewportStyle: normalizeWorldViewportStyle(value.worldViewportStyle),
-        canvasViewportStyle: normalizeWorldViewportStyle(
-          value.canvasViewportStyle ?? value.worldViewportStyle,
-        ),
-      }
-    : value,
-);
+export const novelTeaUserPreferencesSchema = z
+  .record(z.string(), z.unknown())
+  .transform((value) => {
+    const next = { ...value };
+    if ('worldViewportStyle' in next || 'canvasViewportStyle' in next) {
+      next.worldViewportStyle = normalizeWorldViewportStyle(next.worldViewportStyle);
+      next.canvasViewportStyle = normalizeWorldViewportStyle(
+        next.canvasViewportStyle ?? next.worldViewportStyle,
+      );
+    }
+    if ('cameraPreview' in next) {
+      next.cameraPreview = normalizeCameraPreview(next.cameraPreview);
+    }
+    if ('hotkeys' in next) {
+      next.hotkeys = normalizeEditorHotkeyOverrides(next.hotkeys);
+    }
+    return next;
+  });
 const defaultComfyUiSection = () =>
   comfyUiSharedUserConfigSchema.parse(defaultComfyUiSharedUserConfig());
 

@@ -34,7 +34,7 @@ export function AppShell({ children }: AppShellProps) {
   useEffect(
     () =>
       window.noveltea.onEditorShortcut((command) => {
-        if (command === 'toggle-sidebar')
+        if (command === 'view.toggleSidebar')
           setSidebarExpanded(!useWorkspaceStore.getState().sidebarExpanded);
       }),
     [setSidebarExpanded],

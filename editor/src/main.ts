@@ -98,6 +98,8 @@ import {
   saveProjectCopyAsArgumentsSchema,
   saveProjectEditorMetadataArgumentsSchema,
   saveUserExportConfigArgumentsSchema,
+  hotkeysSetRecordingArgumentsSchema,
+  hotkeysSyncOverridesArgumentsSchema,
   saveUserPreferencesArgumentsSchema,
   selectDirectoryArgumentsSchema,
   selectPackageOutputPathArgumentsSchema,
@@ -241,7 +243,12 @@ import {
   type EditorLanguage,
 } from './renderer/i18n/language-types';
 import { editorI18nResources } from './renderer/i18n/resources';
-import { resolveEditorShortcutCommand } from './shared/editor-shortcuts';
+import {
+  electronPlatformToHotkeyPlatform,
+  normalizeEditorHotkeyOverrides,
+  resolveElectronMainHotkeyAction,
+  type EditorHotkeyOverrides,
+} from './shared/editor-hotkeys';
 import type { CreateProjectRequest } from './shared/editor-tooling';
 import { IPC_CHANNELS } from './shared/ipc-channels';
 import {
@@ -784,66 +791,61 @@ function setWindowZoom(window: BrowserWindow, zoomFactor: number) {
   return nextZoomFactor;
 }
 
+let mainHotkeyOverrides: EditorHotkeyOverrides = {};
+let mainHotkeyRecording = false;
+
 function installWindowShortcuts(window: BrowserWindow) {
+  const hotkeyPlatform = electronPlatformToHotkeyPlatform(process.platform);
+  window.on('blur', () => {
+    mainHotkeyRecording = false;
+  });
+  window.on('closed', () => {
+    mainHotkeyRecording = false;
+  });
+
   window.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || input.alt) return;
     const focusedFrame = window.webContents.focusedFrame;
-    const childFrame = focusedFrame && focusedFrame !== window.webContents.mainFrame;
-    const mode = childFrame ? enginePreviewServer.shortcutFrameMode(focusedFrame.url) : 'unrelated';
-    // Play and interactive Preview own their keyboard, including keys that
-    // would otherwise be interpreted as app zoom or editor commands.
-    if (mode === 'interactive') return;
+    const childFrame = Boolean(focusedFrame && focusedFrame !== window.webContents.mainFrame);
+    const frameMode =
+      childFrame && focusedFrame
+        ? enginePreviewServer.shortcutFrameMode(focusedFrame.url)
+        : 'unrelated';
+    const action = resolveElectronMainHotkeyAction({
+      input,
+      childFrame,
+      frameMode,
+      overrides: mainHotkeyOverrides,
+      recording: mainHotkeyRecording,
+      platform: hotkeyPlatform,
+    });
+    if (!action) return;
 
-    const key = input.key.toLowerCase();
-    const code = input.code;
-    if (code === 'F11' && !input.control && !input.meta && !input.shift) {
-      event.preventDefault();
-      window.setFullScreen(!window.isFullScreen());
-      return;
-    }
+    event.preventDefault();
+    if (!action.execute) return;
 
-    if (key === 'i' && input.shift && (input.control || input.meta)) {
-      event.preventDefault();
-      window.webContents.toggleDevTools();
-      return;
-    }
-
-    if (!(input.control || input.meta)) {
-      // The Edit input owner must see unmodified keys before choosing between
-      // camera Fly and tool shortcuts. The child widget routes those itself.
-      return;
-    }
-    const zoomFactor = window.webContents.getZoomFactor();
-
-    if (key === '+' || key === '=' || code === 'NumpadAdd') {
-      event.preventDefault();
-      setWindowZoom(window, zoomFactor + ZOOM_STEP);
-      return;
-    }
-
-    if (key === '-' || code === 'Minus' || code === 'NumpadSubtract') {
-      event.preventDefault();
-      setWindowZoom(window, zoomFactor - ZOOM_STEP);
-      return;
-    }
-
-    if (key === '0' || code === 'Digit0' || code === 'Numpad0') {
-      event.preventDefault();
-      setWindowZoom(window, 1);
-      return;
-    }
-
-    // The renderer document cannot observe key events after focus enters a
-    // preview iframe. Intercept only child-frame shortcuts here so normal
-    // renderer focus keeps its DOM-aware handling (notably text editing).
-    if (!childFrame) return;
-    const editorCommand = resolveEditorShortcutCommand(input, mode === 'stage-edit');
-    if (editorCommand) {
-      event.preventDefault();
-      if (!input.isAutoRepeat) {
-        window.webContents.send(IPC_CHANNELS.EDITOR_SHORTCUT, editorCommand);
+    if (action.kind === 'window') {
+      const zoomFactor = window.webContents.getZoomFactor();
+      switch (action.id) {
+        case 'window.toggleFullscreen':
+          window.setFullScreen(!window.isFullScreen());
+          break;
+        case 'window.toggleDevTools':
+          window.webContents.toggleDevTools();
+          break;
+        case 'window.zoomIn':
+          setWindowZoom(window, zoomFactor + ZOOM_STEP);
+          break;
+        case 'window.zoomOut':
+          setWindowZoom(window, zoomFactor - ZOOM_STEP);
+          break;
+        case 'window.resetZoom':
+          setWindowZoom(window, 1);
+          break;
       }
+      return;
     }
+
+    window.webContents.send(IPC_CHANNELS.EDITOR_SHORTCUT, action.id);
   });
 }
 
@@ -1071,13 +1073,37 @@ void app.whenReady().then(async () => {
   guardedIpc.handle(
     IPC_CHANNELS.LOAD_USER_PREFERENCES,
     (arguments_) => noArgumentsSchema.parse(arguments_),
-    () => loadNovelTeaUserPreferences(),
+    async () => {
+      const loaded = await loadNovelTeaUserPreferences();
+      mainHotkeyOverrides = normalizeEditorHotkeyOverrides(loaded.hotkeys);
+      return loaded;
+    },
   );
 
   guardedIpc.handle(
     IPC_CHANNELS.SAVE_USER_PREFERENCES,
     (arguments_) => saveUserPreferencesArgumentsSchema.parse(arguments_),
-    (preferences) => saveNovelTeaUserPreferences(preferences),
+    async (preferences) => {
+      const saved = await saveNovelTeaUserPreferences(preferences);
+      mainHotkeyOverrides = normalizeEditorHotkeyOverrides(saved.hotkeys);
+      return saved;
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.HOTKEYS_SYNC_OVERRIDES,
+    (arguments_) => hotkeysSyncOverridesArgumentsSchema.parse(arguments_),
+    (overrides) => {
+      mainHotkeyOverrides = overrides;
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.HOTKEYS_SET_RECORDING,
+    (arguments_) => hotkeysSetRecordingArgumentsSchema.parse(arguments_),
+    (recording) => {
+      mainHotkeyRecording = recording;
+    },
   );
 
   guardedIpc.handle(
