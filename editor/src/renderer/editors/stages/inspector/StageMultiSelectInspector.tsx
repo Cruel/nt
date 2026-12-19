@@ -68,11 +68,11 @@ export function StageMultiSelectInspector({
   const formatFieldLabel = (field: ExternalRoomRefField) => {
     switch (field) {
       case 'camera':
-        return t('stageTree.confirmExternal.fieldCamera');
+        return t('stageTree.confirmExternal.field.camera');
       case 'slotClaims':
-        return t('stageTree.confirmExternal.fieldSlotClaims');
+        return t('stageTree.confirmExternal.field.slotClaims');
       case 'signalBindings':
-        return t('stageTree.confirmExternal.fieldSignalBindings');
+        return t('stageTree.confirmExternal.field.signalBindings');
     }
   };
 
@@ -246,7 +246,7 @@ export function StageMultiSelectInspector({
             <DialogDescription>
               {pendingConfirm
                 ? t('stageTree.confirmExternal.description', {
-                    action: t('stageTree.confirmExternal.actionMove'),
+                    action: t('stageInspector.multiSelect.groupUnderNewNode'),
                     count: pendingConfirm.warnings.length,
                   })
                 : ''}

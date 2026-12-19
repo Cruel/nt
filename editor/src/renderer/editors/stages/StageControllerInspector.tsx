@@ -419,6 +419,7 @@ export function StageControllerInspector({
   project,
   allowActivity,
   disabled,
+  hideRemove = false,
   onCommit,
   onError,
 }: {
@@ -427,6 +428,7 @@ export function StageControllerInspector({
   project: AuthoringProject;
   allowActivity: boolean;
   disabled: boolean;
+  hideRemove?: boolean;
   onCommit: (value: ControllerAttachment | undefined) => Promise<boolean>;
   onError: (message: string | null) => void;
 }) {
@@ -626,14 +628,16 @@ export function StageControllerInspector({
             disabled={blocked}
             onValue={(dependencies) => update({ dependencies })}
           />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={blocked}
-            onClick={() => void commit(undefined)}
-          >
-            {t('stageController.remove')}
-          </Button>
+          {!hideRemove && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={blocked}
+              onClick={() => void commit(undefined)}
+            >
+              {t('stageController.remove')}
+            </Button>
+          )}
         </>
       )}
     </section>

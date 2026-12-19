@@ -121,9 +121,15 @@ export function ScrubNumberField({
       if (Math.abs(rounded - value) <= 1e-9 && pendingCommit === null) return;
       const seq = ++gestureSeqRef.current;
       setPendingCommit({ value: rounded, seq });
-      void Promise.resolve(onCommitRef.current(rounded)).catch(() => {
-        setPendingCommit((current) => (current?.seq === seq ? null : current));
-      });
+      void Promise.resolve(onCommitRef.current(rounded))
+        .then((result) => {
+          if (result === false) {
+            setPendingCommit((current) => (current?.seq === seq ? null : current));
+          }
+        })
+        .catch(() => {
+          setPendingCommit((current) => (current?.seq === seq ? null : current));
+        });
     },
     [max, min, pendingCommit, precision, value],
   );

@@ -1903,7 +1903,7 @@ export function StageEditor({
                     </InspectorSection>
                   )}
 
-                  {!composition && !selection.compositionId && project && hasInputRegions && (
+                  {!selection.compositionId && project && hasInputRegions && (
                     <InspectorSection
                       title={t('stageInspector.attachments.inputRegions')}
                       icon={
@@ -1940,7 +1940,7 @@ export function StageEditor({
                     </InspectorSection>
                   )}
 
-                  {!composition && !selection.compositionId && project && node.dropSurface && (
+                  {!selection.compositionId && project && node.dropSurface && (
                     <InspectorSection
                       title={t('stageInspector.attachments.dropSurface')}
                       icon={<Hand className="size-3.5 text-orange-500" aria-hidden="true" />}
@@ -2017,6 +2017,7 @@ export function StageEditor({
                           !composition && stageActivityContracts(stage.data.nodes).length === 0
                         }
                         disabled={nodeReadOnly}
+                        hideRemove
                         onError={setError}
                         onCommit={async (controller) => {
                           const result = await commitSpatialController(

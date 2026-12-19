@@ -58,10 +58,12 @@ export function NodeInspectorHeader({
     candidateId: string;
   } | null>(null);
 
+  const nodePathKey = JSON.stringify(nodePath);
+
   useEffect(() => {
     setDraftId(node.id);
     setIdError(null);
-  }, [node.id, nodePath]);
+  }, [node.id, nodePathKey]);
 
   const primaryType = inferStageNodePrimaryType(node, project);
   const visible = node.visible !== false;
@@ -70,11 +72,11 @@ export function NodeInspectorHeader({
   const formatFieldLabel = (field: ExternalRoomRefField) => {
     switch (field) {
       case 'camera':
-        return t('stageTree.confirmExternal.fieldCamera');
+        return t('stageTree.confirmExternal.field.camera');
       case 'slotClaims':
-        return t('stageTree.confirmExternal.fieldSlotClaims');
+        return t('stageTree.confirmExternal.field.slotClaims');
       case 'signalBindings':
-        return t('stageTree.confirmExternal.fieldSignalBindings');
+        return t('stageTree.confirmExternal.field.signalBindings');
     }
   };
 
@@ -85,7 +87,7 @@ export function NodeInspectorHeader({
         recordId,
         nodePath,
         candidateId,
-        t('stageTree.commands.rename'),
+        t('stageTree.command.renameNode'),
       );
       if (result.ok) {
         setIdError(null);
@@ -140,7 +142,7 @@ export function NodeInspectorHeader({
       recordId,
       nodePath,
       nextVisible,
-      t('stageTree.commands.toggleVisibility'),
+      t('stageTree.command.toggleVisibility'),
     )
       .then((result) =>
         onError(
@@ -245,7 +247,10 @@ export function NodeInspectorHeader({
             <DialogDescription>
               {pendingConfirm
                 ? t('stageTree.confirmExternal.description', {
-                    action: t('stageTree.confirmExternal.actionRename'),
+                    action: t('stageTree.confirmExternal.renameAction', {
+                      from: node.id,
+                      to: pendingConfirm.candidateId,
+                    }),
                     count: pendingConfirm.warnings.length,
                   })
                 : ''}

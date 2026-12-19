@@ -309,6 +309,10 @@ describe('Stage editor viewport command boundary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stage: Hall' }));
     expect(screen.getByLabelText('Tone mapping')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    expect(screen.queryByLabelText('Light kind')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Light' }));
+    await waitFor(() => expect(read().nodes[0]?.light?.kind).toBe('point'));
     fireEvent.change(screen.getByLabelText('Light kind'), { target: { value: 'spot' } });
     await waitFor(() => expect(read().nodes[0]?.light?.kind).toBe('spot'));
     fireEvent.change(screen.getByLabelText('Intensity'), { target: { value: '2.5' } });
@@ -510,30 +514,37 @@ describe('Stage editor viewport command boundary', () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reactive Drivers' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add speech reactive' })).toBeInTheDocument(),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Add speech reactive' }));
     const read = () =>
       useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.reactiveDrivers;
     await waitFor(() =>
-      expect(read()).toEqual([
-        { type: 'speech-reactive', property: 'position', amplitude: [0, 0, 0] },
-      ]),
+      expect(read()?.at(-1)).toEqual({
+        type: 'speech-reactive',
+        property: 'position',
+        amplitude: [0, 0, 0],
+      }),
     );
     const amplitude = screen.getByLabelText('Y amplitude');
     fireEvent.change(amplitude, { target: { value: '2.5' } });
     fireEvent.blur(amplitude);
-    await waitFor(() => expect(read()?.[0]).toMatchObject({ amplitude: [0, 2.5, 0] }));
+    await waitFor(() => expect(read()?.at(-1)).toMatchObject({ amplitude: [0, 2.5, 0] }));
     const threshold = screen.getByLabelText('Threshold');
     fireEvent.change(threshold, { target: { value: '1' } });
     fireEvent.blur(threshold);
     expect(threshold).toHaveAttribute('aria-invalid', 'true');
-    expect(read()?.[0]).not.toHaveProperty('threshold');
+    expect(read()?.at(-1)).not.toHaveProperty('threshold');
     fireEvent.change(threshold, { target: { value: '0.25' } });
     fireEvent.blur(threshold);
-    await waitFor(() => expect(read()?.[0]).toMatchObject({ threshold: 0.25 }));
+    await waitFor(() => expect(read()?.at(-1)).toMatchObject({ threshold: 0.25 }));
     await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
-    expect(read()?.[0]).not.toHaveProperty('threshold');
+    expect(read()?.at(-1)).not.toHaveProperty('threshold');
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
-    expect(read()?.[0]).toMatchObject({ threshold: 0.25 });
+    expect(read()?.at(-1)).toMatchObject({ threshold: 0.25 });
   });
 
   it('authors a Controller and single Stage Activity contract through native commands', async () => {
@@ -549,9 +560,9 @@ describe('Stage editor viewport command boundary', () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    const add = screen.getByRole('button', { name: 'Add Controller' });
-    expect(add).toBeEnabled();
-    fireEvent.click(add);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Controller script/i }));
     const read = () =>
       useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.controller;
     await waitFor(() => expect(read()?.script.$ref.id).toBe('controller'));
@@ -667,13 +678,15 @@ describe('Stage editor viewport command boundary', () => {
     fireEvent.change(continuity, { target: { value: 'continuous' } });
     await waitFor(() => expect(data().continuity).toBe('continuous'));
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add Input Region' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Input Regions' }));
     await waitFor(() =>
       expect(data().nodes[0].inputRegions).toEqual([
         { id: 'region', shape: 'rect', rect: { x: 0, y: 0, width: 10, height: 10 } },
       ]),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Add Drop Surface' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Drop Surface' }));
     await waitFor(() =>
       expect(data().nodes[0].dropSurface).toEqual({
         kind: 'canvas-region',
@@ -1370,12 +1383,9 @@ describe('Stage editor viewport command boundary', () => {
       render(<StageEditor tab={tab} />);
       fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      await screen.findByRole('option', { name: 'Cabinet' });
-      fireEvent.change(screen.getByLabelText('Model Asset'), { target: { value: 'cabinet' } });
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Attach Model' })).toBeEnabled(),
-      );
-      fireEvent.click(screen.getByRole('button', { name: 'Attach Model' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+      fireEvent.click(screen.getByRole('button', { name: '3D Model' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Cabinet/i }));
       const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
       await waitFor(() => expect(read().model?.asset.$ref.id).toBe('cabinet'));
       await waitFor(() => expect(screen.getByLabelText('Root transform ownership')).toBeEnabled());
@@ -1948,7 +1958,11 @@ describe('Stage editor viewport command boundary', () => {
       emit(config, 'resize', { phase: 'begin', intentKind: 'bounds', nodePath: ['sprite'] });
       emit(config, 'resize', { phase: 'update', intent: { kind: 'bounds', bounds } });
     });
-    expect(screen.getByText('0, 0, 30, 20')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '2D Layering' }));
+    expect(screen.getByLabelText('Bounds X')).toHaveValue('0');
+    expect(screen.getByLabelText('Bounds Y')).toHaveValue('0');
+    expect(screen.getByLabelText('Bounds Width')).toHaveValue('30');
+    expect(screen.getByLabelText('Bounds Height')).toHaveValue('20');
     expect(patch).toHaveBeenCalledTimes(1);
     await act(async () => {
       emit(config, 'resize', { phase: 'release', intent: { kind: 'bounds', bounds } });
@@ -2136,16 +2150,23 @@ describe('Stage editor viewport command boundary', () => {
       emit(config, id, { phase: 'begin', intentKind: 'bounds', nodePath: ['sprite'] });
       emit(config, id, { phase: 'update', intent: { kind: 'bounds', bounds } });
     };
+    fireEvent.click(screen.getByRole('button', { name: '2D Layering' }));
     act(() => begin('cancelled'));
-    expect(screen.getByText('-4, -2, 44, 22')).toBeTruthy();
+    expect(screen.getByLabelText('Bounds X')).toHaveValue('-4');
+    expect(screen.getByLabelText('Bounds Y')).toHaveValue('-2');
+    expect(screen.getByLabelText('Bounds Width')).toHaveValue('44');
+    expect(screen.getByLabelText('Bounds Height')).toHaveValue('22');
     act(() => {
       emit(config, 'cancelled', { phase: 'cancel' });
       emit(config, 'cancelled', { phase: 'release', intent: { kind: 'bounds', bounds } });
     });
-    expect(screen.queryByText('-4, -2, 44, 22')).toBeNull();
-    expect(screen.getByText('0, 0, 10, 10')).toBeTruthy();
+    expect(screen.getByLabelText('Bounds X')).toHaveValue('0');
+    expect(screen.getByLabelText('Bounds Y')).toHaveValue('0');
+    expect(screen.getByLabelText('Bounds Width')).toHaveValue('10');
+    expect(screen.getByLabelText('Bounds Height')).toHaveValue('10');
     act(() => begin('remount'));
-    expect(screen.getByText('-4, -2, 44, 22')).toBeTruthy();
+    expect(screen.getByLabelText('Bounds X')).toHaveValue('-4');
+    expect(screen.getByLabelText('Bounds Width')).toHaveValue('44');
     view.unmount();
     act(() => emit(config, 'remount', { phase: 'release', intent: { kind: 'bounds', bounds } }));
     await flushSpeculativeGestures();
@@ -2165,7 +2186,8 @@ describe('Stage editor viewport command boundary', () => {
       emit(config, 'one', { phase: 'begin' });
       emit(config, 'one', { phase: 'update', position: [30, 40, 0] });
     });
-    expect(screen.getByText('30, 40, 0')).toBeTruthy();
+    expect(screen.getByLabelText('Position X')).toHaveValue('30');
+    expect(screen.getByLabelText('Position Y')).toHaveValue('40');
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
     expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
     await act(async () => emit(config, 'one', { phase: 'release', position: [30, 40, 0] }));
@@ -2196,7 +2218,8 @@ describe('Stage editor viewport command boundary', () => {
     act(() => emit(config, 'picked', { phase: 'begin', nodePath: ['sprite'] }));
     expect(screen.getByRole('button', { name: 'sprite' })).toHaveAttribute('aria-pressed', 'true');
     act(() => emit(config, 'picked', { phase: 'update', position: [20, 30, 0] }));
-    expect(screen.getByText('20, 30, 0')).toBeTruthy();
+    expect(screen.getByLabelText('Position X')).toHaveValue('20');
+    expect(screen.getByLabelText('Position Y')).toHaveValue('30');
     expect(host.configure).not.toHaveBeenCalled();
     expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
     await act(async () => emit(config, 'picked', { phase: 'release', position: [20, 30, 0] }));
@@ -2236,7 +2259,8 @@ describe('Stage editor viewport command boundary', () => {
       });
       emit(config, 'probe', { phase: 'update', position: [12, 0, 0] });
     });
-    expect(screen.getByText('12, 0, 0')).toBeTruthy();
+    expect(screen.getByLabelText('Position X')).toHaveValue('12');
+    expect(screen.getByLabelText('Position Y')).toHaveValue('0');
     await act(async () => {
       useCommandStore.setState({
         nativeMutationPending: false,
@@ -2276,7 +2300,8 @@ describe('Stage editor viewport command boundary', () => {
       emit(config, 'three', { phase: 'begin' });
       emit(config, 'three', { phase: 'update', position: [30, 0, 0] });
     });
-    expect(screen.getByText('30, 0, 0')).toBeTruthy();
+    expect(screen.getByLabelText('Position X')).toHaveValue('30');
+    expect(screen.getByLabelText('Position Y')).toHaveValue('0');
     expect(patch).toHaveBeenCalledTimes(1);
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
     await act(async () => {
@@ -2417,7 +2442,8 @@ describe('Stage editor viewport command boundary', () => {
     expect(host.prepareRetirement?.(2)?.ids).toEqual(['one', 'two']);
     act(() => earlier?.acknowledge());
     expect(host.prepareRetirement?.(2)?.ids).toEqual(['two']);
-    expect(screen.getByText('20, 0, 0')).toBeTruthy();
+    expect(screen.getByLabelText('Position X')).toHaveValue('20');
+    expect(screen.getByLabelText('Position Y')).toHaveValue('0');
     act(() => earlier?.acknowledge());
     expect(host.prepareRetirement?.(2)?.ids).toEqual(['two']);
     act(() => host.prepareRetirement?.(2)?.acknowledge());
@@ -2523,7 +2549,8 @@ describe('Stage editor viewport command boundary', () => {
     act(() => emit(config, 'delayed', { phase: 'begin' }));
     for (const x of [10, 20, 30]) {
       act(() => emit(config, 'delayed', { phase: 'update', position: [x, 40, 0] }));
-      expect(screen.getByText(`${x}, 40, 0`)).toBeTruthy();
+      expect(screen.getByLabelText('Position X')).toHaveValue(String(x));
+      expect(screen.getByLabelText('Position Y')).toHaveValue('40');
       expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
       expect(host.configure).not.toHaveBeenCalled();
       expect(host.finish).not.toHaveBeenCalled();
