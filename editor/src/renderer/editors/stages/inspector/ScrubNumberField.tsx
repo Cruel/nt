@@ -1,0 +1,297 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { cn } from '@/lib/utils';
+
+export type ScrubAxis = 'x' | 'y' | 'z' | 'w';
+
+const AXIS_BADGE_STYLES: Record<ScrubAxis, string> = {
+  x: 'bg-rose-500/15 text-rose-500 border-rose-500/30 hover:bg-rose-500/25',
+  y: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30 hover:bg-emerald-500/25',
+  z: 'bg-sky-500/15 text-sky-500 border-sky-500/30 hover:bg-sky-500/25',
+  w: 'bg-amber-500/15 text-amber-500 border-amber-500/30 hover:bg-amber-500/25',
+};
+
+function clampFinite(value: number, min?: number, max?: number): number {
+  let next = value;
+  if (min !== undefined && next < min) next = min;
+  if (max !== undefined && next > max) next = max;
+  return next;
+}
+
+function roundToPrecision(value: number, precision: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Number(value.toFixed(precision));
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function formatNumber(value: number, precision: number): string {
+  return String(roundToPrecision(value, precision));
+}
+
+export interface ScrubNumberFieldProps {
+  label?: string;
+  ariaLabel?: string;
+  axis?: ScrubAxis;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  dragPixelsPerStep?: number;
+  precision?: number;
+  disabled?: boolean;
+  suffix?: string;
+  onScrub?: (next: number) => void;
+  onScrubCancel?: () => void;
+  onCommit: (next: number) => void | Promise<unknown>;
+  className?: string;
+}
+
+export function ScrubNumberField({
+  label,
+  ariaLabel,
+  axis,
+  value,
+  min,
+  max,
+  step = 0.1,
+  dragPixelsPerStep = 4,
+  precision = 3,
+  disabled = false,
+  suffix,
+  onScrub,
+  onScrubCancel,
+  onCommit,
+  className,
+}: ScrubNumberFieldProps) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const [pendingCommit, setPendingCommit] = useState<{ value: number; seq: number } | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const gestureSeqRef = useRef(0);
+  const draggingRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startValue: number;
+    lastValue: number;
+    moved: boolean;
+  } | null>(null);
+  const onScrubRef = useRef(onScrub);
+  onScrubRef.current = onScrub;
+  const onScrubCancelRef = useRef(onScrubCancel);
+  onScrubCancelRef.current = onScrubCancel;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if (pendingCommit !== null && Math.abs(value - pendingCommit.value) <= 1e-6) {
+      setPendingCommit(null);
+    }
+  }, [value, pendingCommit]);
+
+  const displayValue = draft ?? pendingCommit?.value ?? value;
+  const formatted = formatNumber(displayValue, precision);
+  const effectiveAriaLabel =
+    ariaLabel ?? (axis ? `${label ? `${label} ` : ''}${axis.toUpperCase()}` : label);
+
+  const abortDrag = useCallback(() => {
+    if (!draggingRef.current) return;
+    draggingRef.current = null;
+    setDraft(null);
+    onScrubCancelRef.current?.();
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !draggingRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      abortDrag();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [abortDrag]);
+
+  const commitValue = useCallback(
+    (next: number) => {
+      const rounded = roundToPrecision(next, precision);
+      if (!Number.isFinite(rounded)) return;
+      if (min !== undefined && rounded < min) return;
+      if (max !== undefined && rounded > max) return;
+      if (Math.abs(rounded - value) <= 1e-9 && pendingCommit === null) return;
+      const seq = ++gestureSeqRef.current;
+      setPendingCommit({ value: rounded, seq });
+      void Promise.resolve(onCommitRef.current(rounded)).catch(() => {
+        setPendingCommit((current) => (current?.seq === seq ? null : current));
+      });
+    },
+    [max, min, pendingCommit, precision, value],
+  );
+
+  const commitText = useCallback(() => {
+    setEditing(false);
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return;
+    if ((min !== undefined && parsed < min) || (max !== undefined && parsed > max)) return;
+    const rounded = roundToPrecision(parsed, precision);
+    if (Math.abs(rounded - value) > 1e-9) {
+      commitValue(rounded);
+    }
+  }, [commitValue, max, min, precision, text, value]);
+
+  const handleDragPointerDown = (event: React.PointerEvent<HTMLElement>) => {
+    if (disabled || event.button !== 0) return;
+    event.preventDefault();
+    const startValue = displayValue;
+    setEditing(false);
+    setPendingCommit(null);
+    draggingRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startValue,
+      lastValue: startValue,
+      moved: false,
+    };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // jsdom does not implement pointer capture
+    }
+  };
+
+  const handleDragPointerMove = (event: React.PointerEvent<HTMLElement>) => {
+    const active = draggingRef.current;
+    if (!active || active.pointerId !== event.pointerId || disabled) return;
+    const deltaPx = event.clientX - active.startX;
+    const effectiveStep = event.shiftKey ? step * 0.1 : step;
+    const raw = active.startValue + (deltaPx / dragPixelsPerStep) * effectiveStep;
+    const next = roundToPrecision(clampFinite(raw, min, max), precision);
+    if (!Number.isFinite(next) || next === active.lastValue) return;
+    active.moved = true;
+    active.lastValue = next;
+    setDraft(next);
+    onScrubRef.current?.(next);
+  };
+
+  const handleDragPointerUp = (event: React.PointerEvent<HTMLElement>) => {
+    const active = draggingRef.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    draggingRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // ignore in jsdom
+    }
+    const finalValue = active.lastValue;
+    const changed = active.moved && Math.abs(finalValue - active.startValue) > 1e-9;
+    setDraft(null);
+    if (!changed) {
+      onScrubCancelRef.current?.();
+      return;
+    }
+    commitValue(finalValue);
+  };
+
+  const handleDragPointerCancel = (event: React.PointerEvent<HTMLElement>) => {
+    const active = draggingRef.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    abortDrag();
+  };
+
+  return (
+    <div
+      data-slot="scrub-number-field"
+      className={cn(
+        'flex h-6 min-w-0 items-center overflow-hidden rounded border border-input bg-background text-xs focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40',
+        disabled && 'opacity-50',
+        className,
+      )}
+    >
+      {axis ? (
+        <span
+          role="presentation"
+          data-scrub-handle={axis}
+          onPointerDown={handleDragPointerDown}
+          onPointerMove={handleDragPointerMove}
+          onPointerUp={handleDragPointerUp}
+          onPointerCancel={handleDragPointerCancel}
+          className={cn(
+            'flex h-full w-5 shrink-0 select-none items-center justify-center border-r font-mono text-[10px] font-semibold uppercase transition-colors',
+            disabled ? 'cursor-not-allowed' : 'cursor-ew-resize',
+            AXIS_BADGE_STYLES[axis],
+          )}
+        >
+          {axis}
+        </span>
+      ) : label ? (
+        <span
+          role="presentation"
+          data-scrub-handle="label"
+          onPointerDown={handleDragPointerDown}
+          onPointerMove={handleDragPointerMove}
+          onPointerUp={handleDragPointerUp}
+          onPointerCancel={handleDragPointerCancel}
+          className={cn(
+            'shrink-0 select-none border-r border-input/70 bg-muted/40 px-1.5 text-[11px] text-muted-foreground',
+            disabled ? 'cursor-not-allowed' : 'cursor-ew-resize hover:text-foreground',
+          )}
+        >
+          {label}
+        </span>
+      ) : null}
+      <input
+        ref={inputRef}
+        type="text"
+        inputMode="decimal"
+        aria-label={effectiveAriaLabel}
+        value={editing ? text : formatted}
+        disabled={disabled}
+        onFocus={(event) => {
+          setEditing(true);
+          setText(formatted);
+          event.currentTarget.select();
+        }}
+        onChange={(event) => {
+          setText(event.currentTarget.value);
+        }}
+        onBlur={commitText}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commitText();
+            event.currentTarget.blur();
+            return;
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            setEditing(false);
+            setText(formatted);
+            event.currentTarget.blur();
+            return;
+          }
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            const direction = event.key === 'ArrowUp' ? 1 : -1;
+            const multiplier = event.shiftKey ? 0.1 : event.altKey ? 10 : 1;
+            const current = editing && Number.isFinite(Number(text)) ? Number(text) : displayValue;
+            const next = roundToPrecision(
+              clampFinite(current + direction * step * multiplier, min, max),
+              precision,
+            );
+            setEditing(false);
+            commitValue(next);
+          }
+        }}
+        className="h-full min-w-0 flex-1 bg-transparent px-1.5 font-mono text-[11px] text-foreground outline-none disabled:cursor-not-allowed"
+      />
+      {suffix ? (
+        <span className="shrink-0 pr-1.5 text-[10px] text-muted-foreground select-none">
+          {suffix}
+        </span>
+      ) : null}
+    </div>
+  );
+}

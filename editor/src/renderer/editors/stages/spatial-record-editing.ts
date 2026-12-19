@@ -13,7 +13,7 @@ import { useCommandStore } from '@/commands/command-store';
 import type { CanvasDropRecord } from '../../../shared/preview-protocol';
 import { useProjectStore } from '@/project/project-store';
 import { buildJsonPointer } from '@/project/json-pointer';
-import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
+import { jsonValuesEqual, toJsonValue, type JsonValue } from '@/project/json-value';
 import { spatialEditOwner } from '@/project/spatial-edit-owner';
 import {
   normalizeInlineStage,
@@ -22,6 +22,13 @@ import {
   type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
 import type { CompositionValue } from './CompositionInputControl';
+import {
+  pathStartsWith,
+  pathsEqual,
+  rewriteNodeAddress,
+  rewritePathPrefix,
+  rewriteSameRecordReferences,
+} from './stage-tree-refactoring';
 
 export function uniqueSpatialId(base: string, ids: readonly string[]): string {
   if (!ids.includes(base)) return base;
@@ -431,4 +438,372 @@ export function commitExpandInlineStage(stageId: string, before: InlineStageData
       toJsonValue(expandedInlineStage(owner.inlineData)),
     );
   });
+}
+
+type NodePatchOp =
+  | { op: 'add'; path: string; value: JsonValue }
+  | { op: 'replace'; path: string; value: JsonValue }
+  | { op: 'remove'; path: string };
+
+function locateSpatialNodePointer(
+  owner: NonNullable<ReturnType<typeof spatialEditOwner>>,
+  nodePath: readonly string[],
+): { node: StageNodeData; pathParts: string[] } {
+  let nodes = owner.record.data.nodes;
+  const pathParts = [...owner.dataPath, 'nodes'];
+  let node: StageNodeData | undefined;
+  for (const [depth, nodeId] of nodePath.entries()) {
+    const index = nodes.findIndex((item) => item.id === nodeId);
+    if (index < 0) throw new Error('Spatial node no longer exists.');
+    node = nodes[index]!;
+    pathParts.push(String(index));
+    if (depth + 1 < nodePath.length) pathParts.push('children');
+    nodes = node.children ?? [];
+  }
+  if (!node) throw new Error('Spatial node no longer exists.');
+  return { node, pathParts };
+}
+
+export function commitSpatialNodeAnchor(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePath: readonly string[],
+  before: StageNodeData['anchor'],
+  after: StageNodeData['anchor'],
+  label = 'Toggle Stage node anchor',
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, collection, id);
+    if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
+      throw new Error('Spatial record owner no longer exists.');
+    const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+    if (node.anchor !== before) throw new Error('Spatial node anchor changed before edit.');
+    const pointer = buildJsonPointer([...pathParts, 'anchor']);
+    const op: NodePatchOp =
+      after === undefined
+        ? { op: 'remove', path: pointer }
+        : before === undefined
+          ? { op: 'add', path: pointer, value: after }
+          : { op: 'replace', path: pointer, value: after };
+    return {
+      type: 'project.applyPatch' as const,
+      label,
+      payload: [op],
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
+  });
+}
+
+export function commitSpatialNodeTransform(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePath: readonly string[],
+  before: StageNodeData['transform'],
+  after: StageNodeData['transform'],
+  label = 'Edit Stage node transform',
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, collection, id);
+    if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
+      throw new Error('Spatial record owner no longer exists.');
+    const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+    if (!jsonValuesEqual(toJsonValue(node.transform), toJsonValue(before)))
+      throw new Error('Stage transform changed before this edit was applied.');
+    const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
+    const candidate = after === undefined ? { ...node } : { ...node, transform: after };
+    if (after === undefined) delete candidate.transform;
+    if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
+    const invalid = attachmentViolations(space, candidate);
+    if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
+
+    const pointer = buildJsonPointer([...pathParts, 'transform']);
+    const nextValue =
+      after === undefined ? undefined : toJsonValue(JSON.parse(JSON.stringify(after)));
+    const patches =
+      nextValue === undefined
+        ? [{ op: 'remove' as const, path: pointer }]
+        : before === undefined
+          ? [{ op: 'add' as const, path: pointer, value: nextValue }]
+          : nativeFieldJsonPatches(toJsonValue(before), nextValue, pointer);
+    return {
+      type: 'project.applyPatch' as const,
+      label,
+      payload: patches,
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
+  });
+}
+
+/** Atomically patch one or more authored fields on a single Stage Node with
+ * attachment-registry validation (supports paired add/remove such as
+ * layoutSurface + plane mesh). */
+export function commitSpatialNodeFieldsPatch(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePath: readonly string[],
+  patch: Partial<StageNodeData>,
+  label: string,
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, collection, id);
+    if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
+      throw new Error('Spatial record owner no longer exists.');
+    if (
+      Object.hasOwn(patch, 'camera') &&
+      patch.camera === undefined &&
+      owner.record.data.kind === 'stage' &&
+      isOutputCameraAncestor(owner.record.data, nodePath)
+    ) {
+      throw new Error('Camera used by an output cannot be removed.');
+    }
+    const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+    const candidate: Record<string, unknown> = { ...node };
+    const patches: NodePatchOp[] = [];
+    for (const [key, value] of Object.entries(patch)) {
+      const current = (node as Record<string, unknown>)[key];
+      const pointer = buildJsonPointer([...pathParts, key]);
+      if (value === undefined) {
+        delete candidate[key];
+        if (current !== undefined) {
+          patches.push({ op: 'remove', path: pointer });
+        }
+      } else {
+        const serialized = toJsonValue(JSON.parse(JSON.stringify(value)));
+        candidate[key] = serialized;
+        if (current === undefined) {
+          patches.push({ op: 'add', path: pointer, value: serialized });
+        } else if (!jsonValuesEqual(toJsonValue(current), serialized)) {
+          patches.push(...nativeFieldJsonPatches(toJsonValue(current), serialized, pointer));
+        }
+      }
+    }
+    if (!patches.length) {
+      return {
+        type: 'project.applyPatch' as const,
+        label,
+        payload: [],
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    }
+    const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
+    if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
+    const invalid = attachmentViolations(space, candidate);
+    if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
+    return {
+      type: 'project.applyPatch' as const,
+      label,
+      payload: patches,
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
+  });
+}
+
+export function commitBatchSpatialNodeVisibility(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePaths: readonly string[][],
+  visible: boolean,
+  label = 'Set Stage nodes visibility',
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, collection, id);
+    if (latest.projectInstanceId !== projectId || !owner)
+      throw new Error('Spatial record owner no longer exists.');
+    const patches: NodePatchOp[] = [];
+    for (const nodePath of nodePaths) {
+      const { node, pathParts } = locateSpatialNodePointer(owner, nodePath);
+      const pointer = buildJsonPointer([...pathParts, 'visible']);
+      if (visible) {
+        if (node.visible !== undefined) patches.push({ op: 'remove', path: pointer });
+      } else if (node.visible !== false) {
+        patches.push({
+          op: node.visible === undefined ? 'add' : 'replace',
+          path: pointer,
+          value: false,
+        });
+      }
+    }
+    return {
+      type: 'project.applyPatch' as const,
+      label,
+      payload: patches,
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
+  });
+}
+
+export function commitBatchSpatialNodeDelete(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePaths: readonly string[][],
+  label = 'Delete selected Stage nodes',
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, collection, id);
+    if (latest.projectInstanceId !== projectId || !owner || !nodePaths.length)
+      throw new Error('Spatial record owner no longer exists.');
+    if (
+      owner.record.data.kind === 'stage' &&
+      nodePaths.some((path) => isOutputCameraAncestor(owner.record.data as StageData, path))
+    ) {
+      throw new Error('Camera used by an output cannot be removed.');
+    }
+    // Filter out descendants whose ancestor is also in the delete set.
+    const topPaths = nodePaths.filter(
+      (candidate) =>
+        !nodePaths.some(
+          (other) =>
+            other !== candidate &&
+            other.length < candidate.length &&
+            pathStartsWith(candidate, other),
+        ),
+    );
+    let nextNodes = owner.record.data.nodes;
+    for (const path of topPaths) {
+      const parent = path.slice(0, -1);
+      const nodeId = path.at(-1)!;
+      nextNodes = editSpatialChildren(nextNodes, parent, (siblings) =>
+        siblings.filter((node) => node.id !== nodeId),
+      );
+    }
+    return {
+      type: 'project.applyPatch' as const,
+      label,
+      payload: [
+        {
+          op: 'replace' as const,
+          path: buildJsonPointer([...owner.dataPath, 'nodes']),
+          value: toJsonValue(nextNodes),
+        },
+      ],
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
+  });
+}
+
+export async function commitGroupSpatialNodesUnderNewNode(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePaths: readonly string[][],
+  label = 'Group Stage nodes',
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  let groupPath: string[] = [];
+  const result = await projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const project = latest.admittedProject;
+    const owner = spatialEditOwner(project, collection, id);
+    if (!project || !owner || latest.projectInstanceId !== projectId || nodePaths.length < 2)
+      throw new Error('Select at least two sibling nodes to group.');
+    const parentPath = nodePaths[0]!.slice(0, -1);
+    if (!nodePaths.every((path) => pathsEqual(path.slice(0, -1), parentPath))) {
+      throw new Error('Only sibling nodes sharing the same parent can be grouped.');
+    }
+    const siblings = spatialChildren(owner.record.data.nodes, parentPath);
+    if (!siblings) throw new Error('Parent node no longer exists.');
+    const selectedIdSet = new Set(nodePaths.map((path) => path.at(-1)!));
+    const orderedSelected = siblings.filter((node) => selectedIdSet.has(node.id));
+    if (orderedSelected.length !== selectedIdSet.size) {
+      throw new Error('One or more selected nodes no longer exist.');
+    }
+    const insertIndex = siblings.findIndex((node) => selectedIdSet.has(node.id));
+    const groupId = uniqueSpatialId(
+      'group',
+      siblings.map((node) => node.id),
+    );
+    groupPath = [...parentPath, groupId];
+    const groupNode: StageNodeData = {
+      id: groupId,
+      children: orderedSelected,
+    };
+    const groupedNodes = editSpatialChildren(owner.record.data.nodes, parentPath, (current) => {
+      const remaining = current.filter((node) => !selectedIdSet.has(node.id));
+      remaining.splice(insertIndex, 0, groupNode);
+      return remaining;
+    });
+
+    let after = { ...owner.record.data, nodes: groupedNodes };
+    for (const child of orderedSelected) {
+      const oldPath = [...parentPath, child.id];
+      const newPath = [...groupPath, child.id];
+      after = rewriteSameRecordReferences(after, after.nodes, oldPath, newPath, null);
+    }
+
+    const patches: NodePatchOp[] = [];
+    const appendField = (
+      basePath: readonly string[],
+      field: string,
+      beforeVal: unknown,
+      afterVal: unknown,
+    ) => {
+      const b = beforeVal === undefined ? undefined : toJsonValue(beforeVal);
+      const a = afterVal === undefined ? undefined : toJsonValue(afterVal);
+      if (b === undefined && a === undefined) return;
+      if (b !== undefined && a !== undefined && jsonValuesEqual(b, a)) return;
+      const pointer = buildJsonPointer([...basePath, field]);
+      if (a === undefined) patches.push({ op: 'remove', path: pointer });
+      else if (b === undefined) patches.push({ op: 'add', path: pointer, value: a });
+      else patches.push({ op: 'replace', path: pointer, value: a });
+    };
+
+    appendField(owner.dataPath, 'nodes', owner.record.data.nodes, after.nodes);
+    appendField(owner.dataPath, 'motionTracks', owner.record.data.motionTracks, after.motionTracks);
+    if (owner.record.data.kind === 'stage' && after.kind === 'stage') {
+      appendField(owner.dataPath, 'outputs', owner.record.data.outputs, after.outputs);
+      appendField(owner.dataPath, 'cast', owner.record.data.cast, after.cast);
+    }
+    if (owner.inline) {
+      const roomId = owner.dataPath[1]!;
+      const stageIndex = Number(owner.dataPath[4]!);
+      const mount = project.rooms[roomId]?.data.stages?.[stageIndex];
+      if (mount && 'inline' in mount) {
+        const mountBasePath = owner.dataPath.slice(0, -1);
+        let slotClaims = mount.slotClaims;
+        let signalBindings = mount.signalBindings;
+        for (const child of orderedSelected) {
+          const oldPath = [...parentPath, child.id];
+          const newPath = [...groupPath, child.id];
+          if (slotClaims) {
+            slotClaims = slotClaims.map((claim) => ({
+              ...claim,
+              node: rewritePathPrefix(claim.node, oldPath, newPath),
+            }));
+          }
+          if (signalBindings) {
+            signalBindings = signalBindings.map((binding) => ({
+              ...binding,
+              instance: rewriteNodeAddress(binding.instance, oldPath, newPath),
+            }));
+          }
+        }
+        appendField(mountBasePath, 'slotClaims', mount.slotClaims, slotClaims);
+        appendField(mountBasePath, 'signalBindings', mount.signalBindings, signalBindings);
+      }
+    }
+
+    return {
+      type: 'project.applyPatch' as const,
+      label,
+      payload: patches,
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
+  });
+  return { result, groupPath };
 }

@@ -1,7 +1,33 @@
 import { Group, Panel } from 'react-resizable-panels';
 import { useStageEditorLayout } from './useStageEditorLayout';
 import { PanelResizeSeparator } from '@/components/resize-separator';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  Activity,
+  Box,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Component,
+  Cuboid,
+  Film,
+  Hand,
+  Image,
+  LayoutGrid,
+  Monitor,
+  SquareDashedMousePointer,
+  Sun,
+  Type,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   StageNodePickerContext,
   addressFromPath,
@@ -50,10 +76,18 @@ import {
   commitMountedCompositionInput,
   commitSpatialNodes,
   commitSpatialNodeField,
+  commitSpatialNodeFieldsPatch,
+  commitSpatialNodeTransform,
   commitSpatialController,
   commitSpatialReactiveDrivers,
   editSpatialChildren,
+  isOutputCameraAncestor,
 } from './spatial-record-editing';
+import { InspectorSection } from './inspector/InspectorSection';
+import { NodeInspectorHeader } from './inspector/NodeInspectorHeader';
+import { StageTransformInspector } from './inspector/StageTransformInspector';
+import { AddAttachmentPopover } from './inspector/AddAttachmentPopover';
+import { StageMultiSelectInspector } from './inspector/StageMultiSelectInspector';
 import { StageTextInspector } from './StageTextInspector';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
 import { StageModelInspector } from './StageModelInspector';
@@ -258,6 +292,9 @@ export function StageEditor({
   const snapSpace = space ?? 'canvas-2d';
   const snap = snapBySpace[snapSpace];
   const [error, setError] = useState<string | null>(null);
+  const [pendingLayoutSurfaceRemove, setPendingLayoutSurfaceRemove] = useState<string[] | null>(
+    null,
+  );
   const projectRevision = useProjectStore((state) => state.projectRevision);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const workingRevision = useCommandStore((state) => state.nativeWorkingRevision);
@@ -1196,423 +1233,915 @@ export function StageEditor({
                 onError={setError}
               />
             )}
-            {selection ? (
-              <>
-                <div className="mb-2 font-medium">{selection.node.id}</div>
-                {selectedKeys.length > 1 && (
-                  <p className="mb-2 text-muted-foreground">{selectedKeys.length} nodes selected</p>
-                )}
-                {selection.compositionId && (
-                  <p className="mb-2 text-muted-foreground">
-                    Composition: {selection.compositionId} (read-only)
+            {(() => {
+              if (!selection) return null;
+              const writableSelectedPaths = selectedKeys
+                .map((key) => layers.find((layer) => layer.key === key))
+                .filter((layer): layer is Layer => Boolean(layer && !layer.compositionId))
+                .map((layer) => JSON.parse(layer.key) as string[]);
+              if (selectedKeys.length > 1) {
+                if (writableSelectedPaths.length >= 2) {
+                  return (
+                    <StageMultiSelectInspector
+                      collection={collection}
+                      recordId={stageId}
+                      stage={stage.data.kind === 'stage' ? stage.data : undefined}
+                      nodes={stage.data.nodes}
+                      project={project}
+                      selectedPaths={writableSelectedPaths}
+                      edit={edit}
+                      onSelectNode={selectNode}
+                      onError={setError}
+                    />
+                  );
+                }
+                return (
+                  <p className="text-muted-foreground">
+                    {t('stageInspector.multiSelect.count', { count: selectedKeys.length })}
                   </p>
-                )}
-                {selectedHandle && (
-                  <p className="mb-2 text-muted-foreground">
-                    Exposed input: {selectedHandle.name} ({selectedHandle.field}). Viewport edits
-                    write to the mounted Stage input only.
-                  </p>
-                )}
-                <dl className="grid grid-cols-[auto_1fr] gap-2">
-                  <dt>Position</dt>
-                  <dd>
-                    {(readout?.position ?? selection.node.transform?.position ?? [0, 0, 0])
-                      .map((value) => Number(value.toFixed(3)))
-                      .join(', ')}
-                  </dd>
-                  <dt>Rotation</dt>
-                  <dd>
-                    {(readout?.rotationDeg ?? selection.node.transform?.rotationDeg ?? [0, 0, 0])
-                      .map((value) => Number(value.toFixed(3)))
-                      .join(', ')}
-                  </dd>
-                  <dt>Scale</dt>
-                  <dd>
-                    {(readout?.scale ?? selection.node.transform?.scale ?? [1, 1, 1])
-                      .map((value) => Number(value.toFixed(3)))
-                      .join(', ')}
-                  </dd>
-                  {boundsReadout && (
-                    <>
-                      <dt>Bounds</dt>
-                      <dd>
-                        {[
-                          boundsReadout.x,
-                          boundsReadout.y,
-                          boundsReadout.width,
-                          boundsReadout.height,
-                        ]
-                          .map((value) => Number(value.toFixed(3)))
-                          .join(', ')}
-                      </dd>
-                    </>
-                  )}
-                  <dt>Pivot</dt>
-                  <dd>
-                    {(readout?.pivot ?? selection.node.transform?.pivot ?? [0, 0, 0])
-                      .map((value) => Number(value.toFixed(3)))
-                      .join(', ')}
-                  </dd>
-                </dl>
-                {!composition &&
-                  edit &&
-                  selectedKeys.length === 1 &&
-                  !selection.compositionId &&
-                  project &&
-                  captureStageVisualFocus(project, {
+                );
+              }
+
+              const nodePath = JSON.parse(selection.key) as string[];
+              const nodeReadOnly = !edit || Boolean(selection.compositionId);
+              const node = selection.node;
+              const hasVisual = Boolean(
+                node.visual || node.visualColor || node.materialApplication,
+              );
+              const hasInputRegions = Boolean(
+                node.inputRegion || (node.inputRegions && node.inputRegions.length > 0),
+              );
+              const hasReactiveDrivers = Boolean(
+                node.reactiveDrivers && node.reactiveDrivers.length > 0,
+              );
+              const cameraProtected =
+                stage.data.kind === 'stage' && isOutputCameraAncestor(stage.data, nodePath);
+              const canFocusRegions =
+                !composition &&
+                !nodeReadOnly &&
+                Boolean(project && captureStageVisualFocus(project, { stageId, nodePath }));
+
+              const applyNodePatch = async (
+                patch: Partial<StageNodeData>,
+                label: string,
+              ): Promise<boolean> => {
+                if (nodeReadOnly) return false;
+                try {
+                  const result = await commitSpatialNodeFieldsPatch(
+                    collection,
                     stageId,
-                    nodePath: JSON.parse(selection.key) as string[],
-                  }) && (
-                    <button
-                      type="button"
-                      className="mt-3 rounded border px-2 py-1"
-                      onClick={() => {
-                        useHotspotFocusStore.getState().startStageVisual(tab.id, {
-                          stageId,
-                          nodePath: JSON.parse(selection.key) as string[],
-                        });
-                      }}
-                    >
-                      {t('hotspots.focus.editRegions')}
-                    </button>
+                    nodePath,
+                    patch,
+                    label,
+                  );
+                  if (!result.ok) {
+                    setError(result.diagnostics[0]?.message ?? t('stageAttachments.rejected'));
+                    return false;
+                  }
+                  setError(null);
+                  return true;
+                } catch (reason: unknown) {
+                  setError(reason instanceof Error ? reason.message : String(reason));
+                  return false;
+                }
+              };
+
+              const removeAttachment = (patch: Partial<StageNodeData>, nameKey: string) => {
+                void applyNodePatch(
+                  patch,
+                  t('stageInspector.commands.removeAttachment', { name: t(nameKey) }),
+                );
+              };
+
+              const onWorldField = <K extends 'light' | 'mesh' | 'model'>(
+                field: K,
+                value: StageNodeData[K],
+              ) => {
+                void commitSpatialNodeField(
+                  collection,
+                  stageId,
+                  nodePath,
+                  field,
+                  node[field],
+                  value,
+                  t('stageAttachments.edit'),
+                )
+                  .then((result) =>
+                    setError(
+                      result.ok
+                        ? null
+                        : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                    ),
+                  )
+                  .catch((reason: unknown) =>
+                    setError(reason instanceof Error ? reason.message : String(reason)),
+                  );
+              };
+
+              const onNodeChange = (change: (current: StageNodeData) => StageNodeData) => {
+                void commitSpatialNodes(
+                  collection,
+                  stageId,
+                  stage.data.nodes,
+                  (nodes) =>
+                    editSpatialChildren(nodes, nodePath.slice(0, -1), (siblings) =>
+                      siblings.map((item) => (item.id === nodePath.at(-1) ? change(item) : item)),
+                    ),
+                  t('stageAttachments.edit'),
+                )
+                  .then((result) =>
+                    setError(
+                      result.ok
+                        ? null
+                        : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                    ),
+                  )
+                  .catch((reason: unknown) =>
+                    setError(reason instanceof Error ? reason.message : String(reason)),
+                  );
+              };
+
+              return (
+                <div className="space-y-2.5">
+                  <NodeInspectorHeader
+                    collection={collection}
+                    recordId={stageId}
+                    nodes={stage.data.nodes}
+                    node={node}
+                    nodePath={nodePath}
+                    project={project}
+                    readOnly={nodeReadOnly}
+                    onRenamed={(newPath) => selectNode(JSON.stringify(newPath))}
+                    onError={setError}
+                  />
+
+                  {selection.compositionId && (
+                    <p className="text-muted-foreground">
+                      Composition: {selection.compositionId} (read-only)
+                    </p>
                   )}
-                {space === 'world-3d' &&
-                  project &&
-                  (!selection.compositionId || selection.node.model) && (
-                    <StageNodePickerContext.Provider
-                      value={{ nodes: layers, picking, begin: beginPick, cancel: cancelPick }}
-                    >
-                      <StageModelInspector
-                        key={`model:${selection.key}`}
-                        node={selection.node}
-                        pickedNode={
-                          modelDrill?.key === selection.key &&
-                          modelDrill.revision === proof?.result.revision
-                            ? modelDrill.index
-                            : undefined
-                        }
-                        project={project}
-                        auditionLayers={
-                          layeredAudition &&
-                          JSON.stringify(layeredAudition.nodePath) === selection.key &&
-                          layeredAudition.assetId === selection.node.model?.asset.$ref.id
-                            ? layeredAudition.layers
-                            : undefined
-                        }
-                        onAuditionLayers={
-                          selection.compositionId || selectedKeys.length !== 1
-                            ? undefined
-                            : (layers, assetId, sourceRevision, durationMs) => {
-                                setAudition({
-                                  request: {
-                                    nodePath: JSON.parse(selection.key) as string[],
-                                    assetId,
-                                    sourceRevision,
-                                    layers,
-                                  },
-                                  durationMs,
-                                });
-                                setEdit(false);
-                              }
-                        }
-                        onAudition={
-                          selection.compositionId
-                            ? undefined
-                            : (clip, assetId, sourceRevision, durationMs) => {
-                                setAudition({
-                                  request: {
-                                    nodePath: JSON.parse(selection.key) as string[],
-                                    assetId,
-                                    sourceRevision,
-                                    clip,
-                                  },
-                                  durationMs,
-                                });
-                                setEdit(false);
-                              }
-                        }
-                        disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
-                        transientScrub={
-                          edit && !selection.compositionId && selectedKeys.length === 1
-                            ? transientScrub
-                            : undefined
-                        }
-                        onError={setError}
-                        onCommit={async (model, transform) => {
-                          if (selection.compositionId || !edit) return false;
-                          const result = await commitSpatialNodeField(
-                            collection,
-                            stageId,
-                            JSON.parse(selection.key) as string[],
-                            'model',
-                            selection.node.model,
-                            model,
-                            t('stageModel.editCommand'),
-                            transform
-                              ? { before: selection.node.transform, after: transform }
-                              : undefined,
-                          );
-                          if (!result.ok)
-                            setError(result.diagnostics[0]?.message ?? t('stageModel.unavailable'));
-                          return result.ok;
-                        }}
-                        onRegion={async (field, value) => {
-                          if (selection.compositionId || !edit) return false;
-                          const result = await commitSpatialNodeField(
-                            collection,
-                            stageId,
-                            JSON.parse(selection.key) as string[],
-                            field,
-                            selection.node[field],
-                            value,
-                            t('stageModel.editCommand'),
-                          );
-                          setError(
-                            result.ok
-                              ? null
-                              : (result.diagnostics[0]?.message ?? t('stageModel.unavailable')),
-                          );
-                          return result.ok;
-                        }}
-                      />
-                    </StageNodePickerContext.Provider>
+                  {selectedHandle && (
+                    <p className="text-muted-foreground">
+                      Exposed input: {selectedHandle.name} ({selectedHandle.field}). Viewport edits
+                      write to the mounted Stage input only.
+                    </p>
                   )}
-                {!selection.compositionId && project && (
-                  <StageAttachmentInspector
-                    key={`attachments:${selection.key}`}
-                    node={selection.node}
-                    nodePath={JSON.parse(selection.key) as string[]}
-                    roots={stage.data.nodes}
+
+                  <StageTransformInspector
+                    node={node}
                     space={space}
                     project={project}
-                    lightingOnly={!!composition}
-                    disabled={!edit || selectedKeys.length !== 1}
-                    onWorldField={(field, value) => {
-                      const path = JSON.parse(selection.key) as string[];
-                      void commitSpatialNodeField(
-                        collection,
-                        stageId,
-                        path,
-                        field,
-                        selection.node[field],
-                        value,
-                        t('stageAttachments.edit'),
-                      )
-                        .then((result) =>
-                          setError(
-                            result.ok
-                              ? null
-                              : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
-                          ),
-                        )
-                        .catch((reason: unknown) =>
-                          setError(reason instanceof Error ? reason.message : String(reason)),
-                        );
-                    }}
-                    onChange={(change) => {
-                      const path = JSON.parse(selection.key) as string[];
-                      void commitSpatialNodes(
-                        collection,
-                        stageId,
-                        stage.data.nodes,
-                        (nodes) =>
-                          editSpatialChildren(nodes, path.slice(0, -1), (siblings) =>
-                            siblings.map((node) => (node.id === path.at(-1) ? change(node) : node)),
-                          ),
-                        t('stageAttachments.edit'),
-                      )
-                        .then((result) =>
-                          setError(
-                            result.ok
-                              ? null
-                              : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
-                          ),
-                        )
-                        .catch((reason: unknown) =>
-                          setError(reason instanceof Error ? reason.message : String(reason)),
-                        );
-                    }}
-                  />
-                )}
-                {!selection.compositionId && project && (
-                  <StageControllerInspector
-                    key={`controller:${selection.key}`}
-                    scope={{
-                      saveUnitId: owner!.saveUnitId,
-                      pathParts: [
-                        ...(owner!.inline
-                          ? [
-                              'rooms',
-                              stageId.split(':')[1]!,
-                              'data',
-                              'stages',
-                              '@' + stageId.split(':')[2]!,
-                              'inline',
-                            ]
-                          : owner!.dataPath),
-                        ...(JSON.parse(selection.key) as string[]).flatMap((id, index) => [
-                          index === 0 ? 'nodes' : 'children',
-                          '@' + id,
-                        ]),
-                        'controller',
-                      ],
-                    }}
-                    value={selection.node.controller}
-                    project={project}
-                    allowActivity={
-                      !composition && stageActivityContracts(stage.data.nodes).length === 0
-                    }
-                    disabled={!edit || selectedKeys.length !== 1}
-                    onError={setError}
-                    onCommit={async (controller) => {
-                      const path = JSON.parse(selection.key) as string[];
-                      const result = await commitSpatialController(
-                        collection,
-                        stageId,
-                        path,
-                        selection.node.controller,
-                        controller,
-                        t('stageController.edit'),
-                      );
-                      if (!result.ok)
-                        setError(result.diagnostics[0]?.message ?? t('stageController.invalid'));
-                      return result.ok;
-                    }}
-                  />
-                )}
-                {!selection.compositionId && project && (
-                  <StageReactiveDriverInspector
-                    key={`reactive:${selection.key}`}
-                    node={selection.node}
-                    project={project}
-                    scope={{
-                      saveUnitId: owner!.saveUnitId,
-                      pathParts: [
-                        ...(owner!.inline
-                          ? [
-                              'rooms',
-                              stageId.split(':')[1]!,
-                              'data',
-                              'stages',
-                              '@' + stageId.split(':')[2]!,
-                              'inline',
-                            ]
-                          : owner!.dataPath),
-                        ...(JSON.parse(selection.key) as string[]).flatMap((id, index) => [
-                          index === 0 ? 'nodes' : 'children',
-                          '@' + id,
-                        ]),
-                        'reactiveDrivers',
-                      ],
-                    }}
-                    disabled={!edit || selectedKeys.length !== 1}
-                    onCommit={async (drivers) => {
+                    disabled={nodeReadOnly}
+                    readout={readout}
+                    boundsReadout={boundsReadout}
+                    transientScrub={nodeReadOnly ? undefined : transientScrub}
+                    onCommitTransform={async (nextTransform) => {
+                      if (nodeReadOnly) return false;
                       try {
-                        const result = await commitSpatialReactiveDrivers(
+                        const result = await commitSpatialNodeTransform(
                           collection,
                           stageId,
-                          JSON.parse(selection.key) as string[],
-                          selection.node.reactiveDrivers,
-                          drivers,
-                          t('reactiveDrivers.edit'),
+                          nodePath,
+                          node.transform,
+                          nextTransform,
+                          t('stageInspector.commands.editTransform'),
                         );
-                        setError(
-                          result.ok
-                            ? null
-                            : (result.diagnostics[0]?.message ?? t('reactiveDrivers.rejected')),
-                        );
-                        return result.ok;
-                      } catch (reason) {
+                        if (!result.ok) {
+                          setError(
+                            result.diagnostics[0]?.message ?? t('stageAttachments.rejected'),
+                          );
+                          return false;
+                        }
+                        setError(null);
+                        return true;
+                      } catch (reason: unknown) {
                         setError(reason instanceof Error ? reason.message : String(reason));
                         return false;
                       }
                     }}
+                    onCommitLayering={(patch) =>
+                      applyNodePatch(patch, t('stageInspector.commands.editLayering'))
+                    }
                   />
-                )}
-                {selection.node.text && project && (
-                  <StageTextInspector
-                    key={selection.key}
-                    text={selection.node.text}
-                    project={project}
-                    disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
-                    onError={setError}
-                    onChange={(text) => {
-                      if (!stage || selection.compositionId || !edit) return;
-                      const path = JSON.parse(selection.key) as string[];
-                      void commitSpatialNodes(
-                        collection,
-                        stageId,
-                        stage.data.nodes,
-                        (nodes) =>
-                          editSpatialChildren(nodes, path.slice(0, -1), (siblings) =>
-                            siblings.map((node) =>
-                              node.id === path.at(-1) ? { ...node, text } : node,
+
+                  {hasVisual && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.visual')}
+                      icon={<Image className="size-3.5 text-emerald-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                {
+                                  visual: undefined,
+                                  visualColor: undefined,
+                                  materialApplication: undefined,
+                                  sourceUv: undefined,
+                                  visualClock: undefined,
+                                  visualOpacity: undefined,
+                                  scrollPerSecond: undefined,
+                                },
+                                'stageInspector.attachments.visual',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.visual'),
+                      })}
+                    >
+                      <div className="space-y-1 text-muted-foreground">
+                        {node.visual?.kind === 'image' && (
+                          <div>
+                            {t('stageInspector.summary.image', { id: node.visual.image.$ref.id })}
+                          </div>
+                        )}
+                        {node.visual?.kind === 'animation' && (
+                          <div>
+                            {t('stageInspector.summary.animation', {
+                              id: node.visual.animation.$ref.id,
+                            })}
+                          </div>
+                        )}
+                        {node.visualColor && (
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="inline-block size-3 rounded border"
+                              style={{ backgroundColor: node.visualColor }}
+                              aria-hidden="true"
+                            />
+                            <span className="font-mono">{node.visualColor}</span>
+                          </div>
+                        )}
+                        {canFocusRegions && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              useHotspotFocusStore.getState().startStageVisual(tab.id, {
+                                stageId,
+                                nodePath,
+                              });
+                            }}
+                          >
+                            {t('hotspots.focus.editRegions')}
+                          </Button>
+                        )}
+                      </div>
+                    </InspectorSection>
+                  )}
+
+                  {node.mesh && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.mesh')}
+                      icon={<Box className="size-3.5 text-indigo-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { mesh: undefined },
+                                'stageInspector.attachments.mesh',
+                              )
+                      }
+                      removeDisabled={Boolean(node.layoutSurface)}
+                      removeTitle={
+                        node.layoutSurface
+                          ? t('stageInspector.meshRequiredByLayoutSurface')
+                          : undefined
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.mesh'),
+                      })}
+                    >
+                      <div className="text-muted-foreground">
+                        {t('stageInspector.summary.mesh', { primitive: node.mesh.primitive })}
+                      </div>
+                      {space === 'world-3d' && !selection.compositionId && project && (
+                        <StageAttachmentInspector
+                          key={`mesh:${selection.key}`}
+                          node={node}
+                          nodePath={nodePath}
+                          roots={stage.data.nodes}
+                          space={space}
+                          project={project}
+                          sections={['mesh']}
+                          disabled={nodeReadOnly}
+                          onWorldField={onWorldField}
+                          onChange={onNodeChange}
+                        />
+                      )}
+                    </InspectorSection>
+                  )}
+
+                  {space === 'world-3d' && node.model && project && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.model')}
+                      icon={<Cuboid className="size-3.5 text-purple-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { model: undefined },
+                                'stageInspector.attachments.model',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.model'),
+                      })}
+                    >
+                      <StageNodePickerContext.Provider
+                        value={{ nodes: layers, picking, begin: beginPick, cancel: cancelPick }}
+                      >
+                        <StageModelInspector
+                          key={`model:${selection.key}`}
+                          node={node}
+                          pickedNode={
+                            modelDrill?.key === selection.key &&
+                            modelDrill.revision === proof?.result.revision
+                              ? modelDrill.index
+                              : undefined
+                          }
+                          project={project}
+                          auditionLayers={
+                            layeredAudition &&
+                            JSON.stringify(layeredAudition.nodePath) === selection.key &&
+                            layeredAudition.assetId === node.model.asset.$ref.id
+                              ? layeredAudition.layers
+                              : undefined
+                          }
+                          onAuditionLayers={
+                            selection.compositionId
+                              ? undefined
+                              : (audLayers, assetId, sourceRevision, durationMs) => {
+                                  setAudition({
+                                    request: {
+                                      nodePath,
+                                      assetId,
+                                      sourceRevision,
+                                      layers: audLayers,
+                                    },
+                                    durationMs,
+                                  });
+                                  setEdit(false);
+                                }
+                          }
+                          onAudition={
+                            selection.compositionId
+                              ? undefined
+                              : (clip, assetId, sourceRevision, durationMs) => {
+                                  setAudition({
+                                    request: {
+                                      nodePath,
+                                      assetId,
+                                      sourceRevision,
+                                      clip,
+                                    },
+                                    durationMs,
+                                  });
+                                  setEdit(false);
+                                }
+                          }
+                          disabled={nodeReadOnly}
+                          transientScrub={nodeReadOnly ? undefined : transientScrub}
+                          onError={setError}
+                          onCommit={async (model, transform) => {
+                            if (nodeReadOnly) return false;
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'model',
+                              node.model,
+                              model,
+                              t('stageModel.editCommand'),
+                              transform ? { before: node.transform, after: transform } : undefined,
+                            );
+                            if (!result.ok)
+                              setError(
+                                result.diagnostics[0]?.message ?? t('stageModel.unavailable'),
+                              );
+                            return result.ok;
+                          }}
+                          onRegion={async (field, value) => {
+                            if (nodeReadOnly) return false;
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              field,
+                              node[field],
+                              value,
+                              t('stageModel.editCommand'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ?? t('stageModel.unavailable')),
+                            );
+                            return result.ok;
+                          }}
+                        />
+                      </StageNodePickerContext.Provider>
+                      {!selection.compositionId && (
+                        <StageAttachmentInspector
+                          key={`model-shadows:${selection.key}`}
+                          node={node}
+                          nodePath={nodePath}
+                          roots={stage.data.nodes}
+                          space={space}
+                          project={project}
+                          sections={['modelShadows']}
+                          disabled={nodeReadOnly}
+                          onWorldField={onWorldField}
+                          onChange={onNodeChange}
+                        />
+                      )}
+                    </InspectorSection>
+                  )}
+
+                  {node.text && project && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.text')}
+                      icon={<Type className="size-3.5 text-cyan-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { text: undefined },
+                                'stageInspector.attachments.text',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.text'),
+                      })}
+                    >
+                      <StageTextInspector
+                        key={selection.key}
+                        text={node.text}
+                        project={project}
+                        disabled={nodeReadOnly}
+                        onError={setError}
+                        onChange={(text) => {
+                          if (!stage || nodeReadOnly) return;
+                          void commitSpatialNodes(
+                            collection,
+                            stageId,
+                            stage.data.nodes,
+                            (nodes) =>
+                              editSpatialChildren(nodes, nodePath.slice(0, -1), (siblings) =>
+                                siblings.map((item) =>
+                                  item.id === nodePath.at(-1) ? { ...item, text } : item,
+                                ),
+                              ),
+                            'Edit Stage Text',
+                          )
+                            .then((result) =>
+                              setError(
+                                result.ok
+                                  ? null
+                                  : (result.diagnostics[0]?.message ?? 'Text edit rejected.'),
+                              ),
+                            )
+                            .catch((reason: unknown) =>
+                              setError(reason instanceof Error ? reason.message : String(reason)),
+                            );
+                        }}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {node.camera && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.camera')}
+                      icon={<Camera className="size-3.5 text-sky-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { camera: undefined },
+                                'stageInspector.attachments.camera',
+                              )
+                      }
+                      removeDisabled={cameraProtected}
+                      removeTitle={
+                        cameraProtected ? t('stageInspector.cameraProtectedByOutput') : undefined
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.camera'),
+                      })}
+                    >
+                      <div className="text-muted-foreground">
+                        {t('stageInspector.summary.camera', {
+                          projection: node.camera.projection,
+                        })}
+                      </div>
+                    </InspectorSection>
+                  )}
+
+                  {space === 'world-3d' && node.light && !selection.compositionId && project && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.light')}
+                      icon={<Sun className="size-3.5 text-amber-400" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { light: undefined },
+                                'stageInspector.attachments.light',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.light'),
+                      })}
+                    >
+                      <StageAttachmentInspector
+                        key={`light:${selection.key}`}
+                        node={node}
+                        nodePath={nodePath}
+                        roots={stage.data.nodes}
+                        space={space}
+                        project={project}
+                        sections={['light']}
+                        disabled={nodeReadOnly}
+                        onWorldField={onWorldField}
+                        onChange={onNodeChange}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {node.layoutSurface && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.layoutSurface')}
+                      icon={<Monitor className="size-3.5 text-indigo-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () => {
+                              if (node.mesh?.primitive === 'plane') {
+                                setPendingLayoutSurfaceRemove(nodePath);
+                              } else {
+                                removeAttachment(
+                                  { layoutSurface: undefined },
+                                  'stageInspector.attachments.layoutSurface',
+                                );
+                              }
+                            }
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.layoutSurface'),
+                      })}
+                    >
+                      <div className="space-y-0.5 text-muted-foreground">
+                        <div>
+                          {t('stageInspector.summary.layout', {
+                            id: node.layoutSurface.layout.$ref.id,
+                          })}
+                        </div>
+                        <div className="font-mono">{node.layoutSurface.surface}</div>
+                      </div>
+                    </InspectorSection>
+                  )}
+
+                  {node.canvasLayout && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.canvasLayout')}
+                      icon={<LayoutGrid className="size-3.5 text-indigo-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { canvasLayout: undefined },
+                                'stageInspector.attachments.canvasLayout',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.canvasLayout'),
+                      })}
+                    >
+                      <div className="space-y-0.5 text-muted-foreground">
+                        <div>
+                          {t('stageInspector.summary.layout', {
+                            id: node.canvasLayout.layout.$ref.id,
+                          })}
+                        </div>
+                        <div>{node.canvasLayout.mode}</div>
+                      </div>
+                    </InspectorSection>
+                  )}
+
+                  {node.composition && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.composition')}
+                      icon={<Component className="size-3.5 text-violet-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { composition: undefined, inputs: undefined },
+                                'stageInspector.attachments.composition',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.composition'),
+                      })}
+                    >
+                      <div className="text-muted-foreground">{node.composition.$ref.id}</div>
+                      {mountedComposition && project && (
+                        <div className="space-y-3 pt-1">
+                          <h3 className="font-medium">Composition inputs</h3>
+                          {Object.entries(mountedComposition.data.inputs ?? {}).map(
+                            ([name, declaration]) => (
+                              <div key={name} className="space-y-1">
+                                <CompositionInputControl
+                                  key={selection.key + name}
+                                  name={name}
+                                  declaration={declaration}
+                                  value={node.inputs?.[name] ?? declaration.default}
+                                  project={project}
+                                  disabled={!edit}
+                                  onValue={(value) => setMountedInput(name, value)}
+                                />
+                                {mountedHandles
+                                  .filter((handle) => handle.name === name)
+                                  .map((handle) => (
+                                    <button
+                                      key={handle.name}
+                                      type="button"
+                                      disabled={!edit}
+                                      className="block text-muted-foreground"
+                                      onClick={() => {
+                                        setTool(handleTool(handle.field));
+                                        setAxis('free');
+                                        selectNode(JSON.stringify(handle.nodePath));
+                                      }}
+                                    >
+                                      Edit {declaration.label ?? name} in viewport
+                                    </button>
+                                  ))}
+                                {Object.hasOwn(node.inputs ?? {}, name) && (
+                                  <button
+                                    type="button"
+                                    disabled={!edit}
+                                    className="text-muted-foreground"
+                                    onClick={() => setMountedInput(name, undefined)}
+                                  >
+                                    Reset {declaration.label ?? name}
+                                  </button>
+                                )}
+                              </div>
                             ),
-                          ),
-                        'Edit Stage Text',
-                      )
-                        .then((result) =>
-                          setError(
-                            result.ok
-                              ? null
-                              : (result.diagnostics[0]?.message ?? 'Text edit rejected.'),
-                          ),
-                        )
-                        .catch((reason: unknown) =>
-                          setError(reason instanceof Error ? reason.message : String(reason)),
-                        );
-                    }}
-                  />
-                )}
-                {mountedComposition && project && (
-                  <div className="mt-4 space-y-3">
-                    <h3 className="font-medium">Composition inputs</h3>
-                    {Object.entries(mountedComposition.data.inputs ?? {}).map(
-                      ([name, declaration]) => (
-                        <div key={name} className="space-y-1">
-                          <CompositionInputControl
-                            key={selection.key + name}
-                            name={name}
-                            declaration={declaration}
-                            value={selection.node.inputs?.[name] ?? declaration.default}
-                            project={project}
-                            disabled={!edit}
-                            onValue={(value) => setMountedInput(name, value)}
-                          />
-                          {mountedHandles
-                            .filter((handle) => handle.name === name)
-                            .map((handle) => (
-                              <button
-                                key={handle.name}
-                                type="button"
-                                disabled={!edit}
-                                className="block text-muted-foreground"
-                                onClick={() => {
-                                  setTool(handleTool(handle.field));
-                                  setAxis('free');
-                                  selectNode(JSON.stringify(handle.nodePath));
-                                }}
-                              >
-                                Edit {declaration.label ?? name} in viewport
-                              </button>
-                            ))}
-                          {Object.hasOwn(selection.node.inputs ?? {}, name) && (
-                            <button
-                              type="button"
-                              disabled={!edit}
-                              className="text-muted-foreground"
-                              onClick={() => setMountedInput(name, undefined)}
-                            >
-                              Reset {declaration.label ?? name}
-                            </button>
                           )}
                         </div>
-                      ),
-                    )}
-                  </div>
-                )}
-              </>
-            ) : null}
+                      )}
+                    </InspectorSection>
+                  )}
+
+                  {!composition && !selection.compositionId && project && hasInputRegions && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.inputRegions')}
+                      icon={
+                        <SquareDashedMousePointer
+                          className="size-3.5 text-rose-500"
+                          aria-hidden="true"
+                        />
+                      }
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { inputRegion: undefined, inputRegions: undefined },
+                                'stageInspector.attachments.inputRegions',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.inputRegions'),
+                      })}
+                    >
+                      <StageAttachmentInspector
+                        key={`regions:${selection.key}`}
+                        node={node}
+                        nodePath={nodePath}
+                        roots={stage.data.nodes}
+                        space={space}
+                        project={project}
+                        sections={['inputRegions']}
+                        disabled={nodeReadOnly}
+                        onWorldField={onWorldField}
+                        onChange={onNodeChange}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {!composition && !selection.compositionId && project && node.dropSurface && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.dropSurface')}
+                      icon={<Hand className="size-3.5 text-orange-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { dropSurface: undefined },
+                                'stageInspector.attachments.dropSurface',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.dropSurface'),
+                      })}
+                    >
+                      <StageAttachmentInspector
+                        key={`drop:${selection.key}`}
+                        node={node}
+                        nodePath={nodePath}
+                        roots={stage.data.nodes}
+                        space={space}
+                        project={project}
+                        sections={['dropSurface']}
+                        disabled={nodeReadOnly}
+                        onWorldField={onWorldField}
+                        onChange={onNodeChange}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {!selection.compositionId && project && node.controller && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.controller')}
+                      icon={<Code2 className="size-3.5 text-amber-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { controller: undefined },
+                                'stageInspector.attachments.controller',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.controller'),
+                      })}
+                    >
+                      <StageControllerInspector
+                        key={`controller:${selection.key}`}
+                        scope={{
+                          saveUnitId: owner!.saveUnitId,
+                          pathParts: [
+                            ...(owner!.inline
+                              ? [
+                                  'rooms',
+                                  stageId.split(':')[1]!,
+                                  'data',
+                                  'stages',
+                                  '@' + stageId.split(':')[2]!,
+                                  'inline',
+                                ]
+                              : owner!.dataPath),
+                            ...nodePath.flatMap((id, index) => [
+                              index === 0 ? 'nodes' : 'children',
+                              '@' + id,
+                            ]),
+                            'controller',
+                          ],
+                        }}
+                        value={node.controller}
+                        project={project}
+                        allowActivity={
+                          !composition && stageActivityContracts(stage.data.nodes).length === 0
+                        }
+                        disabled={nodeReadOnly}
+                        onError={setError}
+                        onCommit={async (controller) => {
+                          const result = await commitSpatialController(
+                            collection,
+                            stageId,
+                            nodePath,
+                            node.controller,
+                            controller,
+                            t('stageController.edit'),
+                          );
+                          if (!result.ok)
+                            setError(
+                              result.diagnostics[0]?.message ?? t('stageController.invalid'),
+                            );
+                          return result.ok;
+                        }}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {!selection.compositionId && project && hasReactiveDrivers && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.reactiveDrivers')}
+                      icon={<Activity className="size-3.5 text-teal-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { reactiveDrivers: undefined },
+                                'stageInspector.attachments.reactiveDrivers',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.reactiveDrivers'),
+                      })}
+                    >
+                      <StageReactiveDriverInspector
+                        key={`reactive:${selection.key}`}
+                        node={node}
+                        project={project}
+                        scope={{
+                          saveUnitId: owner!.saveUnitId,
+                          pathParts: [
+                            ...(owner!.inline
+                              ? [
+                                  'rooms',
+                                  stageId.split(':')[1]!,
+                                  'data',
+                                  'stages',
+                                  '@' + stageId.split(':')[2]!,
+                                  'inline',
+                                ]
+                              : owner!.dataPath),
+                            ...nodePath.flatMap((id, index) => [
+                              index === 0 ? 'nodes' : 'children',
+                              '@' + id,
+                            ]),
+                            'reactiveDrivers',
+                          ],
+                        }}
+                        disabled={nodeReadOnly}
+                        onCommit={async (drivers) => {
+                          try {
+                            const result = await commitSpatialReactiveDrivers(
+                              collection,
+                              stageId,
+                              nodePath,
+                              node.reactiveDrivers,
+                              drivers,
+                              t('reactiveDrivers.edit'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ?? t('reactiveDrivers.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {node.motion && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.motion')}
+                      icon={<Film className="size-3.5 text-emerald-500" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { motion: undefined },
+                                'stageInspector.attachments.motion',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.motion'),
+                      })}
+                    >
+                      <div className="text-muted-foreground">{node.motion.track.$ref.id}</div>
+                    </InspectorSection>
+                  )}
+
+                  {!selection.compositionId && (
+                    <div className="pt-1">
+                      <AddAttachmentPopover
+                        collection={collection}
+                        recordId={stageId}
+                        space={space}
+                        node={node}
+                        allNodes={stage.data.nodes}
+                        project={project}
+                        disabled={!edit}
+                        onAddPatch={applyNodePatch}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             {composition?.inspector(
               selection && !selection.compositionId
                 ? (JSON.parse(selection.key) as string[])
@@ -1623,6 +2152,91 @@ export function StageEditor({
           </aside>
         </Panel>
       </Group>
+
+      <Dialog
+        open={Boolean(pendingLayoutSurfaceRemove)}
+        onOpenChange={(open) => {
+          if (!open) setPendingLayoutSurfaceRemove(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t('stageInspector.removeLayoutSurface.title')}</DialogTitle>
+            <DialogDescription>
+              {t('stageInspector.removeLayoutSurface.description')}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col gap-1.5 sm:flex-col">
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const targetPath = pendingLayoutSurfaceRemove;
+                setPendingLayoutSurfaceRemove(null);
+                if (!targetPath) return;
+                void commitSpatialNodeFieldsPatch(
+                  collection,
+                  stageId,
+                  targetPath,
+                  { layoutSurface: undefined, mesh: undefined },
+                  t('stageInspector.commands.removeAttachment', {
+                    name: t('stageInspector.attachments.layoutSurface'),
+                  }),
+                )
+                  .then((result) =>
+                    setError(
+                      result.ok
+                        ? null
+                        : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                    ),
+                  )
+                  .catch((reason: unknown) =>
+                    setError(reason instanceof Error ? reason.message : String(reason)),
+                  );
+              }}
+            >
+              {t('stageInspector.removeLayoutSurface.removeBoth')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                const targetPath = pendingLayoutSurfaceRemove;
+                setPendingLayoutSurfaceRemove(null);
+                if (!targetPath) return;
+                void commitSpatialNodeFieldsPatch(
+                  collection,
+                  stageId,
+                  targetPath,
+                  { layoutSurface: undefined },
+                  t('stageInspector.commands.removeAttachment', {
+                    name: t('stageInspector.attachments.layoutSurface'),
+                  }),
+                )
+                  .then((result) =>
+                    setError(
+                      result.ok
+                        ? null
+                        : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                    ),
+                  )
+                  .catch((reason: unknown) =>
+                    setError(reason instanceof Error ? reason.message : String(reason)),
+                  );
+              }}
+            >
+              {t('stageInspector.removeLayoutSurface.removeOnly')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setPendingLayoutSurfaceRemove(null)}
+            >
+              {t('stageTree.confirmExternal.cancel')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
