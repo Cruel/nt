@@ -155,6 +155,91 @@ export function isOutputCameraAncestor(stage: StageData, path: readonly string[]
   });
 }
 
+export function isActiveViewportCamera(stage: StageData, path: readonly string[]): boolean {
+  if (stage.outputs === undefined) {
+    const defaultCamera = stage.nodes.find((node) => Boolean(node.camera));
+    return Boolean(defaultCamera && path.length === 1 && path[0] === defaultCamera.id);
+  }
+  const viewportOutput = stage.outputs.find((output) => output.target.kind === 'viewport');
+  if (!viewportOutput) return false;
+  return (
+    viewportOutput.camera.compositionInstances.length === 0 &&
+    pathsEqual(viewportOutput.camera.terminal, path)
+  );
+}
+
+export function commitStageOutputs(
+  stageId: string,
+  before: StageData['outputs'],
+  after: StageData['outputs'],
+  label = 'Edit Stage outputs',
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, 'stages', stageId);
+    if (
+      latest.projectInstanceId !== projectId ||
+      !owner ||
+      owner.record.data.kind !== 'stage' ||
+      !jsonValuesEqual(toJsonValue(owner.record.data.outputs), toJsonValue(before))
+    )
+      throw new Error('Stage outputs changed before this edit was applied.');
+    const path = buildJsonPointer([...owner.dataPath, 'outputs']);
+    if (after === undefined) {
+      return {
+        type: 'project.removeAtPath' as const,
+        label,
+        payload: { path },
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    }
+    return defaultProjectFieldCommand(
+      { path, saveUnitId: owner.saveUnitId, label },
+      toJsonValue(after),
+    );
+  });
+}
+
+export function commitSetActiveViewportCamera(
+  stageId: string,
+  cameraPath: readonly string[],
+  label = 'Set active viewport camera',
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, 'stages', stageId);
+    if (
+      latest.projectInstanceId !== projectId ||
+      !owner ||
+      owner.record.data.kind !== 'stage' ||
+      !cameraPath.length
+    )
+      throw new Error('Stage record owner no longer exists.');
+    const { node } = locateSpatialNodePointer(owner, cameraPath);
+    if (!node.camera) throw new Error('Selected node does not have a Camera attachment.');
+    const camera = { compositionInstances: [] as string[][], terminal: [...cameraPath] };
+    const existing = owner.record.data.outputs ?? [];
+    const viewportIndex = existing.findIndex((output) => output.target.kind === 'viewport');
+    const nextOutputs =
+      viewportIndex >= 0
+        ? existing.map((output, index) =>
+            index === viewportIndex ? { ...output, camera } : output,
+          )
+        : [...existing, { camera, target: { kind: 'viewport' as const } }];
+    return defaultProjectFieldCommand(
+      {
+        path: buildJsonPointer([...owner.dataPath, 'outputs']),
+        saveUnitId: owner.saveUnitId,
+        label,
+      },
+      toJsonValue(nextOutputs),
+    );
+  });
+}
+
 // A queued structural action can follow a transform acknowledgment without
 // overwriting it. Any other tree edit remains a conflict.
 function structuralBaseline(nodes: StageNodeData[]): unknown {

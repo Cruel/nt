@@ -74,6 +74,7 @@ import {
   commitExpandInlineStage,
   expandedInlineStage,
   commitMountedCompositionInput,
+  commitSetActiveViewportCamera,
   commitSpatialNodes,
   commitSpatialNodeField,
   commitSpatialNodeFieldsPatch,
@@ -81,11 +82,18 @@ import {
   commitSpatialController,
   commitSpatialReactiveDrivers,
   editSpatialChildren,
+  isActiveViewportCamera,
   isOutputCameraAncestor,
 } from './spatial-record-editing';
 import { InspectorSection } from './inspector/InspectorSection';
 import { NodeInspectorHeader } from './inspector/NodeInspectorHeader';
 import { StageTransformInspector } from './inspector/StageTransformInspector';
+import { StageVisualInspector } from './inspector/StageVisualInspector';
+import { StageMeshInspector } from './inspector/StageMeshInspector';
+import { StageCameraInspector } from './inspector/StageCameraInspector';
+import { StageLightInspector } from './inspector/StageLightInspector';
+import { StageLayoutSurfaceInspector } from './inspector/StageLayoutSurfaceInspector';
+import { StageCanvasLayoutInspector } from './inspector/StageCanvasLayoutInspector';
 import { AddAttachmentPopover } from './inspector/AddAttachmentPopover';
 import { StageMultiSelectInspector } from './inspector/StageMultiSelectInspector';
 import { StageTextInspector } from './StageTextInspector';
@@ -1450,45 +1458,24 @@ export function StageEditor({
                         name: t('stageInspector.attachments.visual'),
                       })}
                     >
-                      <div className="space-y-1 text-muted-foreground">
-                        {node.visual?.kind === 'image' && (
-                          <div>
-                            {t('stageInspector.summary.image', { id: node.visual.image.$ref.id })}
-                          </div>
-                        )}
-                        {node.visual?.kind === 'animation' && (
-                          <div>
-                            {t('stageInspector.summary.animation', {
-                              id: node.visual.animation.$ref.id,
-                            })}
-                          </div>
-                        )}
-                        {node.visualColor && (
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="inline-block size-3 rounded border"
-                              style={{ backgroundColor: node.visualColor }}
-                              aria-hidden="true"
-                            />
-                            <span className="font-mono">{node.visualColor}</span>
-                          </div>
-                        )}
-                        {canFocusRegions && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            onClick={() => {
-                              useHotspotFocusStore.getState().startStageVisual(tab.id, {
-                                stageId,
-                                nodePath,
-                              });
-                            }}
-                          >
-                            {t('hotspots.focus.editRegions')}
-                          </Button>
-                        )}
-                      </div>
+                      <StageVisualInspector
+                        key={`visual:${selection.key}`}
+                        node={node}
+                        space={space}
+                        project={project}
+                        disabled={nodeReadOnly}
+                        canFocusRegions={canFocusRegions}
+                        onFocusRegions={() => {
+                          useHotspotFocusStore.getState().startStageVisual(tab.id, {
+                            stageId,
+                            nodePath,
+                          });
+                        }}
+                        transientScrub={nodeReadOnly ? undefined : transientScrub}
+                        onCommitPatch={(patch) =>
+                          applyNodePatch(patch, t('stageInspector.commands.editVisual'))
+                        }
+                      />
                     </InspectorSection>
                   )}
 
@@ -1515,23 +1502,38 @@ export function StageEditor({
                         name: t('stageInspector.attachments.mesh'),
                       })}
                     >
-                      <div className="text-muted-foreground">
-                        {t('stageInspector.summary.mesh', { primitive: node.mesh.primitive })}
-                      </div>
-                      {space === 'world-3d' && !selection.compositionId && project && (
-                        <StageAttachmentInspector
-                          key={`mesh:${selection.key}`}
-                          node={node}
-                          nodePath={nodePath}
-                          roots={stage.data.nodes}
-                          space={space}
-                          project={project}
-                          sections={['mesh']}
-                          disabled={nodeReadOnly}
-                          onWorldField={onWorldField}
-                          onChange={onNodeChange}
-                        />
-                      )}
+                      <StageMeshInspector
+                        key={`mesh:${selection.key}`}
+                        node={node}
+                        mesh={node.mesh}
+                        project={project}
+                        disabled={nodeReadOnly}
+                        transientScrub={nodeReadOnly ? undefined : transientScrub}
+                        onCommit={async (nextMesh) => {
+                          if (nodeReadOnly) return false;
+                          try {
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'mesh',
+                              node.mesh,
+                              nextMesh,
+                              t('stageInspector.commands.editMesh'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason: unknown) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
+                      />
                     </InspectorSection>
                   )}
 
@@ -1735,15 +1737,55 @@ export function StageEditor({
                         name: t('stageInspector.attachments.camera'),
                       })}
                     >
-                      <div className="text-muted-foreground">
-                        {t('stageInspector.summary.camera', {
-                          projection: node.camera.projection,
-                        })}
-                      </div>
+                      <StageCameraInspector
+                        key={`camera:${selection.key}`}
+                        camera={node.camera}
+                        space={space}
+                        disabled={nodeReadOnly}
+                        isStage={!composition && stage.data.kind === 'stage'}
+                        isActiveViewportCamera={
+                          !composition &&
+                          stage.data.kind === 'stage' &&
+                          isActiveViewportCamera(stage.data, nodePath)
+                        }
+                        transientScrub={nodeReadOnly ? undefined : transientScrub}
+                        onCommit={(nextCamera) =>
+                          applyNodePatch(
+                            { camera: nextCamera },
+                            t('stageInspector.commands.editCamera'),
+                          )
+                        }
+                        onSetActiveViewportCamera={
+                          !composition && stage.data.kind === 'stage'
+                            ? async () => {
+                                if (nodeReadOnly) return false;
+                                try {
+                                  const result = await commitSetActiveViewportCamera(
+                                    stageId,
+                                    nodePath,
+                                    t('stageInspector.commands.setActiveCamera'),
+                                  );
+                                  setError(
+                                    result.ok
+                                      ? null
+                                      : (result.diagnostics[0]?.message ??
+                                          t('stageAttachments.rejected')),
+                                  );
+                                  return result.ok;
+                                } catch (reason: unknown) {
+                                  setError(
+                                    reason instanceof Error ? reason.message : String(reason),
+                                  );
+                                  return false;
+                                }
+                              }
+                            : undefined
+                        }
+                      />
                     </InspectorSection>
                   )}
 
-                  {space === 'world-3d' && node.light && !selection.compositionId && project && (
+                  {space === 'world-3d' && node.light && (
                     <InspectorSection
                       title={t('stageInspector.attachments.light')}
                       icon={<Sun className="size-3.5 text-amber-400" aria-hidden="true" />}
@@ -1760,17 +1802,35 @@ export function StageEditor({
                         name: t('stageInspector.attachments.light'),
                       })}
                     >
-                      <StageAttachmentInspector
+                      <StageLightInspector
                         key={`light:${selection.key}`}
-                        node={node}
-                        nodePath={nodePath}
-                        roots={stage.data.nodes}
-                        space={space}
-                        project={project}
-                        sections={['light']}
+                        light={node.light}
                         disabled={nodeReadOnly}
-                        onWorldField={onWorldField}
-                        onChange={onNodeChange}
+                        transientScrub={nodeReadOnly ? undefined : transientScrub}
+                        onCommit={async (nextLight) => {
+                          if (nodeReadOnly) return false;
+                          try {
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'light',
+                              node.light,
+                              nextLight,
+                              t('stageInspector.commands.editLight'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason: unknown) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
                       />
                     </InspectorSection>
                   )}
@@ -1797,14 +1857,18 @@ export function StageEditor({
                         name: t('stageInspector.attachments.layoutSurface'),
                       })}
                     >
-                      <div className="space-y-0.5 text-muted-foreground">
-                        <div>
-                          {t('stageInspector.summary.layout', {
-                            id: node.layoutSurface.layout.$ref.id,
-                          })}
-                        </div>
-                        <div className="font-mono">{node.layoutSurface.surface}</div>
-                      </div>
+                      <StageLayoutSurfaceInspector
+                        key={`layoutSurface:${selection.key}`}
+                        layoutSurface={node.layoutSurface}
+                        project={project}
+                        disabled={nodeReadOnly}
+                        onCommit={(nextLayoutSurface) =>
+                          applyNodePatch(
+                            { layoutSurface: nextLayoutSurface },
+                            t('stageInspector.commands.editLayoutSurface'),
+                          )
+                        }
+                      />
                     </InspectorSection>
                   )}
 
@@ -1825,14 +1889,18 @@ export function StageEditor({
                         name: t('stageInspector.attachments.canvasLayout'),
                       })}
                     >
-                      <div className="space-y-0.5 text-muted-foreground">
-                        <div>
-                          {t('stageInspector.summary.layout', {
-                            id: node.canvasLayout.layout.$ref.id,
-                          })}
-                        </div>
-                        <div>{node.canvasLayout.mode}</div>
-                      </div>
+                      <StageCanvasLayoutInspector
+                        key={`canvasLayout:${selection.key}`}
+                        canvasLayout={node.canvasLayout}
+                        project={project}
+                        disabled={nodeReadOnly}
+                        onCommit={(nextCanvasLayout) =>
+                          applyNodePatch(
+                            { canvasLayout: nextCanvasLayout },
+                            t('stageInspector.commands.editCanvasLayout'),
+                          )
+                        }
+                      />
                     </InspectorSection>
                   )}
 
@@ -1840,6 +1908,11 @@ export function StageEditor({
                     <InspectorSection
                       title={t('stageInspector.attachments.composition')}
                       icon={<Component className="size-3.5 text-violet-500" aria-hidden="true" />}
+                      badge={
+                        <span className="rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+                          {node.composition.$ref.id}
+                        </span>
+                      }
                       onRemove={
                         nodeReadOnly
                           ? undefined
@@ -1853,54 +1926,72 @@ export function StageEditor({
                         name: t('stageInspector.attachments.composition'),
                       })}
                     >
-                      <div className="text-muted-foreground">{node.composition.$ref.id}</div>
-                      {mountedComposition && project && (
-                        <div className="space-y-3 pt-1">
-                          <h3 className="font-medium">Composition inputs</h3>
-                          {Object.entries(mountedComposition.data.inputs ?? {}).map(
-                            ([name, declaration]) => (
-                              <div key={name} className="space-y-1">
-                                <CompositionInputControl
-                                  key={selection.key + name}
-                                  name={name}
-                                  declaration={declaration}
-                                  value={node.inputs?.[name] ?? declaration.default}
-                                  project={project}
-                                  disabled={!edit}
-                                  onValue={(value) => setMountedInput(name, value)}
-                                />
-                                {mountedHandles
-                                  .filter((handle) => handle.name === name)
-                                  .map((handle) => (
-                                    <button
-                                      key={handle.name}
-                                      type="button"
-                                      disabled={!edit}
-                                      className="block text-muted-foreground"
-                                      onClick={() => {
-                                        setTool(handleTool(handle.field));
-                                        setAxis('free');
-                                        selectNode(JSON.stringify(handle.nodePath));
-                                      }}
-                                    >
-                                      Edit {declaration.label ?? name} in viewport
-                                    </button>
-                                  ))}
-                                {Object.hasOwn(node.inputs ?? {}, name) && (
-                                  <button
-                                    type="button"
-                                    disabled={!edit}
-                                    className="text-muted-foreground"
-                                    onClick={() => setMountedInput(name, undefined)}
-                                  >
-                                    Reset {declaration.label ?? name}
-                                  </button>
-                                )}
-                              </div>
-                            ),
-                          )}
-                        </div>
-                      )}
+                      {mountedComposition && project ? (
+                        Object.keys(mountedComposition.data.inputs ?? {}).length > 0 ? (
+                          <div className="space-y-2.5">
+                            <div className="text-[11px] font-medium text-muted-foreground">
+                              {t('stageInspector.compositionInstance.inputsHeading')}
+                            </div>
+                            {Object.entries(mountedComposition.data.inputs ?? {}).map(
+                              ([name, declaration]) => (
+                                <div
+                                  key={name}
+                                  className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-1.5"
+                                >
+                                  <CompositionInputControl
+                                    key={selection.key + name}
+                                    name={name}
+                                    declaration={declaration}
+                                    value={node.inputs?.[name] ?? declaration.default}
+                                    project={project}
+                                    disabled={nodeReadOnly}
+                                    onValue={(value) => setMountedInput(name, value)}
+                                  />
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {mountedHandles
+                                      .filter((handle) => handle.name === name)
+                                      .map((handle) => (
+                                        <Button
+                                          key={handle.name}
+                                          type="button"
+                                          size="xs"
+                                          variant="outline"
+                                          disabled={nodeReadOnly}
+                                          onClick={() => {
+                                            setTool(handleTool(handle.field));
+                                            setAxis('free');
+                                            selectNode(JSON.stringify(handle.nodePath));
+                                          }}
+                                        >
+                                          {t('stageInspector.compositionInstance.editInViewport', {
+                                            label: declaration.label ?? name,
+                                          })}
+                                        </Button>
+                                      ))}
+                                    {Object.hasOwn(node.inputs ?? {}, name) && (
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="ghost"
+                                        disabled={nodeReadOnly}
+                                        onClick={() => setMountedInput(name, undefined)}
+                                      >
+                                        {t('stageInspector.compositionInstance.resetInput', {
+                                          label: declaration.label ?? name,
+                                        })}
+                                      </Button>
+                                    )}
+                                  </div>
+                                </div>
+                              ),
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-muted-foreground">
+                            {t('stageInspector.compositionInstance.noInputs')}
+                          </p>
+                        )
+                      ) : null}
                     </InspectorSection>
                   )}
 

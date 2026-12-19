@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import type { CompositionData, StageData } from '../../../shared/project-schema/authoring-spatial';
 import { SpringWindFields } from './HumanoidModelFields';
 import { StageOwnershipPanel } from './StageOwnershipPanel';
+import { StageOutputsPanel } from './inspector/StageOutputsPanel';
 import { commitStageSpringWind, commitStageToneMapping } from './spatial-record-editing';
 
 export function StageRootInspector({
@@ -68,6 +69,10 @@ export function StageRootInspector({
             ))}
           </select>
         </label>
+      )}
+
+      {!isComposition && data.kind === 'stage' && (
+        <StageOutputsPanel stageId={stageId} data={data} disabled={!edit} onError={onError} />
       )}
 
       {isStandaloneStage && (

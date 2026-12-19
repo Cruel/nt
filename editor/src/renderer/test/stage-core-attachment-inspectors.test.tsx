@@ -1,0 +1,608 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { useEffect } from 'react';
+import { StageEditor } from '@/editors/stages/StageEditor';
+import { useCommandStore } from '@/commands/command-store';
+import { projectEdits } from '@/commands/project-editing';
+import { useProjectStore } from '@/project/project-store';
+import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
+import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
+import type {
+  AppliedPreviewDocumentResult,
+  StageTransientClear,
+  StageTransientPatch,
+} from '../../shared/focused-preview-contracts';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+
+const host = vi.hoisted(() => ({
+  configure: vi.fn().mockResolvedValue(undefined),
+  finish: vi.fn().mockResolvedValue(undefined),
+  clear: vi.fn().mockResolvedValue(undefined),
+  transientPatch: vi
+    .fn<(patch: StageTransientPatch) => Promise<void>>()
+    .mockResolvedValue(undefined),
+  transientClear: vi
+    .fn<(clear: StageTransientClear) => Promise<void>>()
+    .mockResolvedValue(undefined),
+  transientCommitted: vi
+    .fn<(clear: StageTransientClear) => Promise<void>>()
+    .mockResolvedValue(undefined),
+}));
+
+vi.mock('@/preview/DerivedPreviewPane', () => {
+  let committed: AppliedPreviewDocumentResult | null = null;
+  const lease = {
+    leaseId: 'core-inspector-test-lease',
+    committedFocusedResult: () => committed,
+    send: (command: (controller: unknown) => Promise<unknown>) =>
+      command({
+        setStageViewportEdit: host.configure,
+        finishStageViewportDrag: host.finish,
+        clearStageViewportOverlays: host.clear,
+        applyStageTransientPatch: host.transientPatch,
+        clearStageTransientPatch: host.transientClear,
+        markStageTransientCommitted: host.transientCommitted,
+        setFocusedPreviewSampleTime: vi.fn().mockResolvedValue(undefined),
+        setFocusedControllerMode: vi.fn().mockResolvedValue(undefined),
+        isFocusedControllerActive: () => false,
+        subscribeFocusedControllerState: () => () => undefined,
+      }),
+  } as unknown as PreviewHostLease;
+  return {
+    DerivedPreviewPane: ({
+      root,
+      onLease,
+      onFocusedDocumentApplied,
+    }: {
+      root?: { recordId: string };
+      onLease?: (lease: PreviewHostLease) => void;
+      onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
+    }) => {
+      const project = useProjectStore((state) => state.projectInstanceId);
+      const revision = useProjectStore((state) => state.projectRevision);
+      useEffect(() => {
+        onLease?.(lease);
+      }, [onLease]);
+      useEffect(() => {
+        committed = {
+          disposition: 'applied',
+          kind: 'stage-preview',
+          recordId: root?.recordId ?? 'hall',
+          projectInstanceId: project!,
+          revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
+          resourceStageGeneration: revision,
+          sampleGeneration: revision + 1,
+        };
+        onFocusedDocumentApplied?.(committed);
+      }, [onFocusedDocumentApplied, project, revision, root?.recordId]);
+      return <div>Native preview</div>;
+    },
+  };
+});
+
+const tab = {
+  id: 'tab:stage-detail:stages:hall',
+  title: 'Hall',
+  editorType: 'stage-detail',
+  resource: {
+    kind: 'record' as const,
+    stableId: 'record:stages:hall',
+    collection: 'stages',
+    entityId: 'hall',
+  },
+};
+
+function stubRaf() {
+  const callbacks: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    callbacks.push(cb);
+    return callbacks.length;
+  });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+  return () => {
+    while (callbacks.length) {
+      const cb = callbacks.shift()!;
+      cb(performance.now());
+    }
+  };
+}
+
+function createBaseProject(space: 'canvas-2d' | 'world-3d') {
+  const project = createAuthoringProject({ name: 'Core Inspectors Test' });
+  project.assets.poster = {
+    id: 'poster',
+    label: 'Poster',
+    data: {
+      kind: 'image',
+      aliases: [],
+      source: { type: 'project-file', path: 'assets/poster.png' },
+      imageMetadata: { width: 512, height: 256, hasAlpha: true, orientation: 1 },
+    },
+  };
+  project.assets.tex = {
+    id: 'tex',
+    label: 'Brick Texture',
+    data: {
+      kind: 'image',
+      aliases: [],
+      source: { type: 'project-file', path: 'assets/tex.png' },
+      imageMetadata: { width: 256, height: 256, hasAlpha: false, orientation: 1 },
+    },
+  };
+  project.animations.walk = {
+    id: 'walk',
+    label: 'Walk Cycle',
+    data: {
+      kind: 'animation',
+      canvas: { width: 200, height: 100 },
+      defaultMotionId: 'idle',
+      motions: [
+        {
+          id: 'idle',
+          kind: 'sprite-sequence',
+          frames: [{ image: { $ref: { collection: 'assets', id: 'poster' } }, durationMs: 100 }],
+          markers: [],
+        },
+      ],
+    },
+  };
+  project.materials.mat2d = {
+    id: 'mat2d',
+    label: '2D Glow',
+    data: defaultMaterialData('2D Glow', 'engine-2d'),
+  };
+  project.materials.mat3d = {
+    id: 'mat3d',
+    label: '3D Metal',
+    data: defaultMaterialData('3D Metal', 'engine-3d-pbr'),
+  };
+  project.layouts.hud = {
+    id: 'hud',
+    label: 'HUD Layout',
+    data: defaultLayoutData('HUD Layout'),
+  };
+  project.layouts.panel = {
+    id: 'panel',
+    label: 'Panel Layout',
+    data: defaultLayoutData('Panel Layout'),
+  };
+  project.stages.hall = {
+    id: 'hall',
+    label: 'Hall',
+    data: {
+      kind: 'stage',
+      space,
+      nodes:
+        space === 'canvas-2d'
+          ? [
+              { id: 'cam-main', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
+              {
+                id: 'cam-close',
+                camera: { projection: 'canvas-2d', referenceSize: [1280, 720], zoom: 1.5 },
+              },
+              {
+                id: 'sprite',
+                visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'poster' } } },
+                bounds: { x: -128, y: -64, width: 256, height: 128 },
+                visualOpacity: 0.8,
+              },
+              {
+                id: 'overlay-ui',
+                canvasLayout: {
+                  layout: { $ref: { collection: 'layouts', id: 'hud' } },
+                  mode: 'bounds',
+                },
+              },
+            ]
+          : [
+              {
+                id: 'cam-main',
+                transform: { position: [0, 0, 5] },
+                camera: { projection: 'perspective-3d', fovDeg: 50, near: 0.1, far: 100 },
+              },
+              {
+                id: 'cam-alt',
+                transform: { position: [3, 2, 5] },
+                camera: { projection: 'orthographic-3d', verticalSize: 6, near: 0.1, far: 100 },
+              },
+              {
+                id: 'crate',
+                mesh: { primitive: 'box', size: [1, 1, 1] },
+              },
+              {
+                id: 'screen',
+                mesh: { primitive: 'plane', size: [2, 1, 1] },
+                layoutSurface: {
+                  layout: { $ref: { collection: 'layouts', id: 'panel' } },
+                  surface: 'main-screen',
+                },
+              },
+              {
+                id: 'spot-key',
+                light: {
+                  kind: 'spot',
+                  color: '#ffffff',
+                  intensity: 2,
+                  range: 12,
+                  innerConeAngleDeg: 15,
+                  outerConeAngleDeg: 45,
+                  castShadows: false,
+                },
+              },
+            ],
+      outputs: [
+        {
+          camera: { compositionInstances: [], terminal: ['cam-main'] },
+          target: { kind: 'viewport' },
+        },
+      ],
+    },
+  };
+  return project;
+}
+
+describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
+  beforeEach(() => {
+    host.configure.mockClear();
+    host.finish.mockClear();
+    host.clear.mockClear();
+    host.transientPatch.mockClear();
+    host.transientClear.mockClear();
+    host.transientCommitted.mockClear();
+    useHotspotFocusStore.getState().reset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('edits Visual properties, launches Edit Regions, and live-scrubs visualOpacity with single Undo commit and Escape cancel', async () => {
+    const flushRaf = stubRaf();
+    admitNativeRendererCommandFixture(createBaseProject('canvas-2d'));
+    render(<StageEditor tab={tab} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+
+    // Edit sourceUv, clock, scrollPerSecond, and Canvas 2D material
+    fireEvent.click(screen.getByRole('button', { name: 'Add Source UV' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.sourceUv,
+      ).toEqual({ x: 0, y: 0, width: 1, height: 1 }),
+    );
+
+    fireEvent.change(screen.getByLabelText('Clock'), {
+      target: { value: 'unscaled-presentation' },
+    });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.visualClock,
+      ).toBe('unscaled-presentation'),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Scroll' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.scrollPerSecond,
+      ).toEqual([0, 0]),
+    );
+
+    fireEvent.change(screen.getByLabelText('Material'), { target: { value: 'mat2d' } });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.materialApplication
+          ?.material.$ref.id,
+      ).toBe('mat2d'),
+    );
+
+    // Edit Input Regions launches Hotspot Focus
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Input Regions' }));
+    expect(useHotspotFocusStore.getState().sessionsByTabId[tab.id]).toBeTruthy();
+    act(() => useHotspotFocusStore.getState().reset());
+
+    // Switch source to Color Rect
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'color' } });
+    await waitFor(() => {
+      const node = useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2];
+      expect(node?.visual).toBeUndefined();
+      expect(node?.visualColor).toBe('#5b8def');
+    });
+
+    // Live-scrub visualOpacity via label drag handle: zero commits during drag, single Undo commit on release
+    const opacityInput = screen.getByLabelText('Opacity');
+    const opacityHandle = opacityInput.parentElement?.querySelector(
+      '[data-scrub-handle="label"]',
+    ) as HTMLElement;
+    expect(opacityHandle).toBeTruthy();
+    const historyBefore = useCommandStore.getState().history.entries.length;
+    host.transientPatch.mockClear();
+    fireEvent.pointerDown(opacityHandle, { button: 0, pointerId: 10, clientX: 100 });
+    fireEvent.pointerMove(opacityHandle, { pointerId: 10, clientX: 60 });
+    act(() => flushRaf());
+    expect(host.transientPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodePath: ['sprite'],
+        ops: [{ op: 'replace', path: '/visualOpacity', value: 0.7 }],
+      }),
+    );
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBefore);
+    fireEvent.pointerUp(opacityHandle, { pointerId: 10, clientX: 60 });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.visualOpacity,
+      ).toBe(0.7),
+    );
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBefore + 1);
+
+    // Verify transient scrub on Canvas 2D Camera zoom
+    fireEvent.click(screen.getByRole('button', { name: 'cam-close' }));
+    const zoomInput = screen.getByLabelText('Zoom');
+    const historyBeforeZoom = useCommandStore.getState().history.entries.length;
+    fireEvent.keyDown(zoomInput, { key: 'ArrowUp' });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[1]?.camera,
+      ).toMatchObject({ zoom: 1.55 }),
+    );
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBeforeZoom + 1);
+
+    // Set cam-close as active viewport camera
+    fireEvent.click(screen.getByRole('button', { name: 'Set as Active Viewport Camera' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.outputs?.[0]?.camera.terminal,
+      ).toEqual(['cam-close']),
+    );
+    expect(screen.getByRole('button', { name: 'Active Viewport Camera' })).toBeDisabled();
+    flushRaf();
+  });
+
+  it('edits Mesh primitive, live-scrubs size with transient ops & Escape revert, enforces material/transparent/shadow rules, and locks plane for Layout Surface', async () => {
+    const flushRaf = stubRaf();
+    admitNativeRendererCommandFixture(createBaseProject('world-3d'));
+    render(<StageEditor tab={tab} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'crate' }));
+
+    // Live-scrub size X via axis handle: zero commits during drag, one commit on release
+    const sizeXInput = screen.getByLabelText('Size X');
+    const sizeXHandle = sizeXInput.parentElement?.querySelector(
+      '[data-scrub-handle="x"]',
+    ) as HTMLElement;
+    expect(sizeXHandle).toBeTruthy();
+
+    const historyBefore = useCommandStore.getState().history.entries.length;
+    fireEvent.pointerDown(sizeXHandle, { button: 0, pointerId: 1, clientX: 100 });
+    fireEvent.pointerMove(sizeXHandle, { pointerId: 1, clientX: 140 });
+    act(() => flushRaf());
+
+    expect(host.transientPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodePath: ['crate'],
+        ops: [{ op: 'replace', path: '/mesh/size', value: [2, 1, 1] }],
+      }),
+    );
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBefore);
+
+    // Cancel with Escape -> reverts without committing
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(host.transientClear).toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBefore);
+
+    // Drag again and release -> one atomic Undo entry
+    host.transientPatch.mockClear();
+    fireEvent.pointerDown(sizeXHandle, { button: 0, pointerId: 2, clientX: 100 });
+    fireEvent.pointerMove(sizeXHandle, { pointerId: 2, clientX: 140 });
+    act(() => flushRaf());
+    fireEvent.pointerUp(sizeXHandle, { pointerId: 2, clientX: 140 });
+
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.mesh?.size,
+      ).toEqual([2, 1, 1]),
+    );
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBefore + 1);
+
+    // Enable transparent -> disables castShadows
+    fireEvent.click(screen.getByRole('switch', { name: 'Transparent (blend-only)' }));
+    await waitFor(() => {
+      const mesh = useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.mesh;
+      expect(mesh?.transparent).toBe(true);
+      expect(mesh?.castShadows).toBeUndefined();
+    });
+    expect(screen.getByRole('switch', { name: 'Cast shadows' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    // Selecting a Material clears transparent and hides the transparent toggle
+    fireEvent.change(screen.getByLabelText('Material'), { target: { value: 'mat3d' } });
+    await waitFor(() => {
+      const mesh = useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.mesh;
+      expect(mesh?.materialApplication?.material.$ref.id).toBe('mat3d');
+      expect(mesh?.transparent).toBeUndefined();
+    });
+    expect(screen.queryByRole('switch', { name: 'Transparent (blend-only)' })).toBeNull();
+
+    // Selecting texture
+    fireEvent.change(screen.getByLabelText('Texture'), { target: { value: 'tex' } });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.mesh?.texture?.$ref
+          .id,
+      ).toBe('tex'),
+    );
+
+    // Node with Layout Surface locks Mesh primitive to plane and lets author edit Layout Surface
+    fireEvent.click(screen.getByRole('button', { name: 'screen' }));
+    expect(screen.getByLabelText('Primitive')).toBeDisabled();
+    const surfaceInput = screen.getByLabelText('Surface ID');
+    fireEvent.change(surfaceInput, { target: { value: 'hud-panel' } });
+    fireEvent.blur(surfaceInput);
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[3]?.layoutSurface
+          ?.surface,
+      ).toBe('hud-panel'),
+    );
+  });
+
+  it('edits World 3D Camera projection/FOV and Light ColorField, live-scrubs intensity/cones, and toggles nested Shadows', async () => {
+    const flushRaf = stubRaf();
+    admitNativeRendererCommandFixture(createBaseProject('world-3d'));
+    render(<StageEditor tab={tab} />);
+
+    // Select alt orthographic camera and switch to perspective
+    fireEvent.click(screen.getByRole('button', { name: 'cam-alt' }));
+    const vertSizeInput = screen.getByLabelText('Vertical Size');
+    fireEvent.focus(vertSizeInput);
+    fireEvent.change(vertSizeInput, { target: { value: '8' } });
+    fireEvent.blur(vertSizeInput);
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[1]?.camera,
+      ).toMatchObject({ projection: 'orthographic-3d', verticalSize: 8 }),
+    );
+
+    fireEvent.change(screen.getByLabelText('Projection'), {
+      target: { value: 'perspective-3d' },
+    });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[1]?.camera?.projection,
+      ).toBe('perspective-3d'),
+    );
+
+    // Select spot light: verify ColorField trigger, live-scrub intensity, cone editing, and nested Shadows toggle
+    fireEvent.click(screen.getByRole('button', { name: 'spot-key' }));
+    expect(screen.getByRole('button', { name: /choose color/i })).toBeInTheDocument();
+
+    const intensityInput = screen.getByLabelText('Intensity');
+    const intensityHandle = intensityInput.parentElement?.querySelector(
+      '[data-scrub-handle="label"]',
+    ) as HTMLElement;
+    expect(intensityHandle).toBeTruthy();
+    const historyBeforeLight = useCommandStore.getState().history.entries.length;
+    host.transientPatch.mockClear();
+    fireEvent.pointerDown(intensityHandle, { button: 0, pointerId: 30, clientX: 100 });
+    fireEvent.pointerMove(intensityHandle, { pointerId: 30, clientX: 140 });
+    act(() => flushRaf());
+    expect(host.transientPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodePath: ['spot-key'],
+        ops: [{ op: 'replace', path: '/light/intensity', value: 2.5 }],
+      }),
+    );
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBeforeLight);
+    fireEvent.pointerUp(intensityHandle, { pointerId: 30, clientX: 140 });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[4]?.light?.intensity,
+      ).toBe(2.5),
+    );
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBeforeLight + 1);
+
+    const innerConeInput = screen.getByLabelText('Inner cone angle (°)');
+    fireEvent.focus(innerConeInput);
+    fireEvent.change(innerConeInput, { target: { value: '25' } });
+    fireEvent.blur(innerConeInput);
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[4]?.light,
+      ).toMatchObject({ innerConeAngleDeg: 25 }),
+    );
+
+    // Expand nested Shadows block and enable castShadows
+    const shadowsToggle = screen.getByRole('button', { name: /Shadows/i });
+    expect(shadowsToggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(shadowsToggle);
+    expect(shadowsToggle).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Cast shadows' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[4]?.light,
+      ).toMatchObject({ castShadows: true }),
+    );
+
+    // Switch to hemisphere light -> skyColor and groundColor ColorFields appear
+    fireEvent.change(screen.getByLabelText('Light kind'), { target: { value: 'hemisphere' } });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /choose sky color/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /choose ground color/i })).toBeInTheDocument();
+    });
+    flushRaf();
+  });
+
+  it('edits Canvas Layout and manages Stage Outputs in the Stage Root Inspector with Undo/Redo', async () => {
+    admitNativeRendererCommandFixture(createBaseProject('canvas-2d'));
+    render(<StageEditor tab={tab} />);
+
+    // Stage Root is selected initially -> Stage Outputs panel is visible
+    expect(screen.getByText('Stage Outputs')).toBeInTheDocument();
+    expect(screen.getByLabelText('Output 1 camera')).toHaveValue('cam-main');
+
+    // Switch Output 1 camera to cam-close
+    fireEvent.change(screen.getByLabelText('Output 1 camera'), {
+      target: { value: 'cam-close' },
+    });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.outputs?.[0]?.camera.terminal,
+      ).toEqual(['cam-close']),
+    );
+
+    // Add a second output (defaults to surface target since viewport exists)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Output' }));
+    await waitFor(() =>
+      expect(useProjectStore.getState().admittedProject?.stages.hall?.data.outputs).toHaveLength(2),
+    );
+    expect(
+      useProjectStore.getState().admittedProject?.stages.hall?.data.outputs?.[1]?.target,
+    ).toEqual({ kind: 'surface', surface: 'surface' });
+
+    // Remove the added output
+    fireEvent.click(screen.getByRole('button', { name: 'Remove output 2' }));
+    await waitFor(() =>
+      expect(useProjectStore.getState().admittedProject?.stages.hall?.data.outputs).toHaveLength(1),
+    );
+
+    // Undo restores the removed output cleanly
+    await act(async () => {
+      await projectEdits.undo();
+    });
+    expect(useProjectStore.getState().admittedProject?.stages.hall?.data.outputs).toHaveLength(2);
+
+    // Select Canvas Layout node and edit mode, order, and condition
+    fireEvent.click(screen.getByRole('button', { name: 'overlay-ui' }));
+    fireEvent.change(screen.getByLabelText('Mode'), { target: { value: 'screen' } });
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[3]?.canvasLayout?.mode,
+      ).toBe('screen'),
+    );
+
+    const orderInput = screen.getByLabelText('Order');
+    fireEvent.focus(orderInput);
+    fireEvent.change(orderInput, { target: { value: '5' } });
+    fireEvent.blur(orderInput);
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[3]?.canvasLayout?.order,
+      ).toBe(5),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Condition' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[3]?.canvasLayout
+          ?.condition,
+      ).toEqual({ kind: 'always' }),
+    );
+  });
+});

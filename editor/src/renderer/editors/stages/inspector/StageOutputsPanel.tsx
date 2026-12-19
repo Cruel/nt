@@ -1,0 +1,410 @@
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { MonitorPlay, Plus, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import type { StageData, StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
+import { commitStageOutputs, uniqueSpatialId } from '../spatial-record-editing';
+import { InspectorSection } from './InspectorSection';
+import { ScrubNumberField } from './ScrubNumberField';
+
+type StageOutput = NonNullable<StageData['outputs']>[number];
+
+const ENTITY_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+function collectCameraPaths(nodes: readonly StageNodeData[], prefix: string[] = []): string[][] {
+  const result: string[][] = [];
+  for (const node of nodes) {
+    const path = [...prefix, node.id];
+    if (node.camera) result.push(path);
+    if (node.children?.length) {
+      result.push(...collectCameraPaths(node.children, path));
+    }
+  }
+  return result;
+}
+
+export interface StageOutputsPanelProps {
+  stageId: string;
+  data: StageData;
+  disabled: boolean;
+  onError: (message: string | null) => void;
+}
+
+export function StageOutputsPanel({ stageId, data, disabled, onError }: StageOutputsPanelProps) {
+  const { t } = useTranslation('workspace');
+  const cameraPaths = useMemo(() => collectCameraPaths(data.nodes), [data.nodes]);
+  const outputs = data.outputs ?? [];
+
+  const commit = (next: StageData['outputs'], label: string) => {
+    void commitStageOutputs(stageId, data.outputs, next, label)
+      .then((result) =>
+        onError(
+          result.ok ? null : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+        ),
+      )
+      .catch((reason: unknown) =>
+        onError(reason instanceof Error ? reason.message : String(reason)),
+      );
+  };
+
+  const updateOutput = (index: number, nextOutput: StageOutput) => {
+    const next = outputs.map((item, i) => (i === index ? nextOutput : item));
+    commit(next, t('stageInspector.outputs.commands.edit'));
+  };
+
+  const addOutput = () => {
+    const firstCamera = cameraPaths[0];
+    if (!firstCamera) return;
+    const hasViewport = outputs.some((item) => item.target.kind === 'viewport');
+    const existingSurfaces = outputs
+      .filter((item) => item.target.kind === 'surface')
+      .map((item) => (item.target.kind === 'surface' ? item.target.surface : ''));
+    const newOutput: StageOutput = hasViewport
+      ? {
+          camera: { compositionInstances: [], terminal: firstCamera },
+          target: {
+            kind: 'surface',
+            surface: uniqueSpatialId('surface', existingSurfaces),
+          },
+        }
+      : {
+          camera: { compositionInstances: [], terminal: firstCamera },
+          target: { kind: 'viewport' },
+        };
+    commit([...outputs, newOutput], t('stageInspector.outputs.commands.add'));
+  };
+
+  const removeOutput = (index: number) => {
+    const next = outputs.filter((_, i) => i !== index);
+    commit(next.length > 0 ? next : undefined, t('stageInspector.outputs.commands.remove'));
+  };
+
+  return (
+    <InspectorSection
+      title={t('stageInspector.outputs.title')}
+      icon={<MonitorPlay className="size-3.5 text-sky-500" aria-hidden="true" />}
+      badge={
+        outputs.length > 0 ? (
+          <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground">
+            {outputs.length}
+          </span>
+        ) : null
+      }
+      defaultOpen
+    >
+      {outputs.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground">
+          {cameraPaths.length > 0
+            ? t('stageInspector.outputs.implicitDefault', { camera: cameraPaths[0]!.join('/') })
+            : t('stageInspector.outputs.noCameras')}
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {outputs.map((output, index) => {
+            const cameraKey = output.camera.terminal.join('/');
+            const isCompositionCamera = output.camera.compositionInstances.length > 0;
+            const cameraKnown =
+              !isCompositionCamera && cameraPaths.some((path) => path.join('/') === cameraKey);
+
+            return (
+              <div
+                key={`${index}:${cameraKey}:${output.target.kind}`}
+                className="space-y-1.5 rounded border border-border/60 bg-muted/20 p-2"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-medium text-foreground">
+                    {t('stageInspector.outputs.itemTitle', { index: index + 1 })}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-label={t('stageInspector.outputs.removeOutput', { index: index + 1 })}
+                    onClick={() => removeOutput(index)}
+                    className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-destructive/15 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <Trash2 className="size-3" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <label className="block space-y-0.5">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t('stageInspector.outputs.camera')}
+                  </span>
+                  <select
+                    aria-label={t('stageInspector.outputs.cameraAria', { index: index + 1 })}
+                    value={cameraKey}
+                    disabled={disabled || isCompositionCamera}
+                    onChange={(event) => {
+                      const terminal = event.currentTarget.value.split('/').filter(Boolean);
+                      if (!terminal.length) return;
+                      updateOutput(index, {
+                        ...output,
+                        camera: { compositionInstances: [], terminal },
+                      });
+                    }}
+                    className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+                  >
+                    {!cameraKnown ? <option value={cameraKey}>{cameraKey}</option> : null}
+                    {cameraPaths.map((path) => {
+                      const key = path.join('/');
+                      return (
+                        <option key={key} value={key}>
+                          {key}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t('stageInspector.outputs.targetKind')}
+                  </span>
+                  <select
+                    aria-label={t('stageInspector.outputs.targetKindAria', { index: index + 1 })}
+                    value={output.target.kind}
+                    disabled={disabled}
+                    onChange={(event) => {
+                      const kind = event.currentTarget.value as 'viewport' | 'surface';
+                      if (kind === output.target.kind) return;
+                      if (kind === 'viewport') {
+                        updateOutput(index, { ...output, target: { kind: 'viewport' } });
+                      } else {
+                        const existingSurfaces = outputs
+                          .filter((item) => item.target.kind === 'surface')
+                          .map((item) =>
+                            item.target.kind === 'surface' ? item.target.surface : '',
+                          );
+                        updateOutput(index, {
+                          ...output,
+                          target: {
+                            kind: 'surface',
+                            surface: uniqueSpatialId('surface', existingSurfaces),
+                          },
+                        });
+                      }
+                    }}
+                    className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+                  >
+                    <option value="viewport">{t('stageInspector.outputs.targetViewport')}</option>
+                    <option value="surface">{t('stageInspector.outputs.targetSurface')}</option>
+                  </select>
+                </label>
+
+                {output.target.kind === 'surface' ? (
+                  <label className="block space-y-0.5">
+                    <span className="text-[11px] text-muted-foreground">
+                      {t('stageInspector.outputs.surfaceId')}
+                    </span>
+                    <input
+                      key={output.target.surface}
+                      type="text"
+                      aria-label={t('stageInspector.outputs.surfaceIdAria', { index: index + 1 })}
+                      defaultValue={output.target.surface}
+                      disabled={disabled}
+                      onBlur={(event) => {
+                        const nextId = event.currentTarget.value.trim();
+                        if (
+                          ENTITY_ID_PATTERN.test(nextId) &&
+                          output.target.kind === 'surface' &&
+                          nextId !== output.target.surface
+                        ) {
+                          updateOutput(index, {
+                            ...output,
+                            target: { kind: 'surface', surface: nextId },
+                          });
+                        } else if (output.target.kind === 'surface') {
+                          event.currentTarget.value = output.target.surface;
+                        }
+                      }}
+                      className="block h-6 w-full rounded border border-input bg-background px-1.5 font-mono text-[11px] disabled:opacity-50"
+                    />
+                  </label>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-muted-foreground">
+                        {t('stageInspector.outputs.visible')}
+                      </span>
+                      <Switch
+                        size="sm"
+                        aria-label={t('stageInspector.outputs.visibleAria', { index: index + 1 })}
+                        checked={output.target.visible ?? true}
+                        disabled={disabled}
+                        onCheckedChange={(visible) => {
+                          if (output.target.kind !== 'viewport') return;
+                          const { visible: _old, ...rest } = output.target;
+                          updateOutput(index, {
+                            ...output,
+                            target: visible ? rest : { ...rest, visible: false },
+                          });
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-muted-foreground">
+                        {t('stageInspector.outputs.admitsInput')}
+                      </span>
+                      <Switch
+                        size="sm"
+                        aria-label={t('stageInspector.outputs.admitsInputAria', {
+                          index: index + 1,
+                        })}
+                        checked={output.target.admitsInput ?? true}
+                        disabled={disabled}
+                        onCheckedChange={(admitsInput) => {
+                          if (output.target.kind !== 'viewport') return;
+                          const { admitsInput: _old, ...rest } = output.target;
+                          updateOutput(index, {
+                            ...output,
+                            target: admitsInput ? rest : { ...rest, admitsInput: false },
+                          });
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-muted-foreground">
+                          {t('stageInspector.outputs.bounds')}
+                        </span>
+                        {output.target.bounds ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={disabled}
+                            onClick={() => {
+                              if (output.target.kind !== 'viewport') return;
+                              const { bounds: _old, ...rest } = output.target;
+                              updateOutput(index, { ...output, target: rest });
+                            }}
+                          >
+                            {t('stageInspector.layering2d.clear')}
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={disabled}
+                            onClick={() => {
+                              if (output.target.kind !== 'viewport') return;
+                              updateOutput(index, {
+                                ...output,
+                                target: {
+                                  ...output.target,
+                                  bounds: { x: 0, y: 0, width: 1, height: 1 },
+                                },
+                              });
+                            }}
+                          >
+                            {t('stageInspector.outputs.addBounds')}
+                          </Button>
+                        )}
+                      </div>
+                      {output.target.bounds ? (
+                        <div className="grid grid-cols-2 gap-1">
+                          <ScrubNumberField
+                            label="X"
+                            ariaLabel={t('stageInspector.outputs.boundsX', { index: index + 1 })}
+                            value={output.target.bounds.x}
+                            step={0.05}
+                            disabled={disabled}
+                            onCommit={(x) => {
+                              if (output.target.kind !== 'viewport' || !output.target.bounds)
+                                return;
+                              updateOutput(index, {
+                                ...output,
+                                target: {
+                                  ...output.target,
+                                  bounds: { ...output.target.bounds, x },
+                                },
+                              });
+                            }}
+                          />
+                          <ScrubNumberField
+                            label="Y"
+                            ariaLabel={t('stageInspector.outputs.boundsY', { index: index + 1 })}
+                            value={output.target.bounds.y}
+                            step={0.05}
+                            disabled={disabled}
+                            onCommit={(y) => {
+                              if (output.target.kind !== 'viewport' || !output.target.bounds)
+                                return;
+                              updateOutput(index, {
+                                ...output,
+                                target: {
+                                  ...output.target,
+                                  bounds: { ...output.target.bounds, y },
+                                },
+                              });
+                            }}
+                          />
+                          <ScrubNumberField
+                            label="W"
+                            ariaLabel={t('stageInspector.outputs.boundsWidth', {
+                              index: index + 1,
+                            })}
+                            value={output.target.bounds.width}
+                            min={0.001}
+                            step={0.05}
+                            disabled={disabled}
+                            onCommit={(width) => {
+                              if (output.target.kind !== 'viewport' || !output.target.bounds)
+                                return;
+                              updateOutput(index, {
+                                ...output,
+                                target: {
+                                  ...output.target,
+                                  bounds: { ...output.target.bounds, width },
+                                },
+                              });
+                            }}
+                          />
+                          <ScrubNumberField
+                            label="H"
+                            ariaLabel={t('stageInspector.outputs.boundsHeight', {
+                              index: index + 1,
+                            })}
+                            value={output.target.bounds.height}
+                            min={0.001}
+                            step={0.05}
+                            disabled={disabled}
+                            onCommit={(height) => {
+                              if (output.target.kind !== 'viewport' || !output.target.bounds)
+                                return;
+                              updateOutput(index, {
+                                ...output,
+                                target: {
+                                  ...output.target,
+                                  bounds: { ...output.target.bounds, height },
+                                },
+                              });
+                            }}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        className="w-full justify-center gap-1"
+        disabled={disabled || cameraPaths.length === 0}
+        onClick={addOutput}
+      >
+        <Plus className="size-3" aria-hidden="true" />
+        {t('stageInspector.outputs.addOutput')}
+      </Button>
+    </InspectorSection>
+  );
+}

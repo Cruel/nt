@@ -1,0 +1,637 @@
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/button';
+import { ColorField } from '@/components/ui/color-field';
+import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
+import type { StageTransientScrubController } from '@/preview/use-stage-transient-scrub';
+import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
+import { imageNormalizedRectSchema } from '../../../../shared/project-schema/authoring-hotspots';
+import { emptyMaterialApplication } from '../../../../shared/project-schema/authoring-material-applications';
+import { resolveMaterialData } from '../../../../shared/project-schema/authoring-materials';
+import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
+import { aspectPreservingBounds, type StageSpace } from '../stage-node-presets';
+import { ScrubNumberField } from './ScrubNumberField';
+
+type VisualSourceMode = 'image' | 'animation' | 'video' | 'color';
+
+export interface StageVisualInspectorProps {
+  node: StageNodeData;
+  space: StageSpace;
+  project: AuthoringProject | null | undefined;
+  disabled: boolean;
+  canFocusRegions: boolean;
+  onFocusRegions?: () => void;
+  transientScrub?: StageTransientScrubController;
+  onCommitPatch: (patch: Partial<StageNodeData>) => Promise<boolean>;
+}
+
+function inferSourceMode(
+  node: StageNodeData,
+  project: AuthoringProject | null | undefined,
+): VisualSourceMode {
+  if (node.visual?.kind === 'image') return 'image';
+  if (node.visual?.kind === 'animation') {
+    const animation = project?.animations[node.visual.animation.$ref.id]?.data;
+    if (animation) {
+      const targetMotionId = node.visual.motionId ?? animation.defaultMotionId;
+      const motion = animation.motions.find((item) => item.id === targetMotionId);
+      if (motion?.kind === 'video') return 'video';
+    }
+    return 'animation';
+  }
+  return 'color';
+}
+
+export function StageVisualInspector({
+  node,
+  space,
+  project,
+  disabled,
+  canFocusRegions,
+  onFocusRegions,
+  transientScrub,
+  onCommitPatch,
+}: StageVisualInspectorProps) {
+  const { t } = useTranslation('workspace');
+  const is2d = space === 'canvas-2d';
+  const mode = inferSourceMode(node, project);
+
+  const imageAssets = useMemo(
+    () =>
+      project
+        ? Object.values(project.assets)
+            .filter((record) => record.data.kind === 'image')
+            .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
+        : [],
+    [project],
+  );
+
+  const animations = useMemo(
+    () =>
+      project
+        ? Object.values(project.animations).sort(
+            (a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id),
+          )
+        : [],
+    [project],
+  );
+
+  const videoAnimations = useMemo(
+    () =>
+      animations.filter((record) => record.data.motions.some((motion) => motion.kind === 'video')),
+    [animations],
+  );
+
+  const engine2dMaterials = useMemo(
+    () =>
+      project
+        ? Object.values(project.materials)
+            .filter((record) => resolveMaterialData(project, record.id).data?.role === 'engine-2d')
+            .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
+        : [],
+    [project],
+  );
+
+  const commit = async (patch: Partial<StageNodeData>): Promise<boolean> => {
+    if (disabled) return false;
+    transientScrub?.markCommitted(true);
+    const ok = await onCommitPatch(patch);
+    if (!ok) transientScrub?.cancel();
+    return ok;
+  };
+
+  const handleModeChange = (nextMode: VisualSourceMode) => {
+    if (nextMode === mode) return;
+    if (nextMode === 'color') {
+      void commit({
+        visual: undefined,
+        visualColor: node.visualColor ?? '#5b8def',
+        bounds:
+          node.bounds ??
+          (space === 'world-3d'
+            ? { x: -0.5, y: -0.5, width: 1, height: 1 }
+            : { x: -128, y: -128, width: 256, height: 256 }),
+      });
+      return;
+    }
+    if (nextMode === 'image') {
+      const first = imageAssets[0];
+      if (!first) return;
+      const dims = first.data.kind === 'image' ? first.data.imageMetadata : null;
+      void commit({
+        visual: { kind: 'image', image: { $ref: { collection: 'assets', id: first.id } } },
+        bounds: node.bounds ?? aspectPreservingBounds(dims, space),
+      });
+      return;
+    }
+    if (nextMode === 'animation') {
+      const first = animations[0];
+      if (!first) return;
+      void commit({
+        visual: {
+          kind: 'animation',
+          animation: { $ref: { collection: 'animations', id: first.id } },
+          motionId: null,
+          playback: null,
+        },
+        bounds: node.bounds ?? aspectPreservingBounds(first.data.canvas, space),
+      });
+      return;
+    }
+    if (nextMode === 'video') {
+      const first = videoAnimations[0];
+      if (!first) return;
+      const videoMotion = first.data.motions.find((motion) => motion.kind === 'video');
+      const motionId =
+        videoMotion && videoMotion.id !== first.data.defaultMotionId ? videoMotion.id : null;
+      void commit({
+        visual: {
+          kind: 'animation',
+          animation: { $ref: { collection: 'animations', id: first.id } },
+          motionId,
+          playback: null,
+        },
+        bounds: node.bounds ?? aspectPreservingBounds(first.data.canvas, space),
+      });
+    }
+  };
+
+  const selectedAnimation =
+    node.visual?.kind === 'animation'
+      ? project?.animations[node.visual.animation.$ref.id]?.data
+      : undefined;
+
+  const updateSourceUv = (
+    next: NonNullable<StageNodeData['sourceUv']>,
+  ): Promise<boolean> | undefined => {
+    if (!imageNormalizedRectSchema.safeParse(next).success) return undefined;
+    return commit({ sourceUv: next });
+  };
+
+  return (
+    <div className="space-y-2">
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted-foreground">
+          {t('stageInspector.visual.sourceKind')}
+        </span>
+        <select
+          aria-label={t('stageInspector.visual.sourceKind')}
+          value={mode}
+          disabled={disabled}
+          onChange={(event) => handleModeChange(event.currentTarget.value as VisualSourceMode)}
+          className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+        >
+          <option value="image" disabled={imageAssets.length === 0 && mode !== 'image'}>
+            {t('stageInspector.visual.kindImage')}
+          </option>
+          <option value="animation" disabled={animations.length === 0 && mode !== 'animation'}>
+            {t('stageInspector.visual.kindAnimation')}
+          </option>
+          <option value="video" disabled={videoAnimations.length === 0 && mode !== 'video'}>
+            {t('stageInspector.visual.kindVideo')}
+          </option>
+          <option value="color">{t('stageInspector.visual.kindColor')}</option>
+        </select>
+      </label>
+
+      {mode === 'image' && node.visual?.kind === 'image' ? (
+        <label className="block space-y-1">
+          <span className="text-[11px] text-muted-foreground">
+            {t('stageInspector.visual.imageAsset')}
+          </span>
+          <select
+            aria-label={t('stageInspector.visual.imageAsset')}
+            value={node.visual.image.$ref.id}
+            disabled={disabled}
+            onChange={(event) => {
+              const id = event.currentTarget.value;
+              if (!id) return;
+              void commit({
+                visual: { kind: 'image', image: { $ref: { collection: 'assets', id } } },
+              });
+            }}
+            className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+          >
+            {!imageAssets.some(
+              (item) => node.visual?.kind === 'image' && item.id === node.visual.image.$ref.id,
+            ) ? (
+              <option value={node.visual.image.$ref.id}>{node.visual.image.$ref.id}</option>
+            ) : null}
+            {imageAssets.map((record) => (
+              <option key={record.id} value={record.id}>
+                {record.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
+      {(mode === 'animation' || mode === 'video') && node.visual?.kind === 'animation' ? (
+        <>
+          <label className="block space-y-1">
+            <span className="text-[11px] text-muted-foreground">
+              {mode === 'video'
+                ? t('stageInspector.visual.videoAsset')
+                : t('stageInspector.visual.animationAsset')}
+            </span>
+            <select
+              aria-label={
+                mode === 'video'
+                  ? t('stageInspector.visual.videoAsset')
+                  : t('stageInspector.visual.animationAsset')
+              }
+              value={node.visual.animation.$ref.id}
+              disabled={disabled}
+              onChange={(event) => {
+                const id = event.currentTarget.value;
+                if (!id) return;
+                const anim = project?.animations[id]?.data;
+                const videoMotion =
+                  mode === 'video'
+                    ? anim?.motions.find((motion) => motion.kind === 'video')
+                    : undefined;
+                const motionId =
+                  videoMotion && videoMotion.id !== anim?.defaultMotionId ? videoMotion.id : null;
+                void commit({
+                  visual: {
+                    kind: 'animation',
+                    animation: { $ref: { collection: 'animations', id } },
+                    motionId,
+                    playback: node.visual?.kind === 'animation' ? node.visual.playback : null,
+                  },
+                });
+              }}
+              className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+            >
+              {(mode === 'video' ? videoAnimations : animations).map((record) => (
+                <option key={record.id} value={record.id}>
+                  {record.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {selectedAnimation && selectedAnimation.motions.length > 0 ? (
+            <label className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground">
+                {t('stageInspector.visual.motion')}
+              </span>
+              <select
+                aria-label={t('stageInspector.visual.motion')}
+                value={node.visual.motionId ?? ''}
+                disabled={disabled}
+                onChange={(event) => {
+                  if (node.visual?.kind !== 'animation') return;
+                  const motionId = event.currentTarget.value || null;
+                  void commit({
+                    visual: { ...node.visual, motionId },
+                  });
+                }}
+                className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+              >
+                <option value="">
+                  {t('stageInspector.visual.defaultMotion', {
+                    id: selectedAnimation.defaultMotionId,
+                  })}
+                </option>
+                {selectedAnimation.motions.map((motion) => (
+                  <option key={motion.id} value={motion.id}>
+                    {motion.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </>
+      ) : null}
+
+      <div className="space-y-1">
+        <div className="text-[11px] text-muted-foreground">
+          {mode === 'color' ? t('stageInspector.visual.color') : t('stageInspector.visual.tint')}
+        </div>
+        <ColorField
+          ariaLabel={
+            mode === 'color' ? t('stageInspector.visual.color') : t('stageInspector.visual.tint')
+          }
+          value={node.visualColor ?? null}
+          placeholder={t('stageInspector.visual.noTint')}
+          disabled={disabled}
+          clearable={Boolean(node.visual || node.materialApplication)}
+          compact
+          onValueChange={(next) => {
+            if (!next && !node.visual && !node.materialApplication) return;
+            void commit({ visualColor: next ?? undefined });
+          }}
+        />
+      </div>
+
+      <ScrubNumberField
+        label={t('stageInspector.visual.opacity')}
+        ariaLabel={t('stageInspector.visual.opacity')}
+        value={node.visualOpacity ?? 1}
+        min={0}
+        max={1}
+        step={0.01}
+        precision={3}
+        disabled={disabled}
+        onScrub={(next) => {
+          if (disabled) return;
+          transientScrub?.previewOps([
+            {
+              op: node.visualOpacity === undefined ? 'add' : 'replace',
+              path: '/visualOpacity',
+              value: next,
+            },
+          ]);
+        }}
+        onScrubCancel={() => transientScrub?.cancel()}
+        onCommit={(visualOpacity) =>
+          commit({ visualOpacity: visualOpacity === 1 ? undefined : visualOpacity })
+        }
+      />
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] text-muted-foreground">
+            {t('stageInspector.visual.bounds')}
+          </span>
+          {node.bounds ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => void commit({ bounds: undefined })}
+            >
+              {t('stageInspector.layering2d.clear')}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={disabled}
+              onClick={() =>
+                void commit({
+                  bounds:
+                    space === 'world-3d'
+                      ? { x: -0.5, y: -0.5, width: 1, height: 1 }
+                      : { x: -128, y: -128, width: 256, height: 256 },
+                })
+              }
+            >
+              {t('stageInspector.layering2d.addBounds')}
+            </Button>
+          )}
+        </div>
+        {node.bounds ? (
+          <div className="grid grid-cols-2 gap-1">
+            <ScrubNumberField
+              label="X"
+              ariaLabel={t('stageInspector.visual.boundsX')}
+              value={node.bounds.x}
+              step={is2d ? 1 : 0.05}
+              disabled={disabled}
+              onCommit={(x) => commit({ bounds: { ...node.bounds!, x } })}
+            />
+            <ScrubNumberField
+              label="Y"
+              ariaLabel={t('stageInspector.visual.boundsY')}
+              value={node.bounds.y}
+              step={is2d ? 1 : 0.05}
+              disabled={disabled}
+              onCommit={(y) => commit({ bounds: { ...node.bounds!, y } })}
+            />
+            <ScrubNumberField
+              label="W"
+              ariaLabel={t('stageInspector.visual.boundsWidth')}
+              value={node.bounds.width}
+              min={0.001}
+              step={is2d ? 1 : 0.05}
+              disabled={disabled}
+              onCommit={(width) => commit({ bounds: { ...node.bounds!, width } })}
+            />
+            <ScrubNumberField
+              label="H"
+              ariaLabel={t('stageInspector.visual.boundsHeight')}
+              value={node.bounds.height}
+              min={0.001}
+              step={is2d ? 1 : 0.05}
+              disabled={disabled}
+              onCommit={(height) => commit({ bounds: { ...node.bounds!, height } })}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] text-muted-foreground">
+            {t('stageInspector.visual.sourceUv')}
+          </span>
+          {node.sourceUv ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => void commit({ sourceUv: undefined })}
+            >
+              {t('stageInspector.layering2d.clear')}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => void commit({ sourceUv: { x: 0, y: 0, width: 1, height: 1 } })}
+            >
+              {t('stageInspector.visual.addSourceUv')}
+            </Button>
+          )}
+        </div>
+        {node.sourceUv ? (
+          <div className="grid grid-cols-2 gap-1">
+            <ScrubNumberField
+              label="X"
+              ariaLabel={t('stageInspector.visual.sourceUvX')}
+              value={node.sourceUv.x}
+              min={0}
+              max={Math.max(0, 1 - node.sourceUv.width)}
+              step={0.01}
+              disabled={disabled}
+              onCommit={(x) => updateSourceUv({ ...node.sourceUv!, x })}
+            />
+            <ScrubNumberField
+              label="Y"
+              ariaLabel={t('stageInspector.visual.sourceUvY')}
+              value={node.sourceUv.y}
+              min={0}
+              max={Math.max(0, 1 - node.sourceUv.height)}
+              step={0.01}
+              disabled={disabled}
+              onCommit={(y) => updateSourceUv({ ...node.sourceUv!, y })}
+            />
+            <ScrubNumberField
+              label="W"
+              ariaLabel={t('stageInspector.visual.sourceUvWidth')}
+              value={node.sourceUv.width}
+              min={0.001}
+              max={1 - node.sourceUv.x}
+              step={0.01}
+              disabled={disabled}
+              onCommit={(width) => updateSourceUv({ ...node.sourceUv!, width })}
+            />
+            <ScrubNumberField
+              label="H"
+              ariaLabel={t('stageInspector.visual.sourceUvHeight')}
+              value={node.sourceUv.height}
+              min={0.001}
+              max={1 - node.sourceUv.y}
+              step={0.01}
+              disabled={disabled}
+              onCommit={(height) => updateSourceUv({ ...node.sourceUv!, height })}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted-foreground">
+          {t('stageInspector.visual.clock')}
+        </span>
+        <select
+          aria-label={t('stageInspector.visual.clock')}
+          value={node.visualClock ?? 'gameplay'}
+          disabled={disabled}
+          onChange={(event) => {
+            const value = event.currentTarget.value as 'gameplay' | 'unscaled-presentation';
+            void commit({ visualClock: value === 'gameplay' ? undefined : value });
+          }}
+          className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+        >
+          <option value="gameplay">{t('stageInspector.visual.clockGameplay')}</option>
+          <option value="unscaled-presentation">
+            {t('stageInspector.visual.clockPresentation')}
+          </option>
+        </select>
+      </label>
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] text-muted-foreground">
+            {t('stageInspector.visual.scrollPerSecond')}
+          </span>
+          {node.scrollPerSecond ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => void commit({ scrollPerSecond: undefined })}
+            >
+              {t('stageInspector.layering2d.clear')}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => void commit({ scrollPerSecond: [0, 0] })}
+            >
+              {t('stageInspector.visual.addScroll')}
+            </Button>
+          )}
+        </div>
+        {node.scrollPerSecond ? (
+          <div className="grid grid-cols-2 gap-1">
+            <ScrubNumberField
+              axis="x"
+              ariaLabel={t('stageInspector.visual.scrollU')}
+              value={node.scrollPerSecond[0]}
+              step={0.05}
+              disabled={disabled}
+              onCommit={(u) => commit({ scrollPerSecond: [u, node.scrollPerSecond![1]] })}
+            />
+            <ScrubNumberField
+              axis="y"
+              ariaLabel={t('stageInspector.visual.scrollV')}
+              value={node.scrollPerSecond[1]}
+              step={0.05}
+              disabled={disabled}
+              onCommit={(v) => commit({ scrollPerSecond: [node.scrollPerSecond![0], v] })}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {is2d && project ? (
+        <div className="space-y-1.5">
+          <label className="block space-y-1">
+            <span className="text-[11px] text-muted-foreground">
+              {t('stageInspector.visual.material')}
+            </span>
+            <select
+              aria-label={t('stageInspector.visual.material')}
+              value={node.materialApplication?.material.$ref.id ?? ''}
+              disabled={disabled}
+              onChange={(event) => {
+                const id = event.currentTarget.value;
+                void commit({
+                  materialApplication: id
+                    ? node.materialApplication
+                      ? {
+                          ...node.materialApplication,
+                          material: { $ref: { collection: 'materials', id } },
+                        }
+                      : emptyMaterialApplication(id)
+                    : undefined,
+                });
+              }}
+              className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+            >
+              <option value="">{t('stageInspector.layering2d.noMaterial')}</option>
+              {engine2dMaterials.map((record) => (
+                <option key={record.id} value={record.id}>
+                  {record.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {node.materialApplication ? (
+            <fieldset disabled={disabled} className="min-w-0">
+              <MaterialApplicationEditor
+                project={project}
+                value={node.materialApplication}
+                expectedRole="engine-2d"
+                hideMaterialSelector
+                overrideLabel={t('stageInspector.visual.material')}
+                onChange={(application) => {
+                  if (!disabled && application) {
+                    void commit({ materialApplication: application });
+                  }
+                }}
+              />
+            </fieldset>
+          ) : null}
+        </div>
+      ) : null}
+
+      {canFocusRegions && onFocusRegions ? (
+        <div className="pt-1">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="w-full"
+            onClick={onFocusRegions}
+          >
+            {t('hotspots.focus.editRegions')}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
