@@ -1560,6 +1560,7 @@ export function StageEditor({
                         <StageModelInspector
                           key={`model:${selection.key}`}
                           node={node}
+                          hideHeader
                           pickedNode={
                             modelDrill?.key === selection.key &&
                             modelDrill.revision === proof?.result.revision
@@ -1567,6 +1568,11 @@ export function StageEditor({
                               : undefined
                           }
                           project={project}
+                          onShadowsChange={
+                            selection.compositionId
+                              ? undefined
+                              : (patch) => onWorldField('model', { ...node.model!, ...patch })
+                          }
                           auditionLayers={
                             layeredAudition &&
                             JSON.stringify(layeredAudition.nodePath) === selection.key &&
@@ -1647,20 +1653,6 @@ export function StageEditor({
                           }}
                         />
                       </StageNodePickerContext.Provider>
-                      {!selection.compositionId && (
-                        <StageAttachmentInspector
-                          key={`model-shadows:${selection.key}`}
-                          node={node}
-                          nodePath={nodePath}
-                          roots={stage.data.nodes}
-                          space={space}
-                          project={project}
-                          sections={['modelShadows']}
-                          disabled={nodeReadOnly}
-                          onWorldField={onWorldField}
-                          onChange={onNodeChange}
-                        />
-                      )}
                     </InspectorSection>
                   )}
 
@@ -1686,6 +1678,7 @@ export function StageEditor({
                         text={node.text}
                         project={project}
                         disabled={nodeReadOnly}
+                        hideHeader
                         onError={setError}
                         onChange={(text) => {
                           if (!stage || nodeReadOnly) return;
@@ -2026,7 +2019,6 @@ export function StageEditor({
                         project={project}
                         sections={['inputRegions']}
                         disabled={nodeReadOnly}
-                        onWorldField={onWorldField}
                         onChange={onNodeChange}
                       />
                     </InspectorSection>
@@ -2058,7 +2050,6 @@ export function StageEditor({
                         project={project}
                         sections={['dropSurface']}
                         disabled={nodeReadOnly}
-                        onWorldField={onWorldField}
                         onChange={onNodeChange}
                       />
                     </InspectorSection>
@@ -2172,6 +2163,7 @@ export function StageEditor({
                           ],
                         }}
                         disabled={nodeReadOnly}
+                        hideHeader
                         onCommit={async (drivers) => {
                           try {
                             const result = await commitSpatialReactiveDrivers(

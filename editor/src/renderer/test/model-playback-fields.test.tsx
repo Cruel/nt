@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {
   ModelPlaybackFields,
   replaceModelPlayback,
@@ -57,7 +58,8 @@ it('automatically commits valid layer, crossfade, morph and visibility edits', (
   });
 });
 
-it('edits humanoid intents and drops stale action fields while preserving cue identity', () => {
+it('edits humanoid intents and drops stale action fields while preserving cue identity', async () => {
+  const user = userEvent.setup();
   const value: ModelPlaybackFieldsValue = {
     owner: 'active-room',
     target: { slotId: 'world', address: { compositionInstances: [], terminal: ['avatar'] } },
@@ -70,9 +72,17 @@ it('edits humanoid intents and drops stale action fields while preserving cue id
   render(<ModelPlaybackFields value={value} onCommit={onCommit} />);
   const change = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
+  const chooseSelect = async (
+    scope: Pick<typeof screen, 'getByRole'>,
+    label: string,
+    optionLabel: string,
+  ) => {
+    await user.click(scope.getByRole('combobox', { name: label }));
+    await user.click(await screen.findByRole('option', { name: optionLabel }));
+  };
   expect(onCommit).not.toHaveBeenCalled();
   change('Action', 'set-gaze');
-  change('Target', 'anchor');
+  await chooseSelect(screen, 'Target', 'Anchor');
   change('Anchor', 'look-at');
   change('Smoothing (ms)', '200');
   expect(onCommit.mock.lastCall?.[0]).toEqual({
@@ -84,7 +94,7 @@ it('edits humanoid intents and drops stale action fields while preserving cue id
   change('Action', 'set-ik');
   fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
   const chain = within(screen.getByRole('group', { name: 'Chain 1' }));
-  fireEvent.change(chain.getByLabelText('Binding'), { target: { value: 'explicit' } });
+  await chooseSelect(chain, 'Binding', 'Explicit Model Nodes');
   for (const [label, index] of [
     ['Start node', '0'],
     ['Middle node', '1'],
