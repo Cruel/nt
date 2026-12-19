@@ -366,6 +366,123 @@
     "world3d": "World 3D",
     "inlineRootHint": "Select a node in the Scene Tree to inspect its properties."
   },
+  "stageTree": {
+    "title": "Scene Tree",
+    "addButton": "Add",
+    "addNode": "Add Stage node",
+    "addMenuLabel": "Add node presets",
+    "searchPresets": "Search node types…",
+    "noMatchingPresets": "No matching node types.",
+    "filterPlaceholder": "Filter nodes…",
+    "noMatchingNodes": "No matching nodes.",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse all",
+    "expandNode": "Expand {{id}}",
+    "collapseNode": "Collapse {{id}}",
+    "hideNode": "Hide {{id}}",
+    "showNode": "Show {{id}}",
+    "renameInput": "Rename {{id}}",
+    "renameError": {
+      "invalid": "Use lowercase letters, digits, or hyphens starting with a letter.",
+      "duplicate": "A sibling node with this ID already exists.",
+      "reservedCamera": "Camera ID 'inherit' is reserved."
+    },
+    "category": {
+      "basic": "Basic",
+      "visuals": "Visuals",
+      "objects3d": "3D Objects",
+      "lights": "Lights",
+      "cameras": "Cameras",
+      "interaction": "Interaction"
+    },
+    "preset": {
+      "node": "Node",
+      "anchor": "Anchor",
+      "composition": "Composition Instance",
+      "image": "Image / Sprite",
+      "animation": "Animation",
+      "video": "Video",
+      "colorRect": "Color Rect",
+      "text": "Text",
+      "canvasLayout": "Canvas Layout",
+      "model": "3D Model",
+      "boxMesh": "Box Mesh",
+      "planeMesh": "Plane Mesh",
+      "layoutPanel3d": "3D Layout Panel",
+      "lightDirectional": "Directional Light",
+      "lightPoint": "Point Light",
+      "lightSpot": "Spot Light",
+      "lightHemisphere": "Hemisphere Light",
+      "camera2d": "Camera 2D",
+      "cameraPerspective": "Perspective Camera",
+      "cameraOrthographic": "Orthographic Camera",
+      "inputRegion": "Input Region",
+      "dropSurface": "Drop Surface"
+    },
+    "badge": {
+      "activeCamera": "Active output camera",
+      "controller": "Controller script attached",
+      "inputRegions_one": "{{count}} input region",
+      "inputRegions_other": "{{count}} input regions"
+    },
+    "context": {
+      "addChild": "Add Child",
+      "addSibling": "Add Sibling",
+      "duplicate": "Duplicate",
+      "rename": "Rename",
+      "toggleVisibility": "Toggle Visibility",
+      "frameInViewport": "Frame in Viewport",
+      "moveUp": "Move Up",
+      "moveDown": "Move Down",
+      "reparentToRoot": "Reparent to Root",
+      "delete": "Delete"
+    },
+    "pickerTitle": "Choose record for {{preset}}",
+    "pickerDescription": "Select a project record to attach to the new node.",
+    "pickerSearch": "Search records…",
+    "pickerNoMatches": "No matching records.",
+    "pickerEmpty": {
+      "image": "No image assets exist in this project yet.",
+      "animation": "No animations exist in this project yet.",
+      "video": "No video animations exist in this project yet.",
+      "model": "No 3D model assets exist in this project yet.",
+      "composition": "No eligible compositions are available.",
+      "layout": "No layouts exist in this project yet."
+    },
+    "confirmExternal": {
+      "title": "External Rooms reference this node",
+      "description_one": "{{action}} affects {{count}} external Room that mounts this Stage. Separate Room files will not be modified automatically.",
+      "description_other": "{{action}} affects {{count}} external Rooms that mount this Stage. Separate Room files will not be modified automatically.",
+      "renameAction": "Renaming '{{from}}' to '{{to}}'",
+      "reparentAction": "Reparenting '{{id}}'",
+      "cancel": "Cancel",
+      "proceed": "Proceed anyway",
+      "field": {
+        "camera": "Camera",
+        "slotClaims": "Slot Claims",
+        "signalBindings": "Signal Bindings"
+      }
+    },
+    "command": {
+      "addNode": "Add Stage node",
+      "renameNode": "Rename Stage node",
+      "reparentNode": "Reparent Stage node",
+      "reorderNode": "Reorder Stage node",
+      "duplicateNode": "Duplicate Stage node",
+      "deleteNode": "Delete Stage node",
+      "toggleVisibility": "Toggle Stage node visibility"
+    },
+    "error": {
+      "createRejected": "Node creation was rejected.",
+      "renameRejected": "Node rename was rejected.",
+      "duplicateRejected": "Node duplication was rejected.",
+      "deleteRejected": "Node removal was rejected.",
+      "visibilityRejected": "Visibility update was rejected.",
+      "moveRejected": "Node move was rejected.",
+      "protectedCamera": "Camera used by an output cannot be removed.",
+      "dropInvalid": "Dropped record is not from the active project."
+    }
+  },
   "worldViewport": {
     "transform": "Transform",
     "groupMoveOnly": "Canvas2D multiple selection: Move only; previous tool and orientation restore on single selection.",

@@ -1330,7 +1330,9 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
       (collection === 'materials' &&
         project !== null &&
         resolveMaterialData(project, node.entityId).data?.role === 'engine-2d') ||
-      (collection === 'assets' && project?.assets[node.entityId]?.data.kind === 'image'));
+      (collection === 'assets' &&
+        (project?.assets[node.entityId]?.data.kind === 'image' ||
+          project?.assets[node.entityId]?.data.kind === 'model')));
   const visual = collection
     ? visualForCollection(collection)
     : node.kind === 'hidden-root'

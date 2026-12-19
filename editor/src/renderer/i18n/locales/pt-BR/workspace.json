@@ -366,6 +366,123 @@
     "world3d": "World 3D",
     "inlineRootHint": "Selecione um nó na árvore da cena para inspecionar suas propriedades."
   },
+  "stageTree": {
+    "title": "Árvore da cena",
+    "addButton": "Adicionar",
+    "addNode": "Adicionar nó do palco",
+    "addMenuLabel": "Predefinições de nó",
+    "searchPresets": "Buscar tipos de nó…",
+    "noMatchingPresets": "Nenhum tipo de nó correspondente.",
+    "filterPlaceholder": "Filtrar nós…",
+    "noMatchingNodes": "Nenhum nó correspondente.",
+    "expandAll": "Expandir tudo",
+    "collapseAll": "Recolher tudo",
+    "expandNode": "Expandir {{id}}",
+    "collapseNode": "Recolher {{id}}",
+    "hideNode": "Ocultar {{id}}",
+    "showNode": "Mostrar {{id}}",
+    "renameInput": "Renomear {{id}}",
+    "renameError": {
+      "invalid": "Use letras minúsculas, dígitos ou hifens começando com uma letra.",
+      "duplicate": "Já existe um nó irmão com este ID.",
+      "reservedCamera": "O ID de câmera 'inherit' é reservado."
+    },
+    "category": {
+      "basic": "Básico",
+      "visuals": "Visuais",
+      "objects3d": "Objetos 3D",
+      "lights": "Luzes",
+      "cameras": "Câmeras",
+      "interaction": "Interação"
+    },
+    "preset": {
+      "node": "Nó",
+      "anchor": "Âncora",
+      "composition": "Instância de Composição",
+      "image": "Imagem / Sprite",
+      "animation": "Animação",
+      "video": "Vídeo",
+      "colorRect": "Retângulo de Cor",
+      "text": "Texto",
+      "canvasLayout": "Layout Canvas",
+      "model": "Modelo 3D",
+      "boxMesh": "Malha Caixa",
+      "planeMesh": "Malha Plano",
+      "layoutPanel3d": "Painel de Layout 3D",
+      "lightDirectional": "Luz Direcional",
+      "lightPoint": "Luz Pontual",
+      "lightSpot": "Luz Holofote",
+      "lightHemisphere": "Luz Hemisférica",
+      "camera2d": "Câmera 2D",
+      "cameraPerspective": "Câmera Perspectiva",
+      "cameraOrthographic": "Câmera Ortográfica",
+      "inputRegion": "Região de Entrada",
+      "dropSurface": "Superfície de Soltura"
+    },
+    "badge": {
+      "activeCamera": "Câmera de saída ativa",
+      "controller": "Script de controlador anexado",
+      "inputRegions_one": "{{count}} região de entrada",
+      "inputRegions_other": "{{count}} regiões de entrada"
+    },
+    "context": {
+      "addChild": "Adicionar Filho",
+      "addSibling": "Adicionar Irmão",
+      "duplicate": "Duplicar",
+      "rename": "Renomear",
+      "toggleVisibility": "Alternar Visibilidade",
+      "frameInViewport": "Enquadrar na Viewport",
+      "moveUp": "Mover para Cima",
+      "moveDown": "Mover para Baixo",
+      "reparentToRoot": "Mover para a Raiz",
+      "delete": "Excluir"
+    },
+    "pickerTitle": "Escolher registro para {{preset}}",
+    "pickerDescription": "Selecione um registro do projeto para anexar ao novo nó.",
+    "pickerSearch": "Buscar registros…",
+    "pickerNoMatches": "Nenhum registro correspondente.",
+    "pickerEmpty": {
+      "image": "Nenhum ativo de imagem existe neste projeto ainda.",
+      "animation": "Nenhuma animação existe neste projeto ainda.",
+      "video": "Nenhuma animação de vídeo existe neste projeto ainda.",
+      "model": "Nenhum ativo de modelo 3D existe neste projeto ainda.",
+      "composition": "Nenhuma composição elegível está disponível.",
+      "layout": "Nenhum layout existe neste projeto ainda."
+    },
+    "confirmExternal": {
+      "title": "Salas externas referenciam este nó",
+      "description_one": "{{action}} afeta {{count}} Sala externa que monta este Palco. Arquivos de Sala separados não serão modificados automaticamente.",
+      "description_other": "{{action}} afeta {{count}} Salas externas que montam este Palco. Arquivos de Sala separados não serão modificados automaticamente.",
+      "renameAction": "Renomear '{{from}}' para '{{to}}'",
+      "reparentAction": "Reparentear '{{id}}'",
+      "cancel": "Cancelar",
+      "proceed": "Continuar mesmo assim",
+      "field": {
+        "camera": "Câmera",
+        "slotClaims": "Reivindicações de Slot",
+        "signalBindings": "Vínculos de Sinal"
+      }
+    },
+    "command": {
+      "addNode": "Adicionar nó do palco",
+      "renameNode": "Renomear nó do palco",
+      "reparentNode": "Reparentear nó do palco",
+      "reorderNode": "Reordenar nó do palco",
+      "duplicateNode": "Duplicar nó do palco",
+      "deleteNode": "Excluir nó do palco",
+      "toggleVisibility": "Alternar visibilidade do nó do palco"
+    },
+    "error": {
+      "createRejected": "A criação do nó foi rejeitada.",
+      "renameRejected": "A renomeação do nó foi rejeitada.",
+      "duplicateRejected": "A duplicação do nó foi rejeitada.",
+      "deleteRejected": "A remoção do nó foi rejeitada.",
+      "visibilityRejected": "A atualização de visibilidade foi rejeitada.",
+      "moveRejected": "A movimentação do nó foi rejeitada.",
+      "protectedCamera": "A câmera usada por uma saída não pode ser removida.",
+      "dropInvalid": "O registro solto não pertence ao projeto ativo."
+    }
+  },
   "worldViewport": {
     "transform": "Transformar",
     "groupMoveOnly": "Seleção múltipla Canvas2D: apenas movimento; a ferramenta e a orientação anteriores retornam ao selecionar um único nó.",

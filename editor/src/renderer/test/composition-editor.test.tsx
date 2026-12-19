@@ -912,17 +912,24 @@ data:
     };
     admitNativeRendererCommandFixture(project);
     render(<CompositionEditor tab={tab} />);
-    fireEvent.change(screen.getByRole('textbox', { name: 'New node ID' }), {
-      target: { value: 'root' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Add root' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Node' }));
     const nodes = () => useProjectStore.getState().admittedProject?.compositions.panel?.data.nodes;
+    await waitFor(() => expect(nodes()).toEqual([{ id: 'node' }]));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'node' })).toHaveAttribute('aria-pressed', 'true'),
+    );
+    fireEvent.keyDown(screen.getByRole('complementary', { name: 'Scene Tree' }), { key: 'F2' });
+    const renameInput = screen.getByRole('textbox', { name: 'Rename node' });
+    fireEvent.change(renameInput, { target: { value: 'root' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
     await waitFor(() => expect(nodes()).toEqual([{ id: 'root' }]));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'root' })).toHaveAttribute('aria-pressed', 'true'),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Add child' }));
-    await waitFor(() => expect(nodes()).toEqual([{ id: 'root', children: [{ id: 'group' }] }]));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Node' }));
+    await waitFor(() => expect(nodes()).toEqual([{ id: 'root', children: [{ id: 'node' }] }]));
     expect(useProjectStore.getState().admittedProject?.stages.hall).toEqual(project.stages.hall);
     expect(resolveSaveUnitForTab(tab, useProjectStore.getState().document)).toMatchObject({
       status: 'savable',
@@ -957,6 +964,8 @@ data:
     expect(screen.getByText('Composition Contract')).toBeInTheDocument();
     expect(screen.getByText('Test inputs')).toBeInTheDocument();
 
+    expect(screen.queryByRole('button', { name: 'inner (read-only)' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand mounted' }));
     fireEvent.click(screen.getByRole('button', { name: 'inner (read-only)' }));
     expect(screen.queryByText('Composition Contract')).not.toBeInTheDocument();
     expect(screen.queryByText('Node bindings')).not.toBeInTheDocument();

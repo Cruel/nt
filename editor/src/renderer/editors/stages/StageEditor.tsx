@@ -36,7 +36,7 @@ import { useProjectStore } from '@/project/project-store';
 import { spatialEditOwner } from '@/project/spatial-edit-owner';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
-import { SpatialNodeActions } from './SpatialNodeActions';
+import { StageSceneTree } from './StageSceneTree';
 import {
   commitCanvasDrop,
   commitExpandInlineStage,
@@ -902,55 +902,48 @@ export function StageEditor({
           collapsedSize="0%"
           onResize={(size) => setTreeCollapsed(size.asPercentage === 0)}
         >
-          <aside className="h-full overflow-auto p-2">
-            <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">Layers</h2>
-            <button
-              type="button"
-              aria-pressed={!selection}
-              className="block w-full truncate rounded px-1 py-1 text-left text-xs aria-pressed:bg-accent"
-              onClick={() => selectNode(undefined)}
-            >
-              {t(composition ? 'stageShell.compositionRoot' : 'stageShell.stageRoot', {
-                label: stage.label,
-              })}
-            </button>
-            {edit && (
-              <SpatialNodeActions
-                collection={collection}
-                recordId={stageId}
-                nodes={stage.data.nodes}
-                stage={stage.data.kind === 'stage' ? stage.data : undefined}
-                selection={
-                  selection && !selection.compositionId
-                    ? (JSON.parse(selection.key) as string[])
-                    : null
-                }
-                onSelection={(path) => selectNode(path ? JSON.stringify(path) : undefined)}
-                onError={setError}
-              />
-            )}
-            {layers.map((layer) => (
-              <button
-                key={layer.key}
-                type="button"
-                aria-pressed={selectedKeys.includes(layer.key)}
-                className="block w-full truncate rounded py-1 text-left text-xs hover:bg-muted aria-pressed:bg-accent"
-                style={{ paddingLeft: `${4 + layer.depth * 12}px` }}
-                onClick={(event) =>
-                  event.shiftKey
-                    ? selectNodes(
-                        selectedKeys.includes(layer.key)
-                          ? selectedKeys.filter((key) => key !== layer.key)
-                          : [...selectedKeys, layer.key],
-                      )
-                    : selectNode(layer.key)
-                }
-              >
-                {layer.node.id}
-                {layer.compositionId ? ' (read-only)' : ''}
-              </button>
-            ))}
-          </aside>
+          <StageSceneTree
+            collection={collection}
+            recordId={stageId}
+            recordLabel={stage.label}
+            space={space}
+            nodes={stage.data.nodes}
+            stage={stage.data.kind === 'stage' ? stage.data : undefined}
+            edit={edit}
+            selectedKeys={selectedKeys}
+            onSelectNode={selectNode}
+            onSelectNodes={selectNodes}
+            onFrameNode={() => {
+              const configuration = configRef.current;
+              if (lease && configuration)
+                void lease
+                  .send((controller) => {
+                    controller.sendStageInput({
+                      kind: 'frame',
+                      configurationId: configuration.configurationId,
+                      routeId: configuration.routeId,
+                    });
+                    return Promise.resolve();
+                  })
+                  .catch(() => undefined);
+            }}
+            canEditRegions={
+              !composition && project
+                ? (path) => Boolean(captureStageVisualFocus(project, { stageId, nodePath: path }))
+                : undefined
+            }
+            onEditRegions={
+              !composition
+                ? (path) => {
+                    useHotspotFocusStore.getState().startStageVisual(tab.id, {
+                      stageId,
+                      nodePath: path,
+                    });
+                  }
+                : undefined
+            }
+            onError={setError}
+          />
         </Panel>
         <PanelResizeSeparator orientation="horizontal" aria-label={t('stageShell.resizeTree')} />
         <Panel id="viewport" minSize="180px">

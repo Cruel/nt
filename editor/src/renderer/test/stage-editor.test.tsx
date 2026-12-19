@@ -1785,6 +1785,7 @@ describe('Stage editor viewport command boundary', () => {
       }),
     );
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand panel' }));
     fireEvent.click(screen.getByRole('button', { name: 'leaf (read-only)' }));
     await waitFor(() =>
       expect(host.configure.mock.lastCall?.[0]).toMatchObject({
@@ -2563,23 +2564,27 @@ describe('Stage editor viewport command boundary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const nodes = () =>
       getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes');
-    fireEvent.click(screen.getByRole('button', { name: 'Add root' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Node' }));
     await waitFor(() =>
-      expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }, { id: 'group' }]),
+      expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }, { id: 'node' }]),
     );
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'group' })).toHaveAttribute('aria-pressed', 'true'),
+      expect(screen.getByRole('button', { name: 'node' })).toHaveAttribute('aria-pressed', 'true'),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Add child' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Node' }));
     await waitFor(() =>
       expect(nodes()).toMatchObject([
         { id: 'sprite' },
         { id: 'other' },
-        { id: 'group', children: [{ id: 'group' }] },
+        { id: 'node', children: [{ id: 'node' }] },
       ]),
     );
-    fireEvent.click(screen.getAllByRole('button', { name: 'group' })[0]!);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove node' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'node' })[0]!);
+    fireEvent.keyDown(screen.getByRole('complementary', { name: 'Scene Tree' }), {
+      key: 'Delete',
+    });
     await waitFor(() => expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }]));
     await act(async () => {
       await useCommandStore.getState().undoAsync();
@@ -2587,7 +2592,7 @@ describe('Stage editor viewport command boundary', () => {
     expect(nodes()).toMatchObject([
       { id: 'sprite' },
       { id: 'other' },
-      { id: 'group', children: [{ id: 'group' }] },
+      { id: 'node', children: [{ id: 'node' }] },
     ]);
   });
 
