@@ -17,7 +17,13 @@ import {
   MenubarSubTrigger,
   MenubarTrigger,
 } from '@/components/ui/menubar';
+import {
+  useCommandHotkeyLabel,
+  useOsClipboardHotkeyLabel,
+  type OsClipboardHotkeyChord,
+} from '@/hotkeys/use-command-hotkey-label';
 import { useCommandStore } from '@/commands/command-store';
+import type { EditorHotkeyId } from '../../shared/editor-hotkeys';
 import { useProjectStore } from '@/project/project-store';
 import { useManualSaveDirty } from '@/project/manual-save-state';
 import {
@@ -43,6 +49,16 @@ async function runMenuAction(action: () => Promise<unknown>) {
 
 const dragStyle = { WebkitAppRegion: 'drag' } as CSSProperties;
 const noDragStyle = { WebkitAppRegion: 'no-drag' } as CSSProperties;
+
+function MenuCommandShortcut({ commandId }: { commandId: EditorHotkeyId }) {
+  const label = useCommandHotkeyLabel(commandId);
+  return label ? <MenubarShortcut>{label}</MenubarShortcut> : null;
+}
+
+function MenuOsClipboardShortcut({ chord }: { chord: OsClipboardHotkeyChord }) {
+  const label = useOsClipboardHotkeyLabel(chord);
+  return label ? <MenubarShortcut>{label}</MenubarShortcut> : null;
+}
 
 function WorkspaceTopToolbar() {
   const { t } = useTranslation('common');
@@ -173,11 +189,11 @@ export function AppMenuBar() {
                 }
               >
                 {project ? t('menu:items.newEntity') : t('menu:items.newProject')}
-                <MenubarShortcut>Ctrl+N</MenubarShortcut>
+                <MenuCommandShortcut commandId="file.new" />
               </MenubarItem>
               <MenubarItem onClick={() => dispatchWorkspaceToolbarCommand('open-project')}>
                 {t('menu:items.openProject')}
-                <MenubarShortcut>Ctrl+O</MenubarShortcut>
+                <MenuCommandShortcut commandId="file.open" />
               </MenubarItem>
               <MenubarSub>
                 <MenubarSubTrigger>{t('menu:items.recentProjects')}</MenubarSubTrigger>
@@ -222,20 +238,21 @@ export function AppMenuBar() {
                 onClick={() => dispatchWorkspaceToolbarCommand('save')}
               >
                 {t('common:actions.save')}
-                <MenubarShortcut>Ctrl+S</MenubarShortcut>
+                <MenuCommandShortcut commandId="file.save" />
               </MenubarItem>
               <MenubarItem
                 disabled={!project || !saveDirty || isSaving}
                 onClick={() => dispatchWorkspaceToolbarCommand('save-all')}
               >
                 {t('common:actions.saveAll')}
+                <MenuCommandShortcut commandId="file.saveAll" />
               </MenubarItem>
               <MenubarItem
                 disabled={!project || isSaving}
                 onClick={() => dispatchWorkspaceToolbarCommand('save-as')}
               >
                 {t('common:actions.saveAs')}
-                <MenubarShortcut>Ctrl+Shift+S</MenubarShortcut>
+                <MenuCommandShortcut commandId="file.saveAs" />
               </MenubarItem>
               <MenubarSeparator />
               <MenubarItem onClick={() => dispatchWorkspaceToolbarCommand('export-package')}>
@@ -274,24 +291,24 @@ export function AppMenuBar() {
             <MenubarContent className="min-w-52">
               <MenubarItem onClick={() => dispatchWorkspaceToolbarCommand('undo')}>
                 {t('common:actions.undo')}
-                <MenubarShortcut>Ctrl+Z</MenubarShortcut>
+                <MenuCommandShortcut commandId="edit.undo" />
               </MenubarItem>
               <MenubarItem onClick={() => dispatchWorkspaceToolbarCommand('redo')}>
                 {t('common:actions.redo')}
-                <MenubarShortcut>Ctrl+Y</MenubarShortcut>
+                <MenuCommandShortcut commandId="edit.redo" />
               </MenubarItem>
               <MenubarSeparator />
               <MenubarItem disabled>
                 {t('common:actions.cut')}
-                <MenubarShortcut>Ctrl+X</MenubarShortcut>
+                <MenuOsClipboardShortcut chord="Mod+X" />
               </MenubarItem>
               <MenubarItem disabled>
                 {t('common:actions.copy')}
-                <MenubarShortcut>Ctrl+C</MenubarShortcut>
+                <MenuOsClipboardShortcut chord="Mod+C" />
               </MenubarItem>
               <MenubarItem disabled>
                 {t('common:actions.paste')}
-                <MenubarShortcut>Ctrl+V</MenubarShortcut>
+                <MenuOsClipboardShortcut chord="Mod+V" />
               </MenubarItem>
             </MenubarContent>
           </MenubarMenu>
@@ -301,15 +318,15 @@ export function AppMenuBar() {
             <MenubarContent className="min-w-52">
               <MenubarItem onClick={() => void runMenuAction(() => window.noveltea.resetZoom())}>
                 {t('menu:items.actualSize')}
-                <MenubarShortcut>Ctrl+0</MenubarShortcut>
+                <MenuCommandShortcut commandId="window.resetZoom" />
               </MenubarItem>
               <MenubarItem onClick={() => void runMenuAction(() => window.noveltea.zoomIn())}>
                 {t('menu:items.zoomIn')}
-                <MenubarShortcut>Ctrl++</MenubarShortcut>
+                <MenuCommandShortcut commandId="window.zoomIn" />
               </MenubarItem>
               <MenubarItem onClick={() => void runMenuAction(() => window.noveltea.zoomOut())}>
                 {t('menu:items.zoomOut')}
-                <MenubarShortcut>Ctrl+-</MenubarShortcut>
+                <MenuCommandShortcut commandId="window.zoomOut" />
               </MenubarItem>
               <MenubarSeparator />
               <MenubarCheckboxItem
@@ -320,14 +337,15 @@ export function AppMenuBar() {
                 }}
               >
                 {t('menu:items.showPreview')}
+                <MenuCommandShortcut commandId="view.togglePreview" />
               </MenubarCheckboxItem>
               <MenubarItem onClick={() => dispatchWorkspaceToolbarCommand('command-palette')}>
                 {t('menu:items.commandPalette')}
-                <MenubarShortcut>Ctrl+Shift+P</MenubarShortcut>
+                <MenuCommandShortcut commandId="view.commandPalette" />
               </MenubarItem>
               <MenubarItem onClick={() => dispatchWorkspaceToolbarCommand('toggle-bottom-panel')}>
                 {t('menu:items.toggleBottomPanel')}
-                <MenubarShortcut>Ctrl+J</MenubarShortcut>
+                <MenuCommandShortcut commandId="view.toggleBottomPanel" />
               </MenubarItem>
             </MenubarContent>
           </MenubarMenu>

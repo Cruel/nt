@@ -1,7 +1,10 @@
+import { HotkeysProvider } from '@tanstack/react-hotkeys';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useEffect } from 'react';
 import { StageEditor } from '@/editors/stages/StageEditor';
+import { usePreferencesStore } from '@/stores/preferences-store';
+import { EDITOR_HOTKEYS } from '../../shared/editor-hotkeys';
 import { commitSpatialNodeField } from '@/editors/stages/spatial-record-editing';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
@@ -234,6 +237,61 @@ describe('Stage editor viewport command boundary', () => {
     } finally {
       if (previous === null) localStorage.removeItem(key);
       else localStorage.setItem(key, previous);
+    }
+  });
+  it('derives StageViewportToolbar tooltips and shortcut help dynamically from effective viewport bindings and omits unbound badges', async () => {
+    usePreferencesStore.getState().resetToDefaults();
+    try {
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: { kind: 'stage', space: 'canvas-2d', nodes: [{ id: 'sprite' }] },
+      };
+      admitNativeRendererCommandFixture(project);
+      const view = render(
+        <HotkeysProvider appHotkeys={EDITOR_HOTKEYS} defaultOptions={{ platform: 'linux' }}>
+          <StageEditor tab={tab} />
+        </HotkeysProvider>,
+      );
+
+      expect(screen.getByRole('button', { name: 'select' })).toHaveAttribute('title', 'Select (Q)');
+      expect(screen.getByRole('button', { name: 'move' })).toHaveAttribute('title', 'Move (W)');
+      expect(screen.getByRole('button', { name: 'Pivot Edit' })).toHaveAttribute(
+        'title',
+        'Pivot Edit (V)',
+      );
+      expect(screen.getByRole('button', { name: 'Frame' })).toHaveAttribute(
+        'title',
+        'Frame selection (F)',
+      );
+
+      act(() => {
+        usePreferencesStore.getState().setHotkeyOverride('viewport.move', 'G');
+        usePreferencesStore.getState().setHotkeyOverride('viewport.rotate', null);
+        usePreferencesStore.getState().setHotkeyOverride('viewport.pivot', null);
+        usePreferencesStore.getState().setHotkeyOverride('viewport.frame', 'Mod+F');
+      });
+
+      expect(screen.getByRole('button', { name: 'move' })).toHaveAttribute('title', 'Move (G)');
+      expect(screen.getByRole('button', { name: 'rotate' })).toHaveAttribute('title', 'Rotate');
+      expect(screen.getByRole('button', { name: 'Pivot Edit' })).toHaveAttribute(
+        'title',
+        'Pivot Edit',
+      );
+      expect(screen.getByRole('button', { name: 'Frame' })).toHaveAttribute(
+        'title',
+        'Frame selection (Ctrl+F)',
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Viewport shortcuts' }));
+      expect(await screen.findByText('Q / G / R')).toBeInTheDocument();
+      expect(screen.getByText('Ctrl+F')).toBeInTheDocument();
+      expect(screen.queryByText('Pivot Edit', { selector: 'dd' })).not.toBeInTheDocument();
+
+      view.unmount();
+    } finally {
+      usePreferencesStore.getState().resetToDefaults();
     }
   });
   it('shows a space summary and hint when selecting Root on an inline canvas-2d Room Stage', () => {

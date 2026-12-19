@@ -1,9 +1,12 @@
+import { HotkeysProvider } from '@tanstack/react-hotkeys';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CandidateRepairEditor } from '@/editors/source/CandidateRepairEditor';
 import { useCandidateRepairStore } from '@/project/candidate-repair-store';
+import { usePreferencesStore } from '@/stores/preferences-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useProjectStore } from '@/project/project-store';
+import { EDITOR_HOTKEYS } from '../../shared/editor-hotkeys';
 import {
   WORKSPACE_TOOLBAR_COMMAND_EVENT,
   beginProjectOpenRequest,
@@ -40,6 +43,7 @@ const tab: WorkbenchTab = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  usePreferencesStore.getState().resetToDefaults();
   useWorkbenchStore.getState().resetWorkbench();
   useWorkbenchStore.getState().openTab(tab);
   useProjectStore.getState().clearProject();
@@ -123,6 +127,28 @@ describe('candidate YAML source editor', () => {
     fireEvent.change(source, { target: { value: 'schema: noveltea.project.workspace\n' } });
     expect(screen.queryByText(/Candidate source has changed/iu)).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('interpolates the effective file.save shortcut in saveHint and falls back cleanly when unbound', () => {
+    render(
+      <HotkeysProvider
+        appHotkeys={EDITOR_HOTKEYS}
+        defaultOptions={{ platform: 'mac', formatForDisplay: { separatorToken: '' } }}
+      >
+        <CandidateRepairEditor tab={tab} />
+      </HotkeysProvider>,
+    );
+    expect(screen.getByText('⌘S to save')).toBeInTheDocument();
+
+    act(() => {
+      usePreferencesStore.getState().setHotkeyOverride('file.save', 'Mod+Alt+S');
+    });
+    expect(screen.getByText('⌥⌘S to save')).toBeInTheDocument();
+
+    act(() => {
+      usePreferencesStore.getState().setHotkeyOverride('file.save', null);
+    });
+    expect(screen.getByText('Use File → Save to save')).toBeInTheDocument();
   });
 
   it('keeps the Save hint beside the filename and centers validation in the remaining header space', () => {

@@ -63,6 +63,7 @@ function tabForItem(item: CommandPaletteItem): WorkbenchTab | null {
     return node ? buildDefaultRecordTab(node) : null;
   }
   if (item.action === 'settings') return buildSettingsTab();
+  if (item.action === 'keyboard-shortcuts') return buildSettingsTab();
   if (item.action === 'reset-settings') return buildSettingsTab();
   if (item.action === 'comfyui-workflows') return buildComfyUiWorkflowsTab();
   if (item.action === 'project-settings') return buildProjectSettingsTab();
@@ -126,6 +127,8 @@ export function CommandPaletteDialog({
     if (tab) {
       if (item.action === 'reset-settings') {
         enqueueWorkbenchRevealTarget(tab, { id: 'settings.reset' });
+      } else if (item.action === 'keyboard-shortcuts') {
+        enqueueWorkbenchRevealTarget(tab, { id: 'settings.shortcuts' });
       }
       onOpenTab(tab);
       onOpenChange(false);

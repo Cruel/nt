@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useCommandHotkeyLabels } from '@/hotkeys/use-command-hotkey-label';
+import type { ViewportHotkeyId } from '../../../shared/editor-hotkeys';
 import {
   isStageViewportSnapConfig,
   type StageViewportEditConfig,
@@ -33,13 +35,17 @@ const TOOL_ICONS = {
   pivot: Crosshair,
 } as const;
 
-const TOOL_SHORTCUTS: Record<ViewportTool, string> = {
-  select: 'Q',
-  move: 'W',
-  rotate: 'E',
-  scale: 'R',
-  pivot: 'V',
+const TOOL_HOTKEY_IDS: Record<ViewportTool, ViewportHotkeyId> = {
+  select: 'viewport.select',
+  move: 'viewport.move',
+  rotate: 'viewport.rotate',
+  scale: 'viewport.scale',
+  pivot: 'viewport.pivot',
 };
+
+function withShortcutHint(label: string, shortcut: string | null): string {
+  return shortcut ? `${label} (${shortcut})` : label;
+}
 
 const iconButtonClass =
   'inline-flex items-center justify-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-accent aria-pressed:text-accent-foreground';
@@ -107,17 +113,38 @@ export function StageViewportToolbar({
   onResetView: () => void;
 }) {
   const { t } = useTranslation('workspace');
+  const formatCommandHotkey = useCommandHotkeyLabels();
+
+  const toolShortcutLabels = (
+    ['viewport.select', 'viewport.move', 'viewport.rotate', 'viewport.scale'] as const
+  )
+    .map((id) => formatCommandHotkey(id))
+    .filter((label): label is string => label !== null);
+  const orientationShortcut = formatCommandHotkey('viewport.orientation');
+  const frameShortcut = formatCommandHotkey('viewport.frame');
+  const pivotShortcut = formatCommandHotkey('viewport.pivot');
+  const cancelShortcut = formatCommandHotkey('viewport.cancel');
+  const cameraPreviewShortcut = formatCommandHotkey('viewport.toggleCameraPreview');
 
   const shortcuts: Array<[string, string]> = [
-    ['Q / W / E / R', 'Tools'],
-    ['T', 'Orientation (World / Local)'],
-    ['F', 'Frame selection'],
-    ['Esc', 'Cancel drag / clear selection'],
+    ...(toolShortcutLabels.length > 0
+      ? ([[toolShortcutLabels.join(' / '), 'Tools']] as Array<[string, string]>)
+      : []),
+    ...(orientationShortcut
+      ? ([[orientationShortcut, 'Orientation (World / Local)']] as Array<[string, string]>)
+      : []),
+    ...(frameShortcut ? ([[frameShortcut, 'Frame selection']] as Array<[string, string]>) : []),
+    ...(cameraPreviewShortcut
+      ? ([[cameraPreviewShortcut, 'Toggle camera preview']] as Array<[string, string]>)
+      : []),
+    ...(cancelShortcut
+      ? ([[cancelShortcut, 'Cancel drag / clear selection']] as Array<[string, string]>)
+      : []),
     ['Middle-drag', 'Pan'],
     ['Wheel', 'Zoom'],
     ...(space === 'canvas-2d'
       ? ([
-          ['V', 'Pivot Edit'],
+          ...(pivotShortcut ? ([[pivotShortcut, 'Pivot Edit']] as Array<[string, string]>) : []),
           ['Shift+click', 'Toggle selection'],
           ['Shift+drag', 'Constrain'],
           ['Alt+resize', 'Symmetric resize'],
@@ -126,7 +153,7 @@ export function StageViewportToolbar({
         ] as Array<[string, string]>)
       : ([
           ['Alt+click', 'Model Node'],
-          ['V', 'Pivot'],
+          ...(pivotShortcut ? ([[pivotShortcut, 'Pivot']] as Array<[string, string]>) : []),
           ['Right-drag', 'Orbit'],
           ['Shift+right-drag', 'Look'],
           ['RMB + WASD / QE', 'Fly camera'],
@@ -163,7 +190,7 @@ export function StageViewportToolbar({
                     ? t('worldViewport.groupMoveOnly')
                     : multiple && value === 'pivot'
                       ? t('worldViewport.groupPivotUnavailable')
-                      : `${displayLabel} (${TOOL_SHORTCUTS[value]})`;
+                      : withShortcutHint(displayLabel, formatCommandHotkey(TOOL_HOTKEY_IDS[value]));
                 const Icon = TOOL_ICONS[value];
                 return (
                   <button
@@ -185,7 +212,7 @@ export function StageViewportToolbar({
                 type="button"
                 aria-pressed={pivotEnabled}
                 disabled={!pivotEligible}
-                title="Pivot Edit (V)"
+                title={withShortcutHint('Pivot Edit', pivotShortcut)}
                 onClick={onTogglePivotEdit}
                 className="ml-0.5 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
               >
@@ -198,6 +225,7 @@ export function StageViewportToolbar({
           <div className="flex items-center gap-1">
             <select
               aria-label="Manipulation orientation"
+              title={withShortcutHint('Manipulation orientation', orientationShortcut)}
               disabled={canvasGroup}
               value={canvasGroup ? 'world' : orientation}
               onChange={(event) => onChangeOrientation(event.target.value as ViewportOrientation)}
@@ -300,7 +328,7 @@ export function StageViewportToolbar({
               type="button"
               className={iconButtonClass}
               aria-label="Frame"
-              title="Frame selection (F)"
+              title={withShortcutHint('Frame selection', frameShortcut)}
               onClick={onFrame}
             >
               <Focus className="size-3.5" />

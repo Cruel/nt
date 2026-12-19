@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import {
   buildCommandPaletteItems,
+  buildTogglePreviewCommandItem,
   filterSelectorItems,
   searchCommandPaletteItems,
 } from '@/workspace/command-palette-search';
@@ -93,18 +94,32 @@ describe('command palette search', () => {
     const items = buildCommandPaletteItems(null);
     expect(items.map((item) => item.id)).toEqual([
       'action:settings',
+      'action:keyboard-shortcuts',
       'action:reset-settings',
       'action:new-project',
       'action:open-project',
       'action:comfyui-workflows',
     ]);
     expect(searchCommandPaletteItems(items, 'settings')[0]?.item.id).toBe('action:settings');
+    expect(searchCommandPaletteItems(items, 'keyboard shortcuts')[0]?.item.id).toBe(
+      'action:keyboard-shortcuts',
+    );
     expect(searchCommandPaletteItems(items, 'restore defaults')[0]?.item.id).toBe(
       'action:reset-settings',
     );
     expect(searchCommandPaletteItems(items, 'workflow manager')[0]?.item.id).toBe(
       'action:comfyui-workflows',
     );
+  });
+
+  it('attaches semantic hotkeyId metadata to command palette actions with registry bindings', () => {
+    const items = buildCommandPaletteItems(project());
+    const byId = new Map(items.map((item) => [item.id, item]));
+    expect(byId.get('action:new-project')?.hotkeyId).toBe('file.new');
+    expect(byId.get('action:open-project')?.hotkeyId).toBe('file.open');
+    expect(byId.get('action:save-all')?.hotkeyId).toBe('file.saveAll');
+    expect(byId.get('action:settings')?.hotkeyId).toBeUndefined();
+    expect(buildTogglePreviewCommandItem().hotkeyId).toBe('view.togglePreview');
   });
 
   it('filters selector items by image asset kind', () => {

@@ -671,7 +671,8 @@
       "permission": "Acesso negado ao arquivo. Verifique as permissões antes de tentar novamente.",
       "aiUnavailable": "Não foi possível preparar o prompt de reparo do projeto. Abra o projeto novamente para atualizar os diagnósticos."
     },
-    "saveHint": "Ctrl+S para salvar",
+    "saveHint": "{{shortcut}} para salvar",
+    "saveHintUnbound": "Use Arquivo → Salvar para salvar",
     "fixIt": "Corrigir",
     "manualEdit": "Editar manualmente",
     "fixWithAi": "Corrigir",
@@ -2008,6 +2009,11 @@
         ],
         "subtitle": "Abrir configurações do editor",
         "title": "Configurações"
+      },
+      "keyboardShortcuts": {
+        "search": ["hotkeys", "keybindings", "teclas de atalho", "rebind"],
+        "subtitle": "Personalizar teclas de atalho",
+        "title": "Atalhos de teclado"
       },
       "resetSettings": {
         "search": [

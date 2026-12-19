@@ -11,7 +11,8 @@ import {
 } from '../../shared/preview-protocol';
 import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
-import { detectPlatform } from '@tanstack/hotkeys';
+import { useCommandHotkeyLabels, useHotkeyPlatform } from '@/hotkeys/use-command-hotkey-label';
+import type { ViewportHotkeyId } from '../../shared/editor-hotkeys';
 import {
   BuiltinViewportScene,
   type BuiltinViewportState,
@@ -23,7 +24,18 @@ import { dispatchStageViewportEvent } from './stage-viewport-events';
 
 const worldTools: BuiltinViewportTool[] = ['select', 'move', 'rotate', 'scale'];
 const canvasTools: BuiltinViewportTool[] = [...worldTools, 'pivot'];
+const TOOL_HOTKEY_IDS: Record<BuiltinViewportTool, ViewportHotkeyId> = {
+  select: 'viewport.select',
+  move: 'viewport.move',
+  rotate: 'viewport.rotate',
+  scale: 'viewport.scale',
+  pivot: 'viewport.pivot',
+};
 const noop = () => {};
+
+function withShortcutHint(label: string, shortcut: string | null): string {
+  return shortcut ? `${label} (${shortcut})` : label;
+}
 
 /** Mount only while the owning category is open. Visibility suspends the
  * retained host; unmounting releases the iframe and its native context. */
@@ -56,9 +68,11 @@ export function BuiltinViewportPreview({
   const activeRef = useRef(active);
   activeRef.current = active;
   const hotkeyOverrides = usePreferencesStore((s) => s.hotkeys);
+  const hotkeyPlatform = useHotkeyPlatform();
+  const formatCommandHotkey = useCommandHotkeyLabels();
   const viewportShortcuts = useMemo(
-    () => effectiveViewportShortcutBindings(hotkeyOverrides, detectPlatform()),
-    [hotkeyOverrides],
+    () => effectiveViewportShortcutBindings(hotkeyOverrides, hotkeyPlatform),
+    [hotkeyOverrides, hotkeyPlatform],
   );
   const viewportShortcutsRef = useRef(viewportShortcuts);
   viewportShortcutsRef.current = viewportShortcuts;
@@ -165,28 +179,59 @@ export function BuiltinViewportPreview({
       sceneRef.current?.setTool(tool as BuiltinViewportTool);
   };
   const failure = error ?? state?.error;
+  const orientationLabel = t(`viewport.tools.${state?.orientation ?? 'world'}`);
+  const orientationShortcut = formatCommandHotkey('viewport.orientation');
+  const cameraPreviewShortcut = formatCommandHotkey('viewport.toggleCameraPreview');
+  const statusHintItems = [
+    ...tools
+      .map((tool) => {
+        const shortcut = formatCommandHotkey(TOOL_HOTKEY_IDS[tool]);
+        return shortcut ? { id: tool, shortcut, label: t(`viewport.tools.${tool}`) } : null;
+      })
+      .filter((item): item is { id: BuiltinViewportTool; shortcut: string; label: string } =>
+        Boolean(item),
+      ),
+    ...(orientationShortcut
+      ? [{ id: 'orientation', shortcut: orientationShortcut, label: orientationLabel }]
+      : []),
+    ...(cameraPreviewShortcut
+      ? [
+          {
+            id: 'camera-preview',
+            shortcut: cameraPreviewShortcut,
+            label: t('viewport.cameraPreview'),
+          },
+        ]
+      : []),
+  ];
   return (
     <div data-builtin-viewport data-viewport-space={space} className="flex min-h-0 flex-col gap-1">
       <div className="flex flex-wrap gap-1 text-xs">
-        {tools.map((tool) => (
-          <button
-            type="button"
-            key={tool}
-            aria-pressed={state?.tool === tool}
-            disabled={!state?.ready}
-            onClick={() => sceneRef.current?.setTool(tool)}
-            className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
-          >
-            {t(`viewport.tools.${tool}`)}
-          </button>
-        ))}
+        {tools.map((tool) => {
+          const toolLabel = t(`viewport.tools.${tool}`);
+          const shortcut = formatCommandHotkey(TOOL_HOTKEY_IDS[tool]);
+          return (
+            <button
+              type="button"
+              key={tool}
+              aria-pressed={state?.tool === tool}
+              disabled={!state?.ready}
+              title={withShortcutHint(toolLabel, shortcut)}
+              onClick={() => sceneRef.current?.setTool(tool)}
+              className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
+            >
+              {toolLabel}
+            </button>
+          );
+        })}
         <button
           type="button"
           disabled={!state?.ready}
+          title={withShortcutHint(orientationLabel, orientationShortcut)}
           onClick={() => sceneRef.current?.toggleOrientation()}
           className="rounded px-2 py-1 capitalize"
         >
-          {t(`viewport.tools.${state?.orientation ?? 'world'}`)}
+          {orientationLabel}
         </button>
         {space === 'world-3d' && (
           <button
@@ -253,6 +298,21 @@ export function BuiltinViewportPreview({
           </div>
         )}
       </div>
+      {statusHintItems.length > 0 && (
+        <div
+          data-slot="viewport-shortcut-hints"
+          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground"
+        >
+          {statusHintItems.map((item) => (
+            <span key={item.id} className="inline-flex items-center gap-1">
+              <kbd className="rounded border bg-muted px-1 py-0.5 font-mono text-[10px] leading-none text-foreground">
+                {item.shortcut}
+              </kbd>
+              <span>{item.label}</span>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

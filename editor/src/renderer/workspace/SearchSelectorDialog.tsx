@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Check, Eye, EyeOff } from 'lucide-react';
 import { Dialog, DialogPopup, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { useCommandHotkeyLabels } from '@/hotkeys/use-command-hotkey-label';
 import { useTranslation } from 'react-i18next';
 import { AssetImageThumbnail } from './AssetImageThumbnail';
 import {
@@ -132,6 +133,7 @@ export function SearchSelectorDialog({
   renderPreview,
 }: SearchSelectorDialogProps) {
   const { t } = useTranslation('workspace');
+  const formatCommandHotkey = useCommandHotkeyLabels();
   const [query, setQuery] = useState('');
   const [viewAll, setViewAll] = useState(false);
   const leadingMediaWidth = leadingMediaSize?.width ?? 48;
@@ -209,6 +211,9 @@ export function SearchSelectorDialog({
             const Icon = result.item.icon;
             const titleMatch = result.matches.find((match) => match.fieldKind === 'title');
             const sideMatch = result.matches.find((match) => match.fieldKind !== 'title');
+            const shortcutLabel = result.item.hotkeyId
+              ? formatCommandHotkey(result.item.hotkeyId)
+              : null;
             const selected = selectedId === result.item.id;
             const gridTemplateColumns = `${leadingMediaWidth}px minmax(22rem,3fr) minmax(0,1fr)`;
             const preview = renderPreview ? (
@@ -254,8 +259,16 @@ export function SearchSelectorDialog({
                     result.item.title
                   )}
                 </span>
-                <span className="min-w-0 truncate overflow-hidden justify-self-end text-right">
+                <span className="flex min-w-0 items-center justify-end gap-1.5 overflow-hidden justify-self-end text-right">
                   <HighlightedMatch match={sideMatch} />
+                  {shortcutLabel ? (
+                    <kbd
+                      data-slot="selector-item-shortcut"
+                      className="shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
+                    >
+                      {shortcutLabel}
+                    </kbd>
+                  ) : null}
                 </span>
               </button>
             );

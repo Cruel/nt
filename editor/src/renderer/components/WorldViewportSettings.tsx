@@ -10,9 +10,7 @@ import {
   cameraPreviewVisibilityKey,
   DEFAULT_CAMERA_PREVIEW,
 } from '../../shared/camera-preview-preferences';
-import { resolvePrimaryEditorHotkey } from '../../shared/editor-hotkeys';
-import { detectPlatform } from '@tanstack/hotkeys';
-import { useDefaultHotkeysOptions, useFormatForDisplay } from '@tanstack/react-hotkeys';
+import { useCommandHotkeyLabel } from '@/hotkeys/use-command-hotkey-label';
 import { buildSettingsTab } from '@/workbench/editor-registry';
 import { navigateToWorkbenchTarget } from '@/workbench/workbench-navigation';
 import { formatNumber } from '@/i18n/formatting';
@@ -27,14 +25,7 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
   const { t, i18n } = useTranslation('settings');
   const cameraPreview = usePreferencesStore((s) => s.cameraPreview);
   const setCameraPreview = usePreferencesStore((s) => s.setCameraPreview);
-  const hotkeyOverrides = usePreferencesStore((s) => s.hotkeys);
-  const formatForDisplay = useFormatForDisplay();
-  const hotkeyPlatform = useDefaultHotkeysOptions().platform ?? detectPlatform();
-  const cameraPreviewShortcutChord = resolvePrimaryEditorHotkey(
-    'viewport.toggleCameraPreview',
-    hotkeyOverrides,
-    hotkeyPlatform,
-  );
+  const cameraPreviewShortcutLabel = useCommandHotkeyLabel('viewport.toggleCameraPreview');
   const [space, setSpace] = useState<'canvas-2d' | 'world-3d'>('world-3d');
   const visibility = cameraPreviewVisibilityKey(space);
   const location = useOptionalWorkbenchEditorLocation();
@@ -230,9 +221,7 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
                 <span>{t('viewport.cameraPreviewShortcut')}</span>
                 <div className="flex items-center gap-1.5">
                   <kbd className="rounded border bg-muted px-2 py-0.5 font-mono text-[11px]">
-                    {cameraPreviewShortcutChord
-                      ? formatForDisplay(cameraPreviewShortcutChord)
-                      : t('viewport.cameraPreviewShortcutUnbound')}
+                    {cameraPreviewShortcutLabel ?? t('viewport.cameraPreviewShortcutUnbound')}
                   </kbd>
                   <Button
                     type="button"

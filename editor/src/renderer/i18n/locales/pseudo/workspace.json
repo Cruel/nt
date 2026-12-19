@@ -671,7 +671,8 @@
       "permission": "[Âççëšš dëñïëd. Çhëçk fïlë përmïššïôñš.]",
       "aiUnavailable": "[Çôûld ñôt prëpârë Prôjëçt rëpâïr prômpt. Rëôpëñ Prôjëçt tô rëfrëšh dïâgñôštïçš.]"
     },
-    "saveHint": "[Çtrl+Š tô šâvë]",
+    "saveHint": "[{{shortcut}} tô šâvë]",
+    "saveHintUnbound": "[Ûšë Fïlë → Šâvë tô šâvë]",
     "fixIt": "[Fïx ït]",
     "manualEdit": "[Mâñûâl Ëdït]",
     "fixWithAi": "[Fïx]",
@@ -1987,6 +1988,11 @@
         "search": ["settings", "preferences", "editor settings"],
         "subtitle": "⟦Open editor settings⟧",
         "title": "⟦Settings⟧"
+      },
+      "keyboardShortcuts": {
+        "search": ["hotkeys", "keybindings", "rebind"],
+        "subtitle": "⟦Customize keybindings⟧",
+        "title": "⟦Keyboard Shortcuts⟧"
       },
       "resetSettings": {
         "search": ["reset settings", "restore defaults", "reset preferences"],

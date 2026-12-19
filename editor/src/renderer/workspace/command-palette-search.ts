@@ -1,7 +1,8 @@
-import { FileCode, Settings } from 'lucide-react';
+import { FileCode, Keyboard, Settings } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { TFunction } from 'i18next';
 import { editorI18n } from '@/i18n';
+import type { EditorHotkeyId } from '../../shared/editor-hotkeys';
 import { authoringCollectionMetadata } from '../../shared/project-schema/authoring-collections';
 import type { AuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -47,6 +48,7 @@ export interface SelectorItem {
   preview?: SelectorPreview;
   action?:
     | 'settings'
+    | 'keyboard-shortcuts'
     | 'reset-settings'
     | 'new-project'
     | 'open-project'
@@ -59,6 +61,7 @@ export interface SelectorItem {
     | 'variables'
     | 'tests'
     | 'toggle-preview';
+  hotkeyId?: EditorHotkeyId;
   tags: string[];
   collectionTerms: string[];
   actionTerms: string[];
@@ -95,30 +98,59 @@ export interface SelectorItemFilter {
 function actionItem(
   item: Omit<
     SelectorItem,
-    'kind' | 'tags' | 'collectionTerms' | 'actionTerms' | 'icon' | 'iconClassName'
+    'kind' | 'tags' | 'collectionTerms' | 'actionTerms' | 'iconClassName'
   > & { search: string[] },
 ): SelectorItem {
+  const { search, icon, ...rest } = item;
   return {
-    ...item,
+    ...rest,
     kind: 'action',
     tags: [],
     collectionTerms: [],
-    actionTerms: [item.subtitle ?? '', ...item.search].filter(Boolean),
-    icon: Settings,
+    actionTerms: [item.subtitle ?? '', ...search].filter(Boolean),
+    icon: icon ?? Settings,
     iconClassName: 'text-muted-foreground',
   };
 }
 
-const actionDefinitions = [
+interface ActionDefinition {
+  readonly id: string;
+  readonly action: NonNullable<SelectorItem['action']>;
+  readonly key: string;
+  readonly projectOnly: boolean;
+  readonly hotkeyId?: EditorHotkeyId;
+  readonly icon?: ComponentType<{ className?: string }>;
+}
+
+const actionDefinitions: readonly ActionDefinition[] = [
   { id: 'action:settings', action: 'settings', key: 'settings', projectOnly: false },
+  {
+    id: 'action:keyboard-shortcuts',
+    action: 'keyboard-shortcuts',
+    key: 'keyboardShortcuts',
+    projectOnly: false,
+    icon: Keyboard,
+  },
   {
     id: 'action:reset-settings',
     action: 'reset-settings',
     key: 'resetSettings',
     projectOnly: false,
   },
-  { id: 'action:new-project', action: 'new-project', key: 'newProject', projectOnly: false },
-  { id: 'action:open-project', action: 'open-project', key: 'openProject', projectOnly: false },
+  {
+    id: 'action:new-project',
+    action: 'new-project',
+    key: 'newProject',
+    projectOnly: false,
+    hotkeyId: 'file.new',
+  },
+  {
+    id: 'action:open-project',
+    action: 'open-project',
+    key: 'openProject',
+    projectOnly: false,
+    hotkeyId: 'file.open',
+  },
   {
     id: 'action:comfyui-workflows',
     action: 'comfyui-workflows',
@@ -130,6 +162,7 @@ const actionDefinitions = [
     action: 'save-all',
     key: 'saveAll',
     projectOnly: true,
+    hotkeyId: 'file.saveAll',
   },
   {
     id: 'action:project-settings',
@@ -142,7 +175,7 @@ const actionDefinitions = [
   { id: 'action:typography', action: 'typography', key: 'typography', projectOnly: true },
   { id: 'action:variables', action: 'variables', key: 'variables', projectOnly: true },
   { id: 'action:tests', action: 'tests', key: 'tests', projectOnly: true },
-] as const;
+];
 
 function translatedSearchTerms(t: TFunction, key: string): string[] {
   const value = t(key, { returnObjects: true });
@@ -162,6 +195,8 @@ function baseActions(t: TFunction): SelectorItem[] {
         title: t(`workspace:commandPalette.actions.${definition.key}.title`),
         subtitle: t(`workspace:commandPalette.actions.${definition.key}.subtitle`),
         action: definition.action,
+        hotkeyId: definition.hotkeyId,
+        icon: definition.icon,
         search: translatedSearchTerms(
           t,
           `workspace:commandPalette.actions.${definition.key}.search`,
@@ -178,6 +213,7 @@ export function buildTogglePreviewCommandItem(
     title: t('workspace:commandPalette.actions.togglePreview.title'),
     subtitle: t('workspace:commandPalette.actions.togglePreview.subtitle'),
     action: 'toggle-preview',
+    hotkeyId: 'view.togglePreview',
     search: translatedSearchTerms(t, 'workspace:commandPalette.actions.togglePreview.search'),
   });
 }
@@ -198,6 +234,8 @@ export function buildCommandPaletteItems(
           title: t(`workspace:commandPalette.actions.${definition.key}.title`),
           subtitle: t(`workspace:commandPalette.actions.${definition.key}.subtitle`),
           action: definition.action,
+          hotkeyId: definition.hotkeyId,
+          icon: definition.icon,
           search: translatedSearchTerms(
             t,
             `workspace:commandPalette.actions.${definition.key}.search`,

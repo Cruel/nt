@@ -671,7 +671,8 @@
       "permission": "Access to this source was denied. Check filesystem permissions before retrying.",
       "aiUnavailable": "Could not prepare the Project repair prompt. Reopen the Project to refresh its diagnostics."
     },
-    "saveHint": "Ctrl+S to save",
+    "saveHint": "{{shortcut}} to save",
+    "saveHintUnbound": "Use File → Save to save",
     "fixIt": "Fix it",
     "manualEdit": "Manual Edit",
     "fixWithAi": "Fix",
@@ -1987,6 +1988,11 @@
         "search": ["settings", "preferences", "editor settings"],
         "subtitle": "Open editor settings",
         "title": "Settings"
+      },
+      "keyboardShortcuts": {
+        "search": ["hotkeys", "keybindings", "rebind"],
+        "subtitle": "Customize keybindings",
+        "title": "Keyboard Shortcuts"
       },
       "resetSettings": {
         "search": ["reset settings", "restore defaults", "reset preferences"],

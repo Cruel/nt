@@ -49,7 +49,11 @@ export function EditorHotkeysProvider({ children }: { children: ReactNode }) {
   }, []);
   const customHotkeys = useMemo(() => toTanStackCustomHotkeys(overrides), [overrides]);
   const defaultOptions = useMemo(
-    () => ({ platform, hotkey: { ignoreDefaultPrevented: true } }),
+    () => ({
+      platform,
+      hotkey: { ignoreDefaultPrevented: true },
+      formatForDisplay: platform === 'mac' ? { separatorToken: '' } : undefined,
+    }),
     [platform],
   );
   const handleCustomHotkeysChange = useCallback((next: CustomHotkeys<typeof EDITOR_HOTKEYS>) => {

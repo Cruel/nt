@@ -63,7 +63,7 @@ import { usePreferencesStore } from '@/stores/preferences-store';
 import { cameraPreviewVisibilityKey } from '../../../shared/camera-preview-preferences';
 import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
-import { detectPlatform } from '@tanstack/hotkeys';
+import { useHotkeyPlatform } from '@/hotkeys/use-command-hotkey-label';
 import { useProjectStore } from '@/project/project-store';
 import { spatialEditOwner } from '@/project/spatial-edit-owner';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
@@ -176,9 +176,10 @@ export function StageEditor({
   const persistentActiveRef = useRef(persistentActive);
   persistentActiveRef.current = persistentActive;
   const hotkeyOverrides = usePreferencesStore((state) => state.hotkeys);
+  const hotkeyPlatform = useHotkeyPlatform();
   const viewportShortcuts = useMemo(
-    () => effectiveViewportShortcutBindings(hotkeyOverrides, detectPlatform()),
-    [hotkeyOverrides],
+    () => effectiveViewportShortcutBindings(hotkeyOverrides, hotkeyPlatform),
+    [hotkeyOverrides, hotkeyPlatform],
   );
   const modelAudition = edit ? undefined : audition?.request;
   const {

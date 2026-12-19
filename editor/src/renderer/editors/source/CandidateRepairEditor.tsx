@@ -13,10 +13,12 @@ import {
 import { candidateManifestSyntaxDiagnostics } from '../../../shared/project-candidate-syntax';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
+import { useCommandHotkeyLabel } from '@/hotkeys/use-command-hotkey-label';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 
 export function CandidateRepairEditor({ tab }: WorkbenchEditorProps) {
   const { t } = useTranslation('workspace');
+  const saveShortcut = useCommandHotkeyLabel('file.save');
   const id = tab.resource?.sourceId;
   const entry = useCandidateRepairStore((state) => (id ? state.entries[id] : undefined));
   const load = useCandidateRepairStore((state) => state.load);
@@ -102,7 +104,9 @@ export function CandidateRepairEditor({ tab }: WorkbenchEditorProps) {
           project.yaml
         </span>
         <span className="shrink-0 whitespace-nowrap text-muted-foreground">
-          {t('candidateRepair.saveHint')}
+          {saveShortcut
+            ? t('candidateRepair.saveHint', { shortcut: saveShortcut })
+            : t('candidateRepair.saveHintUnbound')}
         </span>
         <span
           role={entry.saving || entry.validatingAfterSave ? 'status' : undefined}
