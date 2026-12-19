@@ -366,6 +366,118 @@
     "world3d": "⟦World 3D⟧",
     "inlineRootHint": "⟦Select a node in the Scene Tree to inspect its properties.⟧"
   },
+  "stageInspector": {
+    "nodeId": "⟦Node ID⟧",
+    "visible": "⟦Visible⟧",
+    "anchor": "⟦Anchor⟧",
+    "addAttachment": "⟦Add Attachment⟧",
+    "addAttachmentMenu": "⟦Add attachment⟧",
+    "addAttachmentAutoPlane": "⟦+ Plane Mesh⟧",
+    "removeAttachment": "⟦Remove {{name}}⟧",
+    "meshRequiredByLayoutSurface": "⟦Remove Layout Surface before removing its Plane Mesh.⟧",
+    "cameraProtectedByOutput": "⟦Camera is used by a Stage Output and cannot be removed.⟧",
+    "attachmentGroup": {
+      "common": "⟦Common⟧",
+      "advanced": "⟦Advanced⟧"
+    },
+    "attachments": {
+      "visual": "⟦Visual⟧",
+      "mesh": "⟦Mesh⟧",
+      "model": "⟦3D Model⟧",
+      "text": "⟦Text⟧",
+      "camera": "⟦Camera⟧",
+      "light": "⟦Light⟧",
+      "layoutSurface": "⟦Layout Surface⟧",
+      "canvasLayout": "⟦Canvas Layout⟧",
+      "composition": "⟦Composition Instance⟧",
+      "inputRegions": "⟦Input Regions⟧",
+      "dropSurface": "⟦Drop Surface⟧",
+      "controller": "⟦Controller⟧",
+      "reactiveDrivers": "⟦Reactive Drivers⟧",
+      "motion": "⟦Motion⟧",
+      "flatten": "⟦Flatten⟧"
+    },
+    "summary": {
+      "image": "⟦Image: {{id}}⟧",
+      "animation": "⟦Animation: {{id}}⟧",
+      "mesh": "⟦Primitive: {{primitive}}⟧",
+      "camera": "⟦Projection: {{projection}}⟧",
+      "layout": "⟦Layout: {{id}}⟧"
+    },
+    "transform": {
+      "title": "⟦Transform⟧",
+      "position": "⟦Position⟧",
+      "rotation": "⟦Rotation⟧",
+      "rotationZ": "⟦Rotation Z⟧",
+      "scale": "⟦Scale⟧",
+      "pivot": "⟦Pivot⟧",
+      "billboard": "⟦Billboard⟧",
+      "billboardNone": "⟦None⟧",
+      "billboardYAxis": "⟦Y Axis⟧",
+      "billboardFull": "⟦Full⟧"
+    },
+    "layering2d": {
+      "title": "⟦2D Layering⟧",
+      "bounds": "⟦Bounds⟧",
+      "clear": "⟦Clear⟧",
+      "addBounds": "⟦Add Bounds⟧",
+      "boundsX": "⟦Bounds X⟧",
+      "boundsY": "⟦Bounds Y⟧",
+      "boundsWidth": "⟦Bounds Width⟧",
+      "boundsHeight": "⟦Bounds Height⟧",
+      "plane": "⟦Plane⟧",
+      "planeDefault": "⟦Default⟧",
+      "planeBackground": "⟦World Background⟧",
+      "planeContent": "⟦World Content⟧",
+      "planeOverlay": "⟦World Overlay⟧",
+      "painterOrder": "⟦Painter Order⟧",
+      "zpos": "⟦Z Position⟧",
+      "zzoom": "⟦Z Zoom⟧",
+      "flatten": "⟦Flatten⟧",
+      "gridMesh": "⟦Grid Mesh⟧",
+      "addGridMesh": "⟦Add Grid Mesh⟧",
+      "gridCols": "⟦Cols⟧",
+      "gridRows": "⟦Rows⟧",
+      "flattenMaterial": "⟦Flatten Material⟧",
+      "noMaterial": "⟦None⟧"
+    },
+    "picker": {
+      "selectScriptTitle": "⟦Select Controller Script⟧",
+      "selectScriptDescription": "⟦Choose a script module to attach as a Stage Controller.⟧",
+      "emptyScripts": "⟦No script modules in this project.⟧",
+      "selectTrackTitle": "⟦Select Motion Track⟧",
+      "selectTrackDescription": "⟦Choose an inline or shared Motion Track to bind to this node.⟧",
+      "emptyTracks": "⟦No motion tracks available.⟧"
+    },
+    "removeLayoutSurface": {
+      "title": "⟦Remove Layout Surface?⟧",
+      "description": "⟦This node also has a paired Plane Mesh. Would you like to remove the Plane Mesh as well?⟧",
+      "removeBoth": "⟦Remove Layout Surface & Plane Mesh⟧",
+      "removeOnly": "⟦Remove Layout Surface only⟧"
+    },
+    "multiSelect": {
+      "count": "⟦{{count}} nodes selected⟧",
+      "showAll": "⟦Show All⟧",
+      "hideAll": "⟦Hide All⟧",
+      "groupUnderNewNode": "⟦Group Under New Node⟧",
+      "groupSiblingsOnly": "⟦Select sibling nodes sharing the same parent to group.⟧",
+      "deleteSelected": "⟦Delete Selected⟧",
+      "protectedCamera": "⟦Selection includes an active output camera and cannot be deleted.⟧",
+      "commands": {
+        "showAll": "⟦Show selected Stage nodes⟧",
+        "hideAll": "⟦Hide selected Stage nodes⟧",
+        "group": "⟦Group Stage nodes⟧",
+        "deleteSelected": "⟦Delete selected Stage nodes⟧"
+      }
+    },
+    "commands": {
+      "toggleAnchor": "⟦Toggle Stage node anchor⟧",
+      "editTransform": "⟦Edit Stage node transform⟧",
+      "editLayering": "⟦Edit Stage node 2D layering⟧",
+      "addAttachment": "⟦Add {{name}} attachment⟧",
+      "removeAttachment": "⟦Remove {{name}} attachment⟧"
+    }
+  },
   "stageTree": {
     "title": "⟦Scene Tree⟧",
     "addButton": "⟦Add⟧",

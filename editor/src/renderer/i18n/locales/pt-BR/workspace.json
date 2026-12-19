@@ -366,6 +366,118 @@
     "world3d": "World 3D",
     "inlineRootHint": "Selecione um nó na árvore da cena para inspecionar suas propriedades."
   },
+  "stageInspector": {
+    "nodeId": "ID do nó",
+    "visible": "Visível",
+    "anchor": "Âncora",
+    "addAttachment": "Adicionar anexo",
+    "addAttachmentMenu": "Adicionar anexo",
+    "addAttachmentAutoPlane": "+ Malha plana",
+    "removeAttachment": "Remover {{name}}",
+    "meshRequiredByLayoutSurface": "Remova a superfície de layout antes de remover a malha plana.",
+    "cameraProtectedByOutput": "A câmera é usada por uma saída do palco e não pode ser removida.",
+    "attachmentGroup": {
+      "common": "Comuns",
+      "advanced": "Avançados"
+    },
+    "attachments": {
+      "visual": "Visual",
+      "mesh": "Malha",
+      "model": "Modelo 3D",
+      "text": "Texto",
+      "camera": "Câmera",
+      "light": "Luz",
+      "layoutSurface": "Superfície de layout",
+      "canvasLayout": "Layout de tela",
+      "composition": "Instância de composição",
+      "inputRegions": "Regiões de entrada",
+      "dropSurface": "Superfície de soltura",
+      "controller": "Controlador",
+      "reactiveDrivers": "Drivers reativos",
+      "motion": "Movimento",
+      "flatten": "Achatar"
+    },
+    "summary": {
+      "image": "Imagem: {{id}}",
+      "animation": "Animação: {{id}}",
+      "mesh": "Primitiva: {{primitive}}",
+      "camera": "Projeção: {{projection}}",
+      "layout": "Layout: {{id}}"
+    },
+    "transform": {
+      "title": "Transformação",
+      "position": "Posição",
+      "rotation": "Rotação",
+      "rotationZ": "Rotação Z",
+      "scale": "Escala",
+      "pivot": "Pivô",
+      "billboard": "Billboard",
+      "billboardNone": "Nenhum",
+      "billboardYAxis": "Eixo Y",
+      "billboardFull": "Completo"
+    },
+    "layering2d": {
+      "title": "Camadas 2D",
+      "bounds": "Limites",
+      "clear": "Limpar",
+      "addBounds": "Adicionar limites",
+      "boundsX": "Limites X",
+      "boundsY": "Limites Y",
+      "boundsWidth": "Largura dos limites",
+      "boundsHeight": "Altura dos limites",
+      "plane": "Plano",
+      "planeDefault": "Padrão",
+      "planeBackground": "Fundo do mundo",
+      "planeContent": "Conteúdo do mundo",
+      "planeOverlay": "Sobreposição do mundo",
+      "painterOrder": "Ordem de pintura",
+      "zpos": "Posição Z",
+      "zzoom": "Zoom Z",
+      "flatten": "Achatar",
+      "gridMesh": "Malha de grade",
+      "addGridMesh": "Adicionar malha de grade",
+      "gridCols": "Cols",
+      "gridRows": "Linhas",
+      "flattenMaterial": "Material de achatamento",
+      "noMaterial": "Nenhum"
+    },
+    "picker": {
+      "selectScriptTitle": "Selecionar script de controlador",
+      "selectScriptDescription": "Escolha um módulo de script para anexar como controlador do palco.",
+      "emptyScripts": "Nenhum módulo de script neste projeto.",
+      "selectTrackTitle": "Selecionar trilha de movimento",
+      "selectTrackDescription": "Escolha uma trilha de movimento interna ou compartilhada para vincular a este nó.",
+      "emptyTracks": "Nenhuma trilha de movimento disponível."
+    },
+    "removeLayoutSurface": {
+      "title": "Remover superfície de layout?",
+      "description": "Este nó também possui uma malha plana pareada. Deseja remover a malha plana também?",
+      "removeBoth": "Remover superfície de layout e malha plana",
+      "removeOnly": "Remover apenas a superfície de layout"
+    },
+    "multiSelect": {
+      "count": "{{count}} nós selecionados",
+      "showAll": "Mostrar todos",
+      "hideAll": "Ocultar todos",
+      "groupUnderNewNode": "Agrupar em novo nó",
+      "groupSiblingsOnly": "Selecione nós irmãos com o mesmo pai para agrupar.",
+      "deleteSelected": "Excluir selecionados",
+      "protectedCamera": "A seleção inclui uma câmera de saída ativa e não pode ser excluída.",
+      "commands": {
+        "showAll": "Mostrar nós selecionados do palco",
+        "hideAll": "Ocultar nós selecionados do palco",
+        "group": "Agrupar nós do palco",
+        "deleteSelected": "Excluir nós selecionados do palco"
+      }
+    },
+    "commands": {
+      "toggleAnchor": "Alternar âncora do nó do palco",
+      "editTransform": "Editar transformação do nó do palco",
+      "editLayering": "Editar camadas 2D do nó do palco",
+      "addAttachment": "Adicionar anexo {{name}}",
+      "removeAttachment": "Remover anexo {{name}}"
+    }
+  },
   "stageTree": {
     "title": "Árvore da cena",
     "addButton": "Adicionar",
