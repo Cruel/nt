@@ -1,3 +1,4 @@
+import { attachmentViolations } from './stage-node-attachments';
 import { z } from 'zod';
 import { nativeOperation } from './native-schema-operations';
 import { entityIdSchema } from './authoring-common';
@@ -859,11 +860,11 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
       const visit = (nodes: Node[], path: (string | number)[]) => {
         nodes.forEach((node, index) => {
           const nodePath = [...path, index];
-          if (value.space === 'canvas-2d' && node.light !== undefined)
+          for (const attachment of attachmentViolations(value.space, node))
             ctx.addIssue({
               code: 'custom',
-              path: [...nodePath, 'light'],
-              message: 'Light requires World3D.',
+              path: [...nodePath, attachment],
+              message: 'Invalid Stage Node attachment: ' + attachment,
             });
           if (node.mesh?.transparent && node.mesh.castShadows)
             ctx.addIssue({

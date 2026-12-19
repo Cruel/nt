@@ -1,3 +1,5 @@
+import { attachmentViolations } from '../../../shared/project-schema/stage-node-attachments';
+export { availableStageNodeAttachments } from '../../../shared/project-schema/stage-node-attachments';
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
 import { nativeFieldJsonPatches } from '@/commands/native-field-json-patches';
 import { useCommandStore } from '@/commands/command-store';
@@ -251,18 +253,11 @@ export function commitSpatialNodeField<
     }
     if (!node || !jsonValuesEqual(toJsonValue(node[field]), toJsonValue(before)))
       throw new Error('Spatial node field changed before the edit was applied.');
-    if (
-      field === 'model' &&
-      after !== undefined &&
-      (node.mesh ||
-        node.visual ||
-        node.visualColor ||
-        node.text ||
-        node.layoutSurface ||
-        node.canvasLayout ||
-        node.flatten)
-    )
-      throw new Error('Model is exclusive with other primary drawables.');
+    if (after !== undefined) {
+      const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
+      const invalid = attachmentViolations(space, { ...node, [field]: after });
+      if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
+    }
     const path = buildJsonPointer([...pathParts, field]);
     // Optional authored fields are absent, not JSON null. In particular,
     // removing the last Model slot override must remove its enclosing map.

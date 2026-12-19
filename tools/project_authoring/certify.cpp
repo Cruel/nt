@@ -175,6 +175,16 @@ int main(int argc, char** argv)
                       << noveltea::authoring::validation_result_json(wrapped_registry) << '\n';
             return 1;
         }
+        const auto conflicting_drawables = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","visualColor":"#ffffff","mesh":{"primitive":"plane","size":[1,1,1]}}]}})");
+        const auto separate_drawables = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"visual","visualColor":"#ffffff"},{"id":"mesh","mesh":{"primitive":"plane","size":[1,1,1]}}]}})");
+        if (conflicting_drawables.accepted || !separate_drawables.accepted) {
+            std::cerr << noveltea::authoring::validation_result_json(separate_drawables) << '\n';
+            return 1;
+        }
         const auto invalid_stage = noveltea::authoring::validate_spatial_source(
             "stages",
             R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","mesh":{"primitive":"sphere"}}]}})");

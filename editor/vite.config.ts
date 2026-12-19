@@ -363,12 +363,17 @@ export default defineConfig({
         command: 'node scripts/certify-native-cli-inventory.mjs --source-only',
         cache: false,
       },
+      'check:stage-node-attachments': {
+        command: 'node ../scripts/generate-stage-node-attachment-registry.mjs --check',
+        cache: false,
+      },
       'check:all': {
         command: 'node -e "process.exit(0)"',
         dependsOn: [
           'check:types',
           'check:schema-version-policy:run',
           'check:graph-field-metadata',
+          'check:stage-node-attachments',
           'check:native-schema',
           'check:native-cli-inventory',
         ],

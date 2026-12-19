@@ -1,0 +1,264 @@
+{
+  "attachments": [
+    {
+      "id": "visual",
+      "fields": [
+        "visual",
+        "visualColor",
+        "materialApplication"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "primary",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "common"
+    },
+    {
+      "id": "mesh",
+      "fields": [
+        "mesh"
+      ],
+      "spaces": [
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "primary",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "common"
+    },
+    {
+      "id": "model",
+      "fields": [
+        "model"
+      ],
+      "spaces": [
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "primary",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "common"
+    },
+    {
+      "id": "text",
+      "fields": [
+        "text"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "primary",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "common"
+    },
+    {
+      "id": "camera",
+      "fields": [
+        "camera"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [],
+      "requires": [],
+      "billboard": false,
+      "editorGroup": "common"
+    },
+    {
+      "id": "light",
+      "fields": [
+        "light"
+      ],
+      "spaces": [
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "common"
+    },
+    {
+      "id": "layoutSurface",
+      "fields": [
+        "layoutSurface"
+      ],
+      "spaces": [
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [],
+      "requires": [
+        "mesh"
+      ],
+      "billboard": true,
+      "editorGroup": "advanced",
+      "pairing": {
+        "meshPrimitive": "plane",
+        "meshMaterial": false,
+        "maxInputRegions": 1,
+        "rectangularRegions": true
+      }
+    },
+    {
+      "id": "canvasLayout",
+      "fields": [
+        "canvasLayout"
+      ],
+      "spaces": [
+        "canvas-2d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [
+        "mesh",
+        "model",
+        "text"
+      ],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "advanced"
+    },
+    {
+      "id": "composition",
+      "fields": [
+        "composition"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [
+        "visual",
+        "mesh",
+        "model",
+        "text",
+        "camera",
+        "light",
+        "layoutSurface",
+        "canvasLayout"
+      ],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "common"
+    },
+    {
+      "id": "inputRegions",
+      "fields": [
+        "inputRegion",
+        "inputRegions"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "multi",
+      "group": "",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "common"
+    },
+    {
+      "id": "dropSurface",
+      "fields": [
+        "dropSurface"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [],
+      "requires": [],
+      "billboard": false,
+      "editorGroup": "advanced"
+    },
+    {
+      "id": "controller",
+      "fields": [
+        "controller"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "advanced"
+    },
+    {
+      "id": "reactiveDrivers",
+      "fields": [
+        "reactiveDrivers"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "multi",
+      "group": "",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "advanced"
+    },
+    {
+      "id": "motion",
+      "fields": [
+        "motion"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "advanced"
+    },
+    {
+      "id": "flatten",
+      "fields": [
+        "flatten"
+      ],
+      "spaces": [
+        "canvas-2d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [
+        "model"
+      ],
+      "requires": [],
+      "billboard": true,
+      "editorGroup": "advanced"
+    }
+  ]
+}

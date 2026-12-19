@@ -1,5 +1,6 @@
 #include "noveltea/core/stage_controller_resources.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/session_random.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "spatial_region_coverage_internal.hpp"
@@ -1563,8 +1564,6 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     const Mesh* panel_mesh = nullptr;
     std::size_t mesh_count = 0;
     std::size_t layout_count = 0;
-    std::size_t model_count = 0;
-    bool visual_seen = false;
     bool text_seen = false;
     bool drop_surface_seen = false;
     bool rectangular_regions = true;
@@ -1611,7 +1610,6 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("spatial.invalid_region_highlight",
                                   "Region highlights require planar coverage");
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
-            visual_seen = true;
             if (space == StageSpace::World3D && visual->material)
                 return fail<void>("spatial.world_material_unavailable",
                                   "World Visual requires the built-in Material");
@@ -1633,7 +1631,6 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("spatial.invalid_mesh_size",
                                   "Mesh size must be finite and positive");
         } else if (const auto* model = std::get_if<Model>(&attachment)) {
-            ++model_count;
             if (canvas)
                 return fail<void>("model.cross_space", "Model requires a 3D World Stage.");
             const auto& selection = model->occurrence;
@@ -1885,10 +1882,48 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             ++layout_count;
         }
     }
-    if (model_count && (model_count != 1 || visual_seen || mesh_count || text_seen ||
-                        layout_count || node.canvas_layout || node.flatten))
-        return fail<void>("model.drawable_conflict",
-                          "Model is exclusive with other primary drawables on its Stage Node.");
+    namespace registry = stage_node_registry;
+    registry::Counts counts{};
+    const auto add = [&](registry::Attachment kind, unsigned count = 1) {
+        counts[static_cast<unsigned>(kind)] += count;
+    };
+    using A = registry::Attachment;
+    for (const auto& attachment : node.attachments) {
+        if (std::holds_alternative<Visual>(attachment))
+            add(A::visual);
+        else if (std::holds_alternative<Mesh>(attachment))
+            add(A::mesh);
+        else if (std::holds_alternative<Model>(attachment))
+            add(A::model);
+        else if (std::holds_alternative<StageText>(attachment))
+            add(A::text);
+        else if (std::holds_alternative<Camera>(attachment))
+            add(A::camera);
+        else if (std::holds_alternative<Light>(attachment))
+            add(A::light);
+        else if (std::holds_alternative<LayoutSurface>(attachment))
+            add(A::layoutSurface);
+        else if (std::holds_alternative<InputRegion>(attachment))
+            add(A::inputRegions);
+        else if (std::holds_alternative<DropSurface>(attachment))
+            add(A::dropSurface);
+        else if (std::holds_alternative<StageControllerAttachment>(attachment))
+            add(A::controller);
+    }
+    if (node.composition)
+        add(A::composition);
+    if (node.canvas_layout)
+        add(A::canvasLayout);
+    if (node.motion)
+        add(A::motion);
+    if (node.flatten)
+        add(A::flatten);
+    add(A::reactiveDrivers, static_cast<unsigned>(node.reactive_drivers.size()));
+    if (const auto invalid = registry::validate(counts, canvas, space == StageSpace::World3D,
+                                                node.transform.billboard != Billboard::None);
+        !invalid.empty())
+        return fail<void>("spatial.attachment_conflict",
+                          "Invalid Stage Node attachment: " + std::string(invalid));
     const Model* region_model = nullptr;
     for (const auto& attachment : node.attachments)
         if (const auto* model = std::get_if<Model>(&attachment))
@@ -1922,8 +1957,8 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         return fail<void>("model.tracked_region_target",
                           "Tracked Model ancestry does not match regions.");
     if (layout_count && (canvas || layout_count != 1 || mesh_count != 1 || panel_mesh->material ||
-                         panel_mesh->primitive != MeshPrimitive::Plane || regions.size() > 1 ||
-                         !rectangular_regions))
+                         panel_mesh->primitive != MeshPrimitive::Plane ||
+                         regions.size() > registry::layout_max_regions || !rectangular_regions))
         return fail<void>("spatial.invalid_layout_panel",
                           "LayoutSurface requires one plane Mesh and at most one rectangular "
                           "Input Region on the same World Stage Node");

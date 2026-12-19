@@ -1,3 +1,4 @@
+#include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "../support/json_catch_string_makers.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
@@ -749,8 +750,11 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
                                            .material = std::nullopt,
                                            .color = Color{1, 1, 1, 1},
                                            .bounds = {0, 0, 20, 20}});
-    sprite.attachments.emplace_back(
+    auto label = node("label");
+    label.canvas = sprite.canvas;
+    label.attachments.emplace_back(
         StageText{.content = {InlineText{"label"}, TextMarkup::Plain}, .bounds = {0, 0, 20, 20}});
+    sprite.children.push_back(label);
     sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("region"),
                                                 .shape = Rect{0, 0, 20, 20},
                                                 .alpha_mask = std::nullopt,
@@ -782,7 +786,7 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
     CHECK(draw.corners[2].x == Approx(45));
     CHECK(draw.corners[2].y == Approx(40));
     StageEvaluationSamples padded;
-    padded.text_effect_padding.emplace(draw.node, 4.0f);
+    padded.text_effect_padding.emplace(frame.value().sprites[1].node, 4.0f);
     const auto padded_canvas =
         evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(), {0, 0, 100, 100},
                                snapshot.desired, padded);
@@ -4031,4 +4035,25 @@ TEST_CASE("FeatureContractGraph wires Scene stage-motion standalone track roots 
     const auto invalid = FeatureContractGraph::compile(source, {}, missing_roots);
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().front().code == "spatial.missing_dependency");
+}
+
+TEST_CASE("Stage attachment registry excludes primary drawable pairs", "[spatial]")
+{
+    namespace registry = noveltea::stage_node_registry;
+    using A = registry::Attachment;
+    const std::array primary{A::visual, A::mesh, A::model, A::text};
+    for (const auto first : primary) {
+        for (const auto second : primary) {
+            registry::Counts counts{};
+            ++counts[static_cast<unsigned>(first)];
+            ++counts[static_cast<unsigned>(second)];
+            CHECK_FALSE(registry::validate(counts, false, true, false).empty());
+        }
+    }
+    registry::Counts counts{};
+    counts[static_cast<unsigned>(A::composition)] = 1;
+    counts[static_cast<unsigned>(A::controller)] = 1;
+    CHECK(registry::validate(counts, false, true, false).empty());
+    counts[static_cast<unsigned>(A::camera)] = 1;
+    CHECK_FALSE(registry::validate(counts, false, true, false).empty());
 }

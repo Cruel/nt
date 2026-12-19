@@ -104,6 +104,7 @@ target_compile_features(noveltea_project_authoring_contracts PUBLIC cxx_std_20)
 target_include_directories(noveltea_project_authoring_contracts PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(noveltea_project_authoring_contracts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(noveltea_project_authoring_contracts PRIVATE noveltea_authoring_jsoncons)
+target_include_directories(noveltea_project_authoring_contracts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/include)
 # Keep the new parser off the engine/player graph and outside the JSON schema library.
 add_library(noveltea_project_authoring_yaml STATIC yaml_codec.cpp diagnostic_location_index.cpp)
 set_target_properties(noveltea_project_authoring_yaml PROPERTIES POSITION_INDEPENDENT_CODE ON)

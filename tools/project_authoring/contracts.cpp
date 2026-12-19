@@ -1,4 +1,5 @@
 #include "contracts.hpp"
+#include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "yaml_text_projection.hpp"
 #include "embedded_contracts.hpp"
 #include <generated/operations.hpp>
@@ -1289,11 +1290,62 @@ class Validator {
                 for (std::size_t i = 0; i < nodes.size(); ++i) {
                     const auto& node = nodes.at(i);
                     const auto location = base + "/" + std::to_string(i);
-                    if (canvas && node.contains("light"))
-                        issue(errors, location + "/light", "semantic." + id,
-                              "Light requires World3D.");
+                    namespace registry = stage_node_registry;
+                    registry::Counts counts{};
+                    for (unsigned j = 0; j < registry::rules.size(); ++j) {
+                        const auto name = std::string(registry::rules[j].id);
+                        if (node.contains(name)) {
+                            const auto& field = node.at(name);
+                            counts[j] = field.is_array() ? static_cast<unsigned>(field.size()) : 1u;
+                        }
+                    }
+                    using A = registry::Attachment;
+                    if (node.contains("inputRegion"))
+                        ++counts[static_cast<unsigned>(A::inputRegions)];
+                    counts[static_cast<unsigned>(A::visual)] = node.contains("visual") ||
+                                                               node.contains("visualColor") ||
+                                                               node.contains("materialApplication");
+                    counts[static_cast<unsigned>(A::flatten)] =
+                        node.contains("flatten") && node.at("flatten") == true;
+                    const bool billboard = node.contains("transform") &&
+                                           node.at("transform").contains("billboard") &&
+                                           node.at("transform").at("billboard") != "none";
+                    const auto invalid = registry::validate(
+                        counts, canvas, value->contains("space") && !canvas, billboard);
+                    if (!invalid.empty() || (canvas && billboard))
+                        issue(errors, location, "semantic." + id,
+                              "Invalid Stage Node attachment: " + std::string(invalid));
+                    if (node.contains("layoutSurface") && node.contains("mesh")) {
+                        const auto& mesh = node.at("mesh");
+                        unsigned region_count = 0;
+                        bool rectangular = true;
+                        const auto region = [&](const Json& item) {
+                            ++region_count;
+                            const auto shape = item.at("shape").as<std::string>();
+                            rectangular &= (shape == "bounds" || shape == "rect" ||
+                                            shape == "normalized-rect") &&
+                                           !item.contains("polygon") &&
+                                           (!item.contains("hitTolerance") ||
+                                            item.at("hitTolerance").as<double>() == 0);
+                        };
+                        if (node.contains("inputRegion"))
+                            region(node.at("inputRegion"));
+                        if (node.contains("inputRegions"))
+                            for (const auto& item : node.at("inputRegions").array_range())
+                                region(item);
+                        if (mesh.at("primitive").as<std::string>() !=
+                                registry::layout_mesh_primitive ||
+                            mesh.contains("materialApplication") ||
+                            region_count > registry::layout_max_regions || !rectangular)
+                            issue(errors, location + "/layoutSurface", "semantic." + id,
+                                  "Layout Surface requires an un-materialed plane and at most one "
+                                  "rectangular Input Region.");
+                    }
                     if (node.contains("mesh")) {
                         const auto& mesh = node.at("mesh");
+                        if (mesh.contains("materialApplication") && mesh.contains("transparent"))
+                            issue(errors, location + "/mesh/transparent", "semantic." + id,
+                                  "Mesh transparency is controlled by its Material alpha mode.");
                         if (mesh.contains("transparent") && mesh.at("transparent") == true &&
                             mesh.contains("castShadows") && mesh.at("castShadows") == true)
                             issue(errors, location + "/mesh/castShadows", "semantic." + id,
