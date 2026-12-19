@@ -1168,7 +1168,7 @@ export function MotionTrackTimeline({
       <TimelineRange.Provider value={preset ? { start: 0, end: duration, sample: null } : view}>
         <section
           aria-label="Motion Track timeline"
-          className={`${preset ? 'min-h-0 flex-1' : 'max-h-[42%] shrink-0'} overflow-auto border-t text-xs`}
+          className={`${preset ? 'min-h-0 flex-1' : 'h-full min-h-0'} overflow-auto border-t text-xs`}
         >
           {!preset && (
             <FocusedPreviewPlayhead

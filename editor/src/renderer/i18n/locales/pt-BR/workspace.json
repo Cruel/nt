@@ -347,6 +347,19 @@
     "milliseconds": "ms",
     "scrubAria": "Ajustar posição da reprodução de texto"
   },
+  "stageShell": {
+    "toggleTree": "Alternar árvore da cena",
+    "toggleInspector": "Alternar inspetor",
+    "resizeTree": "Redimensionar árvore da cena",
+    "resizeInspector": "Redimensionar inspetor",
+    "resizeTimeline": "Redimensionar linha do tempo",
+    "timeline": "Linha do tempo ({{count}})",
+    "timelineAudition": "Linha do tempo ({{count}}) · Audição",
+    "stageRoot": "Palco: {{label}}",
+    "compositionRoot": "Composição: {{label}}",
+    "snapSettings": "Configurações de encaixe",
+    "shortcuts": "Atalhos da área de visualização"
+  },
   "worldViewport": {
     "transform": "Transformar",
     "groupMoveOnly": "Seleção múltipla Canvas2D: apenas movimento; a ferramenta e a orientação anteriores retornam ao selecionar um único nó.",

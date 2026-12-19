@@ -1,3 +1,20 @@
+import { Group, Panel } from 'react-resizable-panels';
+import { useStageEditorLayout } from './useStageEditorLayout';
+import { PanelResizeSeparator } from '@/components/resize-separator';
+import {
+  MousePointer2,
+  Move,
+  RotateCw,
+  Scaling,
+  Crosshair,
+  Grid3X3,
+  Focus,
+  Maximize,
+  Magnet,
+  PanelLeft,
+  PanelRight,
+} from 'lucide-react';
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import {
   StageNodePickerContext,
   addressFromPath,
@@ -118,11 +135,22 @@ export function StageEditor({
   const rootKind = composition ? 'composition-preview' : 'stage-preview';
   const compositionSpace = composition?.space;
   const compositionTestInputs = composition?.testInputs;
+  const trackCount = stage?.data.motionTracks?.length ?? 0;
   const [edit, setEdit] = useState(true);
+  const [snapSettingsOpen, setSnapSettingsOpen] = useState(false);
   const [audition, setAudition] = useState<{ request: ModelAudition; durationMs: number } | null>(
     null,
   );
   const modelAudition = edit ? undefined : audition?.request;
+  const {
+    shellLayout,
+    timelineLayout,
+    treePanel,
+    inspectorPanel,
+    timelinePanel,
+    timelineCollapsed,
+    setTimelineCollapsed,
+  } = useStageEditorLayout(trackCount, !!modelAudition);
   const layeredAudition = modelAudition && 'layers' in modelAudition ? modelAudition : undefined;
   const inputs = useMemo(
     () =>
@@ -837,201 +865,6 @@ export function StageEditor({
           ) : (
             <span className="text-xs text-muted-foreground">{space}</span>
           )}
-          {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
-            <label className="flex items-center gap-1">
-              {t('lighting.toneMapping')}
-              <select
-                className="rounded bg-background px-1 py-1"
-                disabled={!edit}
-                value={stage.data.toneMapping ?? 'aces'}
-                onChange={(event) => {
-                  if (stage.data.kind !== 'stage') return;
-                  void commitStageToneMapping(
-                    stageId,
-                    stage.data.toneMapping,
-                    event.currentTarget.value as 'aces' | 'reinhard' | 'none',
-                  )
-                    .then((result) =>
-                      setError(
-                        result.ok
-                          ? null
-                          : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
-                      ),
-                    )
-                    .catch((reason: unknown) =>
-                      setError(reason instanceof Error ? reason.message : String(reason)),
-                    );
-                }}
-              >
-                {(['aces', 'reinhard', 'none'] as const).map((mode) => (
-                  <option key={mode} value={mode}>
-                    {t(`lighting.${mode}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {edit && (
-            <>
-              {space === 'world-3d' && (
-                <button
-                  type="button"
-                  aria-pressed={showGrid}
-                  onClick={() => setShowGrid((value) => !value)}
-                  className="rounded px-2 py-1 aria-pressed:bg-accent"
-                >
-                  XZ Grid
-                </button>
-              )}
-              {(['select', 'move', 'rotate', 'scale', 'pivot'] as const)
-                .filter((value) => value !== 'pivot' || rawPivotEligible)
-                .map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    disabled={(canvasGroup && value !== 'move') || (multiple && value === 'pivot')}
-                    title={
-                      canvasGroup && value !== 'move'
-                        ? t('worldViewport.groupMoveOnly')
-                        : multiple && value === 'pivot'
-                          ? t('worldViewport.groupPivotUnavailable')
-                          : undefined
-                    }
-                    aria-pressed={!pivotEnabled && viewportTool === value}
-                    onClick={() => {
-                      if (canvasGroup || (multiple && value === 'pivot')) return;
-                      setTool(value);
-                      setAxis('free');
-                      setPivotEdit(false);
-                    }}
-                    className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
-                  >
-                    {space === 'world-3d' && value === 'select'
-                      ? t('worldViewport.transform')
-                      : value}
-                  </button>
-                ))}
-              <select
-                aria-label="Manipulation orientation"
-                disabled={canvasGroup}
-                value={canvasGroup ? 'world' : orientation}
-                onChange={(event) => setOrientation(event.target.value as typeof orientation)}
-                className="rounded bg-background px-1 py-1"
-              >
-                <option value="world">World</option>
-                <option value="local">Local</option>
-              </select>
-              {space === 'canvas-2d' && (
-                <button
-                  type="button"
-                  aria-pressed={pivotEnabled}
-                  disabled={!pivotEligible}
-                  onClick={() => {
-                    if (tool === 'pivot') setTool('select');
-                    setPivotEdit(!pivotEnabled);
-                  }}
-                  className="rounded px-2 py-1 aria-pressed:bg-accent"
-                >
-                  Pivot Edit
-                </button>
-              )}
-              <select
-                aria-label="Manipulation axis"
-                disabled={multiple}
-                value={multiple ? 'free' : axis}
-                onChange={(event) => setAxis(event.target.value as typeof axis)}
-                className="rounded bg-background px-1 py-1"
-              >
-                <option value="free">{viewportTool === 'rotate' ? 'Z' : 'Free'}</option>
-                {(['x', 'y', 'z'] as const)
-                  .filter((value) =>
-                    space === 'world-3d'
-                      ? selectedHandle?.dimensions !== 2 || value !== 'z'
-                      : viewportTool === 'rotate'
-                        ? value === 'z'
-                        : value !== 'z',
-                  )
-                  .map((value) => (
-                    <option key={value} value={value}>
-                      {value.toUpperCase()}
-                    </option>
-                  ))}
-              </select>
-              <button
-                type="button"
-                aria-pressed={snap.enabled}
-                className="rounded px-2 py-1 aria-pressed:bg-accent"
-                onClick={() =>
-                  setSnapBySpace((previous) => ({
-                    ...previous,
-                    [snapSpace]: {
-                      ...previous[snapSpace],
-                      enabled: !previous[snapSpace].enabled,
-                    },
-                  }))
-                }
-              >
-                Snap
-              </button>
-              {snap.enabled &&
-                (
-                  [
-                    ['moveStep', 'Move snap step'],
-                    ['rotateStepDeg', 'Rotate snap step (degrees)'],
-                    ['scaleStep', 'Scale snap step'],
-                  ] as const
-                ).map(([field, label]) => (
-                  <input
-                    key={field}
-                    type="number"
-                    aria-label={label}
-                    title={label}
-                    className="w-16 rounded bg-background px-1 py-1"
-                    step="any"
-                    value={snap[field]}
-                    onChange={(event) => {
-                      const next = { ...snap, [field]: event.currentTarget.valueAsNumber };
-                      if (isStageViewportSnapConfig(next))
-                        setSnapBySpace((previous) => ({ ...previous, [snapSpace]: next }));
-                    }}
-                  />
-                ))}
-              <button
-                type="button"
-                className="rounded px-2 py-1"
-                title="Frame selection (F)"
-                onClick={() => {
-                  const configuration = configRef.current;
-                  if (lease && configuration)
-                    void lease
-                      .send((controller) => {
-                        controller.sendStageInput({
-                          kind: 'frame',
-                          configurationId: configuration.configurationId,
-                          routeId: configuration.routeId,
-                        });
-                        return Promise.resolve();
-                      })
-                      .catch(() => undefined);
-                }}
-              >
-                Frame
-              </button>
-              <button
-                type="button"
-                className="rounded px-2 py-1"
-                title={space === 'canvas-2d' ? 'Fit reference canvas' : 'Reset workspace camera'}
-                onClick={() => {
-                  if (lease)
-                    void lease
-                      .send((controller) => controller.resetStageWorkspaceCamera())
-                      .catch(() => undefined);
-                }}
-              >
-                Reset view
-              </button>
-            </>
-          )}
           <button
             type="button"
             aria-pressed={edit}
@@ -1053,598 +886,941 @@ export function StageEditor({
           </button>
         </div>
       </header>
-      <div className="flex min-h-0 flex-1">
-        <aside className="w-48 shrink-0 overflow-auto border-r p-2">
-          <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">Layers</h2>
-          {edit && (
-            <SpatialNodeActions
-              collection={collection}
-              recordId={stageId}
-              nodes={stage.data.nodes}
-              stage={stage.data.kind === 'stage' ? stage.data : undefined}
-              selection={
-                selection && !selection.compositionId
-                  ? (JSON.parse(selection.key) as string[])
-                  : null
-              }
-              onSelection={(path) => selectNode(path ? JSON.stringify(path) : undefined)}
-              onError={setError}
-            />
-          )}
-          {layers.map((layer) => (
+      <Group
+        orientation="horizontal"
+        className="min-h-0 flex-1"
+        defaultLayout={shellLayout.defaultLayout}
+        onLayoutChanged={shellLayout.onLayoutChanged}
+      >
+        <Panel
+          id="tree"
+          panelRef={treePanel}
+          defaultSize="240px"
+          minSize="140px"
+          collapsible
+          collapsedSize="0%"
+        >
+          <aside className="h-full overflow-auto p-2">
+            <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">Layers</h2>
             <button
-              key={layer.key}
               type="button"
-              aria-pressed={selectedKeys.includes(layer.key)}
-              className="block w-full truncate rounded py-1 text-left text-xs hover:bg-muted aria-pressed:bg-accent"
-              style={{ paddingLeft: `${4 + layer.depth * 12}px` }}
-              onClick={(event) =>
-                event.shiftKey
-                  ? selectNodes(
-                      selectedKeys.includes(layer.key)
-                        ? selectedKeys.filter((key) => key !== layer.key)
-                        : [...selectedKeys, layer.key],
-                    )
-                  : selectNode(layer.key)
-              }
+              aria-pressed={!selection}
+              className="block w-full truncate rounded px-1 py-1 text-left text-xs aria-pressed:bg-accent"
+              onClick={() => selectNode(undefined)}
             >
-              {layer.node.id}
-              {layer.compositionId ? ' (read-only)' : ''}
+              {t(composition ? 'stageShell.compositionRoot' : 'stageShell.stageRoot', {
+                label: stage.label,
+              })}
             </button>
-          ))}
-        </aside>
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {modelAudition && (
-            <div className="flex items-center justify-between border-b px-3 py-1 text-xs">
-              <span>
-                Audition:{' '}
-                {'clip' in modelAudition ? modelAudition.clip : t('stageModel.auditionLayers')}
-              </span>
-              <button
-                type="button"
-                className="rounded px-2 py-1 hover:bg-accent"
-                onClick={() => setAudition(null)}
-              >
-                {t('stageModel.stopAudition')}
-              </button>
-            </div>
-          )}
-          {!edit &&
-            !layeredAudition &&
-            lease &&
-            residentGeneration &&
-            project &&
-            layers.some(({ node }) => node.controller || node.model) && (
-              <FocusedControllerControls
-                key={`${rootKind}:${stageId}`}
-                lease={lease}
-                generation={residentGeneration}
-                pending={!generation}
-                project={project}
-                contract={activity}
-                timelinePlaying={timelinePlaying}
+            {edit && (
+              <SpatialNodeActions
+                collection={collection}
+                recordId={stageId}
+                nodes={stage.data.nodes}
+                stage={stage.data.kind === 'stage' ? stage.data : undefined}
+                selection={
+                  selection && !selection.compositionId
+                    ? (JSON.parse(selection.key) as string[])
+                    : null
+                }
+                onSelection={(path) => selectNode(path ? JSON.stringify(path) : undefined)}
                 onError={setError}
-                modelOnly={!layers.some(({ node }) => !!node.controller)}
               />
             )}
-          <DerivedPreviewPane
-            ownerTabId={tab.id}
-            previewMode="stage"
-            className="min-h-0 flex-1 bg-zinc-950"
-            root={root}
-            inputs={inputs}
-            onLease={setLease}
-            onFocusedDocumentApplied={handleApplied}
-            prepareOverlayRetirement={prepareOverlayRetirement}
-            onFocusedDocumentFailure={handlePreviewFailure}
-          />
-          <MotionTrackTimeline
-            key={
-              stageId +
-              ':' +
-              (layeredAudition
-                ? JSON.stringify([
-                    layeredAudition.nodePath,
-                    layeredAudition.assetId,
-                    layeredAudition.sourceRevision,
-                  ])
-                : modelAudition
-                  ? JSON.stringify(modelAudition)
-                  : '')
-            }
-            owner={{ collection, id: stageId }}
-            tracks={stage.data.motionTracks ?? []}
-            nodes={stage.data.nodes}
-            inputs={stage.data.kind === 'composition' ? stage.data.inputs : undefined}
-            edit={edit}
-            lease={lease}
-            generation={residentGeneration}
-            previewDurationMs={modelAudition ? audition?.durationMs : undefined}
-            autoPlay={!!modelAudition && !layeredAudition}
-            liveModelAudition={!!layeredAudition}
-            onPlayingChange={setTimelinePlaying}
-            onError={setError}
-          />
-          {edit && (
-            <div className="px-2 py-1 text-xs text-muted-foreground">
-              Q / W / E / R: tools · T: orientation · F: frame · Esc: cancel / clear · Middle-drag:
-              pan · Wheel: zoom
-              {space === 'canvas-2d'
-                ? ' · V: Pivot Edit · Shift+click: toggle selection · Shift+drag: constrain · Alt+resize: symmetric · Drag empty space: marquee · Space+drag: pan'
-                : ''}
-              {space === 'world-3d'
-                ? ' · Alt+click: Model Node · V: Pivot · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
-                : ''}
-              {multiple
-                ? ' · ' +
-                  t(
-                    canvasGroup
-                      ? 'worldViewport.groupMoveOnly'
-                      : 'worldViewport.groupTransformHint',
-                  )
-                : ''}
-            </div>
-          )}
-        </main>
-        <aside
-          className={`${composition ? 'w-64' : 'w-56'} shrink-0 overflow-auto border-l p-3 text-xs`}
-        >
-          <h2 className="mb-2 font-medium">Inspector</h2>
-          {error && (
-            <p role="alert" className="mb-2 text-destructive">
-              {error}
-            </p>
-          )}
-          {!composition && !inlineStageId && (
-            <StageOwnershipPanel stageId={stageId} disabled={!edit} onError={setError} />
-          )}
-          {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
-            <fieldset disabled={!edit} className="mb-3">
-              <SpringWindFields
-                value={stage.data.springWind}
-                onChange={(wind) => {
-                  if (stage.data.kind !== 'stage') return;
-                  void commitStageSpringWind(stageId, stage.data.springWind, wind)
-                    .then((result) =>
-                      setError(
-                        result.ok
-                          ? null
-                          : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
-                      ),
-                    )
-                    .catch((reason: unknown) =>
-                      setError(reason instanceof Error ? reason.message : String(reason)),
-                    );
-                }}
-              />
-            </fieldset>
-          )}
-          {selection ? (
-            <>
-              <div className="mb-2 font-medium">{selection.node.id}</div>
-              {selectedKeys.length > 1 && (
-                <p className="mb-2 text-muted-foreground">{selectedKeys.length} nodes selected</p>
-              )}
-              {selection.compositionId && (
-                <p className="mb-2 text-muted-foreground">
-                  Composition: {selection.compositionId} (read-only)
-                </p>
-              )}
-              {selectedHandle && (
-                <p className="mb-2 text-muted-foreground">
-                  Exposed input: {selectedHandle.name} ({selectedHandle.field}). Viewport edits
-                  write to the mounted Stage input only.
-                </p>
-              )}
-              <dl className="grid grid-cols-[auto_1fr] gap-2">
-                <dt>Position</dt>
-                <dd>
-                  {(readout?.position ?? selection.node.transform?.position ?? [0, 0, 0])
-                    .map((value) => Number(value.toFixed(3)))
-                    .join(', ')}
-                </dd>
-                <dt>Rotation</dt>
-                <dd>
-                  {(readout?.rotationDeg ?? selection.node.transform?.rotationDeg ?? [0, 0, 0])
-                    .map((value) => Number(value.toFixed(3)))
-                    .join(', ')}
-                </dd>
-                <dt>Scale</dt>
-                <dd>
-                  {(readout?.scale ?? selection.node.transform?.scale ?? [1, 1, 1])
-                    .map((value) => Number(value.toFixed(3)))
-                    .join(', ')}
-                </dd>
-                <dt>Pivot</dt>
-                <dd>
-                  {(readout?.pivot ?? selection.node.transform?.pivot ?? [0, 0, 0])
-                    .map((value) => Number(value.toFixed(3)))
-                    .join(', ')}
-                </dd>
-                {boundsReadout && (
-                  <>
-                    <dt>Bounds</dt>
-                    <dd>
-                      {[boundsReadout.x, boundsReadout.y, boundsReadout.width, boundsReadout.height]
-                        .map((value) => Number(value.toFixed(3)))
-                        .join(', ')}
-                    </dd>
-                  </>
-                )}
-                <dt>Pivot</dt>
-                <dd>
-                  {(readout?.pivot ?? selection.node.transform?.pivot ?? [0, 0, 0])
-                    .map((value) => Number(value.toFixed(3)))
-                    .join(', ')}
-                </dd>
-              </dl>
-              {!composition &&
-                edit &&
-                selectedKeys.length === 1 &&
-                !selection.compositionId &&
-                project &&
-                captureStageVisualFocus(project, {
-                  stageId,
-                  nodePath: JSON.parse(selection.key) as string[],
-                }) && (
+            {layers.map((layer) => (
+              <button
+                key={layer.key}
+                type="button"
+                aria-pressed={selectedKeys.includes(layer.key)}
+                className="block w-full truncate rounded py-1 text-left text-xs hover:bg-muted aria-pressed:bg-accent"
+                style={{ paddingLeft: `${4 + layer.depth * 12}px` }}
+                onClick={(event) =>
+                  event.shiftKey
+                    ? selectNodes(
+                        selectedKeys.includes(layer.key)
+                          ? selectedKeys.filter((key) => key !== layer.key)
+                          : [...selectedKeys, layer.key],
+                      )
+                    : selectNode(layer.key)
+                }
+              >
+                {layer.node.id}
+                {layer.compositionId ? ' (read-only)' : ''}
+              </button>
+            ))}
+          </aside>
+        </Panel>
+        <PanelResizeSeparator orientation="horizontal" aria-label={t('stageShell.resizeTree')} />
+        <Panel id="viewport" minSize="180px">
+          <main className="flex h-full min-h-0 min-w-0 flex-col">
+            <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1 text-xs">
+              <button
+                type="button"
+                aria-label={t('stageShell.toggleTree')}
+                title={t('stageShell.toggleTree')}
+                onClick={() =>
+                  treePanel.current?.isCollapsed()
+                    ? treePanel.current.expand()
+                    : treePanel.current?.collapse()
+                }
+              >
+                <PanelLeft size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label={t('stageShell.toggleInspector')}
+                title={t('stageShell.toggleInspector')}
+                onClick={() =>
+                  inspectorPanel.current?.isCollapsed()
+                    ? inspectorPanel.current.expand()
+                    : inspectorPanel.current?.collapse()
+                }
+              >
+                <PanelRight size={16} />
+              </button>
+              {edit && (
+                <>
+                  {space === 'world-3d' && (
+                    <button
+                      type="button"
+                      aria-label="XZ Grid"
+                      title="XZ Grid"
+                      aria-pressed={showGrid}
+                      onClick={() => setShowGrid((value) => !value)}
+                      className="rounded px-2 py-1 aria-pressed:bg-accent"
+                    >
+                      <Grid3X3 size={16} />
+                    </button>
+                  )}
+                  {(['select', 'move', 'rotate', 'scale', 'pivot'] as const)
+                    .filter((value) => value !== 'pivot' || rawPivotEligible)
+                    .map((value) => (
+                      <button
+                        key={value}
+                        aria-label={
+                          space === 'world-3d' && value === 'select'
+                            ? t('worldViewport.transform')
+                            : value
+                        }
+                        type="button"
+                        disabled={
+                          (canvasGroup && value !== 'move') || (multiple && value === 'pivot')
+                        }
+                        title={
+                          canvasGroup && value !== 'move'
+                            ? t('worldViewport.groupMoveOnly')
+                            : multiple && value === 'pivot'
+                              ? t('worldViewport.groupPivotUnavailable')
+                              : undefined
+                        }
+                        aria-pressed={!pivotEnabled && viewportTool === value}
+                        onClick={() => {
+                          if (canvasGroup || (multiple && value === 'pivot')) return;
+                          setTool(value);
+                          setAxis('free');
+                          setPivotEdit(false);
+                        }}
+                        className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
+                      >
+                        {(() => {
+                          const Icon = {
+                            select: MousePointer2,
+                            move: Move,
+                            rotate: RotateCw,
+                            scale: Scaling,
+                            pivot: Crosshair,
+                          }[value];
+                          return <Icon size={16} />;
+                        })()}
+                      </button>
+                    ))}
+                  <select
+                    aria-label="Manipulation orientation"
+                    disabled={canvasGroup}
+                    value={canvasGroup ? 'world' : orientation}
+                    onChange={(event) => setOrientation(event.target.value as typeof orientation)}
+                    className="rounded bg-background px-1 py-1"
+                  >
+                    <option value="world">World</option>
+                    <option value="local">Local</option>
+                  </select>
+                  {space === 'canvas-2d' && (
+                    <button
+                      type="button"
+                      aria-pressed={pivotEnabled}
+                      disabled={!pivotEligible}
+                      onClick={() => {
+                        if (tool === 'pivot') setTool('select');
+                        setPivotEdit(!pivotEnabled);
+                      }}
+                      className="rounded px-2 py-1 aria-pressed:bg-accent"
+                    >
+                      Pivot Edit
+                    </button>
+                  )}
+                  <select
+                    aria-label="Manipulation axis"
+                    disabled={multiple}
+                    value={multiple ? 'free' : axis}
+                    onChange={(event) => setAxis(event.target.value as typeof axis)}
+                    className="rounded bg-background px-1 py-1"
+                  >
+                    <option value="free">{viewportTool === 'rotate' ? 'Z' : 'Free'}</option>
+                    {(['x', 'y', 'z'] as const)
+                      .filter((value) =>
+                        space === 'world-3d'
+                          ? selectedHandle?.dimensions !== 2 || value !== 'z'
+                          : viewportTool === 'rotate'
+                            ? value === 'z'
+                            : value !== 'z',
+                      )
+                      .map((value) => (
+                        <option key={value} value={value}>
+                          {value.toUpperCase()}
+                        </option>
+                      ))}
+                  </select>
                   <button
                     type="button"
-                    className="mt-3 rounded border px-2 py-1"
+                    aria-label="Snap"
+                    title="Snap"
+                    aria-pressed={snap.enabled}
+                    className="rounded px-2 py-1 aria-pressed:bg-accent"
                     onClick={() => {
-                      useHotspotFocusStore.getState().startStageVisual(tab.id, {
-                        stageId,
-                        nodePath: JSON.parse(selection.key) as string[],
-                      });
+                      setSnapSettingsOpen(!snap.enabled);
+                      setSnapBySpace((previous) => ({
+                        ...previous,
+                        [snapSpace]: {
+                          ...previous[snapSpace],
+                          enabled: !previous[snapSpace].enabled,
+                        },
+                      }));
                     }}
                   >
-                    {t('hotspots.focus.editRegions')}
+                    <Magnet size={16} />
                   </button>
-                )}
-              {space === 'world-3d' &&
-                project &&
-                (!selection.compositionId || selection.node.model) && (
-                  <StageNodePickerContext.Provider
-                    value={{ nodes: layers, picking, begin: beginPick, cancel: cancelPick }}
+                  <Popover open={snapSettingsOpen} onOpenChange={setSnapSettingsOpen}>
+                    <PopoverTrigger
+                      aria-label={t('stageShell.snapSettings')}
+                      className="rounded px-1"
+                    >
+                      ▾
+                    </PopoverTrigger>
+                    <PopoverContent side="bottom">
+                      {(
+                        [
+                          ['moveStep', 'Move snap step'],
+                          ['rotateStepDeg', 'Rotate snap step (degrees)'],
+                          ['scaleStep', 'Scale snap step'],
+                        ] as const
+                      ).map(([field, label]) => (
+                        <input
+                          key={field}
+                          type="number"
+                          aria-label={label}
+                          title={label}
+                          className="w-16 rounded bg-background px-1 py-1"
+                          step="any"
+                          value={snap[field]}
+                          onChange={(event) => {
+                            const next = { ...snap, [field]: event.currentTarget.valueAsNumber };
+                            if (isStageViewportSnapConfig(next))
+                              setSnapBySpace((previous) => ({ ...previous, [snapSpace]: next }));
+                          }}
+                        />
+                      ))}
+                    </PopoverContent>
+                  </Popover>
+                  <button
+                    type="button"
+                    className="rounded px-2 py-1"
+                    aria-label="Frame"
+                    title="Frame selection (F)"
+                    onClick={() => {
+                      const configuration = configRef.current;
+                      if (lease && configuration)
+                        void lease
+                          .send((controller) => {
+                            controller.sendStageInput({
+                              kind: 'frame',
+                              configurationId: configuration.configurationId,
+                              routeId: configuration.routeId,
+                            });
+                            return Promise.resolve();
+                          })
+                          .catch(() => undefined);
+                    }}
                   >
-                    <StageModelInspector
-                      key={`model:${selection.key}`}
-                      node={selection.node}
-                      pickedNode={
-                        modelDrill?.key === selection.key &&
-                        modelDrill.revision === proof?.result.revision
-                          ? modelDrill.index
-                          : undefined
-                      }
-                      project={project}
-                      auditionLayers={
-                        layeredAudition &&
-                        JSON.stringify(layeredAudition.nodePath) === selection.key &&
-                        layeredAudition.assetId === selection.node.model?.asset.$ref.id
-                          ? layeredAudition.layers
-                          : undefined
-                      }
-                      onAuditionLayers={
-                        selection.compositionId || selectedKeys.length !== 1
-                          ? undefined
-                          : (layers, assetId, sourceRevision, durationMs) => {
-                              setAudition({
-                                request: {
-                                  nodePath: JSON.parse(selection.key) as string[],
-                                  assetId,
-                                  sourceRevision,
-                                  layers,
-                                },
-                                durationMs,
-                              });
-                              setEdit(false);
-                            }
-                      }
-                      onAudition={
-                        selection.compositionId
-                          ? undefined
-                          : (clip, assetId, sourceRevision, durationMs) => {
-                              setAudition({
-                                request: {
-                                  nodePath: JSON.parse(selection.key) as string[],
-                                  assetId,
-                                  sourceRevision,
-                                  clip,
-                                },
-                                durationMs,
-                              });
-                              setEdit(false);
-                            }
-                      }
-                      disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
-                      transientScrub={
-                        edit && !selection.compositionId && selectedKeys.length === 1
-                          ? transientScrub
-                          : undefined
-                      }
-                      onError={setError}
-                      onCommit={async (model, transform) => {
-                        if (selection.compositionId || !edit) return false;
-                        const result = await commitSpatialNodeField(
-                          collection,
+                    <Focus size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded px-2 py-1"
+                    aria-label="Reset view"
+                    title={
+                      space === 'canvas-2d' ? 'Fit reference canvas' : 'Reset workspace camera'
+                    }
+                    onClick={() => {
+                      if (lease)
+                        void lease
+                          .send((controller) => controller.resetStageWorkspaceCamera())
+                          .catch(() => undefined);
+                    }}
+                  >
+                    <Maximize size={16} />
+                  </button>
+                </>
+              )}
+              {edit && (
+                <Popover>
+                  <PopoverTrigger
+                    aria-label={t('stageShell.shortcuts')}
+                    className="rounded px-2 py-1"
+                  >
+                    ?
+                  </PopoverTrigger>
+                  <PopoverContent side="bottom" className="text-xs">
+                    Q / W / E / R: tools · T: orientation · F: frame · Esc: cancel / clear ·
+                    Middle-drag: pan · Wheel: zoom
+                    {space === 'canvas-2d'
+                      ? ' · V: Pivot Edit · Shift+click: toggle selection · Shift+drag: constrain · Alt+resize: symmetric · Drag empty space: marquee · Space+drag: pan'
+                      : ''}
+                    {space === 'world-3d'
+                      ? ' · Alt+click: Model Node · V: Pivot · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
+                      : ''}
+                    {multiple
+                      ? ' · ' +
+                        t(
+                          canvasGroup
+                            ? 'worldViewport.groupMoveOnly'
+                            : 'worldViewport.groupTransformHint',
+                        )
+                      : ''}
+                  </PopoverContent>
+                </Popover>
+              )}
+            </div>
+            {modelAudition && (
+              <div className="flex items-center justify-between border-b px-3 py-1 text-xs">
+                <span>
+                  Audition:{' '}
+                  {'clip' in modelAudition ? modelAudition.clip : t('stageModel.auditionLayers')}
+                </span>
+                <button
+                  type="button"
+                  className="rounded px-2 py-1 hover:bg-accent"
+                  onClick={() => setAudition(null)}
+                >
+                  {t('stageModel.stopAudition')}
+                </button>
+              </div>
+            )}
+            {!edit &&
+              !layeredAudition &&
+              lease &&
+              residentGeneration &&
+              project &&
+              layers.some(({ node }) => node.controller || node.model) && (
+                <FocusedControllerControls
+                  key={`${rootKind}:${stageId}`}
+                  lease={lease}
+                  generation={residentGeneration}
+                  pending={!generation}
+                  project={project}
+                  contract={activity}
+                  timelinePlaying={timelinePlaying}
+                  onError={setError}
+                  modelOnly={!layers.some(({ node }) => !!node.controller)}
+                />
+              )}
+            <Group
+              orientation="vertical"
+              className="min-h-0 flex-1"
+              defaultLayout={timelineLayout.defaultLayout}
+              onLayoutChanged={timelineLayout.onLayoutChanged}
+            >
+              <Panel id="canvas" minSize="100px">
+                <div className="flex h-full min-h-0 flex-col">
+                  <DerivedPreviewPane
+                    ownerTabId={tab.id}
+                    previewMode="stage"
+                    className="min-h-0 flex-1 bg-zinc-950"
+                    root={root}
+                    inputs={inputs}
+                    onLease={setLease}
+                    onFocusedDocumentApplied={handleApplied}
+                    prepareOverlayRetirement={prepareOverlayRetirement}
+                    onFocusedDocumentFailure={handlePreviewFailure}
+                  />
+                </div>
+              </Panel>
+              <PanelResizeSeparator
+                orientation="vertical"
+                aria-label={t('stageShell.resizeTimeline')}
+              />
+              <Panel
+                id="timeline"
+                panelRef={timelinePanel}
+                collapsible
+                collapsedSize="0%"
+                defaultSize={trackCount || modelAudition ? '30%' : '0%'}
+                minSize="100px"
+                onResize={(size) => setTimelineCollapsed(size.asPercentage === 0)}
+              >
+                <MotionTrackTimeline
+                  key={
+                    stageId +
+                    ':' +
+                    (layeredAudition
+                      ? JSON.stringify([
+                          layeredAudition.nodePath,
+                          layeredAudition.assetId,
+                          layeredAudition.sourceRevision,
+                        ])
+                      : modelAudition
+                        ? JSON.stringify(modelAudition)
+                        : '')
+                  }
+                  owner={{ collection, id: stageId }}
+                  tracks={stage.data.motionTracks ?? []}
+                  nodes={stage.data.nodes}
+                  inputs={stage.data.kind === 'composition' ? stage.data.inputs : undefined}
+                  edit={edit}
+                  lease={lease}
+                  generation={residentGeneration}
+                  previewDurationMs={modelAudition ? audition?.durationMs : undefined}
+                  autoPlay={!!modelAudition && !layeredAudition}
+                  liveModelAudition={!!layeredAudition}
+                  onPlayingChange={setTimelinePlaying}
+                  onError={setError}
+                />
+              </Panel>
+            </Group>
+            <button
+              type="button"
+              className="shrink-0 border-t px-2 py-1 text-left text-xs"
+              aria-expanded={!timelineCollapsed}
+              onClick={() =>
+                timelinePanel.current?.isCollapsed()
+                  ? timelinePanel.current.expand()
+                  : timelinePanel.current?.collapse()
+              }
+            >
+              {t(modelAudition ? 'stageShell.timelineAudition' : 'stageShell.timeline', {
+                count: trackCount,
+              })}
+            </button>
+          </main>
+        </Panel>
+        <PanelResizeSeparator
+          orientation="horizontal"
+          aria-label={t('stageShell.resizeInspector')}
+        />
+        <Panel
+          id="inspector"
+          panelRef={inspectorPanel}
+          defaultSize="320px"
+          minSize="180px"
+          collapsible
+          collapsedSize="0%"
+        >
+          <aside className="h-full overflow-auto p-3 text-xs">
+            <h2 className="mb-2 font-medium">Inspector</h2>
+            {error && (
+              <p role="alert" className="mb-2 text-destructive">
+                {error}
+              </p>
+            )}
+            {!selection && (
+              <>
+                {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
+                  <label className="flex items-center gap-1">
+                    {t('lighting.toneMapping')}
+                    <select
+                      className="rounded bg-background px-1 py-1"
+                      disabled={!edit}
+                      value={stage.data.toneMapping ?? 'aces'}
+                      onChange={(event) => {
+                        if (stage.data.kind !== 'stage') return;
+                        void commitStageToneMapping(
                           stageId,
-                          JSON.parse(selection.key) as string[],
-                          'model',
-                          selection.node.model,
-                          model,
-                          t('stageModel.editCommand'),
-                          transform
-                            ? { before: selection.node.transform, after: transform }
-                            : undefined,
-                        );
-                        if (!result.ok)
-                          setError(result.diagnostics[0]?.message ?? t('stageModel.unavailable'));
-                        return result.ok;
+                          stage.data.toneMapping,
+                          event.currentTarget.value as 'aces' | 'reinhard' | 'none',
+                        )
+                          .then((result) =>
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            ),
+                          )
+                          .catch((reason: unknown) =>
+                            setError(reason instanceof Error ? reason.message : String(reason)),
+                          );
                       }}
-                      onRegion={async (field, value) => {
-                        if (selection.compositionId || !edit) return false;
-                        const result = await commitSpatialNodeField(
-                          collection,
-                          stageId,
-                          JSON.parse(selection.key) as string[],
-                          field,
-                          selection.node[field],
-                          value,
-                          t('stageModel.editCommand'),
-                        );
-                        setError(
-                          result.ok
-                            ? null
-                            : (result.diagnostics[0]?.message ?? t('stageModel.unavailable')),
-                        );
-                        return result.ok;
+                    >
+                      {(['aces', 'reinhard', 'none'] as const).map((mode) => (
+                        <option key={mode} value={mode}>
+                          {t(`lighting.${mode}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {!composition && !inlineStageId && (
+                  <StageOwnershipPanel stageId={stageId} disabled={!edit} onError={setError} />
+                )}
+                {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
+                  <fieldset disabled={!edit} className="mb-3">
+                    <SpringWindFields
+                      value={stage.data.springWind}
+                      onChange={(wind) => {
+                        if (stage.data.kind !== 'stage') return;
+                        void commitStageSpringWind(stageId, stage.data.springWind, wind)
+                          .then((result) =>
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            ),
+                          )
+                          .catch((reason: unknown) =>
+                            setError(reason instanceof Error ? reason.message : String(reason)),
+                          );
                       }}
                     />
-                  </StageNodePickerContext.Provider>
+                  </fieldset>
                 )}
-              {!selection.compositionId && project && (
-                <StageAttachmentInspector
-                  key={`attachments:${selection.key}`}
-                  node={selection.node}
-                  nodePath={JSON.parse(selection.key) as string[]}
-                  roots={stage.data.nodes}
-                  space={space}
-                  project={project}
-                  lightingOnly={!!composition}
-                  disabled={!edit || selectedKeys.length !== 1}
-                  onWorldField={(field, value) => {
-                    const path = JSON.parse(selection.key) as string[];
-                    void commitSpatialNodeField(
-                      collection,
-                      stageId,
-                      path,
-                      field,
-                      selection.node[field],
-                      value,
-                      t('stageAttachments.edit'),
-                    )
-                      .then((result) =>
-                        setError(
-                          result.ok
-                            ? null
-                            : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
-                        ),
-                      )
-                      .catch((reason: unknown) =>
-                        setError(reason instanceof Error ? reason.message : String(reason)),
-                      );
-                  }}
-                  onChange={(change) => {
-                    const path = JSON.parse(selection.key) as string[];
-                    void commitSpatialNodes(
-                      collection,
-                      stageId,
-                      stage.data.nodes,
-                      (nodes) =>
-                        editSpatialChildren(nodes, path.slice(0, -1), (siblings) =>
-                          siblings.map((node) => (node.id === path.at(-1) ? change(node) : node)),
-                        ),
-                      t('stageAttachments.edit'),
-                    )
-                      .then((result) =>
-                        setError(
-                          result.ok
-                            ? null
-                            : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
-                        ),
-                      )
-                      .catch((reason: unknown) =>
-                        setError(reason instanceof Error ? reason.message : String(reason)),
-                      );
-                  }}
-                />
-              )}
-              {!selection.compositionId && project && (
-                <StageControllerInspector
-                  key={`controller:${selection.key}`}
-                  scope={{
-                    saveUnitId: owner!.saveUnitId,
-                    pathParts: [
-                      ...(owner!.inline
-                        ? [
-                            'rooms',
-                            stageId.split(':')[1]!,
-                            'data',
-                            'stages',
-                            '@' + stageId.split(':')[2]!,
-                            'inline',
-                          ]
-                        : owner!.dataPath),
-                      ...(JSON.parse(selection.key) as string[]).flatMap((id, index) => [
-                        index === 0 ? 'nodes' : 'children',
-                        '@' + id,
-                      ]),
-                      'controller',
-                    ],
-                  }}
-                  value={selection.node.controller}
-                  project={project}
-                  allowActivity={
-                    !composition && stageActivityContracts(stage.data.nodes).length === 0
-                  }
-                  disabled={!edit || selectedKeys.length !== 1}
-                  onError={setError}
-                  onCommit={async (controller) => {
-                    const path = JSON.parse(selection.key) as string[];
-                    const result = await commitSpatialController(
-                      collection,
-                      stageId,
-                      path,
-                      selection.node.controller,
-                      controller,
-                      t('stageController.edit'),
-                    );
-                    if (!result.ok)
-                      setError(result.diagnostics[0]?.message ?? t('stageController.invalid'));
-                    return result.ok;
-                  }}
-                />
-              )}
-              {!selection.compositionId && project && (
-                <StageReactiveDriverInspector
-                  key={`reactive:${selection.key}`}
-                  node={selection.node}
-                  project={project}
-                  scope={{
-                    saveUnitId: owner!.saveUnitId,
-                    pathParts: [
-                      ...(owner!.inline
-                        ? [
-                            'rooms',
-                            stageId.split(':')[1]!,
-                            'data',
-                            'stages',
-                            '@' + stageId.split(':')[2]!,
-                            'inline',
-                          ]
-                        : owner!.dataPath),
-                      ...(JSON.parse(selection.key) as string[]).flatMap((id, index) => [
-                        index === 0 ? 'nodes' : 'children',
-                        '@' + id,
-                      ]),
-                      'reactiveDrivers',
-                    ],
-                  }}
-                  disabled={!edit || selectedKeys.length !== 1}
-                  onCommit={async (drivers) => {
-                    try {
-                      const result = await commitSpatialReactiveDrivers(
+              </>
+            )}
+            {selection ? (
+              <>
+                <div className="mb-2 font-medium">{selection.node.id}</div>
+                {selectedKeys.length > 1 && (
+                  <p className="mb-2 text-muted-foreground">{selectedKeys.length} nodes selected</p>
+                )}
+                {selection.compositionId && (
+                  <p className="mb-2 text-muted-foreground">
+                    Composition: {selection.compositionId} (read-only)
+                  </p>
+                )}
+                {selectedHandle && (
+                  <p className="mb-2 text-muted-foreground">
+                    Exposed input: {selectedHandle.name} ({selectedHandle.field}). Viewport edits
+                    write to the mounted Stage input only.
+                  </p>
+                )}
+                <dl className="grid grid-cols-[auto_1fr] gap-2">
+                  <dt>Position</dt>
+                  <dd>
+                    {(readout?.position ?? selection.node.transform?.position ?? [0, 0, 0])
+                      .map((value) => Number(value.toFixed(3)))
+                      .join(', ')}
+                  </dd>
+                  <dt>Rotation</dt>
+                  <dd>
+                    {(readout?.rotationDeg ?? selection.node.transform?.rotationDeg ?? [0, 0, 0])
+                      .map((value) => Number(value.toFixed(3)))
+                      .join(', ')}
+                  </dd>
+                  <dt>Scale</dt>
+                  <dd>
+                    {(readout?.scale ?? selection.node.transform?.scale ?? [1, 1, 1])
+                      .map((value) => Number(value.toFixed(3)))
+                      .join(', ')}
+                  </dd>
+                  {boundsReadout && (
+                    <>
+                      <dt>Bounds</dt>
+                      <dd>
+                        {[
+                          boundsReadout.x,
+                          boundsReadout.y,
+                          boundsReadout.width,
+                          boundsReadout.height,
+                        ]
+                          .map((value) => Number(value.toFixed(3)))
+                          .join(', ')}
+                      </dd>
+                    </>
+                  )}
+                  <dt>Pivot</dt>
+                  <dd>
+                    {(readout?.pivot ?? selection.node.transform?.pivot ?? [0, 0, 0])
+                      .map((value) => Number(value.toFixed(3)))
+                      .join(', ')}
+                  </dd>
+                </dl>
+                {!composition &&
+                  edit &&
+                  selectedKeys.length === 1 &&
+                  !selection.compositionId &&
+                  project &&
+                  captureStageVisualFocus(project, {
+                    stageId,
+                    nodePath: JSON.parse(selection.key) as string[],
+                  }) && (
+                    <button
+                      type="button"
+                      className="mt-3 rounded border px-2 py-1"
+                      onClick={() => {
+                        useHotspotFocusStore.getState().startStageVisual(tab.id, {
+                          stageId,
+                          nodePath: JSON.parse(selection.key) as string[],
+                        });
+                      }}
+                    >
+                      {t('hotspots.focus.editRegions')}
+                    </button>
+                  )}
+                {space === 'world-3d' &&
+                  project &&
+                  (!selection.compositionId || selection.node.model) && (
+                    <StageNodePickerContext.Provider
+                      value={{ nodes: layers, picking, begin: beginPick, cancel: cancelPick }}
+                    >
+                      <StageModelInspector
+                        key={`model:${selection.key}`}
+                        node={selection.node}
+                        pickedNode={
+                          modelDrill?.key === selection.key &&
+                          modelDrill.revision === proof?.result.revision
+                            ? modelDrill.index
+                            : undefined
+                        }
+                        project={project}
+                        auditionLayers={
+                          layeredAudition &&
+                          JSON.stringify(layeredAudition.nodePath) === selection.key &&
+                          layeredAudition.assetId === selection.node.model?.asset.$ref.id
+                            ? layeredAudition.layers
+                            : undefined
+                        }
+                        onAuditionLayers={
+                          selection.compositionId || selectedKeys.length !== 1
+                            ? undefined
+                            : (layers, assetId, sourceRevision, durationMs) => {
+                                setAudition({
+                                  request: {
+                                    nodePath: JSON.parse(selection.key) as string[],
+                                    assetId,
+                                    sourceRevision,
+                                    layers,
+                                  },
+                                  durationMs,
+                                });
+                                setEdit(false);
+                              }
+                        }
+                        onAudition={
+                          selection.compositionId
+                            ? undefined
+                            : (clip, assetId, sourceRevision, durationMs) => {
+                                setAudition({
+                                  request: {
+                                    nodePath: JSON.parse(selection.key) as string[],
+                                    assetId,
+                                    sourceRevision,
+                                    clip,
+                                  },
+                                  durationMs,
+                                });
+                                setEdit(false);
+                              }
+                        }
+                        disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
+                        transientScrub={
+                          edit && !selection.compositionId && selectedKeys.length === 1
+                            ? transientScrub
+                            : undefined
+                        }
+                        onError={setError}
+                        onCommit={async (model, transform) => {
+                          if (selection.compositionId || !edit) return false;
+                          const result = await commitSpatialNodeField(
+                            collection,
+                            stageId,
+                            JSON.parse(selection.key) as string[],
+                            'model',
+                            selection.node.model,
+                            model,
+                            t('stageModel.editCommand'),
+                            transform
+                              ? { before: selection.node.transform, after: transform }
+                              : undefined,
+                          );
+                          if (!result.ok)
+                            setError(result.diagnostics[0]?.message ?? t('stageModel.unavailable'));
+                          return result.ok;
+                        }}
+                        onRegion={async (field, value) => {
+                          if (selection.compositionId || !edit) return false;
+                          const result = await commitSpatialNodeField(
+                            collection,
+                            stageId,
+                            JSON.parse(selection.key) as string[],
+                            field,
+                            selection.node[field],
+                            value,
+                            t('stageModel.editCommand'),
+                          );
+                          setError(
+                            result.ok
+                              ? null
+                              : (result.diagnostics[0]?.message ?? t('stageModel.unavailable')),
+                          );
+                          return result.ok;
+                        }}
+                      />
+                    </StageNodePickerContext.Provider>
+                  )}
+                {!selection.compositionId && project && (
+                  <StageAttachmentInspector
+                    key={`attachments:${selection.key}`}
+                    node={selection.node}
+                    nodePath={JSON.parse(selection.key) as string[]}
+                    roots={stage.data.nodes}
+                    space={space}
+                    project={project}
+                    lightingOnly={!!composition}
+                    disabled={!edit || selectedKeys.length !== 1}
+                    onWorldField={(field, value) => {
+                      const path = JSON.parse(selection.key) as string[];
+                      void commitSpatialNodeField(
                         collection,
                         stageId,
-                        JSON.parse(selection.key) as string[],
-                        selection.node.reactiveDrivers,
-                        drivers,
-                        t('reactiveDrivers.edit'),
-                      );
-                      setError(
-                        result.ok
-                          ? null
-                          : (result.diagnostics[0]?.message ?? t('reactiveDrivers.rejected')),
-                      );
-                      return result.ok;
-                    } catch (reason) {
-                      setError(reason instanceof Error ? reason.message : String(reason));
-                      return false;
-                    }
-                  }}
-                />
-              )}
-              {selection.node.text && project && (
-                <StageTextInspector
-                  key={selection.key}
-                  text={selection.node.text}
-                  project={project}
-                  disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
-                  onError={setError}
-                  onChange={(text) => {
-                    if (!stage || selection.compositionId || !edit) return;
-                    const path = JSON.parse(selection.key) as string[];
-                    void commitSpatialNodes(
-                      collection,
-                      stageId,
-                      stage.data.nodes,
-                      (nodes) =>
-                        editSpatialChildren(nodes, path.slice(0, -1), (siblings) =>
-                          siblings.map((node) =>
-                            node.id === path.at(-1) ? { ...node, text } : node,
+                        path,
+                        field,
+                        selection.node[field],
+                        value,
+                        t('stageAttachments.edit'),
+                      )
+                        .then((result) =>
+                          setError(
+                            result.ok
+                              ? null
+                              : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
                           ),
-                        ),
-                      'Edit Stage Text',
-                    )
-                      .then((result) =>
+                        )
+                        .catch((reason: unknown) =>
+                          setError(reason instanceof Error ? reason.message : String(reason)),
+                        );
+                    }}
+                    onChange={(change) => {
+                      const path = JSON.parse(selection.key) as string[];
+                      void commitSpatialNodes(
+                        collection,
+                        stageId,
+                        stage.data.nodes,
+                        (nodes) =>
+                          editSpatialChildren(nodes, path.slice(0, -1), (siblings) =>
+                            siblings.map((node) => (node.id === path.at(-1) ? change(node) : node)),
+                          ),
+                        t('stageAttachments.edit'),
+                      )
+                        .then((result) =>
+                          setError(
+                            result.ok
+                              ? null
+                              : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                          ),
+                        )
+                        .catch((reason: unknown) =>
+                          setError(reason instanceof Error ? reason.message : String(reason)),
+                        );
+                    }}
+                  />
+                )}
+                {!selection.compositionId && project && (
+                  <StageControllerInspector
+                    key={`controller:${selection.key}`}
+                    scope={{
+                      saveUnitId: owner!.saveUnitId,
+                      pathParts: [
+                        ...(owner!.inline
+                          ? [
+                              'rooms',
+                              stageId.split(':')[1]!,
+                              'data',
+                              'stages',
+                              '@' + stageId.split(':')[2]!,
+                              'inline',
+                            ]
+                          : owner!.dataPath),
+                        ...(JSON.parse(selection.key) as string[]).flatMap((id, index) => [
+                          index === 0 ? 'nodes' : 'children',
+                          '@' + id,
+                        ]),
+                        'controller',
+                      ],
+                    }}
+                    value={selection.node.controller}
+                    project={project}
+                    allowActivity={
+                      !composition && stageActivityContracts(stage.data.nodes).length === 0
+                    }
+                    disabled={!edit || selectedKeys.length !== 1}
+                    onError={setError}
+                    onCommit={async (controller) => {
+                      const path = JSON.parse(selection.key) as string[];
+                      const result = await commitSpatialController(
+                        collection,
+                        stageId,
+                        path,
+                        selection.node.controller,
+                        controller,
+                        t('stageController.edit'),
+                      );
+                      if (!result.ok)
+                        setError(result.diagnostics[0]?.message ?? t('stageController.invalid'));
+                      return result.ok;
+                    }}
+                  />
+                )}
+                {!selection.compositionId && project && (
+                  <StageReactiveDriverInspector
+                    key={`reactive:${selection.key}`}
+                    node={selection.node}
+                    project={project}
+                    scope={{
+                      saveUnitId: owner!.saveUnitId,
+                      pathParts: [
+                        ...(owner!.inline
+                          ? [
+                              'rooms',
+                              stageId.split(':')[1]!,
+                              'data',
+                              'stages',
+                              '@' + stageId.split(':')[2]!,
+                              'inline',
+                            ]
+                          : owner!.dataPath),
+                        ...(JSON.parse(selection.key) as string[]).flatMap((id, index) => [
+                          index === 0 ? 'nodes' : 'children',
+                          '@' + id,
+                        ]),
+                        'reactiveDrivers',
+                      ],
+                    }}
+                    disabled={!edit || selectedKeys.length !== 1}
+                    onCommit={async (drivers) => {
+                      try {
+                        const result = await commitSpatialReactiveDrivers(
+                          collection,
+                          stageId,
+                          JSON.parse(selection.key) as string[],
+                          selection.node.reactiveDrivers,
+                          drivers,
+                          t('reactiveDrivers.edit'),
+                        );
                         setError(
                           result.ok
                             ? null
-                            : (result.diagnostics[0]?.message ?? 'Text edit rejected.'),
-                        ),
+                            : (result.diagnostics[0]?.message ?? t('reactiveDrivers.rejected')),
+                        );
+                        return result.ok;
+                      } catch (reason) {
+                        setError(reason instanceof Error ? reason.message : String(reason));
+                        return false;
+                      }
+                    }}
+                  />
+                )}
+                {selection.node.text && project && (
+                  <StageTextInspector
+                    key={selection.key}
+                    text={selection.node.text}
+                    project={project}
+                    disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
+                    onError={setError}
+                    onChange={(text) => {
+                      if (!stage || selection.compositionId || !edit) return;
+                      const path = JSON.parse(selection.key) as string[];
+                      void commitSpatialNodes(
+                        collection,
+                        stageId,
+                        stage.data.nodes,
+                        (nodes) =>
+                          editSpatialChildren(nodes, path.slice(0, -1), (siblings) =>
+                            siblings.map((node) =>
+                              node.id === path.at(-1) ? { ...node, text } : node,
+                            ),
+                          ),
+                        'Edit Stage Text',
                       )
-                      .catch((reason: unknown) =>
-                        setError(reason instanceof Error ? reason.message : String(reason)),
-                      );
-                  }}
-                />
-              )}
-              {mountedComposition && project && (
-                <div className="mt-4 space-y-3">
-                  <h3 className="font-medium">Composition inputs</h3>
-                  {Object.entries(mountedComposition.data.inputs ?? {}).map(
-                    ([name, declaration]) => (
-                      <div key={name} className="space-y-1">
-                        <CompositionInputControl
-                          key={selection.key + name}
-                          name={name}
-                          declaration={declaration}
-                          value={selection.node.inputs?.[name] ?? declaration.default}
-                          project={project}
-                          disabled={!edit}
-                          onValue={(value) => setMountedInput(name, value)}
-                        />
-                        {mountedHandles
-                          .filter((handle) => handle.name === name)
-                          .map((handle) => (
+                        .then((result) =>
+                          setError(
+                            result.ok
+                              ? null
+                              : (result.diagnostics[0]?.message ?? 'Text edit rejected.'),
+                          ),
+                        )
+                        .catch((reason: unknown) =>
+                          setError(reason instanceof Error ? reason.message : String(reason)),
+                        );
+                    }}
+                  />
+                )}
+                {mountedComposition && project && (
+                  <div className="mt-4 space-y-3">
+                    <h3 className="font-medium">Composition inputs</h3>
+                    {Object.entries(mountedComposition.data.inputs ?? {}).map(
+                      ([name, declaration]) => (
+                        <div key={name} className="space-y-1">
+                          <CompositionInputControl
+                            key={selection.key + name}
+                            name={name}
+                            declaration={declaration}
+                            value={selection.node.inputs?.[name] ?? declaration.default}
+                            project={project}
+                            disabled={!edit}
+                            onValue={(value) => setMountedInput(name, value)}
+                          />
+                          {mountedHandles
+                            .filter((handle) => handle.name === name)
+                            .map((handle) => (
+                              <button
+                                key={handle.name}
+                                type="button"
+                                disabled={!edit}
+                                className="block text-muted-foreground"
+                                onClick={() => {
+                                  setTool(handleTool(handle.field));
+                                  setAxis('free');
+                                  selectNode(JSON.stringify(handle.nodePath));
+                                }}
+                              >
+                                Edit {declaration.label ?? name} in viewport
+                              </button>
+                            ))}
+                          {Object.hasOwn(selection.node.inputs ?? {}, name) && (
                             <button
-                              key={handle.name}
                               type="button"
                               disabled={!edit}
-                              className="block text-muted-foreground"
-                              onClick={() => {
-                                setTool(handleTool(handle.field));
-                                setAxis('free');
-                                selectNode(JSON.stringify(handle.nodePath));
-                              }}
+                              className="text-muted-foreground"
+                              onClick={() => setMountedInput(name, undefined)}
                             >
-                              Edit {declaration.label ?? name} in viewport
+                              Reset {declaration.label ?? name}
                             </button>
-                          ))}
-                        {Object.hasOwn(selection.node.inputs ?? {}, name) && (
-                          <button
-                            type="button"
-                            disabled={!edit}
-                            className="text-muted-foreground"
-                            onClick={() => setMountedInput(name, undefined)}
-                          >
-                            Reset {declaration.label ?? name}
-                          </button>
-                        )}
-                      </div>
-                    ),
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="text-muted-foreground">Select a node in Layers.</p>
-          )}
-          {composition?.inspector(
-            selection && !selection.compositionId ? (JSON.parse(selection.key) as string[]) : null,
-            setError,
-          )}
-        </aside>
-      </div>
+                          )}
+                        </div>
+                      ),
+                    )}
+                  </div>
+                )}
+              </>
+            ) : null}
+            {composition?.inspector(
+              selection && !selection.compositionId
+                ? (JSON.parse(selection.key) as string[])
+                : null,
+              setError,
+            )}
+          </aside>
+        </Panel>
+      </Group>
     </div>
   );
 }

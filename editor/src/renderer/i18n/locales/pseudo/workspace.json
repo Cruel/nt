@@ -347,6 +347,19 @@
     "milliseconds": "⟦ms⟧",
     "scrubAria": "⟦Scrub text playback⟧"
   },
+  "stageShell": {
+    "toggleTree": "[Toggle scene tree]",
+    "toggleInspector": "[Toggle inspector]",
+    "resizeTree": "[Resize scene tree]",
+    "resizeInspector": "[Resize inspector]",
+    "resizeTimeline": "[Resize timeline]",
+    "timeline": "[Timeline ({{count}})]",
+    "timelineAudition": "[Timeline ({{count}}) · Audition]",
+    "stageRoot": "[Stage: {{label}}]",
+    "compositionRoot": "[Composition: {{label}}]",
+    "snapSettings": "[Snap settings]",
+    "shortcuts": "[Viewport shortcuts]"
+  },
   "worldViewport": {
     "transform": "⟦Transform⟧",
     "groupMoveOnly": "⟦Canvas2D multiple selection: Move only; previous tool and orientation restore on single selection.⟧",

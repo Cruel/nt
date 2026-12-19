@@ -152,6 +152,46 @@ const tab = {
 };
 
 describe('Stage editor viewport command boundary', () => {
+  it('restores a saved collapsed Timeline on mount even with existing tracks', () => {
+    const key = 'react-resizable-panels:stage-editor-timeline-v1';
+    const previous = localStorage.getItem(key);
+    localStorage.setItem(key, JSON.stringify({ canvas: 100, timeline: 0 }));
+    try {
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: {
+          kind: 'stage',
+          space: 'canvas-2d',
+          nodes: [],
+          motionTracks: [
+            {
+              id: 'drift',
+              durationMs: 100,
+              root: {
+                type: 'keyframes',
+                durationMs: 100,
+                target: 'self',
+                property: 'position',
+                frames: [{ timeMs: 0, value: [0, 0, 0] }],
+              },
+            },
+          ],
+        },
+      };
+      admitNativeRendererCommandFixture(project);
+      const view = render(<StageEditor tab={tab} />);
+      expect(screen.getByRole('button', { name: 'Timeline (1)' })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+      view.unmount();
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
   it('preserves Mesh application overrides on Engine3D Material changes and isolates shadow edits', async () => {
     const project = createAuthoringProject();
     for (const id of ['first', 'second']) {
@@ -203,6 +243,10 @@ describe('Stage editor viewport command boundary', () => {
     const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data;
     fireEvent.change(screen.getByLabelText('Tone mapping'), { target: { value: 'reinhard' } });
     await waitFor(() => expect(read().toneMapping).toBe('reinhard'));
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    expect(screen.queryByLabelText('Tone mapping')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Stage: Hall' }));
+    expect(screen.getByLabelText('Tone mapping')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
     fireEvent.change(screen.getByLabelText('Light kind'), { target: { value: 'spot' } });
     await waitFor(() => expect(read().nodes[0]?.light?.kind).toBe('spot'));
@@ -2516,7 +2560,9 @@ describe('Stage editor viewport command boundary', () => {
         scaleStep: 0.1,
       }),
     );
-    fireEvent.change(screen.getByLabelText('Move snap step'), { target: { value: '16' } });
+    if (!screen.queryByLabelText('Move snap step'))
+      fireEvent.click(screen.getByRole('button', { name: 'Snap settings' }));
+    fireEvent.change(await screen.findByLabelText('Move snap step'), { target: { value: '16' } });
     await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.snap?.moveStep).toBe(16));
     fireEvent.change(screen.getByLabelText('Move snap step'), { target: { value: '-1' } });
     expect(host.configure.mock.calls.at(-1)?.[0]?.snap?.moveStep).toBe(16);

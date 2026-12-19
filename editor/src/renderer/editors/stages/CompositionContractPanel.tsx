@@ -376,163 +376,170 @@ export function CompositionContractPanel({
   return (
     <details className="space-y-2 border-b pb-3">
       <summary className="cursor-pointer text-xs font-medium">
-        Composition Contract{draft ? ' · draft' : ''}
+        {selection ? 'Node bindings' : 'Composition Contract'}
+        {draft ? ' · draft' : ''}
       </summary>
       <fieldset disabled={busy} className="space-y-3">
-        <h3 className="text-xs font-semibold">Input declarations</h3>
-        <div className="flex gap-1">
-          <input
-            aria-label="New input name"
-            className={fieldClass}
-            value={inputName}
-            onChange={(event) => setInputName(event.currentTarget.value)}
-          />
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={!validName(inputName) || Object.hasOwn(next.inputs ?? {}, inputName)}
-            onClick={() => {
-              update({
-                ...next,
-                inputs: { ...next.inputs, [inputName]: { type: 'boolean', default: false } },
-              });
-              setInputName('');
-            }}
-          >
-            Add input
-          </button>
-        </div>
-        {Object.entries(next.inputs ?? {}).map(([name, input]) => (
-          <details key={name} className="space-y-2 rounded border p-2">
-            <summary className="cursor-pointer text-xs">
-              {name} · {input.type}
-            </summary>
-            <InputDeclarationFields
-              name={name}
-              input={input}
-              data={next}
-              project={project}
-              onValue={(value) => update({ ...next, inputs: { ...next.inputs, [name]: value } })}
-            />
-            <button
-              type="button"
-              className={buttonClass}
-              onClick={() => {
-                const inputs = { ...next.inputs };
-                delete inputs[name];
-                update({ ...next, inputs });
-              }}
-            >
-              Remove {name}
-            </button>
-          </details>
-        ))}
-        <h3 className="text-xs font-semibold">Signals</h3>
-        <div className="flex gap-1">
-          <input
-            aria-label="New signal name"
-            className={fieldClass}
-            value={signalName}
-            onChange={(event) => setSignalName(event.currentTarget.value)}
-          />
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={!validName(signalName) || Object.hasOwn(next.signals ?? {}, signalName)}
-            onClick={() => {
-              update({ ...next, signals: { ...next.signals, [signalName]: {} } });
-              setActiveSignal(signalName);
-              setSignalName('');
-            }}
-          >
-            Add signal
-          </button>
-        </div>
-        <select
-          aria-label="Signal declaration"
-          className={fieldClass}
-          value={activeSignal}
-          onChange={(event) => setActiveSignal(event.currentTarget.value)}
-        >
-          <option value="">Select signal</option>
-          {Object.keys(next.signals ?? {}).map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-        {activeSignal && next.signals?.[activeSignal] && (
+        {!selection && (
           <>
+            <h3 className="text-xs font-semibold">Input declarations</h3>
             <div className="flex gap-1">
               <input
-                aria-label="New signal field name"
+                aria-label="New input name"
                 className={fieldClass}
-                value={fieldName}
-                onChange={(event) => setFieldName(event.currentTarget.value)}
+                value={inputName}
+                onChange={(event) => setInputName(event.currentTarget.value)}
               />
               <button
                 type="button"
                 className={buttonClass}
-                disabled={
-                  !validName(fieldName) || Object.hasOwn(next.signals[activeSignal]!, fieldName)
-                }
+                disabled={!validName(inputName) || Object.hasOwn(next.inputs ?? {}, inputName)}
                 onClick={() => {
                   update({
                     ...next,
-                    signals: {
-                      ...next.signals,
-                      [activeSignal]: {
-                        ...next.signals?.[activeSignal],
-                        [fieldName]: { type: 'boolean' },
-                      },
-                    },
+                    inputs: { ...next.inputs, [inputName]: { type: 'boolean', default: false } },
                   });
-                  setFieldName('');
+                  setInputName('');
                 }}
               >
-                Add field
+                Add input
               </button>
             </div>
-            {Object.entries(next.signals[activeSignal]!).map(([name, type]) => (
-              <div key={name} className="space-y-1">
-                <span className="text-xs">{name}</span>
-                <TypeFields
-                  label={name + ' signal type'}
+            {Object.entries(next.inputs ?? {}).map(([name, input]) => (
+              <details key={name} className="space-y-2 rounded border p-2">
+                <summary className="cursor-pointer text-xs">
+                  {name} · {input.type}
+                </summary>
+                <InputDeclarationFields
+                  name={name}
+                  input={input}
+                  data={next}
                   project={project}
-                  value={type}
                   onValue={(value) =>
-                    update({
-                      ...next,
-                      signals: {
-                        ...next.signals,
-                        [activeSignal]: { ...next.signals?.[activeSignal], [name]: value },
-                      },
-                    })
+                    update({ ...next, inputs: { ...next.inputs, [name]: value } })
                   }
                 />
                 <button
                   type="button"
                   className={buttonClass}
                   onClick={() => {
-                    const fields = { ...next.signals?.[activeSignal] };
-                    delete fields[name];
-                    update({ ...next, signals: { ...next.signals, [activeSignal]: fields } });
+                    const inputs = { ...next.inputs };
+                    delete inputs[name];
+                    update({ ...next, inputs });
                   }}
                 >
-                  Remove field {name}
+                  Remove {name}
                 </button>
-              </div>
+              </details>
             ))}
-            <button
-              type="button"
-              className={buttonClass}
-              onClick={() => {
-                const signals = { ...next.signals };
-                delete signals[activeSignal];
-                update({ ...next, signals });
-                setActiveSignal('');
-              }}
+            <h3 className="text-xs font-semibold">Signals</h3>
+            <div className="flex gap-1">
+              <input
+                aria-label="New signal name"
+                className={fieldClass}
+                value={signalName}
+                onChange={(event) => setSignalName(event.currentTarget.value)}
+              />
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={!validName(signalName) || Object.hasOwn(next.signals ?? {}, signalName)}
+                onClick={() => {
+                  update({ ...next, signals: { ...next.signals, [signalName]: {} } });
+                  setActiveSignal(signalName);
+                  setSignalName('');
+                }}
+              >
+                Add signal
+              </button>
+            </div>
+            <select
+              aria-label="Signal declaration"
+              className={fieldClass}
+              value={activeSignal}
+              onChange={(event) => setActiveSignal(event.currentTarget.value)}
             >
-              Remove signal {activeSignal}
-            </button>
+              <option value="">Select signal</option>
+              {Object.keys(next.signals ?? {}).map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+            {activeSignal && next.signals?.[activeSignal] && (
+              <>
+                <div className="flex gap-1">
+                  <input
+                    aria-label="New signal field name"
+                    className={fieldClass}
+                    value={fieldName}
+                    onChange={(event) => setFieldName(event.currentTarget.value)}
+                  />
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    disabled={
+                      !validName(fieldName) || Object.hasOwn(next.signals[activeSignal]!, fieldName)
+                    }
+                    onClick={() => {
+                      update({
+                        ...next,
+                        signals: {
+                          ...next.signals,
+                          [activeSignal]: {
+                            ...next.signals?.[activeSignal],
+                            [fieldName]: { type: 'boolean' },
+                          },
+                        },
+                      });
+                      setFieldName('');
+                    }}
+                  >
+                    Add field
+                  </button>
+                </div>
+                {Object.entries(next.signals[activeSignal]!).map(([name, type]) => (
+                  <div key={name} className="space-y-1">
+                    <span className="text-xs">{name}</span>
+                    <TypeFields
+                      label={name + ' signal type'}
+                      project={project}
+                      value={type}
+                      onValue={(value) =>
+                        update({
+                          ...next,
+                          signals: {
+                            ...next.signals,
+                            [activeSignal]: { ...next.signals?.[activeSignal], [name]: value },
+                          },
+                        })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className={buttonClass}
+                      onClick={() => {
+                        const fields = { ...next.signals?.[activeSignal] };
+                        delete fields[name];
+                        update({ ...next, signals: { ...next.signals, [activeSignal]: fields } });
+                      }}
+                    >
+                      Remove field {name}
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={() => {
+                    const signals = { ...next.signals };
+                    delete signals[activeSignal];
+                    update({ ...next, signals });
+                    setActiveSignal('');
+                  }}
+                >
+                  Remove signal {activeSignal}
+                </button>
+              </>
+            )}
           </>
         )}
         {selected && (

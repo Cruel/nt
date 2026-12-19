@@ -48,33 +48,36 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
               selection={selection}
               onError={onError}
             />
-            <h2 className="text-xs font-medium">Test inputs</h2>
-            {Object.entries(record.data.inputs ?? {}).map(([name, declaration]) => (
-              <div key={name} className="space-y-1">
-                <CompositionInputControl
-                  name={name}
-                  declaration={declaration}
-                  value={effectiveTestInputs[name] ?? declaration.default}
-                  project={project}
-                  onValue={(value) => setTestInputs((previous) => ({ ...previous, [name]: value }))}
-                />
-                {Object.hasOwn(testInputs, name) && (
-                  <button
-                    type="button"
-                    className="text-xs text-muted-foreground"
-                    onClick={() =>
-                      setTestInputs((previous) => {
-                        const next = { ...previous };
-                        delete next[name];
-                        return next;
-                      })
+            {!selection && <h2 className="text-xs font-medium">Test inputs</h2>}
+            {!selection &&
+              Object.entries(record.data.inputs ?? {}).map(([name, declaration]) => (
+                <div key={name} className="space-y-1">
+                  <CompositionInputControl
+                    name={name}
+                    declaration={declaration}
+                    value={effectiveTestInputs[name] ?? declaration.default}
+                    project={project}
+                    onValue={(value) =>
+                      setTestInputs((previous) => ({ ...previous, [name]: value }))
                     }
-                  >
-                    Reset {declaration.label ?? name}
-                  </button>
-                )}
-              </div>
-            ))}
+                  />
+                  {Object.hasOwn(testInputs, name) && (
+                    <button
+                      type="button"
+                      className="text-xs text-muted-foreground"
+                      onClick={() =>
+                        setTestInputs((previous) => {
+                          const next = { ...previous };
+                          delete next[name];
+                          return next;
+                        })
+                      }
+                    >
+                      Reset {declaration.label ?? name}
+                    </button>
+                  )}
+                </div>
+              ))}
           </div>
         ),
       }}

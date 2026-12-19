@@ -447,7 +447,6 @@ data:
     admitNativeRendererCommandFixture(project);
     render(<CompositionEditor tab={tab} />);
     fireEvent.click(screen.getByText('Composition Contract'));
-    fireEvent.click(screen.getByRole('button', { name: 'root' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'New input name' }), {
       target: { value: 'offset' },
     });
@@ -463,6 +462,8 @@ data:
     const value = screen.getByRole('textbox', { name: 'offset default' });
     fireEvent.change(value, { target: { value: '4, 8' } });
     fireEvent.blur(value);
+    fireEvent.click(screen.getByRole('button', { name: 'root' }));
+    expect(screen.queryByRole('textbox', { name: 'New input name' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
       target: { value: 'offset' },
     });
@@ -470,8 +471,9 @@ data:
       target: { value: 'transform.position' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
-    expect(handle).toBeEnabled();
-    fireEvent.click(handle);
+    fireEvent.click(screen.getByRole('button', { name: 'Composition: Panel' }));
+    expect(screen.getByRole('checkbox', { name: 'offset viewport handle' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'offset viewport handle' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'New signal name' }), {
       target: { value: 'clicked' },
     });
@@ -483,6 +485,7 @@ data:
     fireEvent.change(screen.getByRole('combobox', { name: 'point signal type' }), {
       target: { value: 'vec2' },
     });
+    fireEvent.click(screen.getByRole('button', { name: 'root' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Emitted signal' }), {
       target: { value: 'clicked' },
     });
@@ -594,7 +597,6 @@ data:
     admitNativeRendererCommandFixture(project);
     render(<CompositionEditor tab={tab} />);
     fireEvent.click(screen.getByText('Composition Contract'));
-    fireEvent.click(screen.getByRole('button', { name: 'caption' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'New input name' }), {
       target: { value: 'appearance' },
     });
@@ -607,6 +609,7 @@ data:
     fireEvent.change(screen.getByRole('combobox', { name: 'appearance default' }), {
       target: { value: 'normal' },
     });
+    fireEvent.click(screen.getByRole('button', { name: 'caption' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
       target: { value: 'appearance' },
     });
@@ -627,6 +630,7 @@ data:
     expect(
       useProjectStore.getState().admittedProject?.compositions.panel?.data.nodes[0]?.bindings,
     ).toEqual({ 'text.style': 'appearance' });
+    fireEvent.click(screen.getByRole('button', { name: 'Composition: Panel' }));
     const input = screen.getByRole('combobox', { name: 'appearance' });
     expect(
       Array.from((input as HTMLSelectElement).options, (option) => option.value),
