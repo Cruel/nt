@@ -1,5 +1,6 @@
 import { HotkeysProvider } from '@tanstack/react-hotkeys';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useEffect } from 'react';
 import { StageEditor } from '@/editors/stages/StageEditor';
@@ -1022,14 +1023,18 @@ describe('Stage editor viewport command boundary', () => {
       expect(read().model?.nodeOverrides?.Door?.position).toEqual([1, 0, 0]);
       await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
       expect(read().model?.nodeOverrides?.Door?.position).toEqual([3, 0, 0]);
-      fireEvent.click(screen.getByText('Texture overrides'));
-      await waitFor(() => expect(screen.getByLabelText('Alpha mode')).toBeEnabled());
-      fireEvent.change(screen.getByLabelText('Alpha mode'), { target: { value: 'mask' } });
+      const user = userEvent.setup({ delay: null });
+      fireEvent.click(screen.getByRole('button', { name: /Materials & Node Overrides/i }));
+      const chooseCombo = async (label: string, option: string | RegExp) => {
+        await waitFor(() => expect(screen.getByRole('combobox', { name: label })).toBeEnabled());
+        fireEvent.click(screen.getByRole('combobox', { name: label }));
+        await user.click(await screen.findByRole('option', { name: option }));
+      };
+      await chooseCombo('Alpha mode', 'Mask');
       await waitFor(() =>
         expect(read().model?.materialOverrides?.Wood).toEqual({ alphaMode: 'mask' }),
       );
-      await waitFor(() => expect(screen.getByLabelText('Alpha mode')).toBeEnabled());
-      fireEvent.change(screen.getByLabelText('Alpha mode'), { target: { value: '' } });
+      await chooseCombo('Alpha mode', /Inherit/);
       await waitFor(() => expect(read().model?.materialOverrides).toBeUndefined());
       await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
       expect(read().model?.materialOverrides?.Wood).toEqual({ alphaMode: 'mask' });
@@ -1041,8 +1046,7 @@ describe('Stage editor viewport command boundary', () => {
           samplers: { s_noise: { type: 'texture2d', stage: 6, binding: null } },
         },
       };
-      await waitFor(() => expect(screen.getByLabelText('Material')).toBeEnabled());
-      fireEvent.change(screen.getByLabelText('Material'), { target: { value: 'wood' } });
+      await chooseCombo('Material', 'Wood Material');
       await waitFor(() =>
         expect(read().model?.materialOverrides?.Wood?.material?.$ref.id).toBe('wood'),
       );
@@ -1069,8 +1073,7 @@ describe('Stage editor viewport command boundary', () => {
           source: { $ref: { collection: 'assets', id: 'paint' } },
         }),
       );
-      await waitFor(() => expect(screen.getByLabelText('Material')).toBeEnabled());
-      fireEvent.change(screen.getByLabelText('Material'), { target: { value: '' } });
+      await chooseCombo('Material', /Inherit/);
       await waitFor(() =>
         expect(read().model?.materialOverrides?.Wood).toEqual({ alphaMode: 'mask' }),
       );
@@ -1201,16 +1204,23 @@ describe('Stage editor viewport command boundary', () => {
       const read = () =>
         useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.model!;
       const initial = structuredClone(read());
-      const choose = async (label: string, value: string) => {
-        await waitFor(() => expect(screen.getByLabelText(label)).toBeEnabled());
-        fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      const user = userEvent.setup({ delay: null });
+      const choose = async (
+        label: string,
+        option: string | RegExp,
+        scope: Pick<typeof screen, 'getByRole'> = screen,
+      ) => {
+        await waitFor(() => expect(scope.getByRole('combobox', { name: label })).toBeEnabled());
+        fireEvent.click(scope.getByRole('combobox', { name: label }));
+        await user.click(await screen.findByRole('option', { name: option }));
       };
-      await choose('Add morph', 'smile');
+      await choose('Add morph', 'smile · Smile');
       await waitFor(() => expect(read().morphWeights).toEqual({ smile: 0 }));
       await waitFor(() => expect(screen.getByLabelText('smile')).toBeEnabled());
       fireEvent.change(screen.getByLabelText('smile'), { target: { value: '0.75' } });
       fireEvent.blur(screen.getByLabelText('smile'));
       await waitFor(() => expect(read().morphWeights).toEqual({ smile: 0.75 }));
+      fireEvent.click(screen.getByRole('button', { name: /Materials & Node Overrides/i }));
       await choose('Add visibility override', 'Head');
       await waitFor(() => expect(read().nodeVisibility).toEqual({ Head: false }));
       await choose('Add initial clip', 'Idle');
@@ -1220,8 +1230,7 @@ describe('Stage editor viewport command boundary', () => {
         expect(read().clips).toEqual([{ clip: 'Idle' }, { clip: 'Face', layer: 1 }]),
       );
       const face = within(screen.getByRole('group', { name: 'Face' }));
-      await waitFor(() => expect(face.getByLabelText('Blend mode')).toBeEnabled());
-      fireEvent.change(face.getByLabelText('Blend mode'), { target: { value: 'additive' } });
+      await choose('Blend mode', 'additive', face);
       await waitFor(() => expect(read().clips?.[1]?.mode).toBe('additive'));
       const final = structuredClone(read());
       for (let i = 0; i < 6; i++)
@@ -1254,7 +1263,7 @@ describe('Stage editor viewport command boundary', () => {
           modelAudition: { layers: [{ clip: 'Idle' }, { clip: 'Face', fadeMs: 250 }] },
         }),
       );
-      fireEvent.change(auditionFace.getByLabelText('Clips'), { target: { value: 'Idle' } });
+      await choose('Clips', 'Idle', auditionFace);
       await waitFor(() =>
         expect(host.inputs).toMatchObject({
           modelAudition: { layers: [{ clip: 'Idle' }, { clip: 'Idle', fadeMs: 250, layer: 1 }] },
@@ -1284,10 +1293,9 @@ describe('Stage editor viewport command boundary', () => {
       host.deferApply = false;
       act(() => host.publish!());
       await waitFor(() => expect(host.sample.mock.calls.at(-1)?.[2]).toBe(250));
-      fireEvent.click(screen.getByText('Gaze and inverse kinematics'));
+      fireEvent.click(screen.getByRole('button', { name: /Humanoid \(Gaze \/ IK \/ Spring\)/i }));
       const gaze = within(screen.getByRole('group', { name: 'Authoritative gaze' }));
-      await waitFor(() => expect(gaze.getByLabelText('Target')).toBeEnabled());
-      fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'stageNode' } });
+      await choose('Target', 'Stage Node', gaze);
       fireEvent.click(gaze.getByRole('button', { name: 'Pick node in viewport' }));
       await waitFor(() =>
         expect(host.configure.mock.lastCall?.[0]).toMatchObject({
@@ -1335,7 +1343,7 @@ describe('Stage editor viewport command boundary', () => {
         'aria-pressed',
         'true',
       );
-      fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'activeCamera' } });
+      await choose('Target', 'Active camera', gaze);
       await waitFor(() => expect(read().gaze).toEqual({ kind: 'activeCamera' }));
       await waitFor(() => expect(screen.getByRole('button', { name: 'Add chain' })).toBeEnabled());
       fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
@@ -1354,13 +1362,9 @@ describe('Stage editor viewport command boundary', () => {
       await waitFor(() => expect(read().gaze).toMatchObject({ smoothMs: 200 }));
 
       await waitFor(() =>
-        expect(
-          within(screen.getByLabelText('Add external VRMA clip')).getByRole('option', {
-            name: 'Dance · Dance',
-          }),
-        ).toBeInTheDocument(),
+        expect(screen.getByRole('combobox', { name: 'Add external VRMA clip' })).toBeEnabled(),
       );
-      await choose('Add external VRMA clip', JSON.stringify({ assetId: 'dance', clip: 'Dance' }));
+      await choose('Add external VRMA clip', 'Dance · Dance');
       await waitFor(() =>
         expect(read().clips?.at(-1)).toMatchObject({
           clip: 'Dance',
@@ -1369,16 +1373,16 @@ describe('Stage editor viewport command boundary', () => {
         }),
       );
       const humanoid = structuredClone(read());
-      for (let i = 0; i < 7; i++)
+      for (let i = 0; i < 8; i++)
         await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
       expect(read()).toEqual(final);
-      for (let i = 0; i < 7; i++)
+      for (let i = 0; i < 8; i++)
         await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
       expect(read()).toEqual(humanoid);
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
     }
-  });
+  }, 15_000);
 
   it('attaches a Model and promotes its root transform as one undoable command', async () => {
     const project = createAuthoringProject();
@@ -1446,11 +1450,13 @@ describe('Stage editor viewport command boundary', () => {
       fireEvent.click(await screen.findByRole('button', { name: /Cabinet/i }));
       const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
       await waitFor(() => expect(read().model?.asset.$ref.id).toBe('cabinet'));
-      await waitFor(() => expect(screen.getByLabelText('Root transform ownership')).toBeEnabled());
+      const user = userEvent.setup({ delay: null });
+      await waitFor(() =>
+        expect(screen.getByRole('combobox', { name: 'Root transform ownership' })).toBeEnabled(),
+      );
       const entries = useCommandStore.getState().history.entries.length;
-      fireEvent.change(screen.getByLabelText('Root transform ownership'), {
-        target: { value: 'stage-owned' },
-      });
+      fireEvent.click(screen.getByRole('combobox', { name: 'Root transform ownership' }));
+      await user.click(await screen.findByRole('option', { name: 'stage-owned' }));
       await waitFor(() => expect(read().model?.rootTransformMode).toBe('stage-owned'));
       expect(read().transform?.position).toEqual([3, 5, 7]);
       expect(useCommandStore.getState().history.entries).toHaveLength(entries + 1);
@@ -2969,6 +2975,124 @@ describe('Stage editor viewport command boundary', () => {
       fireEvent.pointerUp(smileSlider);
       await waitFor(() => expect(host.transientClear).toHaveBeenCalledTimes(1));
       expect(read().morphWeights).toEqual({ smile: 0.2 });
+    } finally {
+      Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
+    }
+  });
+
+  it('organizes StageModelInspector into collapsible subsections, commits Shadows toggles, and auto-expands overrides on Alt+click node drilling', async () => {
+    const project = createAuthoringProject({ id: 'native-command', name: 'Model subsections' });
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero VRM',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/hero.vrm' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
+          {
+            id: 'avatar',
+            model: { asset: { $ref: { collection: 'assets', id: 'hero' } } },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async () => ({
+        ok: true,
+        diagnostics: [],
+        model: {
+          sourceRevision: 'sha256:' + 'a'.repeat(64),
+          animationOnly: false,
+          defaultScene: 0,
+          scenes: [{ name: 'Main', roots: [0] }],
+          nodes: [
+            {
+              name: 'Head',
+              children: [],
+              mesh: 0,
+              textureMaterials: [],
+              camera: null,
+              decomposable: true,
+            },
+          ],
+          meshes: [{ morphTargets: [] }],
+          skins: [],
+          clips: [],
+          cameras: [],
+          materials: [],
+          images: [],
+          dependencies: [],
+          bindings: [],
+          meta: { name: 'Hero', version: '1', authors: [], licenseUrl: 'https://example.com' },
+          humanoid: { bones: { head: 0 }, restHipsHeight: 1 },
+          expressions: [],
+        },
+      })),
+    });
+    try {
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'avatar' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      const read = () =>
+        useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.model!;
+
+      const assetSection = await screen.findByRole('button', { name: /^Asset & Scene$/ });
+      const expressionsSection = screen.getByRole('button', { name: /^Expressions & Morphs/ });
+      const clipsSection = screen.getByRole('button', { name: /^Clips & Audition/ });
+      const humanoidSection = screen.getByRole('button', {
+        name: /^Humanoid \(Gaze \/ IK \/ Spring\)/,
+      });
+      const overridesSection = screen.getByRole('button', {
+        name: /^Materials & Node Overrides/,
+      });
+      const shadowsSection = screen.getByRole('button', { name: /^Shadows$/ });
+
+      // Everyday sections open by default; heavy override/advanced sections collapsed by default.
+      expect(assetSection).toHaveAttribute('aria-expanded', 'true');
+      expect(expressionsSection).toHaveAttribute('aria-expanded', 'true');
+      expect(clipsSection).toHaveAttribute('aria-expanded', 'true');
+      expect(humanoidSection).toHaveAttribute('aria-expanded', 'false');
+      expect(overridesSection).toHaveAttribute('aria-expanded', 'false');
+      expect(shadowsSection).toHaveAttribute('aria-expanded', 'false');
+
+      // Alt+click model-node drilling auto-expands Materials & Node Overrides.
+      await waitFor(() =>
+        expect(host.configure.mock.calls.at(-1)?.[0]?.nodePath).toEqual(['avatar']),
+      );
+      const cfg = host.configure.mock.calls.at(-1)![0]!;
+      act(() => {
+        dispatchStageViewportEvent(cfg.routeId, {
+          version: 1,
+          type: 'stage-viewport-selection',
+          routeId: cfg.routeId,
+          configurationId: cfg.configurationId,
+          selectionPath: ['avatar'],
+          modelNode: 0,
+        });
+      });
+      await waitFor(() => expect(overridesSection).toHaveAttribute('aria-expanded', 'true'));
+      expect(screen.getByRole('combobox', { name: 'Model Node' })).toHaveTextContent('Head');
+
+      // Expanding Shadows exposes Cast/Receive shadows switches backed by native Undo/Redo.
+      fireEvent.click(shadowsSection);
+      expect(shadowsSection).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(screen.getByRole('switch', { name: 'Cast shadows' }));
+      await waitFor(() => expect(read().castShadows).toBe(false));
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+      expect(read().castShadows).toBeUndefined();
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
     }

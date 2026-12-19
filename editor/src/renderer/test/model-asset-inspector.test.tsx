@@ -235,11 +235,14 @@ describe('Model Asset Inspector', () => {
     const read = () => JSON.parse(screen.getByTestId('model-preview-inputs').textContent!);
     await screen.findByText('Audition controls');
     expect(screen.getByText('Skins (1)')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Add morph'), { target: { value: 'smile' } });
+    const user = userEvent.setup();
+    const chooseCombo = async (label: string, option: string) => {
+      await user.click(screen.getByRole('combobox', { name: label }));
+      await user.click(await screen.findByRole('option', { name: option }));
+    };
+    await chooseCombo('Add morph', 'smile · Smile');
     fireEvent.change(screen.getByLabelText('smile'), { target: { value: '0.8' } });
-    fireEvent.change(screen.getByLabelText('Add visibility override'), {
-      target: { value: 'Node0' },
-    });
+    await chooseCombo('Add visibility override', 'Node0');
     fireEvent.change(screen.getByLabelText('Add initial clip'), { target: { value: 'Open' } });
     fireEvent.change(screen.getByLabelText('Add initial clip'), { target: { value: 'Smile' } });
     const layer = within(screen.getByRole('group', { name: 'Smile' }));

@@ -275,6 +275,7 @@
     "y": "⟦Y⟧",
     "width": "⟦Width⟧",
     "height": "⟦Height⟧",
+    "bounds": "⟦Bounds⟧",
     "invalid": "⟦Invalid Text attachment.⟧"
   },
   "typographyEditor": {
@@ -925,7 +926,13 @@
     "paused": "［Pâûsêd］",
     "addClip": "［Ådd înîtîâl clîp］",
     "tracking": "［Înpût Rêgîôn trâckîng］",
-    "editCommand": "［Êdît Môdêl âttâchmênt］"
+    "editCommand": "［Êdît Môdêl âttâchmênt］",
+    "assetAndScene": "⟦Asset & Scene⟧",
+    "expressionsAndMorphs": "⟦Expressions & Morphs⟧",
+    "clipsAndAudition": "⟦Clips & Audition⟧",
+    "humanoidSection": "⟦Humanoid (Gaze / IK / Spring)⟧",
+    "materialsAndNodeOverrides": "⟦Materials & Node Overrides⟧",
+    "shadowsSection": "⟦Shadows⟧"
   },
   "humanoidModel": {
     "title": "⟦Gaze and inverse kinematics⟧",

@@ -1,7 +1,14 @@
 import { useTranslation } from 'react-i18next';
+import { Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { Select, SelectItem } from '@/components/ui/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { parseProjectNumberText } from '@/commands/project-number-input';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { usePendingInputStore } from '@/workbench/pending-input-store';
@@ -52,12 +59,14 @@ export function StageReactiveDriverInspector({
   project,
   scope,
   disabled,
+  hideHeader = false,
   onCommit,
 }: {
   node: StageNodeData;
   project: AuthoringProject;
   scope: StageFieldScope;
   disabled: boolean;
+  hideHeader?: boolean;
   onCommit: (drivers: StageNodeData['reactiveDrivers']) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
@@ -80,12 +89,16 @@ export function StageReactiveDriverInspector({
     min?: number,
     max?: number,
   ) => (
-    <Label key={field.join('/')}>
-      {label}
+    <Label
+      key={field.join('/')}
+      className="block space-y-1 text-[11px] font-normal text-muted-foreground"
+    >
+      <span className="block">{label}</span>
       <DurableStageInput
         scope={scope}
         field={[String(index), ...field]}
         inputMode="decimal"
+        className="h-6 font-mono text-xs text-foreground"
         value={String(value)}
         disabled={disabled}
         code="editor.pending-input.number.invalid"
@@ -114,18 +127,21 @@ export function StageReactiveDriverInspector({
     };
   };
   return (
-    <section className="mt-4 space-y-2">
-      <h3 className="font-medium">{t('reactiveDrivers.title')}</h3>
+    <div className="space-y-2 text-xs">
+      {!hideHeader && <h3 className="font-medium">{t('reactiveDrivers.title')}</h3>}
       {drivers.map((driver, index) => (
-        <div key={index} className="space-y-2 border-t pt-2">
+        <div
+          key={index}
+          className="space-y-2 rounded-md border border-border/60 bg-background/40 p-2"
+        >
           <div className="flex items-center justify-between gap-2">
-            <span>
+            <span className="font-medium text-foreground">
               {driver.type === 'speech-reactive' ? t('reactiveDrivers.speech') : driver.type}
             </span>
             {driver.type === 'speech-reactive' && (
               <Button
                 type="button"
-                size="sm"
+                size="xs"
                 variant="ghost"
                 disabled={disabled || hasPendingDrivers}
                 onClick={async () => {
@@ -133,14 +149,17 @@ export function StageReactiveDriverInspector({
                   await onCommit(next.length ? next : undefined);
                 }}
               >
+                <X className="size-3" aria-hidden="true" />
                 {t('reactiveDrivers.remove')}
               </Button>
             )}
           </div>
           {driver.type === 'speech-reactive' && (
             <>
-              <Label>
-                {t('reactiveDrivers.property')}
+              <div className="space-y-1">
+                <span className="block text-[11px] text-muted-foreground">
+                  {t('reactiveDrivers.property')}
+                </span>
                 <Select
                   value={driver.property}
                   disabled={disabled}
@@ -149,24 +168,35 @@ export function StageReactiveDriverInspector({
                       void update(index, changeProperty(driver, property));
                   }}
                 >
-                  {properties.map((property) => (
-                    <SelectItem
-                      key={property}
-                      value={property}
-                      disabled={
-                        property === 'materialParameter' &&
-                        parameters.length === 0 &&
-                        driver.property !== property
-                      }
-                    >
-                      {t(`reactiveDrivers.${property}`)}
-                    </SelectItem>
-                  ))}
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={t('reactiveDrivers.property')}
+                    className="w-full"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {properties.map((property) => (
+                      <SelectItem
+                        key={property}
+                        value={property}
+                        disabled={
+                          property === 'materialParameter' &&
+                          parameters.length === 0 &&
+                          driver.property !== property
+                        }
+                      >
+                        {t(`reactiveDrivers.${property}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
                 </Select>
-              </Label>
+              </div>
               {driver.property === 'materialParameter' && (
-                <Label>
-                  {t('reactiveDrivers.parameter')}
+                <div className="space-y-1">
+                  <span className="block text-[11px] text-muted-foreground">
+                    {t('reactiveDrivers.parameter')}
+                  </span>
                   <Select
                     value={driver.parameter}
                     disabled={disabled}
@@ -174,32 +204,80 @@ export function StageReactiveDriverInspector({
                       if (parameter) void update(index, { ...driver, parameter });
                     }}
                   >
-                    {[...new Set([driver.parameter, ...parameters])].map((parameter) => (
-                      <SelectItem key={parameter} value={parameter}>
-                        {parameter}
-                      </SelectItem>
-                    ))}
+                    <SelectTrigger
+                      size="sm"
+                      aria-label={t('reactiveDrivers.parameter')}
+                      className="w-full"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[...new Set([driver.parameter, ...parameters])].map((parameter) => (
+                        <SelectItem key={parameter} value={parameter}>
+                          {parameter}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
                   </Select>
-                </Label>
+                </div>
               )}
-              <Label>
-                {t('reactiveDrivers.source')}
-                <Select
-                  value={driver.source ?? 'auto'}
-                  disabled={disabled}
-                  onValueChange={(source) => {
-                    if (source) void update(index, { ...driver, source });
-                  }}
-                >
-                  {(['auto', 'voice', 'text'] as const).map((source) => (
-                    <SelectItem key={source} value={source}>
-                      {t(`reactiveDrivers.${source}`)}
-                    </SelectItem>
-                  ))}
-                </Select>
-              </Label>
-              <Label>
-                {t('reactiveDrivers.speaker')}
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="space-y-1">
+                  <span className="block text-[11px] text-muted-foreground">
+                    {t('reactiveDrivers.source')}
+                  </span>
+                  <Select
+                    value={driver.source ?? 'auto'}
+                    disabled={disabled}
+                    onValueChange={(source) => {
+                      if (source) void update(index, { ...driver, source });
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label={t('reactiveDrivers.source')}
+                      className="w-full"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(['auto', 'voice', 'text'] as const).map((source) => (
+                        <SelectItem key={source} value={source}>
+                          {t(`reactiveDrivers.${source}`)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <span className="block text-[11px] text-muted-foreground">
+                    {t('reactiveDrivers.clock')}
+                  </span>
+                  <Select
+                    value={driver.clock ?? 'gameplay'}
+                    disabled={disabled}
+                    onValueChange={(clock) => {
+                      if (clock) void update(index, { ...driver, clock });
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label={t('reactiveDrivers.clock')}
+                      className="w-full"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="gameplay">{t('reactiveDrivers.gameplay')}</SelectItem>
+                      <SelectItem value="unscaled">{t('reactiveDrivers.unscaled')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <span className="block text-[11px] text-muted-foreground">
+                  {t('reactiveDrivers.speaker')}
+                </span>
                 <Select
                   value={driver.speaker ?? '__any__'}
                   disabled={disabled}
@@ -210,50 +288,50 @@ export function StageReactiveDriverInspector({
                     }
                   }}
                 >
-                  <SelectItem value="__any__">{t('reactiveDrivers.anySpeaker')}</SelectItem>
-                  {driver.speaker && !project.characters[driver.speaker] && (
-                    <SelectItem value={driver.speaker}>{driver.speaker}</SelectItem>
-                  )}
-                  {Object.values(project.characters).map(({ id, label }) => (
-                    <SelectItem key={id} value={id}>
-                      {label}
-                    </SelectItem>
-                  ))}
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={t('reactiveDrivers.speaker')}
+                    className="w-full"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__any__">{t('reactiveDrivers.anySpeaker')}</SelectItem>
+                    {driver.speaker && !project.characters[driver.speaker] && (
+                      <SelectItem value={driver.speaker}>{driver.speaker}</SelectItem>
+                    )}
+                    {Object.values(project.characters).map(({ id, label }) => (
+                      <SelectItem key={id} value={id}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
                 </Select>
-              </Label>
-              <Label>
-                {t('reactiveDrivers.clock')}
-                <Select
-                  value={driver.clock ?? 'gameplay'}
-                  disabled={disabled}
-                  onValueChange={(clock) => {
-                    if (clock) void update(index, { ...driver, clock });
-                  }}
-                >
-                  <SelectItem value="gameplay">{t('reactiveDrivers.gameplay')}</SelectItem>
-                  <SelectItem value="unscaled">{t('reactiveDrivers.unscaled')}</SelectItem>
-                </Select>
-              </Label>
-              {speechNumbers.map(({ key, fallback, min, max }) =>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {speechNumbers.map(({ key, fallback, min, max }) =>
+                  number(
+                    index,
+                    t(`reactiveDrivers.${key}`),
+                    [key],
+                    driver[key] ?? fallback,
+                    (value) => update(index, { ...driver, [key]: value }),
+                    min,
+                    max,
+                  ),
+                )}
+              </div>
+              {driver.property === 'materialParameter' ? (
                 number(
                   index,
-                  t(`reactiveDrivers.${key}`),
-                  [key],
-                  driver[key] ?? fallback,
-                  (value) => update(index, { ...driver, [key]: value }),
-                  min,
-                  max,
-                ),
-              )}
-              {driver.property === 'materialParameter'
-                ? number(
-                    index,
-                    t('reactiveDrivers.amplitude'),
-                    ['amplitude'],
-                    driver.amplitude,
-                    (amplitude) => update(index, { ...driver, amplitude }),
-                  )
-                : driver.amplitude.map((value, axis) =>
+                  t('reactiveDrivers.amplitude'),
+                  ['amplitude'],
+                  driver.amplitude,
+                  (amplitude) => update(index, { ...driver, amplitude }),
+                )
+              ) : (
+                <div className="grid grid-cols-3 gap-1">
+                  {driver.amplitude.map((value, axis) =>
                     number(
                       index,
                       t('reactiveDrivers.axisAmplitude', { axis: ['X', 'Y', 'Z'][axis] }),
@@ -266,14 +344,17 @@ export function StageReactiveDriverInspector({
                       },
                     ),
                   )}
+                </div>
+              )}
             </>
           )}
         </div>
       ))}
       <Button
         type="button"
-        size="sm"
+        size="xs"
         variant="outline"
+        className="w-full"
         disabled={disabled || drivers.length >= 64}
         onClick={() =>
           void onCommit([
@@ -282,8 +363,9 @@ export function StageReactiveDriverInspector({
           ])
         }
       >
+        <Plus className="size-3" aria-hidden="true" />
         {t('reactiveDrivers.addSpeech')}
       </Button>
-    </section>
+    </div>
   );
 }

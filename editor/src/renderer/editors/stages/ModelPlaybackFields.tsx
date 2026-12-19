@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import type { ModelAttachment, ModelSelector, ModelMorphOption } from './model-occurrence-editing';
 import { vrmaClipOptionKey, type VrmaClipOption } from '../assets/useVrmaClips';
 
 type InitialClip = NonNullable<ModelAttachment['clips']>[number];
 export type ModelPlaybackFieldsValue = InitialClip & { fadeMs?: number };
-const field = 'block w-full rounded border bg-background px-1 disabled:opacity-50';
-const button = 'rounded px-2 py-1 hover:bg-accent disabled:opacity-50';
 
 function NumberField({
   label,
@@ -26,11 +35,11 @@ function NumberField({
   onChange: (value: number) => void;
 }) {
   return (
-    <label className="block">
-      {label}
-      <input
+    <label className="block space-y-1">
+      <span className="block text-[11px] text-muted-foreground">{label}</span>
+      <Input
         key={value}
-        className={field}
+        className="h-6 font-mono text-xs"
         type="number"
         defaultValue={value}
         min={min}
@@ -63,26 +72,29 @@ function Choice({
   onChange: (value: string) => void;
   empty?: string;
 }) {
+  const hasUnknown = Boolean(value && !options.some((option) => option.key === value));
   return (
-    <label className="block">
-      {label}
-      <select
-        className={field}
-        value={value}
+    <div className="space-y-1">
+      <span className="block text-[11px] text-muted-foreground">{label}</span>
+      <Select
+        value={empty !== undefined ? value || null : value}
+        placeholderItem={empty}
         disabled={disabled}
-        onChange={(event) => onChange(event.currentTarget.value)}
+        onValueChange={(next) => onChange(next ?? '')}
       >
-        {empty !== undefined && <option value="">{empty}</option>}
-        {value && !options.some((option) => option.key === value) && (
-          <option value={value}>{value}</option>
-        )}
-        {options.map((option) => (
-          <option key={option.key} value={option.key}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
+        <SelectTrigger size="sm" aria-label={label} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {hasUnknown && <SelectItem value={value}>{value}</SelectItem>}
+          {options.map((option) => (
+            <SelectItem key={option.key} value={option.key}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
@@ -143,8 +155,18 @@ export function ModelPlaybackFields({
     />
   );
   return (
-    <fieldset className="space-y-1 rounded border p-2" disabled={disabled}>
-      <legend>{value.clip}</legend>
+    <div
+      role="group"
+      aria-label={value.clip}
+      className="space-y-1.5 rounded-md border border-border/60 bg-background/40 p-2 text-xs"
+    >
+      <div className="flex items-center justify-between gap-1">
+        <span className="truncate font-medium text-foreground">{value.clip}</span>
+        <Button type="button" size="xs" variant="ghost" disabled={disabled} onClick={onRemove}>
+          <X className="size-3" aria-hidden="true" />
+          {t('stageModel.remove')}
+        </Button>
+      </div>
       <Choice
         label={t('modelInspector.clips')}
         value={value.clipAsset ? '' : value.clip}
@@ -179,25 +201,37 @@ export function ModelPlaybackFields({
           }}
         />
       )}
-      {number('layer', t('stageModel.layer'), 0, 0, 7, 1)}
-      {choice('mode', t('stageModel.blendMode'), 'override', ['override', 'additive'])}
-      {number('weight', t('stageModel.weight'), 1, 0, 1)}
-      {(value.mask ?? []).map((key) => (
-        <div className="flex items-center justify-between" key={key}>
-          <span>{key}</span>
-          <button
-            type="button"
-            className={button}
-            aria-label={t('stageModel.remove') + ' ' + key}
-            onClick={() => {
-              const mask = value.mask!.filter((item) => item !== key);
-              onChange({ mask: mask.length ? mask : undefined });
-            }}
-          >
-            ×
-          </button>
+      <div className="grid grid-cols-2 gap-1.5">
+        {number('layer', t('stageModel.layer'), 0, 0, 7, 1)}
+        {choice('mode', t('stageModel.blendMode'), 'override', ['override', 'additive'])}
+        {number('weight', t('stageModel.weight'), 1, 0, 1)}
+        {number('rate', t('stageModel.rate'), 1, 0.0001, 64)}
+      </div>
+      {(value.mask ?? []).length > 0 && (
+        <div className="space-y-1">
+          {(value.mask ?? []).map((key) => (
+            <div
+              className="flex items-center justify-between gap-1 rounded bg-muted/40 px-1.5 py-0.5"
+              key={key}
+            >
+              <span className="truncate">{key}</span>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                disabled={disabled}
+                aria-label={t('stageModel.remove') + ' ' + key}
+                onClick={() => {
+                  const mask = value.mask!.filter((item) => item !== key);
+                  onChange({ mask: mask.length ? mask : undefined });
+                }}
+              >
+                <X className="size-3" aria-hidden="true" />
+              </Button>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       <Choice
         label={t('stageModel.mask')}
         value=""
@@ -209,22 +243,21 @@ export function ModelPlaybackFields({
         }}
       />
       {audition && number('fadeMs', t('stageModel.fadeMs'), 0, 0, 10000, 1)}
-      {choice('loopMode', t('stageModel.loop'), 'once', ['once', 'loop', 'ping-pong'])}
-      {(!audition || auditionClock) &&
-        choice('clock', t('stageModel.clock'), 'gameplay', ['gameplay', 'ambient'])}
-      {number('rate', t('stageModel.rate'), 1, 0.0001, 64)}
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
+      <div className="grid grid-cols-2 gap-1.5">
+        {choice('loopMode', t('stageModel.loop'), 'once', ['once', 'loop', 'ping-pong'])}
+        {(!audition || auditionClock) &&
+          choice('clock', t('stageModel.clock'), 'gameplay', ['gameplay', 'ambient'])}
+      </div>
+      <label className="flex items-center justify-between gap-2 pt-0.5 text-xs">
+        <span className="text-muted-foreground">{t('stageModel.paused')}</span>
+        <Switch
+          size="sm"
           checked={value.paused ?? false}
-          onChange={(event) => onChange({ paused: event.currentTarget.checked || undefined })}
+          disabled={disabled}
+          onCheckedChange={(checked) => onChange({ paused: checked || undefined })}
         />
-        {t('stageModel.paused')}
       </label>
-      <button type="button" className={button} onClick={onRemove}>
-        {t('stageModel.remove')}
-      </button>
-    </fieldset>
+    </div>
   );
 }
 
@@ -422,12 +455,12 @@ function ScrubWeightField({
   };
 
   return (
-    <div className="space-y-0.5">
+    <div className="space-y-1">
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate">{label}</span>
-        <input
+        <span className="truncate text-[11px] text-foreground">{label}</span>
+        <Input
           aria-label={`${label} value`}
-          className="w-16 rounded border bg-background px-1 text-right text-xs disabled:opacity-50"
+          className="h-6 w-16 px-1.5 text-right font-mono text-[11px]"
           type="number"
           min={min}
           max={max}
@@ -459,7 +492,7 @@ function ScrubWeightField({
       </div>
       <input
         aria-label={label}
-        className="block w-full disabled:opacity-50"
+        className="block h-1.5 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
         type="range"
         min={min}
         max={max}
@@ -544,24 +577,30 @@ export function ModelMorphWeightsFields({
   onScrubCancel?: () => void;
 }) {
   const { t } = useTranslation('workspace');
+  const title = t(expression ? 'modelInspector.vrmExpressionPresets' : 'stageModel.morphWeights');
   return (
-    <fieldset className="space-y-1" disabled={disabled}>
-      <legend>
-        {t(expression ? 'modelInspector.vrmExpressionPresets' : 'stageModel.morphWeights')}
-      </legend>
+    <div role="group" aria-label={title} className="space-y-1.5 text-xs">
+      <div className="text-[11px] font-medium text-muted-foreground">{title}</div>
       {Object.entries(value).map(([key, weight]) => (
-        <div key={key} className="flex items-center gap-2">
+        <div
+          key={key}
+          className="flex items-center gap-1.5 rounded-md border border-border/50 bg-background/40 px-2 py-1.5"
+        >
           <div className="min-w-0 flex-1">
             {live ? (
-              <label className="block">
-                {key} · {weight}
+              <label className="block space-y-1">
+                <span className="flex items-center justify-between text-[11px]">
+                  <span className="truncate">{key}</span>
+                  <span className="font-mono text-muted-foreground">{weight}</span>
+                </span>
                 <input
                   aria-label={key}
-                  className="block w-full"
+                  className="block h-1.5 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
                   type="range"
                   min={min}
                   max={max}
                   step={0.01}
+                  disabled={disabled}
                   value={weight}
                   onChange={(event) =>
                     onChange({ ...value, [key]: event.currentTarget.valueAsNumber })
@@ -590,9 +629,11 @@ export function ModelMorphWeightsFields({
               />
             )}
           </div>
-          <button
+          <Button
             type="button"
-            className={button}
+            size="icon-xs"
+            variant="ghost"
+            disabled={disabled}
             aria-label={t('stageModel.remove') + ' ' + key}
             onClick={() => {
               const next = { ...value };
@@ -600,8 +641,8 @@ export function ModelMorphWeightsFields({
               onChange(next);
             }}
           >
-            ×
-          </button>
+            <X className="size-3" aria-hidden="true" />
+          </Button>
         </div>
       ))}
       <Choice
@@ -616,7 +657,7 @@ export function ModelMorphWeightsFields({
             onChange({ ...value, [key]: Math.min(max, Math.max(min, option.defaultWeight)) });
         }}
       />
-    </fieldset>
+    </div>
   );
 }
 
@@ -632,22 +673,29 @@ export function ModelVisibilityFields({
   onChange: (value: Record<string, boolean>) => void;
 }) {
   const { t } = useTranslation('workspace');
+  const title = t('stageModel.nodeVisibility');
   return (
-    <fieldset className="space-y-1" disabled={disabled}>
-      <legend>{t('stageModel.nodeVisibility')}</legend>
+    <div role="group" aria-label={title} className="space-y-1.5 text-xs">
+      <div className="text-[11px] font-medium text-muted-foreground">{title}</div>
       {Object.entries(value).map(([key, visible]) => (
-        <div key={key} className="flex items-center justify-between gap-2">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+        <div
+          key={key}
+          className="flex items-center justify-between gap-2 rounded bg-muted/40 px-2 py-1"
+        >
+          <label className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+            <Switch
+              size="sm"
               checked={visible}
-              onChange={(event) => onChange({ ...value, [key]: event.currentTarget.checked })}
+              disabled={disabled}
+              onCheckedChange={(checked) => onChange({ ...value, [key]: checked })}
             />
-            {key}
+            <span className="truncate">{key}</span>
           </label>
-          <button
+          <Button
             type="button"
-            className={button}
+            size="icon-xs"
+            variant="ghost"
+            disabled={disabled}
             aria-label={t('stageModel.remove') + ' ' + key}
             onClick={() => {
               const next = { ...value };
@@ -655,8 +703,8 @@ export function ModelVisibilityFields({
               onChange(next);
             }}
           >
-            ×
-          </button>
+            <X className="size-3" aria-hidden="true" />
+          </Button>
         </div>
       ))}
       <Choice
@@ -669,6 +717,6 @@ export function ModelVisibilityFields({
           if (key) onChange({ ...value, [key]: false });
         }}
       />
-    </fieldset>
+    </div>
   );
 }

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CompositionEditor } from '@/editors/stages/CompositionEditor';
 import { MotionTrackPresetEditor } from '@/editors/stages/MotionTrackTimeline';
@@ -757,26 +758,36 @@ data:
     const read = () =>
       useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]!.model!;
     const initial = structuredClone(read());
-    await screen.findByText('Gaze and inverse kinematics');
-    fireEvent.click(screen.getByText('Gaze and inverse kinematics'));
+    const user = userEvent.setup({ delay: null });
+    const chooseCombo = async (
+      scope: Pick<typeof screen, 'getByRole'>,
+      label: string,
+      option: string,
+    ) => {
+      fireEvent.click(scope.getByRole('combobox', { name: label }));
+      await user.click(await screen.findByRole('option', { name: option }));
+    };
+    const historyBefore = useCommandStore.getState().history.entries.length;
+    await screen.findByRole('button', { name: /Humanoid \(Gaze \/ IK \/ Spring\)/i });
+    fireEvent.click(screen.getByRole('button', { name: /Humanoid \(Gaze \/ IK \/ Spring\)/i }));
     const gaze = within(screen.getByRole('group', { name: 'Authoritative gaze' }));
-    fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'worldPoint' } });
+    await chooseCombo(gaze, 'Target', 'World point');
     fireEvent.change(gaze.getByLabelText('World point X'), { target: { value: '2' } });
     await waitFor(() => expect(read().gaze).toEqual({ kind: 'worldPoint', position: [2, 0, 0] }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add chain' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
     const chain = within(screen.getByRole('group', { name: 'Chain 1' }));
-    fireEvent.change(chain.getByLabelText('Binding'), { target: { value: 'explicit' } });
+    await chooseCombo(chain, 'Binding', 'Explicit Model Nodes');
     for (const [label, value] of [
       ['Start node', 'Start'],
       ['Middle node', 'Middle'],
       ['End node', 'End'],
     ])
-      fireEvent.change(chain.getByLabelText(label!), { target: { value } });
+      await chooseCombo(chain, label!, value!);
     fireEvent.change(chain.getByLabelText('Weight'), { target: { value: '0.5' } });
     fireEvent.change(chain.getByLabelText('Twist angle (degrees)'), { target: { value: '30' } });
     fireEvent.change(chain.getByLabelText('Soften'), { target: { value: '0.8' } });
-    fireEvent.click(chain.getByLabelText('Pole vector (unit length)'));
+    fireEvent.click(chain.getByRole('switch', { name: 'Pole vector (unit length)' }));
     expect(screen.queryByRole('button', { name: 'Apply IK' })).not.toBeInTheDocument();
     await waitFor(() =>
       expect(read().ik).toMatchObject([
@@ -794,10 +805,12 @@ data:
     expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
       'record:compositions:panel',
     );
-    for (let i = 0; i < 2; i++)
+    const steps = useCommandStore.getState().history.entries.length - historyBefore;
+    expect(steps).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < steps; i++)
       await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
     expect(read()).toEqual(initial);
-    for (let i = 0; i < 2; i++)
+    for (let i = 0; i < steps; i++)
       await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read()).toEqual(final);
   });

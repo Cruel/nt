@@ -275,6 +275,7 @@
     "y": "Y",
     "width": "Width",
     "height": "Height",
+    "bounds": "Bounds",
     "invalid": "Invalid Text attachment."
   },
   "typographyEditor": {
@@ -925,7 +926,13 @@
     "paused": "Paused",
     "addClip": "Add initial clip",
     "tracking": "Input Region tracking",
-    "editCommand": "Edit Model attachment"
+    "editCommand": "Edit Model attachment",
+    "assetAndScene": "Asset & Scene",
+    "expressionsAndMorphs": "Expressions & Morphs",
+    "clipsAndAudition": "Clips & Audition",
+    "humanoidSection": "Humanoid (Gaze / IK / Spring)",
+    "materialsAndNodeOverrides": "Materials & Node Overrides",
+    "shadowsSection": "Shadows"
   },
   "humanoidModel": {
     "title": "Gaze and inverse kinematics",

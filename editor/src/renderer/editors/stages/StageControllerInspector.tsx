@@ -1,8 +1,15 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ExternalLink, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectItem } from '@/components/ui/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { buildScriptModuleDetailTabForRecord } from '@/workbench/editor-registry';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
@@ -15,10 +22,11 @@ import {
   validName,
   type InputType,
 } from './composition-contract-editing';
-
 import type { ActivityContract, ControllerAttachment } from './stage-activity-contract';
 import { DurableStageInput, type StageFieldScope } from './DurableStageInput';
+import { InspectorSection } from './inspector/InspectorSection';
 import { parseProjectNumberText } from '@/commands/project-number-input';
+
 type Dependencies = NonNullable<ControllerAttachment['dependencies']>;
 type DependencyKind = keyof Dependencies;
 type PayloadType = NonNullable<ActivityContract['outcomes'][string]['payload']>;
@@ -56,11 +64,12 @@ function ControllerNumber({
 }) {
   return (
     <label className="block space-y-1">
-      {label}
+      <span className="block text-[11px] text-muted-foreground">{label}</span>
       <DurableStageInput
         scope={scope}
         field={[field]}
         inputMode="numeric"
+        className="h-6 font-mono text-xs"
         value={value === undefined ? '' : String(value)}
         placeholder={placeholder}
         disabled={disabled}
@@ -93,9 +102,9 @@ function TypeFields({
 }) {
   const { t } = useTranslation('workspace');
   return (
-    <div className="space-y-1">
-      <label className="block space-y-1">
-        {label}
+    <div className="space-y-1.5">
+      <div className="space-y-1">
+        <span className="block text-[11px] text-muted-foreground">{label}</span>
         <Select
           value={value.type}
           disabled={disabled}
@@ -103,23 +112,29 @@ function TypeFields({
             if (type && type !== value.type) void onValue(defaultType(type, project));
           }}
         >
-          {kinds.map((type) => (
-            <SelectItem
-              key={type}
-              value={type}
-              disabled={
-                type === 'text-style' && !Object.keys(project.typography?.styles ?? {}).length
-              }
-            >
-              {type}
-            </SelectItem>
-          ))}
+          <SelectTrigger size="sm" aria-label={label} className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {kinds.map((type) => (
+              <SelectItem
+                key={type}
+                value={type}
+                disabled={
+                  type === 'text-style' && !Object.keys(project.typography?.styles ?? {}).length
+                }
+              >
+                {type}
+              </SelectItem>
+            ))}
+          </SelectContent>
         </Select>
-      </label>
+      </div>
       {value.type === 'enum' && (
         <DurableStageInput
           scope={scope}
           field={['values']}
+          className="h-6 text-xs"
           aria-label={t('stageController.enumValues', { name: label })}
           value={(value.values ?? []).join(', ')}
           disabled={disabled}
@@ -134,40 +149,54 @@ function TypeFields({
         />
       )}
       {value.type === 'asset' && (
-        <fieldset className="grid grid-cols-2 gap-1">
-          <legend>{t('stageController.assetKinds')}</legend>
-          {assetKinds.map((kind) => {
-            const current = value.allowedKinds ?? [];
-            const checked = current.includes(kind);
-            return (
-              <label key={kind} className="flex items-center gap-2">
-                <Switch
-                  checked={checked}
-                  disabled={disabled || (checked && current.length === 1)}
-                  onCheckedChange={(on) =>
-                    onValue({
-                      type: 'asset',
-                      allowedKinds: on
-                        ? [...current, kind]
-                        : current.filter((item) => item !== kind),
-                    })
-                  }
-                />
-                {kind}
-              </label>
-            );
-          })}
-        </fieldset>
+        <div
+          role="group"
+          aria-label={t('stageController.assetKinds')}
+          className="space-y-1 rounded-md border border-border/50 bg-background/40 p-1.5"
+        >
+          <div className="text-[11px] text-muted-foreground">{t('stageController.assetKinds')}</div>
+          <div className="grid grid-cols-2 gap-1">
+            {assetKinds.map((kind) => {
+              const current = value.allowedKinds ?? [];
+              const checked = current.includes(kind);
+              return (
+                <label key={kind} className="flex items-center gap-1.5 text-xs">
+                  <Switch
+                    size="sm"
+                    checked={checked}
+                    disabled={disabled || (checked && current.length === 1)}
+                    onCheckedChange={(on) =>
+                      onValue({
+                        type: 'asset',
+                        allowedKinds: on
+                          ? [...current, kind]
+                          : current.filter((item) => item !== kind),
+                      })
+                    }
+                  />
+                  <span>{kind}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
       )}
       {value.type === 'text-style' && (
-        <fieldset className="space-y-1">
-          <legend>{t('stageController.allowedStyles')}</legend>
+        <div
+          role="group"
+          aria-label={t('stageController.allowedStyles')}
+          className="space-y-1 rounded-md border border-border/50 bg-background/40 p-1.5"
+        >
+          <div className="text-[11px] text-muted-foreground">
+            {t('stageController.allowedStyles')}
+          </div>
           {Object.keys(project.typography?.styles ?? {}).map((id) => {
             const current = value.allowedStyles ?? [];
             const checked = current.includes(id);
             return (
-              <label key={id} className="flex items-center gap-2">
+              <label key={id} className="flex items-center gap-1.5 text-xs">
                 <Switch
+                  size="sm"
                   checked={checked}
                   disabled={disabled || (checked && current.length === 1)}
                   onCheckedChange={(on) =>
@@ -177,11 +206,11 @@ function TypeFields({
                     })
                   }
                 />
-                {id}
+                <span className="truncate">{id}</span>
               </label>
             );
           })}
-        </fieldset>
+        </div>
       )}
     </div>
   );
@@ -199,9 +228,22 @@ function DependencyFields({
   onValue: (value: Dependencies) => void;
 }) {
   const { t } = useTranslation('workspace');
+  const totalCount = dependencyKinds.reduce(
+    (sum, kind) => sum + (dependencies[kind]?.length ?? 0),
+    0,
+  );
   return (
-    <details className="space-y-2">
-      <summary className="cursor-pointer font-medium">{t('stageController.dependencies')}</summary>
+    <InspectorSection
+      title={t('stageController.dependencies')}
+      defaultOpen={false}
+      badge={
+        totalCount > 0 ? (
+          <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground">
+            {totalCount}
+          </span>
+        ) : undefined
+      }
+    >
       {dependencyKinds.map((kind) => {
         const collection = kind === 'audio' ? 'assets' : kind;
         const options =
@@ -222,18 +264,22 @@ function DependencyFields({
           });
           if (result.success && result.data) onValue(result.data);
         };
+        const label = t('stageController.dependencyKind.' + kind);
         return (
           <div key={kind} className="space-y-1">
-            <label className="block">
-              {t('stageController.dependencyKind.' + kind)}
-              <Select
-                value={null}
-                placeholderItem={t('stageController.addDependency')}
-                disabled={disabled || options.every((option) => ids.includes(option.id))}
-                onValueChange={(id) => {
-                  if (id && !ids.includes(id)) update([...ids, id]);
-                }}
-              >
+            <span className="block text-[11px] text-muted-foreground">{label}</span>
+            <Select
+              value={null}
+              placeholderItem={t('stageController.addDependency')}
+              disabled={disabled || options.every((option) => ids.includes(option.id))}
+              onValueChange={(id) => {
+                if (id && !ids.includes(id)) update([...ids, id]);
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={label} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
                 {options
                   .filter((option) => !ids.includes(option.id))
                   .map((option) => (
@@ -241,28 +287,31 @@ function DependencyFields({
                       {option.label}
                     </SelectItem>
                   ))}
-              </Select>
-            </label>
+              </SelectContent>
+            </Select>
             {ids.map((id) => (
-              <div key={id} className="flex items-center justify-between gap-1">
-                <span className="min-w-0 truncate">
+              <div
+                key={id}
+                className="flex items-center justify-between gap-1 rounded bg-muted/40 px-1.5 py-0.5"
+              >
+                <span className="min-w-0 truncate text-xs">
                   {options.find((option) => option.id === id)?.label ?? id}
                 </span>
                 <Button
-                  size="xs"
+                  size="icon-xs"
                   variant="ghost"
                   disabled={disabled}
                   aria-label={t('stageController.removeDependency', { name: id })}
                   onClick={() => update(ids.filter((item) => item !== id))}
                 >
-                  ×
+                  <X className="size-3" aria-hidden="true" />
                 </Button>
               </div>
             ))}
           </div>
         );
       })}
-    </details>
+    </InspectorSection>
   );
 }
 
@@ -285,130 +334,144 @@ function ActivityFields({
   const inputs = value.inputs ?? {};
   const outcomes = value.outcomes;
   return (
-    <div className="space-y-3">
-      <label className="flex items-center gap-2">
+    <div className="space-y-2.5 rounded-md border border-border/60 bg-background/40 p-2">
+      <label className="flex items-center justify-between gap-2 text-xs">
+        <span>{t('stageController.allowCancel')}</span>
         <Switch
+          size="sm"
           checked={value.allowCancel ?? false}
           disabled={disabled}
           onCheckedChange={(allowCancel) => onValue({ ...value, allowCancel })}
         />
-        {t('stageController.allowCancel')}
       </label>
-      <h4 className="font-medium">{t('stageController.inputs')}</h4>
-      <div className="flex gap-1">
-        <Input
-          aria-label={t('stageController.inputName')}
-          value={inputName}
-          disabled={disabled}
-          onChange={(event) => setInputName(event.currentTarget.value)}
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={disabled || !validName(inputName) || Object.hasOwn(inputs, inputName)}
-          onClick={() => {
-            void onValue({
-              ...value,
-              inputs: { ...inputs, [inputName]: { type: 'boolean' } },
-            }).then((accepted) => {
-              if (accepted) setInputName('');
-            });
-          }}
-        >
-          {t('stageController.addInput')}
-        </Button>
-      </div>
-      {Object.entries(inputs).map(([name, type]) => (
-        <div key={name} className="space-y-1 rounded border p-2">
-          <TypeFields
-            scope={{ ...scope, pathParts: [...scope.pathParts, 'inputs', name] }}
-            label={name}
-            value={type}
-            kinds={inputKinds}
-            project={project}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-medium text-muted-foreground">
+          {t('stageController.inputs')}
+        </div>
+        <div className="flex gap-1">
+          <Input
+            aria-label={t('stageController.inputName')}
+            className="h-6 text-xs"
+            value={inputName}
             disabled={disabled}
-            onValue={(next) => onValue({ ...value, inputs: { ...inputs, [name]: next } })}
+            onChange={(event) => setInputName(event.currentTarget.value)}
           />
           <Button
             size="xs"
-            variant="ghost"
-            disabled={disabled}
+            variant="outline"
+            disabled={disabled || !validName(inputName) || Object.hasOwn(inputs, inputName)}
             onClick={() => {
-              const { [name]: _removed, ...rest } = inputs;
-              void onValue({ ...value, inputs: rest });
+              void onValue({
+                ...value,
+                inputs: { ...inputs, [inputName]: { type: 'boolean' } },
+              }).then((accepted) => {
+                if (accepted) setInputName('');
+              });
             }}
           >
-            {t('stageController.removeInput', { name })}
+            <Plus className="size-3" aria-hidden="true" />
+            {t('stageController.addInput')}
           </Button>
         </div>
-      ))}
-      <h4 className="font-medium">{t('stageController.outcomes')}</h4>
-      <div className="flex gap-1">
-        <Input
-          aria-label={t('stageController.outcomeName')}
-          value={outcomeName}
-          disabled={disabled}
-          onChange={(event) => setOutcomeName(event.currentTarget.value)}
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={disabled || !validName(outcomeName) || Object.hasOwn(outcomes, outcomeName)}
-          onClick={() => {
-            void onValue({ ...value, outcomes: { ...outcomes, [outcomeName]: {} } }).then(
-              (accepted) => {
-                if (accepted) setOutcomeName('');
-              },
-            );
-          }}
-        >
-          {t('stageController.addOutcome')}
-        </Button>
-      </div>
-      {Object.entries(outcomes).map(([name, outcome]) => (
-        <div key={name} className="space-y-1 rounded border p-2">
-          <label className="flex items-center gap-2">
-            <Switch
-              checked={!!outcome.payload}
-              disabled={disabled}
-              onCheckedChange={(on) =>
-                onValue({
-                  ...value,
-                  outcomes: { ...outcomes, [name]: on ? { payload: { type: 'boolean' } } : {} },
-                })
-              }
-            />
-            {t('stageController.outcomePayload', { name })}
-          </label>
-          {outcome.payload && (
+        {Object.entries(inputs).map(([name, type]) => (
+          <div key={name} className="space-y-1.5 rounded-md border border-border/50 bg-card/40 p-2">
             <TypeFields
-              scope={{ ...scope, pathParts: [...scope.pathParts, 'outcomes', name, 'payload'] }}
+              scope={{ ...scope, pathParts: [...scope.pathParts, 'inputs', name] }}
               label={name}
-              value={outcome.payload}
-              kinds={payloadKinds}
+              value={type}
+              kinds={inputKinds}
               project={project}
               disabled={disabled}
-              onValue={(payload) =>
-                onValue({
-                  ...value,
-                  outcomes: { ...outcomes, [name]: { payload: payload as PayloadType } },
-                })
-              }
+              onValue={(next) => onValue({ ...value, inputs: { ...inputs, [name]: next } })}
             />
-          )}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => {
+                const { [name]: _removed, ...rest } = inputs;
+                void onValue({ ...value, inputs: rest });
+              }}
+            >
+              {t('stageController.removeInput', { name })}
+            </Button>
+          </div>
+        ))}
+      </div>
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-medium text-muted-foreground">
+          {t('stageController.outcomes')}
+        </div>
+        <div className="flex gap-1">
+          <Input
+            aria-label={t('stageController.outcomeName')}
+            className="h-6 text-xs"
+            value={outcomeName}
+            disabled={disabled}
+            onChange={(event) => setOutcomeName(event.currentTarget.value)}
+          />
           <Button
             size="xs"
-            variant="ghost"
-            disabled={disabled || Object.keys(outcomes).length === 1}
+            variant="outline"
+            disabled={disabled || !validName(outcomeName) || Object.hasOwn(outcomes, outcomeName)}
             onClick={() => {
-              const { [name]: _removed, ...rest } = outcomes;
-              void onValue({ ...value, outcomes: rest });
+              void onValue({ ...value, outcomes: { ...outcomes, [outcomeName]: {} } }).then(
+                (accepted) => {
+                  if (accepted) setOutcomeName('');
+                },
+              );
             }}
           >
-            {t('stageController.removeOutcome', { name })}
+            <Plus className="size-3" aria-hidden="true" />
+            {t('stageController.addOutcome')}
           </Button>
         </div>
-      ))}
+        {Object.entries(outcomes).map(([name, outcome]) => (
+          <div key={name} className="space-y-1.5 rounded-md border border-border/50 bg-card/40 p-2">
+            <label className="flex items-center justify-between gap-2 text-xs">
+              <span>{t('stageController.outcomePayload', { name })}</span>
+              <Switch
+                size="sm"
+                checked={!!outcome.payload}
+                disabled={disabled}
+                onCheckedChange={(on) =>
+                  onValue({
+                    ...value,
+                    outcomes: { ...outcomes, [name]: on ? { payload: { type: 'boolean' } } : {} },
+                  })
+                }
+              />
+            </label>
+            {outcome.payload && (
+              <TypeFields
+                scope={{ ...scope, pathParts: [...scope.pathParts, 'outcomes', name, 'payload'] }}
+                label={name}
+                value={outcome.payload}
+                kinds={payloadKinds}
+                project={project}
+                disabled={disabled}
+                onValue={(payload) =>
+                  onValue({
+                    ...value,
+                    outcomes: { ...outcomes, [name]: { payload: payload as PayloadType } },
+                  })
+                }
+              />
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={disabled || Object.keys(outcomes).length === 1}
+              onClick={() => {
+                const { [name]: _removed, ...rest } = outcomes;
+                void onValue({ ...value, outcomes: rest });
+              }}
+            >
+              {t('stageController.removeOutcome', { name })}
+            </Button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -465,27 +528,37 @@ export function StageControllerInspector({
   const update = (patch: Partial<ControllerAttachment>) =>
     value ? commit({ ...value, ...patch }) : Promise.resolve(false);
   return (
-    <section className="mt-4 space-y-2 border-t pt-3" aria-label={t('stageController.title')}>
-      <h3 className="font-medium">{t('stageController.title')}</h3>
+    <div
+      className={hideRemove ? 'space-y-2 text-xs' : 'mt-4 space-y-2 border-t pt-3 text-xs'}
+      aria-label={t('stageController.title')}
+    >
+      {!hideRemove && <h3 className="font-medium">{t('stageController.title')}</h3>}
       {!value ? (
         <div className="space-y-2">
-          <label className="block space-y-1">
-            {t('stageController.script')}
+          <div className="space-y-1">
+            <span className="block text-[11px] text-muted-foreground">
+              {t('stageController.script')}
+            </span>
             <Select
               value={selectedScript}
               placeholderItem={t('stageController.selectScript')}
               disabled={blocked || !scripts.length}
               onValueChange={setScriptToAttach}
             >
-              {scripts.map((script) => (
-                <SelectItem key={script.id} value={script.id}>
-                  {script.label}
-                </SelectItem>
-              ))}
+              <SelectTrigger size="sm" aria-label={t('stageController.script')} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {scripts.map((script) => (
+                  <SelectItem key={script.id} value={script.id}>
+                    {script.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
             </Select>
-          </label>
+          </div>
           <Button
-            size="sm"
+            size="xs"
             variant="outline"
             disabled={blocked || !selectedScript || !project.scripts[selectedScript]}
             onClick={() => {
@@ -498,98 +571,141 @@ export function StageControllerInspector({
         </div>
       ) : (
         <>
-          <label className="block space-y-1">
-            {t('stageController.script')}
-            <Select
-              value={value.script.$ref.id}
+          <div className="space-y-1">
+            <span className="block text-[11px] text-muted-foreground">
+              {t('stageController.script')}
+            </span>
+            <div className="flex items-center gap-1">
+              <div className="min-w-0 flex-1">
+                <Select
+                  value={value.script.$ref.id}
+                  disabled={blocked}
+                  onValueChange={(id) => {
+                    if (id) void update({ script: { $ref: { collection: 'scripts', id } } });
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={t('stageController.script')}
+                    className="w-full"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {!project.scripts[value.script.$ref.id] && (
+                      <SelectItem value={value.script.$ref.id} disabled>
+                        {value.script.$ref.id}
+                      </SelectItem>
+                    )}
+                    {scripts.map((script) => (
+                      <SelectItem key={script.id} value={script.id}>
+                        {script.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!project.scripts[value.script.$ref.id]}
+                onClick={() =>
+                  openTab(
+                    buildScriptModuleDetailTabForRecord(
+                      value.script.$ref.id,
+                      project.scripts[value.script.$ref.id]?.label,
+                    ),
+                  )
+                }
+              >
+                <ExternalLink className="size-3" aria-hidden="true" />
+                {t('stageController.openScript')}
+              </Button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="space-y-1">
+              <span className="block text-[11px] text-muted-foreground">
+                {t('stageController.clock')}
+              </span>
+              <Select
+                value={value.clock ?? 'gameplay'}
+                disabled={blocked}
+                onValueChange={(clock) => {
+                  if (clock) void update({ clock });
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={t('stageController.clock')} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="gameplay">{t('stageController.gameplay')}</SelectItem>
+                  <SelectItem value="unscaled">{t('stageController.unscaled')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <span className="block text-[11px] text-muted-foreground">
+                {t('stageController.escape')}
+              </span>
+              <Select
+                value={value.escapeBehavior ?? 'shell-pause'}
+                disabled={blocked}
+                onValueChange={(escapeBehavior) => {
+                  if (escapeBehavior) void update({ escapeBehavior });
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label={t('stageController.escape')}
+                  className="w-full"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="shell-pause">{t('stageController.shellPause')}</SelectItem>
+                  <SelectItem
+                    value="cancel-activity"
+                    disabled={!value.activityContract?.allowCancel}
+                  >
+                    {t('stageController.cancelActivity')}
+                  </SelectItem>
+                  <SelectItem value="controller-input">
+                    {t('stageController.controllerInput')}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <ControllerNumber
+              scope={scope}
+              field="fixedStepMs"
+              label={t('stageController.fixedStep')}
+              value={value.fixedStepMs}
+              min={8}
+              max={250}
+              placeholder={t('stageController.disabledFixedStep')}
               disabled={blocked}
-              onValueChange={(id) => {
-                if (id) void update({ script: { $ref: { collection: 'scripts', id } } });
-              }}
-            >
-              {!project.scripts[value.script.$ref.id] && (
-                <SelectItem value={value.script.$ref.id} disabled>
-                  {value.script.$ref.id}
-                </SelectItem>
-              )}
-              {scripts.map((script) => (
-                <SelectItem key={script.id} value={script.id}>
-                  {script.label}
-                </SelectItem>
-              ))}
-            </Select>
-          </label>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!project.scripts[value.script.$ref.id]}
-            onClick={() =>
-              openTab(
-                buildScriptModuleDetailTabForRecord(
-                  value.script.$ref.id,
-                  project.scripts[value.script.$ref.id]?.label,
-                ),
-              )
-            }
-          >
-            {t('stageController.openScript')}
-          </Button>
-          <label className="block space-y-1">
-            {t('stageController.clock')}
-            <Select
-              value={value.clock ?? 'gameplay'}
+              onValue={(fixedStepMs) => update({ fixedStepMs })}
+            />
+            <ControllerNumber
+              scope={scope}
+              field="maxTransientNodes"
+              label={t('stageController.transientLimit')}
+              value={value.maxTransientNodes}
+              min={1}
+              max={2048}
+              placeholder="512"
               disabled={blocked}
-              onValueChange={(clock) => {
-                if (clock) void update({ clock });
-              }}
-            >
-              <SelectItem value="gameplay">{t('stageController.gameplay')}</SelectItem>
-              <SelectItem value="unscaled">{t('stageController.unscaled')}</SelectItem>
-            </Select>
-          </label>
-          <ControllerNumber
-            scope={scope}
-            field="fixedStepMs"
-            label={t('stageController.fixedStep')}
-            value={value.fixedStepMs}
-            min={8}
-            max={250}
-            placeholder={t('stageController.disabledFixedStep')}
-            disabled={blocked}
-            onValue={(fixedStepMs) => update({ fixedStepMs })}
-          />
-          <ControllerNumber
-            scope={scope}
-            field="maxTransientNodes"
-            label={t('stageController.transientLimit')}
-            value={value.maxTransientNodes}
-            min={1}
-            max={2048}
-            placeholder="512"
-            disabled={blocked}
-            onValue={(maxTransientNodes) => update({ maxTransientNodes })}
-          />
-          <label className="block space-y-1">
-            {t('stageController.escape')}
-            <Select
-              value={value.escapeBehavior ?? 'shell-pause'}
-              disabled={blocked}
-              onValueChange={(escapeBehavior) => {
-                if (escapeBehavior) void update({ escapeBehavior });
-              }}
-            >
-              <SelectItem value="shell-pause">{t('stageController.shellPause')}</SelectItem>
-              <SelectItem value="cancel-activity" disabled={!value.activityContract?.allowCancel}>
-                {t('stageController.cancelActivity')}
-              </SelectItem>
-              <SelectItem value="controller-input">
-                {t('stageController.controllerInput')}
-              </SelectItem>
-            </Select>
-          </label>
+              onValue={(maxTransientNodes) => update({ maxTransientNodes })}
+            />
+          </div>
           {(allowActivity || value.activityContract) && (
-            <label className="flex items-center gap-2">
+            <label className="flex items-center justify-between gap-2 text-xs">
+              <span>{t('stageController.activity')}</span>
               <Switch
+                size="sm"
                 checked={!!value.activityContract}
                 disabled={blocked}
                 onCheckedChange={(on) =>
@@ -602,7 +718,6 @@ export function StageControllerInspector({
                   })
                 }
               />
-              {t('stageController.activity')}
             </label>
           )}
           {value.activityContract && (
@@ -630,7 +745,7 @@ export function StageControllerInspector({
           />
           {!hideRemove && (
             <Button
-              size="sm"
+              size="xs"
               variant="outline"
               disabled={blocked}
               onClick={() => void commit(undefined)}
@@ -640,6 +755,6 @@ export function StageControllerInspector({
           )}
         </>
       )}
-    </section>
+    </div>
   );
 }

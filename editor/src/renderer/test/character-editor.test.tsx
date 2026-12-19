@@ -742,10 +742,12 @@ describe('CharacterEditor', () => {
     await choose('First mask node', 'hips');
     await waitFor(() => expect(read().layerMasks).toEqual({ body: ['hips'] }));
     await flush();
+    const user = userEvent.setup();
     fireEvent.click(pane.getByText('Gaze and inverse kinematics'));
     const gaze = within(pane.getByRole('group', { name: 'Authoritative gaze' }));
-    await waitFor(() => expect(gaze.getByLabelText('Target')).toBeEnabled());
-    fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'activeCamera' } });
+    await waitFor(() => expect(gaze.getByRole('combobox', { name: 'Target' })).toBeEnabled());
+    await user.click(gaze.getByRole('combobox', { name: 'Target' }));
+    await user.click(await screen.findByRole('option', { name: 'Active camera' }));
     await waitFor(() => expect(read().gaze).toEqual({ kind: 'activeCamera' }));
     await flush();
     await waitFor(() => expect(pane.getByRole('button', { name: 'Add chain' })).toBeEnabled());
@@ -807,10 +809,11 @@ describe('CharacterEditor', () => {
       });
     };
     const expression = scope('character.expression.neutral');
-    await waitFor(() => expect(expression.getByLabelText('Add VRM expression')).toBeEnabled());
-    fireEvent.change(expression.getByLabelText('Add VRM expression'), {
-      target: { value: 'happy' },
-    });
+    await waitFor(() =>
+      expect(expression.getByRole('combobox', { name: 'Add VRM expression' })).toBeEnabled(),
+    );
+    await user.click(expression.getByRole('combobox', { name: 'Add VRM expression' }));
+    await user.click(await screen.findByRole('option', { name: 'happy' }));
     await waitFor(() =>
       expect(readCharacter().expressions[0]?.profiles).toContainEqual(
         expect.objectContaining({ profileId: 'world', expressionWeights: { happy: 0 } }),

@@ -275,6 +275,7 @@
     "y": "Y",
     "width": "Largura",
     "height": "Altura",
+    "bounds": "Limites",
     "invalid": "Anexo de texto inválido."
   },
   "typographyEditor": {
@@ -925,7 +926,13 @@
     "paused": "Pausado",
     "addClip": "Adicionar clipe inicial",
     "tracking": "Rastreamento de região de entrada",
-    "editCommand": "Editar anexo de modelo"
+    "editCommand": "Editar anexo de modelo",
+    "assetAndScene": "Recurso e cena",
+    "expressionsAndMorphs": "Expressões e morphs",
+    "clipsAndAudition": "Clipes e teste",
+    "humanoidSection": "Humanoide (Olhar / IK / Mola)",
+    "materialsAndNodeOverrides": "Materiais e substituições de nós",
+    "shadowsSection": "Sombras"
   },
   "humanoidModel": {
     "title": "Olhar e cinemática inversa",
