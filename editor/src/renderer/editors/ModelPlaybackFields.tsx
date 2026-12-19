@@ -311,6 +311,8 @@ function PlaybackDraft({
       ? vrmaClipOptionKey({ assetId: draft.clipAsset.$ref.id, clip: draft.clip })
       : '';
   const acknowledged = JSON.stringify(value);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const pending = useRef<string[]>([]);
   const commitRef = useRef(onCommit);
   commitRef.current = onCommit;
@@ -319,7 +321,8 @@ function PlaybackDraft({
   useEffect(() => {
     if (lastAcknowledged.current === acknowledged) return;
     lastAcknowledged.current = acknowledged;
-    const key = JSON.stringify(clean(value));
+    const latest = valueRef.current;
+    const key = JSON.stringify(clean(latest));
     const index = pending.current.lastIndexOf(key);
     if (index >= 0) {
       pending.current.splice(0, index + 1);
@@ -327,11 +330,11 @@ function PlaybackDraft({
     }
     pending.current = [];
     skip.current = true;
-    setDraft(value);
-    setIkDraft(value.ik?.map(ikDraftFromCommand) ?? []);
-    setExternalRequested(!!value.clipAsset);
+    setDraft(latest);
+    setIkDraft(latest.ik?.map(ikDraftFromCommand) ?? []);
+    setExternalRequested(!!latest.clipAsset);
     setAddress(
-      [...value.target.address.compositionInstances, value.target.address.terminal]
+      [...latest.target.address.compositionInstances, latest.target.address.terminal]
         .map((path) => path.join('/'))
         .join(' : '),
     );
@@ -363,7 +366,7 @@ function PlaybackDraft({
         },
       });
       const key = JSON.stringify(next);
-      if (key !== (pending.current.at(-1) ?? JSON.stringify(clean(value)))) {
+      if (key !== (pending.current.at(-1) ?? JSON.stringify(clean(valueRef.current)))) {
         pending.current.push(key);
         commitRef.current(next);
       }

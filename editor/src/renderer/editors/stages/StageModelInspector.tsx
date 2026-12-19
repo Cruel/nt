@@ -159,8 +159,6 @@ export function StageModelInspector({
   transientScrub?: StageTransientScrubController;
 }) {
   const { t } = useTranslation('workspace');
-  const session = useProjectStore((state) => state.projectSessionId);
-  const revision = useCommandStore((state) => state.nativeWorkingRevision);
   const [pendingAsset, setPendingAsset] = useState('');
   const [pendingScene, setPendingScene] = useState<Pick<ModelAttachment, 'scene' | 'sceneOrdinal'>>(
     {},

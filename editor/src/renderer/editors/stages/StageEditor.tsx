@@ -740,6 +740,7 @@ export function StageEditor({
     workingRevision,
     singleTool,
     viewportTool,
+    picking,
     axis,
     showGrid,
     orientation,

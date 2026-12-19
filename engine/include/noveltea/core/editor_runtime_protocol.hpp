@@ -236,7 +236,8 @@ decode_patched_stage_preview_document(std::string_view base_stage_data_json,
 // Synchronize cached compiled Stage JSON after an in-place StageTransformDelta.
 // Returns an empty string if the cached JSON cannot be updated safely.
 [[nodiscard]] std::string update_stage_json_direct_transforms(std::string_view base_stage_data_json,
-                                                              const StageTransformDelta& delta);
+                                                              const StageTransformDelta& delta,
+                                                              bool composition_adapter = false);
 #endif
 
 // Host focused preparation uses the same typed Asset/Layout resource codec

@@ -1463,8 +1463,27 @@ thead, tbody, tfoot {
             stageEditConfiguration.revision === delta.baseRevision) {
           stageEditConfiguration = { ...stageEditConfiguration, revision: delta.nextRevision };
         }
+        // A retiring viewport gizmo drag supersedes any active /transform scrub
+        // on the same node so stale transient transforms cannot overwrite it.
+        if (typeof activeStageTransientPatch !== 'undefined' && activeStageTransientPatch &&
+            activeStageTransientPatch.projectInstanceId === delta.projectInstanceId &&
+            activeStageTransientPatch.recordId === delta.recordId &&
+            Array.isArray(delta.retiredOverlayIds) && delta.retiredOverlayIds.length > 0 &&
+            activeStageTransientPatch.ops.some(op => op && typeof op.path === 'string' &&
+              (op.path === '/transform' || op.path.startsWith('/transform/'))) &&
+            Array.isArray(delta.transforms) &&
+            delta.transforms.some(entry =>
+              entry?.nodeAddress &&
+              Array.isArray(entry.nodeAddress.compositionInstances) &&
+              entry.nodeAddress.compositionInstances.length === 0 &&
+              Array.isArray(entry.nodeAddress.terminal) &&
+              entry.nodeAddress.terminal.length === activeStageTransientPatch.nodePath.length &&
+              entry.nodeAddress.terminal.every((part, idx) => part === activeStageTransientPatch.nodePath[idx]))) {
+          activeStageTransientPatch = null;
+        }
         replayActiveStageTransientPatch({
           disposition: 'applied',
+          kind: 'stage-preview',
           projectInstanceId: delta.projectInstanceId,
           recordId: delta.recordId,
           revision: delta.nextRevision,
@@ -1515,6 +1534,9 @@ thead, tbody, tfoot {
       });
       if (!Module.ccall('noveltea_preview_set_focused_controller_mode', 'number', ['string'], [encoded])) {
         throw new Error('Native focused Controller request was rejected.');
+      }
+      if (message.action === 'reset' && typeof activeStageTransientPatch !== 'undefined') {
+        activeStageTransientPatch = null;
       }
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
     }
@@ -1574,6 +1596,9 @@ thead, tbody, tfoot {
       activeStageTransientPatch = {
         projectInstanceId: patch.projectInstanceId,
         recordId: patch.recordId,
+        originGeneration: patch.generation,
+        generation: patch.generation,
+        baseRevision: patch.baseRevision,
         nodePath: [...patch.nodePath],
         ops: [...patch.ops],
         requestSeq: patch.requestSeq,
@@ -1584,10 +1609,29 @@ thead, tbody, tfoot {
     function clearStageTransientPatch(message) {
       const clear = message.clear;
       if (!clear || typeof clear !== 'object' || Array.isArray(clear) ||
-          clear.projectInstanceId !== focusedProjectInstanceId ||
-          !Number.isSafeInteger(clear.generation) || clear.generation !== focusedApplySequence ||
+          typeof clear.projectInstanceId !== 'string' ||
+          typeof clear.recordId !== 'string' ||
+          typeof clear.baseRevision !== 'string' ||
+          !Number.isSafeInteger(clear.generation) || clear.generation <= 0 ||
           !Number.isSafeInteger(clear.requestSeq) || clear.requestSeq <= 0 ||
           !nativeExportAvailable('noveltea_preview_clear_stage_transient_patch')) {
+        throw new Error('Stage transient clear is stale or invalid.');
+      }
+      const active = typeof activeStageTransientPatch !== 'undefined' ? activeStageTransientPatch : null;
+      const matchesActive = !!active &&
+          active.projectInstanceId === clear.projectInstanceId &&
+          active.recordId === clear.recordId &&
+          clear.requestSeq >= active.requestSeq;
+      const clearReplayed = matchesActive &&
+          clear.projectInstanceId === focusedProjectInstanceId &&
+          clear.generation === active.originGeneration &&
+          active.generation === focusedApplySequence;
+      if (matchesActive) {
+        activeStageTransientPatch = null;
+      }
+      if (!clearReplayed &&
+          (clear.projectInstanceId !== focusedProjectInstanceId ||
+           clear.generation !== focusedApplySequence)) {
         throw new Error('Stage transient clear is stale or invalid.');
       }
       const envelope = {
@@ -1595,9 +1639,9 @@ thead, tbody, tfoot {
         protocolVersion: 1,
         projectInstanceId: clear.projectInstanceId,
         recordId: clear.recordId,
-        baseRevision: clear.baseRevision,
-        generation: clear.generation,
-        requestSeq: clear.requestSeq,
+        baseRevision: clearReplayed ? active.baseRevision : clear.baseRevision,
+        generation: clearReplayed ? active.generation : clear.generation,
+        requestSeq: clearReplayed ? Math.max(clear.requestSeq, active.requestSeq + 1) : clear.requestSeq,
       };
       validateFocusedWireValue(envelope);
       const encoded = JSON.stringify(envelope);
@@ -1605,7 +1649,6 @@ thead, tbody, tfoot {
           !Module.ccall('noveltea_preview_clear_stage_transient_patch', 'number', ['string'], [encoded])) {
         throw new Error('Native Stage transient clear was rejected.');
       }
-      activeStageTransientPatch = null;
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
     }
 
@@ -1630,6 +1673,12 @@ thead, tbody, tfoot {
     function replayActiveStageTransientPatch(completion) {
       if (typeof activeStageTransientPatch === 'undefined' || !activeStageTransientPatch) return false;
       if (!completion || completion.disposition !== 'applied') return false;
+      if (completion.kind !== undefined &&
+          completion.kind !== 'stage-preview' &&
+          completion.kind !== 'composition-preview') {
+        activeStageTransientPatch = null;
+        return false;
+      }
       if (activeStageTransientPatch.projectInstanceId !== completion.projectInstanceId ||
           activeStageTransientPatch.recordId !== completion.recordId) {
         activeStageTransientPatch = null;
@@ -1658,6 +1707,11 @@ thead, tbody, tfoot {
           activeStageTransientPatch = null;
           return false;
         }
+        activeStageTransientPatch = {
+          ...activeStageTransientPatch,
+          generation: completion.applySequence,
+          baseRevision: completion.revision,
+        };
         return true;
       } catch {
         activeStageTransientPatch = null;
@@ -1666,6 +1720,7 @@ thead, tbody, tfoot {
     }
 
     async function applyPreviewDocument(message) {
+      activeStageTransientPatch = null;
       const document = message.document;
       const kind = document && document.kind ? document.kind : 'unknown';
       const data = document && document.data ? document.data : {};
@@ -2620,9 +2675,11 @@ thead, tbody, tfoot {
           handlePreviewPlayerCommand(message);
           return true;
         case 'runtime-load-compiled-project':
+          activeStageTransientPatch = null;
           await loadCompiledProject(message);
           return true;
         case 'runtime-reset':
+          activeStageTransientPatch = null;
           finishRuntimeCommand('noveltea_runtime_reset', 'number', [], [], 'Runtime reset was not handled. No runtime project may be loaded.');
           return true;
         case 'runtime-start':
@@ -2750,6 +2807,7 @@ thead, tbody, tfoot {
           currentRunning = false;
         } else if (message.type === 'set-preview-mode') {
           previewMode = message.mode || 'runtime';
+          if (previewMode !== 'stage') activeStageTransientPatch = null;
           if (stageEditConfiguration &&
               previewMode !== (stageEditConfiguration.ownerKind === 'room-preview' ? 'room' : 'stage'))
             setStageEditConfiguration(null);

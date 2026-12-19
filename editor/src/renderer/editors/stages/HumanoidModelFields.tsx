@@ -216,14 +216,16 @@ function GazeFields({
   const [gaze, setGazeDraft] = useState<Gaze>(value.gaze ?? { kind: 'none' });
   const [binding, setBindingDraft] = useState<GazeBinding | undefined>(value.gazeBinding);
   const pending = useRef<string[]>([]);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const acknowledged = JSON.stringify([value.gaze, value.gazeBinding]);
   useEffect(() => {
     const index = pending.current.lastIndexOf(acknowledged);
     if (index >= 0) pending.current.splice(0, index + 1);
     else {
       pending.current = [];
-      setGazeDraft(value.gaze ?? { kind: 'none' });
-      setBindingDraft(value.gazeBinding);
+      setGazeDraft(valueRef.current.gaze ?? { kind: 'none' });
+      setBindingDraft(valueRef.current.gazeBinding);
     }
   }, [acknowledged]);
   const update = (next: Gaze, nextBinding: GazeBinding | undefined) => {
@@ -448,13 +450,15 @@ function IkFields({
         ('limb' in chain.binding || new Set(Object.values(chain.binding)).size === 3),
     );
   const pending = useRef<string[]>([]);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const acknowledged = JSON.stringify(value);
   useEffect(() => {
     const index = pending.current.lastIndexOf(acknowledged);
     if (index >= 0) pending.current.splice(0, index + 1);
     else {
       pending.current = [];
-      setDraft(value);
+      setDraft(valueRef.current);
     }
   }, [acknowledged]);
   const update = (next: Ik[]) => {

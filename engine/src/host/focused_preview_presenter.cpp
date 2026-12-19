@@ -3242,7 +3242,7 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     m_committed.transient_request_seq = 0;
     if (!m_committed.committed_stage_data_json.empty())
         m_committed.committed_stage_data_json = core::editor::update_stage_json_direct_transforms(
-            m_committed.committed_stage_data_json, delta);
+            m_committed.committed_stage_data_json, delta, owner.composition_adapter);
 #endif
     notify_controller_state();
     if (m_dependencies.world_presentation_changed)

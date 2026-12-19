@@ -1132,7 +1132,7 @@ describe('Stage editor viewport command boundary', () => {
       const pickConfig = host.configure.mock.lastCall![0]!;
       expect(pickConfig.configurationId).not.toBe(rightClickConfig.configurationId);
       expect(pickConfig.configurationId).not.toBe(cancelledConfig.configurationId);
-      act(() =>
+      void act(() =>
         dispatchStageViewportEvent(cancelledConfig.routeId, {
           version: 1,
           type: 'stage-viewport-selection',
@@ -1145,7 +1145,7 @@ describe('Stage editor viewport command boundary', () => {
         'aria-pressed',
         'true',
       );
-      act(() =>
+      void act(() =>
         dispatchStageViewportEvent(pickConfig.routeId, {
           version: 1,
           type: 'stage-viewport-selection',

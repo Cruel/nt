@@ -1448,21 +1448,30 @@ introduced by #672/#673; incomplete evidence selects full replacement. The
 multi-gesture overlay queue is supplied separately by #675.
 
 The editor-only Stage transient patch lane is distinct from an authoritative
-transform delta. MessageChannel commands `apply-stage-transient-patch` and
-`clear-stage-transient-patch` carry a Project instance, Stage record, committed
-SHA-256 base revision, focused apply generation and monotonically increasing
-request sequence. An apply additionally identifies a Stage Node by its ordered
-`nodePath` and supplies a bounded list of RFC 6902 `add`, `replace` or `remove`
-operations, whose RFC 6901 paths are relative to that node. The widget forwards
-the typed version-1 envelope to the editor-viewport-only native exports.
-Native validates the envelope, patch bounds, compiled Stage semantics, resource
-leases and mounted graph compatibility before reconciling the frame in place.
-The committed Stage document, revision and generation remain unchanged; a
-rejected patch does not reset the preview or mutate its authoritative state.
-Clear restores that committed frame in place. A later authoritative Stage apply
-or transform delta supersedes the transient preview. This channel is not a
-general runtime/gameplay mutation API, and does not admit new resources or
-require property-specific native/editor enumeration.
+transform delta. MessageChannel commands `apply-stage-transient-patch`,
+`clear-stage-transient-patch`, and `mark-stage-transient-committed` carry a
+Project instance, Stage record, committed SHA-256 base revision, focused apply
+generation and monotonically increasing request sequence. An apply additionally
+identifies a Stage Node by its ordered `nodePath` and supplies a bounded list
+of RFC 6902 `add`, `replace` or `remove` operations, whose RFC 6901 paths are
+relative to that node. The widget forwards apply and clear through the typed
+version-1 envelope to the editor-viewport-only native exports. Native validates
+the envelope, patch bounds, compiled Stage semantics, resource leases and
+mounted graph compatibility before reconciling the frame in place. The committed
+Stage document, revision and generation remain unchanged; a rejected patch does
+not reset the preview or mutate its authoritative state. Clear restores that
+committed frame in place. A later authoritative Stage apply or transform delta
+supersedes the native transient preview. When a scrub is committed without
+immediately clearing WASM, `mark-stage-transient-committed` clears the widget's
+active uncommitted scrub record without touching the displayed native pose; if
+a new uncommitted drag is still active when an earlier authoritative apply
+completes in the widget, the widget synchronously replays that active drag onto
+the new revision before the next paint (except when a retiring viewport gizmo
+transform delta supersedes a conflicting `/transform` scrub), and translates a
+racing `clear-stage-transient-patch` for the drag's original generation onto
+the replayed generation. This channel is not a general runtime/gameplay
+mutation API, and does not admit new resources or require property-specific
+native/editor enumeration.
 
 Overlay retirement acknowledges the exact dispatched IDs against their
 originating Stage transaction queue, independently of the current renderer

@@ -2460,5 +2460,53 @@ TEST_CASE("Stage transient JSON Patch decodes, patches nested nodes, and fails c
     bad_clear["requestSeq"] = 0;
     CHECK_FALSE(
         decode_stage_transient_clear_request_text(noveltea::core::json_access::dump(bad_clear)));
+
+    // Direct transform synchronization supports both Stage and Composition JSON payloads.
+    jsoncons::json composition_data = noveltea::core::json_access::parse(R"json({
+        "schema": "noveltea.composition-preview",
+        "shaderMaterials": {"schema": "noveltea.shader-materials", "shaders": {}, "materials": {}},
+        "compositionContext": {"compositionId": "card", "space": "world-3d", "inputs": {}},
+        "compositions": [{
+            "id": "card",
+            "nodes": [{
+                "id": "panel",
+                "transform": {"position": [0, 0, 0]},
+                "light": {"kind": "directional", "color": "#ffffff", "intensity": 0.5}
+            }]
+        }]
+    })json")
+                                          .value();
+    composition_data["environment"] = environment;
+    const std::string comp_json = noveltea::core::json_access::dump(composition_data);
+    StageTransformDelta comp_delta{
+        .project_instance_id = "project",
+        .record_id = "card",
+        .base_revision = base_revision,
+        .next_revision = "sha256:" + std::string(64, 'c'),
+        .transforms = {{{{}, {StageNodeId::create("panel").value()}},
+                        {.position = {2.0f, 3.0f, -1.0f}}}},
+    };
+    const std::string synced_comp_json =
+        update_stage_json_direct_transforms(comp_json, comp_delta, true);
+    REQUIRE_FALSE(synced_comp_json.empty());
+    StageTransientPatchRequest comp_patch{
+        .project_instance_id = "project",
+        .record_id = "card",
+        .base_revision = comp_delta.next_revision,
+        .generation = 2,
+        .request_seq = 1,
+        .node_path = {StageNodeId::create("panel").value()},
+        .ops = {{StageTransientPatchOpKind::Replace, "/light/intensity", jsoncons::json(1.5)}},
+    };
+    auto patched_comp = decode_patched_stage_preview_document(synced_comp_json, comp_patch, true);
+    REQUIRE(patched_comp);
+    const auto comp_it =
+        patched_comp.value().definitions->compositions.find(CompositionId::create("card").value());
+    REQUIRE(comp_it != patched_comp.value().definitions->compositions.end());
+    REQUIRE(comp_it->second.nodes.size() == 1);
+    CHECK(comp_it->second.nodes[0].transform.position == noveltea::Vec3{2.0f, 3.0f, -1.0f});
+    const auto* comp_light = std::get_if<Light>(&comp_it->second.nodes[0].attachments.front());
+    REQUIRE(comp_light != nullptr);
+    CHECK(comp_light->intensity == 1.5f);
 }
 #endif

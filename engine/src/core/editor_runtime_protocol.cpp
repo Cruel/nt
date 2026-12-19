@@ -4281,7 +4281,8 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_patched_stage_previe
 }
 
 std::string update_stage_json_direct_transforms(std::string_view base_stage_data_json,
-                                                const StageTransformDelta& delta)
+                                                const StageTransformDelta& delta,
+                                                bool composition_adapter)
 {
     if (base_stage_data_json.empty())
         return {};
@@ -4293,7 +4294,8 @@ std::string update_stage_json_direct_transforms(std::string_view base_stage_data
     for (const auto& [address, tr] : delta.transforms) {
         if (!address.composition_instances.empty() || address.terminal.empty())
             return {};
-        auto* target_node = find_stage_node_mut(document, delta.record_id, address.terminal, false);
+        auto* target_node =
+            find_stage_node_mut(document, delta.record_id, address.terminal, composition_adapter);
         if (!target_node)
             return {};
         const char* billboard = "none";

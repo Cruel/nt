@@ -808,7 +808,9 @@ describe('Stage viewport widget gesture transport', () => {
     });
     expect(ccall).toHaveBeenCalledTimes(1);
     expect(ccall.mock.calls[0]?.[0]).toBe('noveltea_preview_apply_stage_transient_patch');
-    expect(JSON.parse((ccall.mock.calls[0]?.[3] as unknown[])[0] as string)).toMatchObject({
+    expect(
+      JSON.parse(((ccall.mock.calls[0]?.[3] as unknown[] | undefined)?.[0] as string) ?? '{}'),
+    ).toMatchObject({
       protocol: 'noveltea.stage-transient-patch',
       protocolVersion: 1,
       projectInstanceId: 'project',
@@ -838,7 +840,9 @@ describe('Stage viewport widget gesture transport', () => {
     });
     expect(ccall).toHaveBeenCalledTimes(2);
     expect(ccall.mock.calls[1]?.[0]).toBe('noveltea_preview_clear_stage_transient_patch');
-    expect(JSON.parse((ccall.mock.calls[1]?.[3] as unknown[])[0] as string)).toMatchObject({
+    expect(
+      JSON.parse(((ccall.mock.calls[1]?.[3] as unknown[] | undefined)?.[0] as string) ?? '{}'),
+    ).toMatchObject({
       protocol: 'noveltea.stage-transient-clear',
       protocolVersion: 1,
       projectInstanceId: 'project',
@@ -882,6 +886,199 @@ describe('Stage viewport widget gesture transport', () => {
         },
       }),
     ).toThrow(/rejected/u);
+  });
+
+  it('replays active uncommitted scrubs cleanly, clears racing cancellations, and drops conflicting gizmo /transform scrubs', () => {
+    const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
+    const start = widget.indexOf('function applyStageTransformDelta(');
+    const end = widget.indexOf('async function applyPreviewDocument(', start);
+    const send = vi.fn();
+    const ccall = vi.fn((_name: string, ..._args: unknown[]) => 1);
+    const rev1 = 'sha256:' + 'a'.repeat(64);
+    const rev2 = 'sha256:' + 'b'.repeat(64);
+    const rev3 = 'sha256:' + 'c'.repeat(64);
+    const context = vm.createContext({
+      send,
+      Module: { ccall },
+      TextEncoder,
+      protocolVersion: 1,
+      nativeHostGeneration: 3,
+      focusedApplySequence: 5,
+      focusedProjectInstanceId: 'project',
+      focusedResourceStageGeneration: 7,
+      focusedStagingControllers: new Map(),
+      focusedDocumentLimits: { maxRequestBytes: 10000 },
+      validateFocusedWireValue: vi.fn(),
+      nativeExportAvailable: () => true,
+      releaseFocusedStagingController: vi.fn(),
+      rejectSupersededFocusedCommand: vi.fn(),
+      stageDrag: null,
+      stageReleasedIds: ['gizmo-1'],
+      stageEditConfiguration: { projectInstanceId: 'project', recordId: 'hall', revision: rev1 },
+      activeStageTransientPatch: null,
+    });
+    vm.runInContext(widget.slice(start, end), context);
+
+    // 1. Active drag replayed onto a newer authoritative apply can still be cleared by a
+    // racing clear-stage-transient-patch carrying the drag's original generation.
+    context.applyStageTransientPatch({
+      requestId: 'p1',
+      patch: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: rev1,
+        generation: 5,
+        requestSeq: 10,
+        nodePath: ['avatar'],
+        ops: [{ op: 'add', path: '/model/expressionWeights', value: { happy: 0.5 } }],
+      },
+    });
+    context.focusedApplySequence = 6;
+    expect(
+      context.replayActiveStageTransientPatch({
+        disposition: 'applied',
+        kind: 'stage-preview',
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        revision: rev2,
+        applySequence: 6,
+      }),
+    ).toBe(true);
+    expect(ccall).toHaveBeenLastCalledWith(
+      'noveltea_preview_apply_stage_transient_patch',
+      'number',
+      ['string'],
+      [expect.stringContaining(`"baseRevision":"${rev2}"`)],
+    );
+
+    ccall.mockClear();
+    context.clearStageTransientPatch({
+      requestId: 'c1',
+      clear: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: rev1,
+        generation: 5,
+        requestSeq: 11,
+      },
+    });
+    expect(ccall).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.parse(((ccall.mock.calls[0]?.[3] as unknown[] | undefined)?.[0] as string) ?? '{}'),
+    ).toMatchObject({
+      protocol: 'noveltea.stage-transient-clear',
+      baseRevision: rev2,
+      generation: 6,
+      requestSeq: 11,
+    });
+    expect(context.activeStageTransientPatch).toBeNull();
+
+    // 2. markStageTransientCommitted prevents replay on subsequent commits, and ignores stale seqs.
+    ccall.mockClear();
+    context.applyStageTransientPatch({
+      requestId: 'p2',
+      patch: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: rev2,
+        generation: 6,
+        requestSeq: 20,
+        nodePath: ['avatar'],
+        ops: [{ op: 'add', path: '/model/expressionWeights', value: { happy: 0.9 } }],
+      },
+    });
+    context.markStageTransientCommitted({
+      requestId: 'm-stale',
+      clear: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: rev2,
+        generation: 6,
+        requestSeq: 19,
+      },
+    });
+    expect(context.activeStageTransientPatch).not.toBeNull();
+    context.markStageTransientCommitted({
+      requestId: 'm-current',
+      clear: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: rev2,
+        generation: 6,
+        requestSeq: 20,
+      },
+    });
+    expect(context.activeStageTransientPatch).toBeNull();
+    expect(
+      context.replayActiveStageTransientPatch({
+        disposition: 'applied',
+        kind: 'stage-preview',
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        revision: rev3,
+        applySequence: 6,
+      }),
+    ).toBe(false);
+
+    // 3. A retiring viewport gizmo delta clears a conflicting /transform scrub on the same node.
+    ccall.mockClear();
+    context.applyStageTransientPatch({
+      requestId: 'p3',
+      patch: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: rev2,
+        generation: 6,
+        requestSeq: 30,
+        nodePath: ['sprite'],
+        ops: [{ op: 'replace', path: '/transform/position', value: [1, 2, 0] }],
+      },
+    });
+    ccall.mockClear();
+    context.focusedStagingControllers.set('delta-1', { signal: { aborted: false } });
+    context.focusedApplySequence = 7;
+    context.applyStageTransformDelta({
+      requestId: 'delta-1',
+      applySequence: 7,
+      delta: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: rev2,
+        nextRevision: rev3,
+        retiredOverlayIds: ['gizmo-1'],
+        transforms: [
+          {
+            nodeAddress: { compositionInstances: [], terminal: ['sprite'] },
+            transform: { position: [5, 6, 0] },
+          },
+        ],
+      },
+    });
+    expect(ccall).toHaveBeenCalledTimes(1);
+    expect(ccall.mock.calls[0]?.[0]).toBe('noveltea_preview_apply_stage_transform_delta');
+    expect(context.activeStageTransientPatch).toBeNull();
+
+    // 4. Controller reset clears activeStageTransientPatch so it cannot replay later.
+    context.applyStageTransientPatch({
+      requestId: 'p4',
+      patch: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: rev3,
+        generation: 7,
+        requestSeq: 40,
+        nodePath: ['avatar'],
+        ops: [{ op: 'add', path: '/model/expressionWeights', value: { happy: 0.4 } }],
+      },
+    });
+    expect(context.activeStageTransientPatch).not.toBeNull();
+    context.setFocusedControllerMode({
+      requestId: 'ctrl-reset',
+      generation: 7,
+      requestSeq: 1,
+      action: 'reset',
+    });
+    expect(context.activeStageTransientPatch).toBeNull();
   });
 
   it('samples parent-owned input without ever capturing the pointer in the iframe', () => {

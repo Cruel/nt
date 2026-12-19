@@ -1118,6 +1118,13 @@ async function main() {
           ops: [{ op: 'replace', path: '/model/expressionWeights/happy', value: 0.9 }],
         },
       });
+      await send({
+        type: 'mark-stage-transient-committed',
+        clear: {
+          ...base,
+          requestSeq: ++requestSeq,
+        },
+      });
       for (const next of [committed, document, committed]) {
         const applied = await send({
           type: 'apply-focused-editor-document',

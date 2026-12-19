@@ -49,7 +49,10 @@ export function useModelAssetCatalog(
   type Candidate = { id: string; label: string; identity: string; paths: string[] };
   const candidates: Candidate[] = isAuthoringProjectView(project)
     ? Object.values(project.assets)
-        .filter((asset) => asset.data.kind === 'model' && (onlyAsset === undefined || asset.id === onlyAsset))
+        .filter(
+          (asset) =>
+            asset.data.kind === 'model' && (onlyAsset === undefined || asset.id === onlyAsset),
+        )
         .sort((left, right) => Number(preferred.has(right.id)) - Number(preferred.has(left.id)))
         .map(({ id, label, data }) => ({
           id,
@@ -64,6 +67,8 @@ export function useModelAssetCatalog(
   const cache = useRef<Record<string, ModelAssetInspection>>({});
   const invalidated = useRef(new Set<string>());
   const physicalGeneration = useRef(0);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
   const [entries, setEntries] = useState<Record<string, ModelAssetInspection>>({});
   const [physicalEpoch, setPhysicalEpoch] = useState(0);
   useEffect(() => {
@@ -122,7 +127,7 @@ export function useModelAssetCatalog(
           cache.current[identity] = result;
           setEntries({ ...cache.current });
         } catch (error) {
-          if (current()) onError?.(String(error));
+          if (current()) onErrorRef.current?.(String(error));
           // Unadmitted sources remain unavailable until native inspection succeeds.
         }
       }
