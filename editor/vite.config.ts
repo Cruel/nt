@@ -418,7 +418,17 @@ export default defineConfig({
       plugins: [nativeProductionProvenance(editorRoot)],
       deps: {
         ...commonNodePack.deps,
-        onlyBundle: ['chokidar', 'debug', 'ms', 'readdirp', 'saxes', 'xmlchars', 'yaml', 'zod'],
+        onlyBundle: [
+          '@tanstack/hotkeys',
+          'chokidar',
+          'debug',
+          'ms',
+          'readdirp',
+          'saxes',
+          'xmlchars',
+          'yaml',
+          'zod',
+        ],
       },
       entry: { main: 'src/main.ts' },
       format: 'cjs',
