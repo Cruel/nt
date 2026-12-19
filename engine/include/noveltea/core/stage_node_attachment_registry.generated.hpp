@@ -29,11 +29,39 @@ inline constexpr std::array<Rule, 15> rules{{
     {"motion", true, true, false, true, 0, 0},
     {"flatten", true, false, false, true, 4, 0},
 }};
+inline constexpr bool canvas_allows_billboard = false;
+inline constexpr bool world_allows_billboard = true;
 inline constexpr std::string_view layout_mesh_primitive = "plane";
+inline constexpr bool layout_allows_mesh_material = false;
 inline constexpr unsigned layout_max_regions = 1;
+inline constexpr bool layout_requires_rectangular_regions = true;
 using Counts = std::array<unsigned, rules.size()>;
+inline constexpr bool valid_billboard(bool canvas, bool world, bool billboard) noexcept
+{
+    if (!billboard)
+        return true;
+    if (canvas && !canvas_allows_billboard)
+        return false;
+    if (world && !world_allows_billboard)
+        return false;
+    return true;
+}
+inline constexpr bool valid_layout_panel_pairing(std::string_view mesh_primitive,
+                                                 bool has_mesh_material, unsigned region_count,
+                                                 bool all_regions_rectangular) noexcept
+{
+    if (mesh_primitive != layout_mesh_primitive)
+        return false;
+    if (!layout_allows_mesh_material && has_mesh_material)
+        return false;
+    if (region_count > layout_max_regions)
+        return false;
+    if (layout_requires_rectangular_regions && !all_regions_rectangular)
+        return false;
+    return true;
+}
 inline constexpr std::string_view validate(const Counts& counts, bool canvas, bool world,
-                                           bool billboard)
+                                           bool billboard) noexcept
 {
     std::uint32_t present = 0;
     for (unsigned i = 0; i < counts.size(); ++i)

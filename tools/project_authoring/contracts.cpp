@@ -1287,8 +1287,13 @@ class Validator {
                       "Spring wind requires World3D.");
             const auto visit = [&](const auto& self, const Json& nodes,
                                    const std::string& base) -> void {
+                if (!nodes.is_array())
+                    return;
+                const bool world = value->contains("space") && value->at("space") == "world-3d";
                 for (std::size_t i = 0; i < nodes.size(); ++i) {
                     const auto& node = nodes.at(i);
+                    if (!node.is_object())
+                        continue;
                     const auto location = base + "/" + std::to_string(i);
                     namespace registry = stage_node_registry;
                     registry::Counts counts{};
@@ -1305,53 +1310,73 @@ class Validator {
                     counts[static_cast<unsigned>(A::visual)] = node.contains("visual") ||
                                                                node.contains("visualColor") ||
                                                                node.contains("materialApplication");
-                    counts[static_cast<unsigned>(A::flatten)] =
-                        node.contains("flatten") && node.at("flatten") == true;
-                    const bool billboard = node.contains("transform") &&
-                                           node.at("transform").contains("billboard") &&
-                                           node.at("transform").at("billboard") != "none";
-                    const auto invalid = registry::validate(
-                        counts, canvas, value->contains("space") && !canvas, billboard);
-                    if (!invalid.empty() || (canvas && billboard))
-                        issue(errors, location, "semantic." + id,
+                    counts[static_cast<unsigned>(A::flatten)] = node.contains("flatten") &&
+                                                                node.at("flatten").is_bool() &&
+                                                                node.at("flatten").as<bool>();
+                    bool billboard = false;
+                    if (node.contains("transform") && node.at("transform").is_object()) {
+                        const auto& transform = node.at("transform");
+                        if (transform.contains("billboard") &&
+                            transform.at("billboard").is_string() &&
+                            transform.at("billboard").as<std::string>() != "none")
+                            billboard = true;
+                    }
+                    if (!registry::valid_billboard(canvas, world, billboard))
+                        issue(errors, location + "/transform/billboard", "semantic." + id,
+                              "Billboard requires World3D.");
+                    if (const auto invalid = registry::validate(counts, canvas, world, billboard);
+                        !invalid.empty())
+                        issue(errors, location + "/" + std::string(invalid), "semantic." + id,
                               "Invalid Stage Node attachment: " + std::string(invalid));
-                    if (node.contains("layoutSurface") && node.contains("mesh")) {
+                    if (node.contains("layoutSurface") && node.contains("mesh") &&
+                        node.at("mesh").is_object()) {
                         const auto& mesh = node.at("mesh");
                         unsigned region_count = 0;
                         bool rectangular = true;
                         const auto region = [&](const Json& item) {
                             ++region_count;
+                            if (!item.is_object() || !item.contains("shape") ||
+                                !item.at("shape").is_string()) {
+                                rectangular = false;
+                                return;
+                            }
                             const auto shape = item.at("shape").as<std::string>();
+                            const bool has_nonzero_tolerance =
+                                item.contains("hitTolerance") &&
+                                (!item.at("hitTolerance").is_number() ||
+                                 item.at("hitTolerance").as<double>() != 0.0);
                             rectangular &= (shape == "bounds" || shape == "rect" ||
                                             shape == "normalized-rect") &&
-                                           !item.contains("polygon") &&
-                                           (!item.contains("hitTolerance") ||
-                                            item.at("hitTolerance").as<double>() == 0);
+                                           !item.contains("polygon") && !has_nonzero_tolerance;
                         };
                         if (node.contains("inputRegion"))
                             region(node.at("inputRegion"));
-                        if (node.contains("inputRegions"))
+                        if (node.contains("inputRegions") && node.at("inputRegions").is_array())
                             for (const auto& item : node.at("inputRegions").array_range())
                                 region(item);
-                        if (mesh.at("primitive").as<std::string>() !=
-                                registry::layout_mesh_primitive ||
-                            mesh.contains("materialApplication") ||
-                            region_count > registry::layout_max_regions || !rectangular)
+                        const std::string primitive =
+                            mesh.contains("primitive") && mesh.at("primitive").is_string()
+                                ? mesh.at("primitive").as<std::string>()
+                                : std::string{};
+                        if (!registry::valid_layout_panel_pairing(
+                                primitive, mesh.contains("materialApplication"), region_count,
+                                rectangular))
                             issue(errors, location + "/layoutSurface", "semantic." + id,
                                   "Layout Surface requires an un-materialed plane and at most one "
                                   "rectangular Input Region.");
                     }
-                    if (node.contains("mesh")) {
+                    if (node.contains("mesh") && node.at("mesh").is_object()) {
                         const auto& mesh = node.at("mesh");
                         if (mesh.contains("materialApplication") && mesh.contains("transparent"))
                             issue(errors, location + "/mesh/transparent", "semantic." + id,
                                   "Mesh transparency is controlled by its Material alpha mode.");
-                        if (mesh.contains("transparent") && mesh.at("transparent") == true &&
-                            mesh.contains("castShadows") && mesh.at("castShadows") == true)
+                        if (mesh.contains("transparent") && mesh.at("transparent").is_bool() &&
+                            mesh.at("transparent").as<bool>() && mesh.contains("castShadows") &&
+                            mesh.at("castShadows").is_bool() && mesh.at("castShadows").as<bool>())
                             issue(errors, location + "/mesh/castShadows", "semantic." + id,
                                   "Blend-only Mesh cannot cast shadows.");
                     }
-                    if (node.contains("controller") &&
+                    if (node.contains("controller") && node.at("controller").is_object() &&
                         node.at("controller").contains("activityContract")) {
                         if (seen || !value->contains("space"))
                             issue(errors, location + "/controller/activityContract",
@@ -1359,7 +1384,7 @@ class Validator {
                                   "Only one Stage-owned node may declare an activity contract.");
                         seen = true;
                     }
-                    if (node.contains("children"))
+                    if (node.contains("children") && node.at("children").is_array())
                         self(self, node.at("children"), location + "/children");
                 }
             };

@@ -1,9 +1,14 @@
-import { stageNodeAttachmentRegistry } from './stage-node-attachment-registry.generated';
+import {
+  stageNodeAttachmentRegistry,
+  stageNodeSpaceRules,
+} from './stage-node-attachment-registry.generated';
 
 type Rule = (typeof stageNodeAttachmentRegistry)[number];
-type Attachment = Rule['id'];
+export type StageNodeAttachmentId = Rule['id'];
+export type StageNodeEditorContext = 'empty' | 'drawable' | 'cameraLight' | 'composition';
 type Node = object;
 const rules: readonly Rule[] = stageNodeAttachmentRegistry;
+const rulesById = new Map<StageNodeAttachmentId, Rule>(rules.map((rule) => [rule.id, rule]));
 
 function present(node: Node, rule: Rule): boolean {
   const fields = node as Record<string, unknown>;
@@ -22,12 +27,12 @@ function conflicts(a: Rule, b: Rule): boolean {
   );
 }
 
-function allowed(
+function allowedForValidation(
   space: string | undefined,
   rule: Rule,
   active: readonly Rule[],
   billboard: boolean,
-) {
+): boolean {
   return (
     (!space || (rule.spaces as readonly string[]).includes(space)) &&
     (!billboard || rule.billboard) &&
@@ -36,7 +41,30 @@ function allowed(
   );
 }
 
-function pairingAllowed(rule: Rule, node: Node): boolean {
+function allowedForAdd(
+  space: string | undefined,
+  rule: Rule,
+  active: readonly Rule[],
+  billboard: boolean,
+): boolean {
+  if (
+    (space && !(rule.spaces as readonly string[]).includes(space)) ||
+    (billboard && !rule.billboard) ||
+    active.some((other) => conflicts(rule, other))
+  )
+    return false;
+  const autoPair = rule.autoPairRequires as readonly string[];
+  for (const requiredId of rule.requires) {
+    if (active.some((other) => other.id === requiredId)) continue;
+    if (!autoPair.includes(requiredId)) return false;
+    const requiredRule = rulesById.get(requiredId as StageNodeAttachmentId);
+    if (!requiredRule || !allowedForValidation(space, requiredRule, active, billboard))
+      return false;
+  }
+  return true;
+}
+
+function pairingAllowed(rule: Rule, node: Node, allowAutoPairMesh = false): boolean {
   if (!('pairing' in rule)) return true;
   const {
     mesh,
@@ -48,36 +76,82 @@ function pairingAllowed(rule: Rule, node: Node): boolean {
     inputRegions?: { shape: string; polygon?: unknown; hitTolerance?: number }[];
   };
   const regions = [...(inputRegion ? [inputRegion] : []), ...inputRegions];
+  const meshOk =
+    mesh !== undefined
+      ? mesh.primitive === rule.pairing.meshPrimitive &&
+        (rule.pairing.meshMaterial || mesh.materialApplication === undefined)
+      : allowAutoPairMesh && (rule.autoPairRequires as readonly string[]).includes('mesh');
   return (
-    mesh?.primitive === rule.pairing.meshPrimitive &&
-    mesh.materialApplication === undefined &&
+    meshOk &&
     regions.length <= rule.pairing.maxInputRegions &&
-    regions.every(
-      (region) =>
-        ['bounds', 'rect', 'normalized-rect'].includes(region.shape) &&
-        !region.polygon &&
-        !region.hitTolerance,
-    )
+    (!rule.pairing.rectangularRegions ||
+      regions.every(
+        (region) =>
+          ['bounds', 'rect', 'normalized-rect'].includes(region.shape) &&
+          !region.polygon &&
+          !region.hitTolerance,
+      ))
   );
 }
 
-function hasBillboard(node: Node) {
+function hasBillboard(node: Node): boolean {
   const transform = (node as { transform?: { billboard?: string } }).transform;
   return !!transform?.billboard && transform.billboard !== 'none';
 }
 
-export function attachmentViolations(space: string | undefined, node: Node): Attachment[] {
+export function billboardViolation(space: string | undefined, node: Node): boolean {
+  if (!hasBillboard(node) || !space) return false;
+  const spaceRule = stageNodeSpaceRules[space as keyof typeof stageNodeSpaceRules];
+  return spaceRule ? !spaceRule.billboard : false;
+}
+
+export function inferStageNodeEditorContext(node: Node): StageNodeEditorContext {
+  const active = new Set(rules.filter((rule) => present(node, rule)).map((rule) => rule.id));
+  if (active.has('composition')) return 'composition';
+  if (
+    active.has('visual') ||
+    active.has('mesh') ||
+    active.has('model') ||
+    active.has('text') ||
+    active.has('layoutSurface') ||
+    active.has('canvasLayout')
+  )
+    return 'drawable';
+  if (active.has('camera') || active.has('light')) return 'cameraLight';
+  return 'empty';
+}
+
+export function attachmentViolations(
+  space: string | undefined,
+  node: Node,
+): StageNodeAttachmentId[] {
   const active = rules.filter((rule) => present(node, rule));
   const billboard = hasBillboard(node);
   return active
-    .filter((rule) => !allowed(space, rule, active, billboard) || !pairingAllowed(rule, node))
+    .filter(
+      (rule) =>
+        !allowedForValidation(space, rule, active, billboard) || !pairingAllowed(rule, node),
+    )
     .map((rule) => rule.id);
+}
+
+export function attachmentAutoPairRequirements(
+  id: StageNodeAttachmentId,
+  node: Node,
+): StageNodeAttachmentId[] {
+  const rule = rulesById.get(id);
+  if (!rule) return [];
+  const active = new Set(rules.filter((candidate) => present(node, candidate)).map((r) => r.id));
+  return (rule.autoPairRequires as readonly StageNodeAttachmentId[]).filter(
+    (requiredId) => !active.has(requiredId),
+  );
 }
 
 export function availableStageNodeAttachments(space: string | undefined, node: Node) {
   const active = rules.filter((rule) => present(node, rule));
   const billboard = hasBillboard(node);
-  const layout = rules.find((rule) => rule.id === 'layoutSurface');
+  const context = inferStageNodeEditorContext(node);
+  const layout = rulesById.get('layoutSurface');
   const fields = node as { inputRegion?: unknown; inputRegions?: unknown[] };
   const regionCount = Number(fields.inputRegion !== undefined) + (fields.inputRegions?.length ?? 0);
   const candidates = rules.filter(
@@ -90,11 +164,13 @@ export function availableStageNodeAttachments(space: string | undefined, node: N
         regionCount >= layout.pairing.maxInputRegions
       ) &&
       (!active.includes(rule) || rule.cardinality === 'multi') &&
-      allowed(space, rule, active, billboard) &&
-      pairingAllowed(rule, node),
+      allowedForAdd(space, rule, active, billboard) &&
+      pairingAllowed(rule, node, true),
   );
+  const isCommon = (rule: Rule) =>
+    (rule.commonContexts as readonly StageNodeEditorContext[]).includes(context);
   return {
-    common: candidates.filter((rule) => rule.editorGroup === 'common').map((rule) => rule.id),
-    advanced: candidates.filter((rule) => rule.editorGroup === 'advanced').map((rule) => rule.id),
+    common: candidates.filter(isCommon).map((rule) => rule.id),
+    advanced: candidates.filter((rule) => !isCommon(rule)).map((rule) => rule.id),
   };
 }

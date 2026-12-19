@@ -1,17 +1,37 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  attachmentAutoPairRequirements,
   attachmentViolations,
   availableStageNodeAttachments,
+  billboardViolation,
+  inferStageNodeEditorContext,
 } from '../../shared/project-schema/stage-node-attachments';
+import {
+  compositionDataSchema,
+  stageDataSchema,
+} from '../../shared/project-schema/authoring-spatial';
 
 describe('Stage Node attachment registry', () => {
-  it('excludes every pair of primary drawables', () => {
-    const fields = ['visual', 'mesh', 'model', 'text'];
+  it('excludes every pair of primary drawables across both registry and Zod schemas', () => {
+    const fields = ['visual', 'mesh', 'model', 'text'] as const;
     for (const [i, a] of fields.entries()) {
       for (const b of fields.slice(i + 1)) {
         expect(attachmentViolations('world-3d', { [a]: {}, [b]: {} })).toEqual([a, b]);
       }
     }
+
+    const rejected = stageDataSchema.safeParse({
+      kind: 'stage',
+      space: 'world-3d',
+      nodes: [
+        {
+          id: 'conflict',
+          visualColor: '#ffffff',
+          mesh: { primitive: 'plane', size: [1, 1, 1] },
+        },
+      ],
+    });
+    expect(rejected.success).toBe(false);
   });
 
   it('preserves the intentional overlay and plane pairings', () => {
@@ -24,38 +44,177 @@ describe('Stage Node attachment registry', () => {
     expect(
       attachmentViolations('world-3d', { mesh: { primitive: 'box' }, layoutSurface: {} }),
     ).toContain('layoutSurface');
-  });
-
-  it('excludes drawables from composition mounts even without a known space', () => {
-    expect(attachmentViolations(undefined, { composition: {}, text: {} })).toContain('composition');
     expect(
-      attachmentViolations(undefined, { composition: {}, controller: {}, motion: {} }),
-    ).toEqual([]);
+      attachmentViolations('world-3d', {
+        mesh: { primitive: 'plane', materialApplication: {} },
+        layoutSurface: {},
+      }),
+    ).toContain('layoutSurface');
+
+    const canvasOverlay = stageDataSchema.safeParse({
+      kind: 'stage',
+      space: 'canvas-2d',
+      nodes: [
+        {
+          id: 'overlay',
+          bounds: { x: 0, y: 0, width: 100, height: 100 },
+          visualColor: '#ffffff',
+          canvasLayout: {
+            layout: { $ref: { collection: 'layouts', id: 'hud' } },
+            mode: 'bounds',
+          },
+        },
+      ],
+    });
+    expect(canvasOverlay.success).toBe(true);
   });
 
-  it('limits a Layout Surface to one rectangular Input Region', () => {
-    const node = {
+  it('enforces composition mount exclusivity across spaces and schemas', () => {
+    const forbidden = [
+      'visual',
+      'mesh',
+      'model',
+      'text',
+      'camera',
+      'light',
+      'layoutSurface',
+      'canvasLayout',
+    ] as const;
+    for (const attachment of forbidden) {
+      expect(attachmentViolations(undefined, { composition: {}, [attachment]: {} })).toContain(
+        'composition',
+      );
+    }
+    expect(
+      attachmentViolations(undefined, {
+        composition: {},
+        controller: {},
+        motion: {},
+        reactiveDrivers: [{}],
+        inputRegions: [{ shape: 'bounds' }],
+        dropSurface: {},
+      }),
+    ).toEqual([]);
+
+    const badComp = compositionDataSchema.safeParse({
+      kind: 'composition',
+      nodes: [
+        {
+          id: 'mount',
+          composition: { $ref: { collection: 'compositions', id: 'card' } },
+          text: {
+            content: { markup: 'plain', source: { kind: 'inline', text: 'Hi' } },
+            bounds: { x: 0, y: 0, width: 100, height: 40 },
+          },
+        },
+      ],
+    });
+    expect(badComp.success).toBe(false);
+  });
+
+  it('enforces billboard parity across canvas-2d and billboard-incompatible attachments', () => {
+    expect(billboardViolation('canvas-2d', { transform: { billboard: 'full' } })).toBe(true);
+    expect(billboardViolation('world-3d', { transform: { billboard: 'full' } })).toBe(false);
+    expect(billboardViolation('canvas-2d', { transform: { billboard: 'none' } })).toBe(false);
+
+    const canvasBillboard = stageDataSchema.safeParse({
+      kind: 'stage',
+      space: 'canvas-2d',
+      nodes: [{ id: 'bill', transform: { billboard: 'full' } }],
+    });
+    expect(canvasBillboard.success).toBe(false);
+
+    expect(
+      attachmentViolations('world-3d', {
+        transform: { billboard: 'y-axis' },
+        camera: {},
+      }),
+    ).toContain('camera');
+    expect(
+      attachmentViolations('world-3d', {
+        transform: { billboard: 'full' },
+        dropSurface: {},
+      }),
+    ).toContain('dropSurface');
+    const worldBillboardAvailable = availableStageNodeAttachments('world-3d', {
+      transform: { billboard: 'full' },
+    });
+    expect([...worldBillboardAvailable.common, ...worldBillboardAvailable.advanced]).not.toContain(
+      'camera',
+    );
+    expect([...worldBillboardAvailable.common, ...worldBillboardAvailable.advanced]).not.toContain(
+      'dropSurface',
+    );
+  });
+
+  it('limits a Layout Surface to one rectangular Input Region and supports auto-pair on raw nodes', () => {
+    const rawWorld = availableStageNodeAttachments('world-3d', {});
+    expect(rawWorld.advanced).toContain('layoutSurface');
+    expect(attachmentAutoPairRequirements('layoutSurface', {})).toEqual(['mesh']);
+    expect(
+      attachmentAutoPairRequirements('layoutSurface', { mesh: { primitive: 'plane' } }),
+    ).toEqual([]);
+
+    // Cannot auto-pair layoutSurface onto a node with a conflicting drawable or composition.
+    const onModel = availableStageNodeAttachments('world-3d', { model: {} });
+    expect([...onModel.common, ...onModel.advanced]).not.toContain('layoutSurface');
+
+    const panel = {
       mesh: { primitive: 'plane' },
       layoutSurface: {},
       inputRegions: [{ shape: 'rect' }],
     };
-    expect(attachmentViolations('world-3d', node)).toEqual([]);
-    const { common, advanced } = availableStageNodeAttachments('world-3d', node);
+    expect(attachmentViolations('world-3d', panel)).toEqual([]);
+    const { common, advanced } = availableStageNodeAttachments('world-3d', panel);
     expect([...common, ...advanced]).not.toContain('inputRegions');
     expect(
       attachmentViolations('world-3d', {
-        ...node,
-        inputRegions: [...node.inputRegions, ...node.inputRegions],
+        ...panel,
+        inputRegions: [...panel.inputRegions, ...panel.inputRegions],
       }),
     ).toContain('layoutSurface');
   });
 
-  it('omits conflicting and cross-space additions', () => {
-    const { common, advanced } = availableStageNodeAttachments('canvas-2d', {
-      visualColor: '#fff',
-    });
-    expect([...common, ...advanced]).not.toContain('mesh');
-    expect([...common, ...advanced]).not.toContain('text');
-    expect([...common, ...advanced]).toContain('canvasLayout');
+  it('groups valid + Add Attachment options contextually into Common and Advanced', () => {
+    expect(inferStageNodeEditorContext({})).toBe('empty');
+    expect(inferStageNodeEditorContext({ model: {} })).toBe('drawable');
+    expect(inferStageNodeEditorContext({ camera: {} })).toBe('cameraLight');
+    expect(inferStageNodeEditorContext({ composition: {} })).toBe('composition');
+
+    // On a Model node: behaviors are Common, Camera/Light are Advanced, conflicting drawables omitted.
+    const onModel = availableStageNodeAttachments('world-3d', { model: {} });
+    expect(onModel.common).toEqual([
+      'inputRegions',
+      'dropSurface',
+      'controller',
+      'reactiveDrivers',
+      'motion',
+    ]);
+    expect(onModel.advanced).toEqual(['camera', 'light']);
+
+    // On a Camera node: Controller/ReactiveDrivers/Motion are Common, drawables & Light are Advanced.
+    const onCamera = availableStageNodeAttachments('world-3d', { camera: {} });
+    expect(onCamera.common).toEqual(['controller', 'reactiveDrivers', 'motion']);
+    expect(onCamera.advanced).toContain('light');
+    expect(onCamera.advanced).toContain('mesh');
+    expect(onCamera.advanced).not.toContain('camera');
+
+    // On a Canvas2D Visual node: behaviors are Common, CanvasLayout/Camera/Flatten are Advanced, 3D items omitted.
+    const onVisual2d = availableStageNodeAttachments('canvas-2d', { visualColor: '#fff' });
+    expect(onVisual2d.common).toEqual([
+      'inputRegions',
+      'dropSurface',
+      'controller',
+      'reactiveDrivers',
+      'motion',
+    ]);
+    expect(onVisual2d.advanced).toEqual(['camera', 'canvasLayout', 'flatten']);
+    expect([...onVisual2d.common, ...onVisual2d.advanced]).not.toContain('mesh');
+    expect([...onVisual2d.common, ...onVisual2d.advanced]).not.toContain('text');
+
+    // On a Composition mount: Controller/ReactiveDrivers/Motion are Common, InputRegions/DropSurface are Advanced.
+    const onComposition = availableStageNodeAttachments('world-3d', { composition: {} });
+    expect(onComposition.common).toEqual(['controller', 'reactiveDrivers', 'motion']);
+    expect(onComposition.advanced).toEqual(['inputRegions', 'dropSurface']);
   });
 });

@@ -1,4 +1,12 @@
 {
+  "spaceRules": {
+    "canvas-2d": {
+      "billboard": false
+    },
+    "world-3d": {
+      "billboard": true
+    }
+  },
   "attachments": [
     {
       "id": "visual",
@@ -15,8 +23,11 @@
       "group": "primary",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "common"
+      "commonContexts": [
+        "empty"
+      ]
     },
     {
       "id": "mesh",
@@ -30,8 +41,11 @@
       "group": "primary",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "common"
+      "commonContexts": [
+        "empty"
+      ]
     },
     {
       "id": "model",
@@ -45,8 +59,11 @@
       "group": "primary",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "common"
+      "commonContexts": [
+        "empty"
+      ]
     },
     {
       "id": "text",
@@ -61,8 +78,11 @@
       "group": "primary",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "common"
+      "commonContexts": [
+        "empty"
+      ]
     },
     {
       "id": "camera",
@@ -77,8 +97,11 @@
       "group": "",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": false,
-      "editorGroup": "common"
+      "commonContexts": [
+        "empty"
+      ]
     },
     {
       "id": "light",
@@ -92,8 +115,11 @@
       "group": "",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "common"
+      "commonContexts": [
+        "empty"
+      ]
     },
     {
       "id": "layoutSurface",
@@ -109,8 +135,11 @@
       "requires": [
         "mesh"
       ],
+      "autoPairRequires": [
+        "mesh"
+      ],
       "billboard": true,
-      "editorGroup": "advanced",
+      "commonContexts": [],
       "pairing": {
         "meshPrimitive": "plane",
         "meshMaterial": false,
@@ -134,8 +163,9 @@
         "text"
       ],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "advanced"
+      "commonContexts": []
     },
     {
       "id": "composition",
@@ -159,8 +189,11 @@
         "canvasLayout"
       ],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "common"
+      "commonContexts": [
+        "empty"
+      ]
     },
     {
       "id": "inputRegions",
@@ -176,8 +209,12 @@
       "group": "",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "common"
+      "commonContexts": [
+        "empty",
+        "drawable"
+      ]
     },
     {
       "id": "dropSurface",
@@ -192,8 +229,12 @@
       "group": "",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": false,
-      "editorGroup": "advanced"
+      "commonContexts": [
+        "empty",
+        "drawable"
+      ]
     },
     {
       "id": "controller",
@@ -208,8 +249,14 @@
       "group": "",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "advanced"
+      "commonContexts": [
+        "empty",
+        "drawable",
+        "cameraLight",
+        "composition"
+      ]
     },
     {
       "id": "reactiveDrivers",
@@ -224,8 +271,14 @@
       "group": "",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "advanced"
+      "commonContexts": [
+        "empty",
+        "drawable",
+        "cameraLight",
+        "composition"
+      ]
     },
     {
       "id": "motion",
@@ -240,8 +293,14 @@
       "group": "",
       "conflicts": [],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "advanced"
+      "commonContexts": [
+        "empty",
+        "drawable",
+        "cameraLight",
+        "composition"
+      ]
     },
     {
       "id": "flatten",
@@ -257,8 +316,11 @@
         "model"
       ],
       "requires": [],
+      "autoPairRequires": [],
       "billboard": true,
-      "editorGroup": "advanced"
+      "commonContexts": [
+        "empty"
+      ]
     }
   ]
 }

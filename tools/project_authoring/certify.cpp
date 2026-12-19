@@ -181,8 +181,40 @@ int main(int argc, char** argv)
         const auto separate_drawables = noveltea::authoring::validate_spatial_source(
             "stages",
             R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"visual","visualColor":"#ffffff"},{"id":"mesh","mesh":{"primitive":"plane","size":[1,1,1]}}]}})");
-        if (conflicting_drawables.accepted || !separate_drawables.accepted) {
-            std::cerr << noveltea::authoring::validation_result_json(separate_drawables) << '\n';
+        const auto mesh_mat_transparent = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"panel","mesh":{"primitive":"plane","size":[1,1,1],"transparent":true,"materialApplication":{"material":"mat","parameters":{},"textures":{}}}}]}})");
+        const auto comp_conflict = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"comp","composition":"card","camera":{"projection":"perspective-3d","fovDeg":50}}]}})");
+        const auto comp_valid = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"comp","composition":"card","controller":{"script":"ctrl"}}]}})");
+        const auto canvas_overlay = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"canvas","label":"Canvas","data":{"space":"canvas-2d","nodes":[{"id":"panel","bounds":{"x":0,"y":0,"width":100,"height":100},"visualColor":"#ffffff","canvasLayout":{"layout":"hud","mode":"bounds"}}]}})");
+        const auto canvas_billboard = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"canvas","label":"Canvas","data":{"space":"canvas-2d","nodes":[{"id":"bill","transform":{"billboard":"full"}}]}})");
+        const auto layout_panel_ok = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"screen","mesh":{"primitive":"plane","size":[1,1,1]},"layoutSurface":{"layout":"hud","surface":"screen"},"inputRegions":[{"id":"hit","shape":"bounds"}]}]}})");
+        const auto layout_panel_bad_box = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"screen","mesh":{"primitive":"box","size":[1,1,1]},"layoutSurface":{"layout":"hud","surface":"screen"}}]}})");
+        const auto malformed_node_fields = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","transform":"nope","mesh":{"primitive":123},"layoutSurface":{"layout":"hud","surface":"screen"},"inputRegions":["bad"]}]}})");
+        if (conflicting_drawables.accepted || !separate_drawables.accepted ||
+            mesh_mat_transparent.accepted || comp_conflict.accepted || !comp_valid.accepted ||
+            !canvas_overlay.accepted || canvas_billboard.accepted ||
+            canvas_billboard.diagnostics.empty() ||
+            canvas_billboard.diagnostics.front().message.ends_with(": ") ||
+            !layout_panel_ok.accepted || layout_panel_bad_box.accepted ||
+            malformed_node_fields.accepted) {
+            std::cerr << noveltea::authoring::validation_result_json(separate_drawables) << '\n'
+                      << noveltea::authoring::validation_result_json(canvas_billboard) << '\n'
+                      << noveltea::authoring::validation_result_json(layout_panel_ok) << '\n';
             return 1;
         }
         const auto invalid_stage = noveltea::authoring::validate_spatial_source(

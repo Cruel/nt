@@ -4037,7 +4037,8 @@ TEST_CASE("FeatureContractGraph wires Scene stage-motion standalone track roots 
     CHECK(invalid.error().front().code == "spatial.missing_dependency");
 }
 
-TEST_CASE("Stage attachment registry excludes primary drawable pairs", "[spatial]")
+TEST_CASE("Stage attachment registry enforces exclusivity, pairings, and billboard parity",
+          "[spatial]")
 {
     namespace registry = noveltea::stage_node_registry;
     using A = registry::Attachment;
@@ -4050,10 +4051,88 @@ TEST_CASE("Stage attachment registry excludes primary drawable pairs", "[spatial
             CHECK_FALSE(registry::validate(counts, false, true, false).empty());
         }
     }
-    registry::Counts counts{};
-    counts[static_cast<unsigned>(A::composition)] = 1;
-    counts[static_cast<unsigned>(A::controller)] = 1;
-    CHECK(registry::validate(counts, false, true, false).empty());
-    counts[static_cast<unsigned>(A::camera)] = 1;
-    CHECK_FALSE(registry::validate(counts, false, true, false).empty());
+
+    // Composition mounts reject drawables, camera, light, layoutSurface, canvasLayout,
+    // while allowing controller, motion, reactiveDrivers, inputRegions, dropSurface.
+    const std::array comp_rejected{A::visual, A::mesh,  A::model,         A::text,
+                                   A::camera, A::light, A::layoutSurface, A::canvasLayout};
+    for (const auto candidate : comp_rejected) {
+        registry::Counts counts{};
+        counts[static_cast<unsigned>(A::composition)] = 1;
+        counts[static_cast<unsigned>(candidate)] = 1;
+        CHECK_FALSE(registry::validate(counts, false, true, false).empty());
+    }
+    const std::array comp_allowed{A::controller, A::motion, A::reactiveDrivers, A::inputRegions,
+                                  A::dropSurface};
+    for (const auto candidate : comp_allowed) {
+        registry::Counts counts{};
+        counts[static_cast<unsigned>(A::composition)] = 1;
+        counts[static_cast<unsigned>(candidate)] = 1;
+        CHECK(registry::validate(counts, false, true, false).empty());
+        CHECK(registry::validate(counts, true, false, false).empty());
+    }
+
+    // Billboard parity by space and attachment.
+    CHECK_FALSE(registry::valid_billboard(true, false, true));
+    CHECK(registry::valid_billboard(false, true, true));
+    CHECK(registry::valid_billboard(true, false, false));
+    {
+        registry::Counts camera_counts{};
+        camera_counts[static_cast<unsigned>(A::camera)] = 1;
+        CHECK_FALSE(registry::validate(camera_counts, false, true, true).empty());
+        registry::Counts drop_counts{};
+        drop_counts[static_cast<unsigned>(A::dropSurface)] = 1;
+        CHECK_FALSE(registry::validate(drop_counts, false, true, true).empty());
+    }
+
+    // LayoutSurface pairing helper parity.
+    CHECK(registry::valid_layout_panel_pairing("plane", false, 0, true));
+    CHECK(registry::valid_layout_panel_pairing("plane", false, 1, true));
+    CHECK_FALSE(registry::valid_layout_panel_pairing("box", false, 0, true));
+    CHECK_FALSE(registry::valid_layout_panel_pairing("plane", true, 0, true));
+    CHECK_FALSE(registry::valid_layout_panel_pairing("plane", false, 2, true));
+    CHECK_FALSE(registry::valid_layout_panel_pairing("plane", false, 1, false));
+
+    // End-to-end validate_stage_node checks:
+    // 1) Visual + Text rejected as spatial.attachment_conflict.
+    {
+        auto conflict = node("visual-text");
+        conflict.attachments.emplace_back(
+            Visual{.source = std::nullopt, .color = Color{1, 1, 1, 1}, .bounds = {0, 0, 10, 10}});
+        conflict.attachments.emplace_back(
+            StageText{.content = {InlineText{"hi"}, TextMarkup::Plain}, .bounds = {0, 0, 10, 10}});
+        const auto result = validate_stage_node(conflict, StageSpace::Canvas2D);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().front().code == "spatial.attachment_conflict");
+    }
+    // 2) Model + Mesh preserves model.drawable_conflict.
+    {
+        auto model_mesh = node("model-mesh");
+        model_mesh.attachments.emplace_back(Model{.asset = id<AssetId>("hero")});
+        model_mesh.attachments.emplace_back(
+            Mesh{.primitive = MeshPrimitive::Box, .size = {1, 1, 1}});
+        const auto result = validate_stage_node(model_mesh, StageSpace::World3D);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().front().code == "model.drawable_conflict");
+    }
+    // 3) Canvas2D Visual + CanvasLayout overlay remains valid.
+    {
+        auto overlay = node("canvas-overlay");
+        overlay.canvas_bounds = Rect{0, 0, 100, 100};
+        overlay.attachments.emplace_back(
+            Visual{.source = std::nullopt, .color = Color{1, 1, 1, 1}, .bounds = {0, 0, 100, 100}});
+        overlay.canvas_layout = StageNode::CanvasLayout{
+            .layout = id<LayoutId>("hud"), .screen = false, .condition = {}, .order = 0};
+        CHECK(validate_stage_node(overlay, StageSpace::Canvas2D));
+    }
+    // 4) Composition + Mesh rejected; Composition + Controller accepted.
+    {
+        auto bad_comp = node("comp-mesh");
+        bad_comp.composition = id<CompositionId>("card");
+        bad_comp.attachments.emplace_back(
+            Mesh{.primitive = MeshPrimitive::Plane, .size = {1, 1, 1}});
+        const auto rejected = validate_stage_node(bad_comp, StageSpace::World3D);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "spatial.attachment_conflict");
+    }
 }

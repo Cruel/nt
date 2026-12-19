@@ -1,5 +1,12 @@
-import { attachmentViolations } from '../../../shared/project-schema/stage-node-attachments';
-export { availableStageNodeAttachments } from '../../../shared/project-schema/stage-node-attachments';
+import {
+  attachmentViolations,
+  billboardViolation,
+} from '../../../shared/project-schema/stage-node-attachments';
+export {
+  attachmentAutoPairRequirements,
+  availableStageNodeAttachments,
+  inferStageNodeEditorContext,
+} from '../../../shared/project-schema/stage-node-attachments';
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
 import { nativeFieldJsonPatches } from '@/commands/native-field-json-patches';
 import { useCommandStore } from '@/commands/command-store';
@@ -255,7 +262,9 @@ export function commitSpatialNodeField<
       throw new Error('Spatial node field changed before the edit was applied.');
     if (after !== undefined) {
       const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
-      const invalid = attachmentViolations(space, { ...node, [field]: after });
+      const candidate = { ...node, [field]: after };
+      if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
+      const invalid = attachmentViolations(space, candidate);
       if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
     }
     const path = buildJsonPointer([...pathParts, field]);
