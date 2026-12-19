@@ -38,7 +38,6 @@ import { resolveGameplayInstanceRecord } from '../../../shared/project-schema/au
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import { useProjectStore } from '@/project/project-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
-import { isTextEntryKeyboardTarget } from '@/components/image-stage/keyboard-target';
 import { useHotspotFocusStore } from './hotspot-focus-store';
 import type { EditableHotspot } from './hotspot-types';
 import { stageFocusGeometry, stageFocusItem } from './stage-visual-focus-items';
@@ -302,31 +301,6 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
         rotationDegrees: 0,
       });
     }, [imageRect, imageSize, imageUrl, onImagePresentationChange]);
-
-    useEffect(() => {
-      const onKeyDown = (event: KeyboardEvent) => {
-        if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-        const key = event.key.toLowerCase();
-        const undoShortcut = key === 'z' && !event.shiftKey;
-        const redoShortcut = key === 'y' || (key === 'z' && event.shiftKey);
-        if (!undoShortcut && !redoShortcut) return;
-        const target = event.target instanceof Element ? event.target : null;
-        if (target?.closest('[data-terminal-panel]')) return;
-        if (isTextEntryKeyboardTarget(event.target)) return;
-        const workbench = useWorkbenchStore.getState();
-        const activeTabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
-        if (activeTabId !== tabId || !useHotspotFocusStore.getState().sessionsByTabId[tabId])
-          return;
-
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const focus = useHotspotFocusStore.getState();
-        if (undoShortcut) focus.undo(tabId);
-        else focus.redo(tabId);
-      };
-      window.addEventListener('keydown', onKeyDown, true);
-      return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [tabId]);
 
     const regionVisual = session?.stageVisual ?? session?.interactableVisual;
     const selectedItem = session?.history.present.find(

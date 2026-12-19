@@ -1,3 +1,4 @@
+import { EditorHotkeysProvider } from '@/hotkeys/EditorHotkeysProvider';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { WorkspacePage } from '@/routes/workspace';
@@ -256,7 +257,11 @@ describe('WorkspacePage new project modal', () => {
     });
     useWorkbenchStore.getState().openTab(buildProjectSettingsTab());
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const decision = () =>
       screen.getByRole('dialog', { name: 'External changes conflict with unsaved edits' });
     expect(decision()).toBeInTheDocument();
@@ -307,7 +312,11 @@ describe('WorkspacePage new project modal', () => {
     const project = createAuthoringProject({ id: 'shortcut-undo', name: 'Shortcut Undo' });
     project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
     admitNativeRendererCommandFixture(project, 'shortcut-undo');
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await act(async () => {
       expect(
         (
@@ -329,13 +338,16 @@ describe('WorkspacePage new project modal', () => {
       input.type = 'text';
       input.focus();
       expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
+      fireEvent.keyUp(input, { key: 'z', ctrlKey: true });
       expect(exists()).toBe(true);
       for (const type of ['range', 'checkbox']) {
         input.type = type;
         input.focus();
         expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(false);
+        fireEvent.keyUp(input, { key: 'z', ctrlKey: true });
         await waitFor(() => expect(exists()).toBe(false));
         expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true, shiftKey: true })).toBe(false);
+        fireEvent.keyUp(input, { key: 'z', ctrlKey: true, shiftKey: true });
         await waitFor(() => expect(exists()).toBe(true));
       }
     } finally {
@@ -347,7 +359,11 @@ describe('WorkspacePage new project modal', () => {
     const project = createAuthoringProject({ id: 'tab-undo', name: 'Tab Undo' });
     project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
     admitNativeRendererCommandFixture(project, 'duplicate-undo-tabs');
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await act(async () => {
       const duplicate = await useCommandStore.getState().executeCommandAsync({
         type: 'entity.duplicateRecord',
@@ -434,7 +450,11 @@ describe('WorkspacePage new project modal', () => {
       diagnostics: [],
     });
 
-    const first = render(<WorkspacePage />);
+    const first = render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     expect(await screen.findByText('1 new importable media file')).toBeInTheDocument();
     expect(
       screen.queryByRole('dialog', { name: 'Unregistered Project files' }),
@@ -443,7 +463,11 @@ describe('WorkspacePage new project modal', () => {
     expect(screen.queryByText('1 new importable media file')).not.toBeInTheDocument();
     first.unmount();
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await waitFor(() => expect(window.noveltea.auditProjectAssets).toHaveBeenCalledTimes(2));
     expect(screen.queryByText('1 new importable media file')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Unregistered files \(2\)/ }));
@@ -477,7 +501,11 @@ describe('WorkspacePage new project modal', () => {
   it('keeps the bottom-panel host available and toggleable without a Project', () => {
     useBottomPanelStore.getState().setVisible(false);
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
 
     expect(screen.getByTestId('bottom-panel')).toBeInTheDocument();
     act(() => {
@@ -496,7 +524,11 @@ describe('WorkspacePage new project modal', () => {
       return () => undefined;
     });
     useBottomPanelStore.getState().setVisible(false);
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
 
     act(() => shortcut?.('view.toggleTerminal'));
     expect(useBottomPanelStore.getState()).toMatchObject({
@@ -508,7 +540,11 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('does not intercept ordinary editor shortcuts while focus is inside Terminal', () => {
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const terminal = document.createElement('div');
     terminal.dataset.terminalPanel = '';
     const textarea = document.createElement('textarea');
@@ -553,7 +589,11 @@ describe('WorkspacePage new project modal', () => {
       diagnostics: [],
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
 
     expect(
       await screen.findByRole('heading', { name: 'Import NovelTea Project' }),
@@ -600,7 +640,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await waitFor(() =>
       expect(window.noveltea.startProjectWorkspaceWatcher).toHaveBeenCalledWith(
         'opened-project-session',
@@ -647,7 +691,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await waitFor(() =>
       expect(window.noveltea.startProjectWorkspaceWatcher).toHaveBeenCalledWith(
         'opened-project-session',
@@ -711,7 +759,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await waitFor(() =>
       expect(window.noveltea.startProjectWorkspaceWatcher).toHaveBeenCalledWith(
         'opened-project-session',
@@ -799,7 +851,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await waitFor(() =>
       expect(window.noveltea.startProjectWorkspaceWatcher).toHaveBeenCalledWith(
         'opened-project-session',
@@ -907,7 +963,11 @@ describe('WorkspacePage new project modal', () => {
           : Promise.resolve({ diagnostics: [] }),
       );
       installNativeValidationFixture(nativeValidate);
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
       await waitFor(() => expect(window.noveltea.startProjectWorkspaceWatcher).toHaveBeenCalled());
       act(() => {
         window.dispatchEvent(
@@ -1023,7 +1083,11 @@ describe('WorkspacePage new project modal', () => {
         diagnosticsAdded: [],
         diagnosticsRemoved: [],
       });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const callback = vi.mocked(window.noveltea.onProjectWorkspaceChanged).mock.calls.at(-1)?.[0];
     const event = {
       projectSessionId: 'opened-project-session',
@@ -1120,7 +1184,11 @@ describe('WorkspacePage new project modal', () => {
       textSources: {},
     });
     window.noveltea.nativeProjectImportWorkingSources = importWorking;
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await waitFor(() => expect(window.noveltea.startProjectWorkspaceWatcher).toHaveBeenCalled());
     const callback = vi.mocked(window.noveltea.onProjectWorkspaceChanged).mock.calls.at(-1)?.[0];
     act(() =>
@@ -1188,7 +1256,11 @@ describe('WorkspacePage new project modal', () => {
       })
       .mockResolvedValue({ result, warnings: [], textSources: {} });
     window.noveltea.nativeProjectImportWorkingSources = importWorking;
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const callback = vi.mocked(window.noveltea.onProjectWorkspaceChanged).mock.calls.at(-1)?.[0];
     const workingEvent = {
       projectSessionId: 'opened-project-session',
@@ -1230,7 +1302,11 @@ describe('WorkspacePage new project modal', () => {
       () => new Promise((resolve) => (finishOpen = resolve)),
     );
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const overlay = screen.getByTestId('project-opening-overlay');
     expect(overlay).toHaveClass('opacity-0', 'pointer-events-none', 'transition-none');
     expect(overlay).toHaveAttribute('aria-hidden', 'true');
@@ -1280,7 +1356,11 @@ describe('WorkspacePage new project modal', () => {
       () => new Promise((_, reject) => (failOpen = reject)),
     );
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() => {
       window.dispatchEvent(
         new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'open-project' }),
@@ -1358,7 +1438,11 @@ describe('WorkspacePage new project modal', () => {
         diagnostics: [],
       };
     });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await act(async () => {
       window.dispatchEvent(new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'save-as' }));
     });
@@ -1454,7 +1538,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/copied-story/project.yaml',
       diagnostics: [{ severity: 'error', path: '/', message: 'Copied admission rejected' }],
     });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await act(async () => {
       window.dispatchEvent(new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'save-as' }));
     });
@@ -1493,7 +1581,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/invalid/project.yaml',
       diagnostics: [{ severity: 'error', path: '/', message: 'Candidate invalid' }],
     });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/mock/invalid');
     await waitFor(() =>
       expect(useWorkspaceStore.getState().statusMessage).toBe('Candidate invalid'),
@@ -1563,7 +1655,11 @@ describe('WorkspacePage new project modal', () => {
     installNativeValidationFixture(
       vi.fn().mockResolvedValue({ ok: true, success: true, diagnostics: [] }),
     );
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/mock/orphaned');
     expect(
       await screen.findByRole('heading', { name: 'Project recovery requires attention' }),
@@ -1598,7 +1694,11 @@ describe('WorkspacePage new project modal', () => {
     installNativeValidationFixture(
       vi.fn().mockResolvedValue({ ok: true, success: true, diagnostics: [] }),
     );
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/mock/native');
     await waitFor(() =>
       expect(useProjectStore.getState().document).toMatchObject({
@@ -1654,7 +1754,11 @@ describe('WorkspacePage new project modal', () => {
       value: nativeSave,
     });
     try {
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
       await waitFor(() =>
         expect(useWorkspaceStore.getState().diagnostics).toContainEqual(
           expect.objectContaining({ code: 'room.invalid' }),
@@ -1744,7 +1848,11 @@ describe('WorkspacePage new project modal', () => {
       value: nativeSave,
     });
     try {
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
       await waitFor(() =>
         expect(useWorkspaceStore.getState().diagnostics).toContainEqual(
           expect.objectContaining({ code: diagnostic.code }),
@@ -1819,7 +1927,11 @@ describe('WorkspacePage new project modal', () => {
       ],
     });
     installNativeValidationFixture(nativeValidate);
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() => {
       window.dispatchEvent(
         new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'validate' }),
@@ -1899,7 +2011,11 @@ describe('WorkspacePage new project modal', () => {
       useCommandStore.getState().enableNativeCommandMode(4);
       const nativeValidate = vi.fn().mockResolvedValue({ diagnostics: [] });
       installNativeValidationFixture(nativeValidate);
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
       return nativeValidate;
     }
 
@@ -2036,7 +2152,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const mountedWorkbench = screen.getByTestId('workbench');
 
     await act(async () => useBottomPanelStore.getState().setVisible(false));
@@ -2073,7 +2193,11 @@ describe('WorkspacePage new project modal', () => {
       ],
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/home/test/legacy-project/project.yaml');
 
     await waitFor(() =>
@@ -2123,7 +2247,11 @@ describe('WorkspacePage new project modal', () => {
     });
     vi.mocked(window.noveltea.observeRepairCandidate).mockResolvedValue(null);
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/mock/invalid-project');
 
     const dialog = await screen.findByRole('dialog');
@@ -2164,7 +2292,11 @@ describe('WorkspacePage new project modal', () => {
       diagnostics,
     });
     vi.mocked(window.noveltea.observeRepairCandidate).mockResolvedValue(null);
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/mock/many-errors');
 
     const dialog = await screen.findByRole('dialog');
@@ -2293,7 +2425,11 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('routes a validated candidate auto-open through the revision-bound native admission path', async () => {
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() => {
       window.dispatchEvent(
         new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, {
@@ -2366,7 +2502,11 @@ describe('WorkspacePage new project modal', () => {
       const priorShell = useLocalEditorSessionStore.getState().shellSession;
       useLocalEditorSessionStore.getState().saveShellWorkbench(null, useWorkbenchStore.getState());
       const restoreShell = vi.spyOn(useWorkbenchStore.getState(), 'restoreShellWorkbench');
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
       // Startup restores the no-project shell after an async import check.
       // Insert the repair tab only after that restoration has completed.
       await waitFor(() => expect(restoreShell).toHaveBeenCalled());
@@ -2439,7 +2579,11 @@ describe('WorkspacePage new project modal', () => {
       ],
     });
     vi.mocked(window.noveltea.observeRepairCandidate).mockResolvedValue(null);
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject(root);
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Manual Edit' }));
@@ -2479,7 +2623,11 @@ describe('WorkspacePage new project modal', () => {
     });
     vi.mocked(window.noveltea.observeRepairCandidate).mockResolvedValue(null);
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/mock/invalid-project');
 
     const dialog = await screen.findByRole('dialog');
@@ -2505,7 +2653,11 @@ describe('WorkspacePage new project modal', () => {
         },
       ],
     });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/mock/recovery-project/project.yaml');
     expect(
       await screen.findByRole('heading', { name: 'Unable to open Project' }),
@@ -2533,7 +2685,11 @@ describe('WorkspacePage new project modal', () => {
       ),
     );
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/home/test/missing-project');
 
     expect(
@@ -2558,7 +2714,11 @@ describe('WorkspacePage new project modal', () => {
         'Object key already exists for add operation: /rooms/example/data/description/markup',
       ),
     );
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchOpenProject('/home/test/valid-project');
     expect(
       await screen.findByRole('heading', { name: 'Unable to open project' }),
@@ -2572,7 +2732,11 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('handles an editor shortcut forwarded from a focused preview iframe', async () => {
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const shortcutHandler = vi.mocked(window.noveltea.onEditorShortcut).mock.calls.at(-1)?.[0];
 
     act(() => shortcutHandler?.('file.new'));
@@ -2593,7 +2757,11 @@ describe('WorkspacePage new project modal', () => {
       projectPath: '/mock/project',
       projectFilePath: '/mock/project/project.yaml',
     });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const shortcutHandler = vi.mocked(window.noveltea.onEditorShortcut).mock.calls.at(-1)?.[0];
 
     act(() => shortcutHandler?.('file.save'));
@@ -2614,7 +2782,11 @@ describe('WorkspacePage new project modal', () => {
       });
       const settingsTab = buildProjectSettingsTab();
       useWorkbenchStore.getState().openTab(settingsTab);
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
 
       await act(async () => {
         await useCommandStore.getState().executeCommandAsync({
@@ -2672,7 +2844,11 @@ describe('WorkspacePage new project modal', () => {
       apply,
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const shortcutHandler = vi.mocked(window.noveltea.onEditorShortcut).mock.calls.at(-1)?.[0];
     act(() => shortcutHandler?.('file.save'));
 
@@ -2689,7 +2865,11 @@ describe('WorkspacePage new project modal', () => {
   it('checks editor-wide ComfyUI connection even when no project is loaded', async () => {
     usePreferencesStore.getState().setComfyUiConfig({ enabled: true });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
 
     await waitFor(() =>
       expect(window.noveltea.checkComfyUiConnection).toHaveBeenCalledWith(
@@ -2708,7 +2888,11 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('opens a modal instead of creating an unsaved project immediately', async () => {
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
 
     dispatchNewProject();
 
@@ -2746,7 +2930,11 @@ describe('WorkspacePage new project modal', () => {
       },
     }));
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() => {
       window.dispatchEvent(
         new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'close-project' }),
@@ -2774,7 +2962,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
       project,
     });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() =>
       useComfyUiQueueStore.getState().updateProgress({
         promptId: 'running-job',
@@ -2817,7 +3009,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
       project,
     });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() =>
       useComfyUiQueueStore.getState().updateProgress({
         promptId: 'running-job',
@@ -2862,7 +3058,11 @@ describe('WorkspacePage new project modal', () => {
       persistencePolicy: 'manual-save',
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() => {
       window.dispatchEvent(
         new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'close-project' }),
@@ -2906,7 +3106,11 @@ describe('WorkspacePage new project modal', () => {
       ],
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     await act(async () => {
       await useCommandStore.getState().executeCommandAsync({
         type: 'project.applyPatch',
@@ -2958,7 +3162,11 @@ describe('WorkspacePage new project modal', () => {
       error: 'External project content changed.',
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() => {
       window.dispatchEvent(
         new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'close-project' }),
@@ -3001,7 +3209,11 @@ describe('WorkspacePage new project modal', () => {
       error: 'Metadata conflict.',
     });
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() => beforeClose?.({ terminalRiskCount: 0 }));
 
     await waitFor(() => expect(window.noveltea.saveProjectEditorMetadata).toHaveBeenCalled());
@@ -3020,7 +3232,11 @@ describe('WorkspacePage new project modal', () => {
       .mockReturnValueOnce(false)
       .mockReturnValueOnce(true);
 
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     act(() => beforeClose?.({ terminalRiskCount: 2 }));
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(window.noveltea.completeAppWindowExit).not.toHaveBeenCalled();
@@ -3044,7 +3260,11 @@ describe('WorkspacePage new project modal', () => {
         projectFilePath: '/mock/project/project.yaml',
         project,
       });
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
 
       await act(async () => {
         await useCommandStore.getState().executeCommandAsync({
@@ -3110,7 +3330,11 @@ describe('WorkspacePage new project modal', () => {
         projectFilePath: '/mock/project/project.yaml',
         project,
       });
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
 
       await act(async () => {
         await useCommandStore.getState().executeCommandAsync({
@@ -3156,7 +3380,11 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
       project: saved,
     });
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     const status = () => screen.getByText(/^\d+ records(?: • dirty)?(?: • saving)?$/);
     expect(status()).not.toHaveTextContent('dirty');
 
@@ -3184,7 +3412,11 @@ describe('WorkspacePage new project modal', () => {
         projectFilePath: '/mock/project/project.yaml',
         project,
       });
-      render(<WorkspacePage />);
+      render(
+        <EditorHotkeysProvider>
+          <WorkspacePage />
+        </EditorHotkeysProvider>,
+      );
 
       await act(async () => {
         useProjectStore.getState().markEditorMetadataPersisted({
@@ -3217,7 +3449,11 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('updates the proposed directory from the project name until manually edited', async () => {
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchNewProject();
     const name = await screen.findByLabelText('Project name');
     const directory = screen.getByLabelText('Project directory');
@@ -3231,7 +3467,11 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('uses the selected directory as the parent of a new project folder', async () => {
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchNewProject();
 
     fireEvent.change(await screen.findByLabelText('Project name'), {
@@ -3247,7 +3487,11 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('creates and loads a saved project', async () => {
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchNewProject();
 
     fireEvent.change(await screen.findByLabelText('Project name'), {
@@ -3271,7 +3515,11 @@ describe('WorkspacePage new project modal', () => {
   });
 
   it('allows custom project directories containing spaces', async () => {
-    render(<WorkspacePage />);
+    render(
+      <EditorHotkeysProvider>
+        <WorkspacePage />
+      </EditorHotkeysProvider>,
+    );
     dispatchNewProject();
 
     fireEvent.change(await screen.findByLabelText('Project directory'), {

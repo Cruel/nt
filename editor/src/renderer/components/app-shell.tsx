@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  type CSSProperties,
-  type PointerEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { AppMenuBar } from './app-menu-bar';
 import { ProjectCommentConfirmationDialog } from '@/project/project-comment-confirmation';
 import { AppSidebar } from './app-sidebar';
@@ -30,15 +24,6 @@ export function AppShell({ children }: AppShellProps) {
   const sidebarWidth = useWorkspaceStore((s) => s.sidebarWidth);
   const setSidebarExpanded = useWorkspaceStore((s) => s.setSidebarExpanded);
   const setSidebarWidth = useWorkspaceStore((s) => s.setSidebarWidth);
-
-  useEffect(
-    () =>
-      window.noveltea.onEditorShortcut((command) => {
-        if (command === 'view.toggleSidebar')
-          setSidebarExpanded(!useWorkspaceStore.getState().sidebarExpanded);
-      }),
-    [setSidebarExpanded],
-  );
 
   const onResizePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -70,6 +55,7 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <SidebarProvider
+      disableKeyboardShortcut
       open={sidebarExpanded}
       onOpenChange={setSidebarExpanded}
       style={
