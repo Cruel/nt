@@ -6,12 +6,6 @@ Use this entrypoint before changing the Electron editor under `editor/`. It rout
 
 ## Terminology
 
-The Stage, inline Room Stage, and Composition editors share a resizable Scene Tree,
-viewport, and Inspector shell. Panel layouts are stored locally. Select the Root row
-for record-wide settings or Composition declarations and test inputs; select a child
-for node properties and bindings. The viewport toolbar provides manipulation tools,
-snap settings, and shortcut help. The Timeline dock can be collapsed independently.
-
 In editor-facing copy, documentation, diagnostics, and CLI help, call the editable file a
 **project** (or **editor project** only when it must be distinguished from a runtime artifact).
 Call the generated runtime JSON a **compiled project**, and call the ZIP export a **runtime package**
@@ -123,6 +117,12 @@ Scene Text, Scene Choice options, Dialogue lines, and Dialogue choice edges expo
 tracking policy and optional stable seen key in their inspectors. Runtime Scene Events and
 Dialogue lines can block Rollback; Dialogue lines can also clear the retained Dialogue Window.
 These edits belong to their authored records and participate in ordinary native command history.
+
+The Stage, inline Room Stage, and Composition editors share a resizable Scene Tree, viewport, and
+Inspector shell. Panel layouts are stored locally. Select the Root row for record-wide settings or
+Composition declarations and test inputs; select a child for node properties and bindings. The
+viewport toolbar provides manipulation tools, snap settings, and shortcut help, and the Timeline
+dock collapses independently.
 
 ## ComfyUI Workflow Integration
 

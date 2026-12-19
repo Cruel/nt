@@ -192,6 +192,67 @@ describe('Stage editor viewport command boundary', () => {
       else localStorage.setItem(key, previous);
     }
   });
+  it('defaults a 0-track Stage Timeline to collapsed without overwriting saved expanded height and keeps Snap toggle independent of its popover', async () => {
+    const key = 'react-resizable-panels:stage-editor-timeline-v1';
+    const previous = localStorage.getItem(key);
+    localStorage.setItem(key, JSON.stringify({ canvas: 65, timeline: 35 }));
+    try {
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: { kind: 'stage', space: 'canvas-2d', nodes: [{ id: 'sprite' }] },
+      };
+      admitNativeRendererCommandFixture(project);
+      const view = render(<StageEditor tab={tab} />);
+      expect(screen.getByRole('button', { name: 'Timeline (0)' })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+      expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toEqual({ canvas: 65, timeline: 35 });
+
+      // Tool icons expose hover tooltips with keyboard shortcuts.
+      expect(screen.getByRole('button', { name: 'move' })).toHaveAttribute('title', 'Move (W)');
+      expect(screen.getByRole('button', { name: 'rotate' })).toHaveAttribute('title', 'Rotate (E)');
+
+      // Toggling Snap does not forcibly open the Snap settings popover.
+      fireEvent.click(screen.getByRole('button', { name: 'Snap' }));
+      expect(screen.queryByLabelText('Move snap step')).not.toBeInTheDocument();
+
+      // Opening Snap settings shows labeled numeric inputs.
+      fireEvent.click(screen.getByRole('button', { name: 'Snap settings' }));
+      expect(await screen.findByLabelText('Move snap step')).toBeInTheDocument();
+      expect(screen.getByText('Move')).toBeInTheDocument();
+      expect(screen.getByText('Rotate (°)')).toBeInTheDocument();
+      expect(screen.getByText('Scale')).toBeInTheDocument();
+
+      // Opening Viewport shortcuts renders structured shortcut help.
+      fireEvent.click(screen.getByRole('button', { name: 'Viewport shortcuts' }));
+      expect(await screen.findByText('Q / W / E / R')).toBeInTheDocument();
+
+      view.unmount();
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+  it('shows a space summary and hint when selecting Root on an inline canvas-2d Room Stage', () => {
+    const project = createAuthoringProject();
+    project.rooms.foyer = {
+      id: 'foyer',
+      label: 'Foyer',
+      data: {
+        ...defaultRoomData('Foyer'),
+        stages: [{ inline: { id: 'hall', space: 'canvas-2d', nodes: [] } }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} inlineStageId="room:foyer:hall" />);
+    expect(screen.getByText('Canvas 2D')).toBeInTheDocument();
+    expect(
+      screen.getByText('Select a node in the Scene Tree to inspect its properties.'),
+    ).toBeInTheDocument();
+  });
   it('preserves Mesh application overrides on Engine3D Material changes and isolates shadow edits', async () => {
     const project = createAuthoringProject();
     for (const id of ['first', 'second']) {

@@ -1,0 +1,103 @@
+import { useTranslation } from 'react-i18next';
+import type { CompositionData, StageData } from '../../../shared/project-schema/authoring-spatial';
+import { SpringWindFields } from './HumanoidModelFields';
+import { StageOwnershipPanel } from './StageOwnershipPanel';
+import { commitStageSpringWind, commitStageToneMapping } from './spatial-record-editing';
+
+export function StageRootInspector({
+  stageId,
+  label,
+  data,
+  space,
+  edit,
+  inlineStageId,
+  isComposition,
+  onError,
+}: {
+  stageId: string;
+  label: string;
+  data: StageData | CompositionData;
+  space: 'canvas-2d' | 'world-3d';
+  edit: boolean;
+  inlineStageId?: string;
+  isComposition: boolean;
+  onError: (message: string | null) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const isWorldStage = !isComposition && data.kind === 'stage' && space === 'world-3d';
+  const isStandaloneStage = !isComposition && !inlineStageId;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2 border-b pb-2">
+        <span className="truncate font-medium text-foreground">{label}</span>
+        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+          {space === 'world-3d' ? t('stageShell.world3d') : t('stageShell.canvas2d')}
+        </span>
+      </div>
+
+      {isWorldStage && (
+        <label className="flex items-center justify-between gap-2">
+          <span>{t('lighting.toneMapping')}</span>
+          <select
+            className="h-7 rounded border border-input bg-background px-1.5 text-xs"
+            disabled={!edit}
+            value={data.toneMapping ?? 'aces'}
+            onChange={(event) => {
+              void commitStageToneMapping(
+                stageId,
+                data.toneMapping,
+                event.currentTarget.value as 'aces' | 'reinhard' | 'none',
+              )
+                .then((result) =>
+                  onError(
+                    result.ok
+                      ? null
+                      : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                  ),
+                )
+                .catch((reason: unknown) =>
+                  onError(reason instanceof Error ? reason.message : String(reason)),
+                );
+            }}
+          >
+            {(['aces', 'reinhard', 'none'] as const).map((mode) => (
+              <option key={mode} value={mode}>
+                {t(`lighting.${mode}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {isStandaloneStage && (
+        <StageOwnershipPanel stageId={stageId} disabled={!edit} onError={onError} />
+      )}
+
+      {isWorldStage && (
+        <fieldset disabled={!edit} className="mb-3">
+          <SpringWindFields
+            value={data.springWind}
+            onChange={(wind) => {
+              void commitStageSpringWind(stageId, data.springWind, wind)
+                .then((result) =>
+                  onError(
+                    result.ok
+                      ? null
+                      : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                  ),
+                )
+                .catch((reason: unknown) =>
+                  onError(reason instanceof Error ? reason.message : String(reason)),
+                );
+            }}
+          />
+        </fieldset>
+      )}
+
+      {!isComposition && !isStandaloneStage && !isWorldStage && (
+        <p className="text-muted-foreground">{t('stageShell.inlineRootHint')}</p>
+      )}
+    </div>
+  );
+}

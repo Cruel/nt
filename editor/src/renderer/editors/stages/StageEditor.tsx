@@ -1,20 +1,7 @@
 import { Group, Panel } from 'react-resizable-panels';
 import { useStageEditorLayout } from './useStageEditorLayout';
 import { PanelResizeSeparator } from '@/components/resize-separator';
-import {
-  MousePointer2,
-  Move,
-  RotateCw,
-  Scaling,
-  Crosshair,
-  Grid3X3,
-  Focus,
-  Maximize,
-  Magnet,
-  PanelLeft,
-  PanelRight,
-} from 'lucide-react';
-import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import {
   StageNodePickerContext,
   addressFromPath,
@@ -41,7 +28,6 @@ import type {
 } from '../../../shared/focused-preview-contracts';
 import {
   defaultStageViewportSnap,
-  isStageViewportSnapConfig,
   type StageViewportEditConfig,
   type ViewportBounds,
   type ViewportTransform,
@@ -58,19 +44,17 @@ import {
   commitMountedCompositionInput,
   commitSpatialNodes,
   commitSpatialNodeField,
-  commitStageToneMapping,
-  commitStageSpringWind,
   commitSpatialController,
   commitSpatialReactiveDrivers,
   editSpatialChildren,
 } from './spatial-record-editing';
 import { StageTextInspector } from './StageTextInspector';
-import { StageOwnershipPanel } from './StageOwnershipPanel';
-import { SpringWindFields } from './HumanoidModelFields';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
 import { StageModelInspector } from './StageModelInspector';
 import { StageControllerInspector } from './StageControllerInspector';
 import { StageReactiveDriverInspector } from './StageReactiveDriverInspector';
+import { StageRootInspector } from './StageRootInspector';
+import { StageViewportToolbar } from './StageViewportToolbar';
 import { stageActivityContracts } from './stage-activity-contract';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
@@ -96,7 +80,11 @@ type CompositionViewportContext = {
   space: 'canvas-2d' | 'world-3d';
   testInputs: Record<string, CompositionValue>;
   setSpace: (space: 'canvas-2d' | 'world-3d') => void;
-  inspector: (selection: string[] | null, onError: (message: string | null) => void) => ReactNode;
+  inspector: (
+    selection: string[] | null,
+    onError: (message: string | null) => void,
+    readOnlySelection: boolean,
+  ) => ReactNode;
 };
 
 export function StageEditor({
@@ -137,19 +125,26 @@ export function StageEditor({
   const compositionTestInputs = composition?.testInputs;
   const trackCount = stage?.data.motionTracks?.length ?? 0;
   const [edit, setEdit] = useState(true);
-  const [snapSettingsOpen, setSnapSettingsOpen] = useState(false);
   const [audition, setAudition] = useState<{ request: ModelAudition; durationMs: number } | null>(
     null,
   );
   const modelAudition = edit ? undefined : audition?.request;
   const {
     shellLayout,
-    timelineLayout,
+    timelineDefaultLayout,
+    onTimelineLayoutChanged,
     treePanel,
     inspectorPanel,
     timelinePanel,
+    treeCollapsed,
+    setTreeCollapsed,
+    inspectorCollapsed,
+    setInspectorCollapsed,
     timelineCollapsed,
     setTimelineCollapsed,
+    toggleTree,
+    toggleInspector,
+    toggleTimeline,
   } = useStageEditorLayout(trackCount, !!modelAudition);
   const layeredAudition = modelAudition && 'layers' in modelAudition ? modelAudition : undefined;
   const inputs = useMemo(
@@ -865,25 +860,31 @@ export function StageEditor({
           ) : (
             <span className="text-xs text-muted-foreground">{space}</span>
           )}
-          <button
-            type="button"
-            aria-pressed={edit}
-            onClick={() => {
-              setAudition(null);
-              setEdit(true);
-            }}
-            className="rounded px-2 py-1 aria-pressed:bg-accent"
+          <div
+            role="group"
+            aria-label="Stage mode"
+            className="inline-flex items-center rounded-md border bg-muted/40 p-0.5 text-xs"
           >
-            Edit
-          </button>
-          <button
-            type="button"
-            aria-pressed={!edit}
-            onClick={() => setEdit(false)}
-            className="rounded px-2 py-1 aria-pressed:bg-accent"
-          >
-            Preview
-          </button>
+            <button
+              type="button"
+              aria-pressed={edit}
+              onClick={() => {
+                setAudition(null);
+                setEdit(true);
+              }}
+              className="rounded px-2.5 py-0.5 text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              aria-pressed={!edit}
+              onClick={() => setEdit(false)}
+              className="rounded px-2.5 py-0.5 text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            >
+              Preview
+            </button>
+          </div>
         </div>
       </header>
       <Group
@@ -899,6 +900,7 @@ export function StageEditor({
           minSize="140px"
           collapsible
           collapsedSize="0%"
+          onResize={(size) => setTreeCollapsed(size.asPercentage === 0)}
         >
           <aside className="h-full overflow-auto p-2">
             <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">Layers</h2>
@@ -953,253 +955,70 @@ export function StageEditor({
         <PanelResizeSeparator orientation="horizontal" aria-label={t('stageShell.resizeTree')} />
         <Panel id="viewport" minSize="180px">
           <main className="flex h-full min-h-0 min-w-0 flex-col">
-            <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1 text-xs">
-              <button
-                type="button"
-                aria-label={t('stageShell.toggleTree')}
-                title={t('stageShell.toggleTree')}
-                onClick={() =>
-                  treePanel.current?.isCollapsed()
-                    ? treePanel.current.expand()
-                    : treePanel.current?.collapse()
-                }
-              >
-                <PanelLeft size={16} />
-              </button>
-              <button
-                type="button"
-                aria-label={t('stageShell.toggleInspector')}
-                title={t('stageShell.toggleInspector')}
-                onClick={() =>
-                  inspectorPanel.current?.isCollapsed()
-                    ? inspectorPanel.current.expand()
-                    : inspectorPanel.current?.collapse()
-                }
-              >
-                <PanelRight size={16} />
-              </button>
-              {edit && (
-                <>
-                  {space === 'world-3d' && (
-                    <button
-                      type="button"
-                      aria-label="XZ Grid"
-                      title="XZ Grid"
-                      aria-pressed={showGrid}
-                      onClick={() => setShowGrid((value) => !value)}
-                      className="rounded px-2 py-1 aria-pressed:bg-accent"
-                    >
-                      <Grid3X3 size={16} />
-                    </button>
-                  )}
-                  {(['select', 'move', 'rotate', 'scale', 'pivot'] as const)
-                    .filter((value) => value !== 'pivot' || rawPivotEligible)
-                    .map((value) => (
-                      <button
-                        key={value}
-                        aria-label={
-                          space === 'world-3d' && value === 'select'
-                            ? t('worldViewport.transform')
-                            : value
-                        }
-                        type="button"
-                        disabled={
-                          (canvasGroup && value !== 'move') || (multiple && value === 'pivot')
-                        }
-                        title={
-                          canvasGroup && value !== 'move'
-                            ? t('worldViewport.groupMoveOnly')
-                            : multiple && value === 'pivot'
-                              ? t('worldViewport.groupPivotUnavailable')
-                              : undefined
-                        }
-                        aria-pressed={!pivotEnabled && viewportTool === value}
-                        onClick={() => {
-                          if (canvasGroup || (multiple && value === 'pivot')) return;
-                          setTool(value);
-                          setAxis('free');
-                          setPivotEdit(false);
-                        }}
-                        className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
-                      >
-                        {(() => {
-                          const Icon = {
-                            select: MousePointer2,
-                            move: Move,
-                            rotate: RotateCw,
-                            scale: Scaling,
-                            pivot: Crosshair,
-                          }[value];
-                          return <Icon size={16} />;
-                        })()}
-                      </button>
-                    ))}
-                  <select
-                    aria-label="Manipulation orientation"
-                    disabled={canvasGroup}
-                    value={canvasGroup ? 'world' : orientation}
-                    onChange={(event) => setOrientation(event.target.value as typeof orientation)}
-                    className="rounded bg-background px-1 py-1"
-                  >
-                    <option value="world">World</option>
-                    <option value="local">Local</option>
-                  </select>
-                  {space === 'canvas-2d' && (
-                    <button
-                      type="button"
-                      aria-pressed={pivotEnabled}
-                      disabled={!pivotEligible}
-                      onClick={() => {
-                        if (tool === 'pivot') setTool('select');
-                        setPivotEdit(!pivotEnabled);
-                      }}
-                      className="rounded px-2 py-1 aria-pressed:bg-accent"
-                    >
-                      Pivot Edit
-                    </button>
-                  )}
-                  <select
-                    aria-label="Manipulation axis"
-                    disabled={multiple}
-                    value={multiple ? 'free' : axis}
-                    onChange={(event) => setAxis(event.target.value as typeof axis)}
-                    className="rounded bg-background px-1 py-1"
-                  >
-                    <option value="free">{viewportTool === 'rotate' ? 'Z' : 'Free'}</option>
-                    {(['x', 'y', 'z'] as const)
-                      .filter((value) =>
-                        space === 'world-3d'
-                          ? selectedHandle?.dimensions !== 2 || value !== 'z'
-                          : viewportTool === 'rotate'
-                            ? value === 'z'
-                            : value !== 'z',
-                      )
-                      .map((value) => (
-                        <option key={value} value={value}>
-                          {value.toUpperCase()}
-                        </option>
-                      ))}
-                  </select>
-                  <button
-                    type="button"
-                    aria-label="Snap"
-                    title="Snap"
-                    aria-pressed={snap.enabled}
-                    className="rounded px-2 py-1 aria-pressed:bg-accent"
-                    onClick={() => {
-                      setSnapSettingsOpen(!snap.enabled);
-                      setSnapBySpace((previous) => ({
-                        ...previous,
-                        [snapSpace]: {
-                          ...previous[snapSpace],
-                          enabled: !previous[snapSpace].enabled,
-                        },
-                      }));
-                    }}
-                  >
-                    <Magnet size={16} />
-                  </button>
-                  <Popover open={snapSettingsOpen} onOpenChange={setSnapSettingsOpen}>
-                    <PopoverTrigger
-                      aria-label={t('stageShell.snapSettings')}
-                      className="rounded px-1"
-                    >
-                      ▾
-                    </PopoverTrigger>
-                    <PopoverContent side="bottom">
-                      {(
-                        [
-                          ['moveStep', 'Move snap step'],
-                          ['rotateStepDeg', 'Rotate snap step (degrees)'],
-                          ['scaleStep', 'Scale snap step'],
-                        ] as const
-                      ).map(([field, label]) => (
-                        <input
-                          key={field}
-                          type="number"
-                          aria-label={label}
-                          title={label}
-                          className="w-16 rounded bg-background px-1 py-1"
-                          step="any"
-                          value={snap[field]}
-                          onChange={(event) => {
-                            const next = { ...snap, [field]: event.currentTarget.valueAsNumber };
-                            if (isStageViewportSnapConfig(next))
-                              setSnapBySpace((previous) => ({ ...previous, [snapSpace]: next }));
-                          }}
-                        />
-                      ))}
-                    </PopoverContent>
-                  </Popover>
-                  <button
-                    type="button"
-                    className="rounded px-2 py-1"
-                    aria-label="Frame"
-                    title="Frame selection (F)"
-                    onClick={() => {
-                      const configuration = configRef.current;
-                      if (lease && configuration)
-                        void lease
-                          .send((controller) => {
-                            controller.sendStageInput({
-                              kind: 'frame',
-                              configurationId: configuration.configurationId,
-                              routeId: configuration.routeId,
-                            });
-                            return Promise.resolve();
-                          })
-                          .catch(() => undefined);
-                    }}
-                  >
-                    <Focus size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded px-2 py-1"
-                    aria-label="Reset view"
-                    title={
-                      space === 'canvas-2d' ? 'Fit reference canvas' : 'Reset workspace camera'
-                    }
-                    onClick={() => {
-                      if (lease)
-                        void lease
-                          .send((controller) => controller.resetStageWorkspaceCamera())
-                          .catch(() => undefined);
-                    }}
-                  >
-                    <Maximize size={16} />
-                  </button>
-                </>
-              )}
-              {edit && (
-                <Popover>
-                  <PopoverTrigger
-                    aria-label={t('stageShell.shortcuts')}
-                    className="rounded px-2 py-1"
-                  >
-                    ?
-                  </PopoverTrigger>
-                  <PopoverContent side="bottom" className="text-xs">
-                    Q / W / E / R: tools · T: orientation · F: frame · Esc: cancel / clear ·
-                    Middle-drag: pan · Wheel: zoom
-                    {space === 'canvas-2d'
-                      ? ' · V: Pivot Edit · Shift+click: toggle selection · Shift+drag: constrain · Alt+resize: symmetric · Drag empty space: marquee · Space+drag: pan'
-                      : ''}
-                    {space === 'world-3d'
-                      ? ' · Alt+click: Model Node · V: Pivot · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
-                      : ''}
-                    {multiple
-                      ? ' · ' +
-                        t(
-                          canvasGroup
-                            ? 'worldViewport.groupMoveOnly'
-                            : 'worldViewport.groupTransformHint',
-                        )
-                      : ''}
-                  </PopoverContent>
-                </Popover>
-              )}
-            </div>
+            <StageViewportToolbar
+              edit={edit}
+              space={space}
+              treeCollapsed={treeCollapsed}
+              inspectorCollapsed={inspectorCollapsed}
+              onToggleTree={toggleTree}
+              onToggleInspector={toggleInspector}
+              showGrid={showGrid}
+              onToggleGrid={() => setShowGrid((value) => !value)}
+              viewportTool={viewportTool}
+              rawPivotEligible={rawPivotEligible}
+              pivotEnabled={pivotEnabled}
+              pivotEligible={pivotEligible}
+              canvasGroup={canvasGroup}
+              multiple={multiple}
+              selectedHandleDimensions={selectedHandle?.dimensions}
+              orientation={orientation}
+              onSelectTool={(value) => {
+                if (canvasGroup || (multiple && value === 'pivot')) return;
+                setTool(value);
+                setAxis('free');
+                setPivotEdit(false);
+              }}
+              onChangeOrientation={setOrientation}
+              onTogglePivotEdit={() => {
+                if (tool === 'pivot') setTool('select');
+                setPivotEdit(!pivotEnabled);
+              }}
+              axis={axis}
+              onChangeAxis={setAxis}
+              snap={snap}
+              onToggleSnap={() =>
+                setSnapBySpace((previous) => ({
+                  ...previous,
+                  [snapSpace]: {
+                    ...previous[snapSpace],
+                    enabled: !previous[snapSpace].enabled,
+                  },
+                }))
+              }
+              onChangeSnap={(next) =>
+                setSnapBySpace((previous) => ({ ...previous, [snapSpace]: next }))
+              }
+              onFrame={() => {
+                const configuration = configRef.current;
+                if (lease && configuration)
+                  void lease
+                    .send((controller) => {
+                      controller.sendStageInput({
+                        kind: 'frame',
+                        configurationId: configuration.configurationId,
+                        routeId: configuration.routeId,
+                      });
+                      return Promise.resolve();
+                    })
+                    .catch(() => undefined);
+              }}
+              onResetView={() => {
+                if (lease)
+                  void lease
+                    .send((controller) => controller.resetStageWorkspaceCamera())
+                    .catch(() => undefined);
+              }}
+            />
             {modelAudition && (
               <div className="flex items-center justify-between border-b px-3 py-1 text-xs">
                 <span>
@@ -1236,8 +1055,8 @@ export function StageEditor({
             <Group
               orientation="vertical"
               className="min-h-0 flex-1"
-              defaultLayout={timelineLayout.defaultLayout}
-              onLayoutChanged={timelineLayout.onLayoutChanged}
+              defaultLayout={timelineDefaultLayout}
+              onLayoutChanged={onTimelineLayoutChanged}
             >
               <Panel id="canvas" minSize="100px">
                 <div className="flex h-full min-h-0 flex-col">
@@ -1257,13 +1076,15 @@ export function StageEditor({
               <PanelResizeSeparator
                 orientation="vertical"
                 aria-label={t('stageShell.resizeTimeline')}
+                disabled={timelineCollapsed}
+                className={timelineCollapsed ? 'pointer-events-none h-0 bg-transparent' : undefined}
               />
               <Panel
                 id="timeline"
                 panelRef={timelinePanel}
                 collapsible
                 collapsedSize="0%"
-                defaultSize={trackCount || modelAudition ? '30%' : '0%'}
+                defaultSize={`${timelineDefaultLayout.timeline ?? 0}%`}
                 minSize="100px"
                 onResize={(size) => setTimelineCollapsed(size.asPercentage === 0)}
               >
@@ -1298,17 +1119,20 @@ export function StageEditor({
             </Group>
             <button
               type="button"
-              className="shrink-0 border-t px-2 py-1 text-left text-xs"
+              className="flex shrink-0 items-center justify-between border-t bg-muted/20 px-2.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
               aria-expanded={!timelineCollapsed}
-              onClick={() =>
-                timelinePanel.current?.isCollapsed()
-                  ? timelinePanel.current.expand()
-                  : timelinePanel.current?.collapse()
-              }
+              onClick={toggleTimeline}
             >
-              {t(modelAudition ? 'stageShell.timelineAudition' : 'stageShell.timeline', {
-                count: trackCount,
-              })}
+              <span>
+                {t(modelAudition ? 'stageShell.timelineAudition' : 'stageShell.timeline', {
+                  count: trackCount,
+                })}
+              </span>
+              {timelineCollapsed ? (
+                <ChevronUp className="size-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="size-3.5" aria-hidden="true" />
+              )}
             </button>
           </main>
         </Panel>
@@ -1323,6 +1147,7 @@ export function StageEditor({
           minSize="180px"
           collapsible
           collapsedSize="0%"
+          onResize={(size) => setInspectorCollapsed(size.asPercentage === 0)}
         >
           <aside className="h-full overflow-auto p-3 text-xs">
             <h2 className="mb-2 font-medium">Inspector</h2>
@@ -1332,68 +1157,16 @@ export function StageEditor({
               </p>
             )}
             {!selection && (
-              <>
-                {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
-                  <label className="flex items-center gap-1">
-                    {t('lighting.toneMapping')}
-                    <select
-                      className="rounded bg-background px-1 py-1"
-                      disabled={!edit}
-                      value={stage.data.toneMapping ?? 'aces'}
-                      onChange={(event) => {
-                        if (stage.data.kind !== 'stage') return;
-                        void commitStageToneMapping(
-                          stageId,
-                          stage.data.toneMapping,
-                          event.currentTarget.value as 'aces' | 'reinhard' | 'none',
-                        )
-                          .then((result) =>
-                            setError(
-                              result.ok
-                                ? null
-                                : (result.diagnostics[0]?.message ??
-                                    t('stageAttachments.rejected')),
-                            ),
-                          )
-                          .catch((reason: unknown) =>
-                            setError(reason instanceof Error ? reason.message : String(reason)),
-                          );
-                      }}
-                    >
-                      {(['aces', 'reinhard', 'none'] as const).map((mode) => (
-                        <option key={mode} value={mode}>
-                          {t(`lighting.${mode}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                {!composition && !inlineStageId && (
-                  <StageOwnershipPanel stageId={stageId} disabled={!edit} onError={setError} />
-                )}
-                {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
-                  <fieldset disabled={!edit} className="mb-3">
-                    <SpringWindFields
-                      value={stage.data.springWind}
-                      onChange={(wind) => {
-                        if (stage.data.kind !== 'stage') return;
-                        void commitStageSpringWind(stageId, stage.data.springWind, wind)
-                          .then((result) =>
-                            setError(
-                              result.ok
-                                ? null
-                                : (result.diagnostics[0]?.message ??
-                                    t('stageAttachments.rejected')),
-                            ),
-                          )
-                          .catch((reason: unknown) =>
-                            setError(reason instanceof Error ? reason.message : String(reason)),
-                          );
-                      }}
-                    />
-                  </fieldset>
-                )}
-              </>
+              <StageRootInspector
+                stageId={stageId}
+                label={stage.label}
+                data={stage.data}
+                space={space}
+                edit={edit}
+                inlineStageId={inlineStageId}
+                isComposition={Boolean(composition)}
+                onError={setError}
+              />
             )}
             {selection ? (
               <>
@@ -1817,6 +1590,7 @@ export function StageEditor({
                 ? (JSON.parse(selection.key) as string[])
                 : null,
               setError,
+              Boolean(selection?.compositionId),
             )}
           </aside>
         </Panel>

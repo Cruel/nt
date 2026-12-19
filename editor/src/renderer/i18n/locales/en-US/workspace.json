@@ -358,7 +358,13 @@
     "stageRoot": "Stage: {{label}}",
     "compositionRoot": "Composition: {{label}}",
     "snapSettings": "Snap settings",
-    "shortcuts": "Viewport shortcuts"
+    "snapMove": "Move",
+    "snapRotate": "Rotate (°)",
+    "snapScale": "Scale",
+    "shortcuts": "Viewport shortcuts",
+    "canvas2d": "Canvas 2D",
+    "world3d": "World 3D",
+    "inlineRootHint": "Select a node in the Scene Tree to inspect its properties."
   },
   "worldViewport": {
     "transform": "Transform",

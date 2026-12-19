@@ -933,4 +933,34 @@ data:
     });
     expect(nodes()).toEqual([{ id: 'root' }]);
   });
+
+  it('does not leak Composition Root contract or test inputs when selecting a read-only nested Composition node', () => {
+    const project = createAuthoringProject();
+    project.compositions.child = {
+      id: 'child',
+      label: 'Child',
+      data: { kind: 'composition', nodes: [{ id: 'inner' }] },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          { id: 'mounted', composition: { $ref: { collection: 'compositions', id: 'child' } } },
+        ],
+        inputs: { enabled: { type: 'boolean', default: true } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    expect(screen.getByText('Composition Contract')).toBeInTheDocument();
+    expect(screen.getByText('Test inputs')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'inner (read-only)' }));
+    expect(screen.queryByText('Composition Contract')).not.toBeInTheDocument();
+    expect(screen.queryByText('Node bindings')).not.toBeInTheDocument();
+    expect(screen.queryByText('Test inputs')).not.toBeInTheDocument();
+    expect(screen.getByText('Composition: child (read-only)')).toBeInTheDocument();
+  });
 });

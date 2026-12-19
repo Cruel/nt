@@ -37,49 +37,50 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
         space,
         setSpace,
         testInputs: effectiveTestInputs,
-        inspector: (selection, onError) => (
-          <div className="mt-4 space-y-3">
-            <CompositionContractPanel
-              key={id}
-              tabId={tab.id}
-              id={id}
-              data={record.data}
-              project={project}
-              selection={selection}
-              onError={onError}
-            />
-            {!selection && <h2 className="text-xs font-medium">Test inputs</h2>}
-            {!selection &&
-              Object.entries(record.data.inputs ?? {}).map(([name, declaration]) => (
-                <div key={name} className="space-y-1">
-                  <CompositionInputControl
-                    name={name}
-                    declaration={declaration}
-                    value={effectiveTestInputs[name] ?? declaration.default}
-                    project={project}
-                    onValue={(value) =>
-                      setTestInputs((previous) => ({ ...previous, [name]: value }))
-                    }
-                  />
-                  {Object.hasOwn(testInputs, name) && (
-                    <button
-                      type="button"
-                      className="text-xs text-muted-foreground"
-                      onClick={() =>
-                        setTestInputs((previous) => {
-                          const next = { ...previous };
-                          delete next[name];
-                          return next;
-                        })
+        inspector: (selection, onError, readOnlySelection) =>
+          readOnlySelection ? null : (
+            <div className="mt-4 space-y-3">
+              <CompositionContractPanel
+                key={id}
+                tabId={tab.id}
+                id={id}
+                data={record.data}
+                project={project}
+                selection={selection}
+                onError={onError}
+              />
+              {!selection && <h2 className="text-xs font-medium">Test inputs</h2>}
+              {!selection &&
+                Object.entries(record.data.inputs ?? {}).map(([name, declaration]) => (
+                  <div key={name} className="space-y-1">
+                    <CompositionInputControl
+                      name={name}
+                      declaration={declaration}
+                      value={effectiveTestInputs[name] ?? declaration.default}
+                      project={project}
+                      onValue={(value) =>
+                        setTestInputs((previous) => ({ ...previous, [name]: value }))
                       }
-                    >
-                      Reset {declaration.label ?? name}
-                    </button>
-                  )}
-                </div>
-              ))}
-          </div>
-        ),
+                    />
+                    {Object.hasOwn(testInputs, name) && (
+                      <button
+                        type="button"
+                        className="text-xs text-muted-foreground"
+                        onClick={() =>
+                          setTestInputs((previous) => {
+                            const next = { ...previous };
+                            delete next[name];
+                            return next;
+                          })
+                        }
+                      >
+                        Reset {declaration.label ?? name}
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          ),
       }}
     />
   );

@@ -358,7 +358,13 @@
     "stageRoot": "Palco: {{label}}",
     "compositionRoot": "Composição: {{label}}",
     "snapSettings": "Configurações de encaixe",
-    "shortcuts": "Atalhos da área de visualização"
+    "snapMove": "Mover",
+    "snapRotate": "Rotação (°)",
+    "snapScale": "Escala",
+    "shortcuts": "Atalhos da área de visualização",
+    "canvas2d": "Canvas 2D",
+    "world3d": "World 3D",
+    "inlineRootHint": "Selecione um nó na árvore da cena para inspecionar suas propriedades."
   },
   "worldViewport": {
     "transform": "Transformar",
