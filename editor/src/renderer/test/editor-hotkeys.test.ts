@@ -417,5 +417,17 @@ describe('resolveElectronMainHotkeyAction', () => {
         platform: 'linux',
       }),
     ).toBeNull();
+
+    // Passive preview still allows function-key window shortcuts (e.g. F11).
+    expect(
+      resolveElectronMainHotkeyAction({
+        input: input({ key: 'F11', code: 'F11' }),
+        childFrame: true,
+        frameMode: 'passive-preview',
+        overrides: {},
+        recording: false,
+        platform: 'linux',
+      }),
+    ).toEqual({ kind: 'window', id: 'window.toggleFullscreen', execute: true });
   });
 });

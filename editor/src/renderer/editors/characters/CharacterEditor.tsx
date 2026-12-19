@@ -3060,6 +3060,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
               <DerivedPreviewPane
                 ownerTabId={tab.id}
                 previewMode="character"
+                shortcutFrameMode="passive-preview"
                 root={{ kind: 'character-preview', recordId: activeCharacterId }}
                 inputs={{
                   characterId: activeCharacterId,
@@ -3077,6 +3078,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
               <DerivedPreviewPane
                 ownerTabId={tab.id}
                 previewMode="character"
+                shortcutFrameMode="passive-preview"
                 previewDocument={previewDocument}
               />
             )}

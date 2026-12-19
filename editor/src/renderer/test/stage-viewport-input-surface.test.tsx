@@ -117,6 +117,47 @@ describe('top-level Stage viewport input capture', () => {
     usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
   });
 
+  it('suppresses viewport tool and camera-preview shortcuts when shortcutsEnabled is false', () => {
+    usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
+    const onToolShortcut = vi.fn();
+    const sendStageInput = vi.fn();
+    const config: StageViewportEditConfig = {
+      configurationId: 'background-group',
+      routeId: 'lease-bg',
+      projectInstanceId: 'project',
+      recordId: 'stage',
+      revision: 'sha256:' + 'c'.repeat(64),
+      nodePath: [],
+      hostInput: true,
+      space: 'world-3d',
+    };
+    const controller = {
+      stageInputConfiguration: () => config,
+      subscribeStageInputConfiguration: () => () => undefined,
+      sendStageInput,
+      setStageCameraPreview: vi.fn().mockResolvedValue(undefined),
+    } as unknown as EnginePreviewController;
+    const { unmount } = render(
+      <StageViewportInputSurface
+        controller={controller}
+        routeId="lease-bg"
+        visible
+        shortcutsEnabled={false}
+        activate={() => {}}
+        onToolShortcut={onToolShortcut}
+      />,
+    );
+    const surface = screen.getByLabelText('Stage viewport controls');
+    fireEvent.keyDown(surface, { key: 'w', code: 'KeyW' });
+    fireEvent.keyDown(surface, { key: 'f', code: 'KeyF' });
+    fireEvent.keyDown(surface, { key: 'p', code: 'KeyP' });
+    expect(onToolShortcut).not.toHaveBeenCalled();
+    expect(sendStageInput).not.toHaveBeenCalled();
+    expect(usePreferencesStore.getState().cameraPreview.worldEnabled).toBe(false);
+    unmount();
+    usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
+  });
+
   it('normalizes document-level motion without grabbing the pointer, forwards camera keys, and cancels on lease loss', () => {
     let config: StageViewportEditConfig | null = {
       configurationId: 'edit-1',

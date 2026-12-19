@@ -28,10 +28,16 @@ import type {
 } from '../../../shared/focused-preview-contracts';
 import {
   defaultStageViewportSnap,
+  effectiveViewportShortcutBindings,
   type StageViewportEditConfig,
   type ViewportBounds,
   type ViewportTransform,
 } from '../../../shared/preview-protocol';
+import { usePreferencesStore } from '@/stores/preferences-store';
+import { cameraPreviewVisibilityKey } from '../../../shared/camera-preview-preferences';
+import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
+import { useWorkbenchStore } from '@/workbench/workbench-store';
+import { detectPlatform } from '@tanstack/hotkeys';
 import { useProjectStore } from '@/project/project-store';
 import { spatialEditOwner } from '@/project/spatial-edit-owner';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
@@ -127,6 +133,18 @@ export function StageEditor({
   const [edit, setEdit] = useState(true);
   const [audition, setAudition] = useState<{ request: ModelAudition; durationMs: number } | null>(
     null,
+  );
+  const location = useOptionalWorkbenchEditorLocation();
+  const activeGroupId = useWorkbenchStore((state) => state.activeGroupId);
+  const persistentActive =
+    !location ||
+    (location.isActiveInGroup && location.isVisible && activeGroupId === location.groupId);
+  const persistentActiveRef = useRef(persistentActive);
+  persistentActiveRef.current = persistentActive;
+  const hotkeyOverrides = usePreferencesStore((state) => state.hotkeys);
+  const viewportShortcuts = useMemo(
+    () => effectiveViewportShortcutBindings(hotkeyOverrides, detectPlatform()),
+    [hotkeyOverrides],
   );
   const modelAudition = edit ? undefined : audition?.request;
   const {
@@ -366,11 +384,17 @@ export function StageEditor({
   const singleTool = picking || (tool === 'pivot' && !rawPivotEligible) ? 'select' : tool;
   const viewportTool = canvasGroup || (multiple && singleTool === 'pivot') ? 'move' : singleTool;
   useEffect(() => {
-    if (!edit || hotspotFocus) return;
+    if (!edit || hotspotFocus || !persistentActive) return;
     const handle = (event: Event) => {
       const { tabId, tool: requested } = (event as CustomEvent<{ tabId: string; tool: unknown }>)
         .detail;
       if (tabId !== tab.id) return;
+      if (requested === 'toggleCameraPreview') {
+        const prefs = usePreferencesStore.getState();
+        const visibility = cameraPreviewVisibilityKey(space);
+        prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
+        return;
+      }
       const group = selectedKeysRef.current.length > 1;
       if (group && space === 'canvas-2d') return;
       if (requested === 'orientation') {
@@ -402,7 +426,7 @@ export function StageEditor({
     };
     window.addEventListener('noveltea:stage-tool', handle);
     return () => window.removeEventListener('noveltea:stage-tool', handle);
-  }, [edit, tab.id, pivotEligible, rawPivotEligible, space, hotspotFocus]);
+  }, [edit, persistentActive, tab.id, pivotEligible, rawPivotEligible, space, hotspotFocus]);
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
@@ -455,6 +479,13 @@ export function StageEditor({
       if (disposed || !configuration || event.configurationId !== configuration.configurationId)
         return;
       if (event.type === 'stage-viewport-shortcut') {
+        if (!persistentActiveRef.current) return;
+        if (event.tool === 'toggleCameraPreview') {
+          const prefs = usePreferencesStore.getState();
+          const visibility = cameraPreviewVisibilityKey(configuration.space);
+          prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
+          return;
+        }
         if (!active)
           window.dispatchEvent(
             new CustomEvent('noveltea:stage-tool', {
@@ -665,6 +696,7 @@ export function StageEditor({
       previous.showGrid === (space === 'world-3d' ? showGrid : undefined) &&
       previous.orientation === orientation &&
       previous.snap === snap &&
+      JSON.stringify(previous.viewportShortcuts) === JSON.stringify(viewportShortcuts) &&
       configuredSelectionEpoch.current === selectionEpoch
     )
       return;
@@ -689,6 +721,7 @@ export function StageEditor({
       orientation,
       pivotEdit: pivotEnabled,
       snap,
+      viewportShortcuts,
       selectionPath,
       ...(modelNode !== undefined ? { modelNode } : {}),
       ...(!picking && selectedKeysRef.current.length > 1
@@ -769,6 +802,7 @@ export function StageEditor({
     orientation,
     pivotEnabled,
     snap,
+    viewportShortcuts,
   ]);
   const residentGeneration =
     proof?.result.sampleGeneration &&
@@ -1056,6 +1090,7 @@ export function StageEditor({
                   <DerivedPreviewPane
                     ownerTabId={tab.id}
                     previewMode="stage"
+                    shortcutFrameMode={edit ? 'edit' : 'interactive'}
                     className="min-h-0 flex-1 bg-zinc-950"
                     root={root}
                     inputs={inputs}

@@ -5,6 +5,9 @@ import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { subscribeStageViewportEvents } from '@/preview/stage-viewport-events';
 import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
 import type { RoomViewportMount, StageViewportEditConfig } from '../../../shared/preview-protocol';
+import { effectiveViewportShortcutBindings } from '../../../shared/preview-protocol';
+import { usePreferencesStore } from '@/stores/preferences-store';
+import { detectPlatform } from '@tanstack/hotkeys';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import { FocusedControllerControls } from '../stages/FocusedControllerControls';
 
@@ -31,6 +34,11 @@ export function RoomNativeViewport({
 }) {
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const projectRevision = useProjectStore((state) => state.projectRevision);
+  const hotkeyOverrides = usePreferencesStore((state) => state.hotkeys);
+  const viewportShortcuts = useMemo(
+    () => effectiveViewportShortcutBindings(hotkeyOverrides, detectPlatform()),
+    [hotkeyOverrides],
+  );
   const [lease, setLease] = useState<PreviewHostLease | null>(null);
   const [proof, setProof] = useState<{
     projectRevision: number;
@@ -116,7 +124,9 @@ export function RoomNativeViewport({
     if (
       configurationRef.current?.revision === committed.revision &&
       activeConfigRef.current &&
-      configuredGenerationRef.current === committedGeneration
+      configuredGenerationRef.current === committedGeneration &&
+      JSON.stringify(configurationRef.current?.viewportShortcuts) ===
+        JSON.stringify(viewportShortcuts)
     )
       return;
     const configuration: StageViewportEditConfig = {
@@ -128,6 +138,7 @@ export function RoomNativeViewport({
       revision: proof.result.revision,
       nodePath: [],
       tool: 'select',
+      viewportShortcuts,
     };
     configurationRef.current = configuration;
     activeConfigRef.current = null;
@@ -152,7 +163,16 @@ export function RoomNativeViewport({
     return () => {
       disposed = true;
     };
-  }, [enabled, lease, projectInstanceId, projectRevision, proof, roomId, selectMounts]);
+  }, [
+    enabled,
+    lease,
+    projectInstanceId,
+    projectRevision,
+    proof,
+    roomId,
+    selectMounts,
+    viewportShortcuts,
+  ]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -174,6 +194,7 @@ export function RoomNativeViewport({
       <DerivedPreviewPane
         ownerTabId={tabId}
         previewMode="room"
+        shortcutFrameMode={selectMounts ? 'edit' : 'interactive'}
         className="min-h-0 flex-1"
         enabled={enabled}
         root={root}

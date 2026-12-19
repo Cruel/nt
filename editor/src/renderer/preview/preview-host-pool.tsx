@@ -25,6 +25,8 @@ import { StageViewportInputSurface } from './StageViewportInputSurface';
 import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
 import type { ShaderVariant } from '../../shared/shader-variants';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
+import type { PreviewShortcutMode } from '../../shared/preview-protocol';
+import { useWorkbenchStore } from '@/workbench/workbench-store';
 
 export type PreviewPanePolicy = 'pooled-per-tab-group' | 'dedicated-while-open';
 export type PreviewPanePersistence = 'derived';
@@ -47,6 +49,7 @@ export interface PreviewHostClaimRequest {
   policy?: PreviewPanePolicy;
   persistence?: PreviewPanePersistence;
   wheelPolicy?: PreviewWheelPolicy;
+  shortcutFrameMode?: PreviewShortcutMode;
   initialRect?: PreviewHostRect;
 }
 
@@ -57,6 +60,7 @@ export interface PreviewHostLease {
   paneId: string;
   mode: PreviewMode;
   wheelPolicy: PreviewWheelPolicy;
+  shortcutFrameMode?: PreviewShortcutMode;
   hostGeneration: number;
   nativeHostGeneration(): number | null;
   transportGeneration(): number | null;
@@ -101,6 +105,7 @@ interface PreviewHostLeaseInfo {
   paneId: string;
   mode: PreviewMode;
   wheelPolicy: PreviewWheelPolicy;
+  shortcutFrameMode: PreviewShortcutMode;
   hostGeneration: number;
   policy: PreviewPanePolicy;
   visible: boolean;
@@ -119,6 +124,7 @@ export interface PreviewHostPoolApi {
   revealHost: (leaseId: string) => void;
   concealHost: (leaseId: string) => void;
   updateHostRect: (leaseId: string, rect: PreviewHostRect | undefined) => void;
+  updateHostShortcutFrameMode: (leaseId: string, mode: PreviewShortcutMode) => void;
   registerPlaceholder: (leaseId: string, element: HTMLElement | null) => void;
 }
 
@@ -137,6 +143,7 @@ interface PreviewHostManagerApi {
   revealHost: PreviewHostPoolApi['revealHost'];
   concealHost: PreviewHostPoolApi['concealHost'];
   updateHostRect: PreviewHostPoolApi['updateHostRect'];
+  updateHostShortcutFrameMode: PreviewHostPoolApi['updateHostShortcutFrameMode'];
   registerPlaceholder: PreviewHostPoolApi['registerPlaceholder'];
   registerGroup: (groupId: string, owner: object, activeTabId: string | null) => void;
   unregisterGroup: (groupId: string, owner: object) => void;
@@ -393,6 +400,7 @@ function PreviewHostSlot({
     embedded: true,
     audioEnabled: false,
     wheelPolicy: 'editor-scroll',
+    shortcutFrameMode: host.lease?.shortcutFrameMode ?? 'interactive',
     onReady: () => undefined,
     onMessage: handlePreviewMessage,
     onError: () => undefined,
@@ -449,6 +457,29 @@ function PreviewHostSlot({
       if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [controller, host.lease?.leaseId, host.lease?.wheelPolicy]);
+
+  const activeGroupId = useWorkbenchStore((state) => state.activeGroupId);
+
+  useEffect(() => {
+    const setPreviewShortcutMode = controller.setPreviewShortcutMode;
+    if (!setPreviewShortcutMode) return undefined;
+    const mode: PreviewShortcutMode = host.lease?.shortcutFrameMode ?? 'interactive';
+    let cancelled = false;
+    let retryTimer = 0;
+    const startedAt = Date.now();
+    const configure = () => {
+      void setPreviewShortcutMode(mode).catch((error: unknown) => {
+        if (!cancelled && isPreviewNotConnectedError(error) && Date.now() - startedAt <= 5000) {
+          retryTimer = window.setTimeout(configure, 16);
+        }
+      });
+    };
+    configure();
+    return () => {
+      cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
+  }, [controller, host.lease?.leaseId, host.lease?.shortcutFrameMode]);
 
   const rect = host.lease?.rect;
   const isActive = Boolean(host.lease && rect);
@@ -553,6 +584,7 @@ function PreviewHostSlot({
           routeId={host.lease.leaseId}
           ownerTabId={host.lease.ownerTabId}
           visible={isVisible && !pointerEventsDisabled}
+          shortcutsEnabled={activeGroupId === host.lease.groupId}
           activate={activateOwningTab}
         />
       )}
@@ -951,6 +983,7 @@ export function PreviewHostManagerProvider({
         paneId: request.paneId,
         mode: request.mode,
         wheelPolicy: request.wheelPolicy ?? 'editor-scroll',
+        shortcutFrameMode: request.shortcutFrameMode ?? 'interactive',
         hostGeneration,
         policy,
         visible: retainedContentKey !== null,
@@ -992,6 +1025,7 @@ export function PreviewHostManagerProvider({
         paneId: request.paneId,
         mode: request.mode,
         wheelPolicy: request.wheelPolicy ?? 'editor-scroll',
+        shortcutFrameMode: request.shortcutFrameMode ?? 'interactive',
         hostGeneration,
         nativeHostGeneration: () =>
           readyInfoByHostIdRef.current.get(claimedHostId)?.hostGeneration ?? null,
@@ -1154,6 +1188,24 @@ export function PreviewHostManagerProvider({
     };
   }, []);
 
+  const updateHostShortcutFrameMode = useCallback((leaseId: string, mode: PreviewShortcutMode) => {
+    let changed = false;
+    const nextHosts = hostsRef.current.map((host) => {
+      if (host.lease?.leaseId !== leaseId || host.lease.shortcutFrameMode === mode) return host;
+      changed = true;
+      return {
+        ...host,
+        lease: {
+          ...host.lease,
+          shortcutFrameMode: mode,
+        },
+      };
+    });
+    if (!changed) return;
+    hostsRef.current = nextHosts;
+    setHosts(nextHosts);
+  }, []);
+
   const value = useMemo<PreviewHostManagerApi>(
     () => ({
       layerRef,
@@ -1163,6 +1215,7 @@ export function PreviewHostManagerProvider({
       revealHost,
       concealHost,
       updateHostRect,
+      updateHostShortcutFrameMode,
       registerPlaceholder,
       registerGroup,
       unregisterGroup,
@@ -1177,6 +1230,7 @@ export function PreviewHostManagerProvider({
       concealHost,
       unregisterGroup,
       updateHostRect,
+      updateHostShortcutFrameMode,
     ],
   );
 
@@ -1245,6 +1299,7 @@ function PreviewHostPoolScope({
       revealHost: manager.revealHost,
       concealHost: manager.concealHost,
       updateHostRect: manager.updateHostRect,
+      updateHostShortcutFrameMode: manager.updateHostShortcutFrameMode,
       registerPlaceholder: manager.registerPlaceholder,
     }),
     [activeTabId, claimHost, manager],
@@ -1334,6 +1389,7 @@ export function PreviewPane({
   policy = 'pooled-per-tab-group',
   persistence = 'derived',
   wheelPolicy = 'editor-scroll',
+  shortcutFrameMode = 'interactive',
   mode,
   enabled = true,
   children,
@@ -1345,6 +1401,7 @@ export function PreviewPane({
   policy?: PreviewPanePolicy;
   persistence?: PreviewPanePersistence;
   wheelPolicy?: PreviewWheelPolicy;
+  shortcutFrameMode?: PreviewShortcutMode;
   mode: PreviewMode;
   enabled?: boolean;
   children?: ReactNode;
@@ -1357,6 +1414,8 @@ export function PreviewPane({
     null,
   );
   const onLeaseRef = useRef(onLease);
+  const shortcutFrameModeRef = useRef(shortcutFrameMode);
+  shortcutFrameModeRef.current = shortcutFrameMode;
   const pool = useOptionalPreviewHostPool();
   const isActive = enabled && pool?.activeTabId === ownerTabId;
   onLeaseRef.current = onLease;
@@ -1408,6 +1467,7 @@ export function PreviewPane({
       policy,
       persistence,
       wheelPolicy,
+      shortcutFrameMode: shortcutFrameModeRef.current,
       initialRect,
     });
     const binding = { lease, pool };
@@ -1428,6 +1488,12 @@ export function PreviewPane({
     releaseBinding,
     wheelPolicy,
   ]);
+
+  useEffect(() => {
+    const binding = leaseBindingRef.current;
+    if (!binding) return;
+    binding.pool.updateHostShortcutFrameMode(binding.lease.leaseId, shortcutFrameMode);
+  }, [isActive, shortcutFrameMode]);
 
   useLayoutEffect(() => {
     if (!pool || !isActive) return undefined;

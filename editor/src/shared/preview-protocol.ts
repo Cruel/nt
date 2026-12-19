@@ -32,6 +32,14 @@ import {
   isCanonicalUnsignedDecimal,
   type AssetProfilerWirePayload,
 } from './asset-profiler-protocol';
+import { parseHotkey, type HotkeyPlatform } from '@tanstack/hotkeys';
+import {
+  VIEWPORT_HOTKEY_IDS,
+  resolveEffectiveEditorHotkeys,
+  type EditorHotkeyOverrides,
+  type PreviewShortcutFrameMode,
+  type ViewportHotkeyId,
+} from './editor-hotkeys';
 
 export const PREVIEW_PROTOCOL_VERSION = 1;
 export type FocusedControllerAction = 'play' | 'pause' | 'reset';
@@ -69,6 +77,131 @@ export interface StageViewportEditConfig {
   showGrid?: boolean;
   pivotEdit?: boolean;
   snap?: StageViewportSnapConfig;
+  viewportShortcuts?: StageViewportShortcutBindings;
+}
+
+export type PreviewShortcutMode = Exclude<PreviewShortcutFrameMode, 'unrelated'>;
+
+export interface StageViewportShortcutBinding {
+  ctrl: boolean;
+  meta: boolean;
+  alt: boolean;
+  shift: boolean;
+  key?: string;
+  code?: string;
+}
+
+export type StageViewportShortcutBindings = Record<
+  ViewportHotkeyId,
+  StageViewportShortcutBinding[]
+>;
+
+export function effectiveViewportShortcutBindings(
+  overrides: EditorHotkeyOverrides | undefined,
+  platform: HotkeyPlatform,
+): StageViewportShortcutBindings {
+  return Object.fromEntries(
+    VIEWPORT_HOTKEY_IDS.map((id) => [
+      id,
+      resolveEffectiveEditorHotkeys(id, overrides, platform).map((chord) => {
+        const parsed = parseHotkey(chord, platform);
+        return {
+          ctrl: parsed.ctrl,
+          meta: parsed.meta,
+          alt: parsed.alt,
+          shift: parsed.shift,
+          ...(typeof parsed.key === 'string' && parsed.key.length > 0 ? { key: parsed.key } : {}),
+          ...(typeof parsed.code === 'string' && parsed.code.length > 0
+            ? { code: parsed.code }
+            : {}),
+        };
+      }),
+    ]),
+  ) as StageViewportShortcutBindings;
+}
+
+function isNonControlShortcutToken(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 32) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
+
+function isStageViewportShortcutBinding(value: unknown): value is StageViewportShortcutBinding {
+  if (!isRecord(value)) return false;
+  const allowedKeys = new Set(['ctrl', 'meta', 'alt', 'shift', 'key', 'code']);
+  if (!Object.keys(value).every((key) => allowedKeys.has(key))) return false;
+  if (
+    typeof value.ctrl !== 'boolean' ||
+    typeof value.meta !== 'boolean' ||
+    typeof value.alt !== 'boolean' ||
+    typeof value.shift !== 'boolean'
+  ) {
+    return false;
+  }
+  const hasKey = value.key !== undefined;
+  const hasCode = value.code !== undefined;
+  if (!hasKey && !hasCode) return false;
+  if (hasKey && !isNonControlShortcutToken(value.key)) return false;
+  if (hasCode && !isNonControlShortcutToken(value.code)) return false;
+  return true;
+}
+
+function isStageViewportShortcutBindings(value: unknown): value is StageViewportShortcutBindings {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== VIEWPORT_HOTKEY_IDS.length) return false;
+  return VIEWPORT_HOTKEY_IDS.every((id) => {
+    const bindings = value[id];
+    return (
+      Array.isArray(bindings) &&
+      bindings.length <= 8 &&
+      bindings.every((binding) => isStageViewportShortcutBinding(binding))
+    );
+  });
+}
+
+function normalizeViewportKeyToken(value: string | undefined): string {
+  const raw = value ?? '';
+  if (raw === ' ') return 'space';
+  const lower = raw.toLowerCase();
+  if (lower === 'esc') return 'escape';
+  if (lower === 'spacebar' || lower === 'space') return 'space';
+  if (lower === 'return') return 'enter';
+  if (lower === 'del') return 'delete';
+  if (lower === 'up') return 'arrowup';
+  if (lower === 'down') return 'arrowdown';
+  if (lower === 'left') return 'arrowleft';
+  if (lower === 'right') return 'arrowright';
+  return lower;
+}
+
+export function matchesStageViewportShortcutBinding(
+  event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'key' | 'code'>,
+  binding: StageViewportShortcutBinding,
+): boolean {
+  if (
+    Boolean(event.ctrlKey) !== binding.ctrl ||
+    Boolean(event.metaKey) !== binding.meta ||
+    Boolean(event.altKey) !== binding.alt ||
+    Boolean(event.shiftKey) !== binding.shift
+  ) {
+    return false;
+  }
+  if (binding.code !== undefined) {
+    return (event.code ?? '').toLowerCase() === binding.code.toLowerCase();
+  }
+  const wanted = normalizeViewportKeyToken(binding.key);
+  const key = normalizeViewportKeyToken(event.key);
+  const code = normalizeViewportKeyToken(event.code);
+  if (wanted === key || wanted === code) return true;
+  return (
+    wanted.length === 1 &&
+    /^[a-z0-9]$/u.test(wanted) &&
+    (code === `key${wanted}` || code === `digit${wanted}`)
+  );
 }
 
 export interface StageViewportSnapConfig {
@@ -394,7 +527,7 @@ export type StageViewportShortcutEvent = {
   type: 'stage-viewport-shortcut';
   configurationId: string;
   routeId: string;
-  tool: 'select' | 'move' | 'rotate' | 'scale' | 'orientation' | 'pivot';
+  tool: 'select' | 'move' | 'rotate' | 'scale' | 'orientation' | 'pivot' | 'toggleCameraPreview';
 };
 export type StageViewportEvent =
   | StageViewportDragEvent
@@ -546,6 +679,8 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
     (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
     (value.pivotEdit === undefined || typeof value.pivotEdit === 'boolean') &&
     (value.snap === undefined || isStageViewportSnapConfig(value.snap)) &&
+    (value.viewportShortcuts === undefined ||
+      isStageViewportShortcutBindings(value.viewportShortcuts)) &&
     (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
     (value.orientation === undefined ||
       value.orientation === 'local' ||
@@ -1603,6 +1738,12 @@ export type EditorToPreviewMessage =
       requestId: string;
       policy: PreviewWheelPolicy;
       routeId: string;
+    }
+  | {
+      version: 1;
+      type: 'set-preview-shortcut-mode';
+      requestId: string;
+      mode: PreviewShortcutMode;
     }
   | { version: 1; type: 'request-preview-snapshot'; requestId: string; snapshotId: string };
 
@@ -3358,6 +3499,10 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         typeof value.routeId === 'string' &&
         value.routeId.length > 0
       );
+    case 'set-preview-shortcut-mode':
+      return (
+        value.mode === 'edit' || value.mode === 'interactive' || value.mode === 'passive-preview'
+      );
     case 'request-preview-snapshot':
       return typeof value.snapshotId === 'string';
     default:
@@ -3396,7 +3541,15 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         typeof value.configurationId === 'string' &&
         typeof value.routeId === 'string' &&
         typeof value.tool === 'string' &&
-        ['select', 'move', 'rotate', 'scale', 'orientation', 'pivot'].includes(value.tool)
+        [
+          'select',
+          'move',
+          'rotate',
+          'scale',
+          'orientation',
+          'pivot',
+          'toggleCameraPreview',
+        ].includes(value.tool)
       );
     case 'stage-viewport-hover':
       return (

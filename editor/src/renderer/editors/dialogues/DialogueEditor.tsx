@@ -1707,6 +1707,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
               <DerivedPreviewPane
                 ownerTabId={tab.id}
                 previewMode="dialogue"
+                shortcutFrameMode="interactive"
                 previewDocument={previewDocument}
               />
             </div>

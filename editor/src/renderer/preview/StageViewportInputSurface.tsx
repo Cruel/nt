@@ -4,6 +4,7 @@ import type { EnginePreviewController } from '@/hooks/use-engine-preview';
 import {
   CANVAS_DROP_MIME,
   isCanvasDropRecord,
+  matchesStageViewportShortcutBinding,
   type StageViewportInput,
   type StageViewportCursor,
 } from '../../shared/preview-protocol';
@@ -38,6 +39,7 @@ export function StageViewportInputSurface({
   ownerTabId,
   onToolShortcut,
   visible,
+  shortcutsEnabled = true,
   activate,
 }: {
   controller: EnginePreviewController;
@@ -45,6 +47,7 @@ export function StageViewportInputSurface({
   ownerTabId?: string;
   onToolShortcut?: (tool: string) => void;
   visible: boolean;
+  shortcutsEnabled?: boolean;
   activate: () => void;
 }) {
   const hoverResetRef = useRef<(() => void) | undefined>(undefined);
@@ -64,6 +67,8 @@ export function StageViewportInputSurface({
   activateRef.current = activate;
   const shortcutRef = useRef(onToolShortcut);
   shortcutRef.current = onToolShortcut;
+  const shortcutsEnabledRef = useRef(shortcutsEnabled);
+  shortcutsEnabledRef.current = shortcutsEnabled;
   const sendStageInput = controller.sendStageInput;
   const sendCameraPreview = controller.setStageCameraPreview;
   const subscribeCameraPreferences = controller.subscribeStageCameraPreviewPreferences;
@@ -433,11 +438,15 @@ export function StageViewportInputSurface({
         }
       }
       if (pointer) return;
+      if (!shortcutsEnabledRef.current) return;
       const prefs = usePreferencesStore.getState();
       const platform = detectPlatform();
-      if (
-        matchesEditorHotkeyEvent(event, 'viewport.toggleCameraPreview', prefs.hotkeys, platform)
-      ) {
+      const shortcuts = current?.viewportShortcuts;
+      const matchesViewport = (id: ViewportHotkeyId) =>
+        shortcuts
+          ? shortcuts[id].some((binding) => matchesStageViewportShortcutBinding(event, binding))
+          : matchesEditorHotkeyEvent(event, id, prefs.hotkeys, platform);
+      if (matchesViewport('viewport.toggleCameraPreview')) {
         stop(event);
         const visibility = cameraPreviewVisibilityKey(current?.space);
         if (!event.repeat)
@@ -446,13 +455,13 @@ export function StageViewportInputSurface({
       }
       const matchedViewportId = VIEWPORT_HOTKEY_IDS.find(
         (id): id is Exclude<ViewportHotkeyId, 'viewport.toggleCameraPreview'> =>
-          id !== 'viewport.toggleCameraPreview' &&
-          matchesEditorHotkeyEvent(event, id, prefs.hotkeys, platform),
+          id !== 'viewport.toggleCameraPreview' && matchesViewport(id),
       );
       if (!matchedViewportId) return;
       stop(event);
       if (event.repeat) return;
-      if (matchedViewportId === 'viewport.frame') send({ kind: 'frame' });
+      if (matchedViewportId === 'viewport.cancel') send({ kind: 'clear-selection' });
+      else if (matchedViewportId === 'viewport.frame') send({ kind: 'frame' });
       else if (shortcutRef.current)
         shortcutRef.current(matchedViewportId.slice('viewport.'.length));
       else if (ownerTabId)

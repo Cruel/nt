@@ -518,6 +518,7 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
         <DerivedPreviewPane
           ownerTabId={tab.id}
           previewMode="layout"
+          shortcutFrameMode="interactive"
           enabled={!previewCollapsed}
           root={{ kind: 'layout-preview', recordId: activeLayoutId }}
           inputs={{}}

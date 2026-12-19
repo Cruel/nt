@@ -10,6 +10,7 @@ import type {
   StageViewportEditConfig,
   StageViewportEvent,
   StageViewportDragEvent,
+  StageViewportShortcutBindings,
   ViewportTransform,
   ViewportBounds,
 } from '../../shared/preview-protocol';
@@ -204,6 +205,7 @@ export class BuiltinViewportScene {
   private active: { id: string; paths: string[][] } | null = null;
   private queue: ReleasedGesture[] = [];
   private nodes: StageNodeWire[];
+  private viewportShortcuts?: StageViewportShortcutBindings;
   private state: BuiltinViewportState = {
     ready: false,
     error: null,
@@ -218,8 +220,18 @@ export class BuiltinViewportScene {
     private readonly transport: Transport,
     private readonly changed: (state: BuiltinViewportState) => void,
     private readonly space: BuiltinViewportSpace = 'world-3d',
+    viewportShortcuts?: StageViewportShortcutBindings,
   ) {
     this.nodes = initialNodes('perspective-3d', space);
+    this.viewportShortcuts = viewportShortcuts;
+  }
+
+  setViewportShortcuts(viewportShortcuts: StageViewportShortcutBindings) {
+    if (this.disposed) return;
+    this.viewportShortcuts = viewportShortcuts;
+    if (!this.state.ready) return;
+    this.needsConfiguration = true;
+    void this.flush();
   }
 
   snapshot(): BuiltinViewportState {
@@ -264,6 +276,7 @@ export class BuiltinViewportScene {
       pivotEdit: this.state.tool === 'pivot' && this.space === 'canvas-2d',
       orientation: this.state.orientation,
       showGrid: true,
+      ...(this.viewportShortcuts ? { viewportShortcuts: this.viewportShortcuts } : {}),
     };
   }
 
@@ -388,6 +401,7 @@ export class BuiltinViewportScene {
       return true;
     }
     if (event.type === 'stage-viewport-shortcut') {
+      if (event.tool === 'toggleCameraPreview') return true;
       if (!this.visible) return false;
       if (event.tool === 'orientation') this.toggleOrientation();
       else if (event.tool !== 'pivot' || this.space === 'canvas-2d') this.setTool(event.tool);

@@ -11,7 +11,7 @@ import {
   type PreviewPanePolicy,
 } from '@/preview/preview-host-pool';
 import { usePreferencesStore } from '@/stores/preferences-store';
-import type { PreviewToEditorMessage } from '../../shared/preview-protocol';
+import type { PreviewShortcutMode, PreviewToEditorMessage } from '../../shared/preview-protocol';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
 
 const previewControllerMocks = vi.hoisted(() => ({
@@ -19,6 +19,7 @@ const previewControllerMocks = vi.hoisted(() => ({
   setStageViewportStyle: vi.fn().mockResolvedValue(undefined),
   setPreviewActivity: vi.fn().mockResolvedValue(undefined),
   setPreviewWheelRouting: vi.fn().mockResolvedValue(undefined),
+  setPreviewShortcutMode: vi.fn().mockResolvedValue(undefined),
   requestPreviewState: vi.fn().mockResolvedValue(undefined),
   onMessages: [] as Array<(message: PreviewToEditorMessage) => void>,
   onReadies: [] as Array<() => void>,
@@ -69,6 +70,7 @@ vi.mock('@/hooks/use-engine-preview', () => ({
       subscribeStageInputConfiguration: () => () => {},
       setPreviewActivity: previewControllerMocks.setPreviewActivity,
       setPreviewWheelRouting: previewControllerMocks.setPreviewWheelRouting,
+      setPreviewShortcutMode: previewControllerMocks.setPreviewShortcutMode,
       requestPreviewState: previewControllerMocks.requestPreviewState,
     };
   },
@@ -98,6 +100,7 @@ interface HarnessPane {
   revealOnLease?: boolean;
   policy?: PreviewPanePolicy;
   wheelPolicy?: PreviewWheelPolicy;
+  shortcutFrameMode?: PreviewShortcutMode;
   onLease?: (lease: PreviewHostLease | null) => void;
 }
 
@@ -134,6 +137,7 @@ function Harness({
             policy={pane.policy}
             mode={pane.mode ?? 'room'}
             wheelPolicy={pane.wheelPolicy}
+            shortcutFrameMode={pane.shortcutFrameMode}
             className="h-48 w-64"
             onLease={(lease) => {
               if (lease && pane.revealOnLease) lease.reveal();
@@ -219,6 +223,7 @@ beforeEach(() => {
   usePreferencesStore.getState().resetWorldViewportStyle();
   usePreferencesStore.getState().resetCanvasViewportStyle();
   previewControllerMocks.setPreviewWheelRouting.mockClear();
+  previewControllerMocks.setPreviewShortcutMode.mockClear();
   previewControllerMocks.requestPreviewState.mockClear();
   previewControllerMocks.onMessages = [];
   previewControllerMocks.onReadies = [];
@@ -1201,5 +1206,60 @@ describe('PreviewHostPool', () => {
     await waitFor(() => expect(lease).toBeNull());
 
     await pendingExpectation;
+  });
+
+  it('synchronizes setPreviewShortcutMode on claim, mode toggle, and lease release', async () => {
+    const { rerender } = render(
+      <Harness
+        activeTabId="tab:stage"
+        panes={[
+          {
+            ownerTabId: 'tab:stage',
+            paneId: 'main',
+            mode: 'stage',
+            shortcutFrameMode: 'passive-preview',
+          },
+        ]}
+      />,
+    );
+    await waitFor(() =>
+      expect(previewControllerMocks.setPreviewShortcutMode).toHaveBeenLastCalledWith(
+        'passive-preview',
+      ),
+    );
+
+    rerender(
+      <Harness
+        activeTabId="tab:stage"
+        panes={[
+          {
+            ownerTabId: 'tab:stage',
+            paneId: 'main',
+            mode: 'stage',
+            shortcutFrameMode: 'edit',
+          },
+        ]}
+      />,
+    );
+    await waitFor(() =>
+      expect(previewControllerMocks.setPreviewShortcutMode).toHaveBeenLastCalledWith('edit'),
+    );
+
+    rerender(
+      <Harness
+        activeTabId={null}
+        panes={[
+          {
+            ownerTabId: 'tab:stage',
+            paneId: 'main',
+            mode: 'stage',
+            shortcutFrameMode: 'edit',
+          },
+        ]}
+      />,
+    );
+    await waitFor(() =>
+      expect(previewControllerMocks.setPreviewShortcutMode).toHaveBeenLastCalledWith('interactive'),
+    );
   });
 });

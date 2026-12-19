@@ -15,7 +15,12 @@ import type {
   PreviewRootKey,
 } from '../../shared/focused-preview-contracts';
 import { authoredPreviewEnvironment, effectivePreviewDisplay } from '../../shared/preview-display';
-import type { PreviewDocument, PreviewMode, PreviewTarget } from '../../shared/preview-protocol';
+import type {
+  PreviewDocument,
+  PreviewMode,
+  PreviewShortcutMode,
+  PreviewTarget,
+} from '../../shared/preview-protocol';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import { projectSettingsFromProject } from '../../shared/project-schema/authoring-project-settings';
 import {
@@ -34,6 +39,7 @@ type FocusedProps = {
   paneId?: string;
   className?: string;
   hostPolicy?: PreviewPanePolicy;
+  shortcutFrameMode?: PreviewShortcutMode;
   enabled?: boolean;
   onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
   prepareOverlayRetirement?: (workingRevision: number) => StageOverlayRetirement | undefined;
@@ -52,6 +58,7 @@ type LegacyProps = {
   paneId?: string;
   className?: string;
   hostPolicy?: PreviewPanePolicy;
+  shortcutFrameMode?: PreviewShortcutMode;
   enabled?: boolean;
 };
 
@@ -102,6 +109,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     paneId = 'main',
     className = 'h-full w-full bg-zinc-950',
     hostPolicy = 'dedicated-while-open',
+    shortcutFrameMode,
     enabled = true,
   } = props;
   const previewDisplay = usePreferencesStore((state) => state.previewDisplay);
@@ -302,6 +310,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       paneId={paneId}
       policy={hostPolicy}
       persistence="derived"
+      shortcutFrameMode={shortcutFrameMode}
       mode={previewMode}
       enabled={enabled}
       className={className}

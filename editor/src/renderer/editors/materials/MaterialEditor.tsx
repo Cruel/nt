@@ -1239,6 +1239,7 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
                 ownerTabId={tab.id}
                 paneId="material-swatch"
                 previewMode="stage"
+                shortcutFrameMode="passive-preview"
                 root={{ kind: 'material-preview', recordId: materialId }}
                 inputs={{ shape: previewShape, sampleTimeMs: 0 }}
                 className="h-96 min-w-0 overflow-hidden rounded"

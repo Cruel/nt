@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useProjectStore } from '@/project/project-store';
-import type { EnginePreviewSession } from '../../shared/preview-protocol';
+import type { EnginePreviewSession, PreviewShortcutMode } from '../../shared/preview-protocol';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
 
 function appendSessionParams(
@@ -21,6 +21,7 @@ interface EnginePreviewHostOptions {
   wheelPolicy?: PreviewWheelPolicy;
   audioEnabled?: boolean;
   source?: EnginePreviewSource;
+  shortcutFrameMode?: PreviewShortcutMode;
 }
 
 export function useEnginePreviewHost({
@@ -28,7 +29,9 @@ export function useEnginePreviewHost({
   wheelPolicy = 'preview-input',
   audioEnabled = false,
   source,
+  shortcutFrameMode = 'interactive',
 }: EnginePreviewHostOptions) {
+  const [initialShortcutFrameMode] = useState(shortcutFrameMode);
   const scene = source?.kind === 'builtin' ? source.scene : null;
   const projectSessionId = useProjectStore((state) => (scene ? null : state.projectSessionId));
   const sourceKey = scene ? `builtin:${scene}` : `project:${projectSessionId ?? ''}`;
@@ -77,8 +80,14 @@ export function useEnginePreviewHost({
       noImgui: embedded ? '1' : undefined,
       wheelPolicy: embedded ? wheelPolicy : undefined,
       audio: audioEnabled ? undefined : 0,
+      previewShortcuts:
+        !scene &&
+        embedded &&
+        (initialShortcutFrameMode === 'edit' || initialShortcutFrameMode === 'passive-preview')
+          ? initialShortcutFrameMode
+          : undefined,
     });
-  }, [audioEnabled, embedded, session, wheelPolicy]);
+  }, [audioEnabled, embedded, initialShortcutFrameMode, scene, session, wheelPolicy]);
 
   return useMemo(
     () => ({

@@ -1345,4 +1345,144 @@ describe('Stage viewport widget gesture transport', () => {
     expect(h.send).not.toHaveBeenCalled();
     expect(h.capture.size).toBe(0);
   });
+
+  it('matches synced viewportShortcuts descriptors in !hostInput mode and updates previewShortcuts URL state', () => {
+    const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
+    const start = widget.indexOf('let stageEditConfiguration = null;');
+    const end = widget.indexOf('\n    let ', widget.indexOf('function stagePointerUp', start));
+    const keydownStart = widget.indexOf(
+      "window.addEventListener('keydown', (event) => {\n      if (!stageEditConfiguration",
+    );
+    const keydownEnd = widget.indexOf("    window.addEventListener('keyup'", keydownStart);
+    const applyModeStart = widget.indexOf('function applyPreviewShortcutMode(message) {');
+    const applyModeEnd = widget.indexOf('    function applyPreviewWheelRouting', applyModeStart);
+    expect(keydownStart).toBeGreaterThan(end);
+    expect(keydownEnd).toBeGreaterThan(keydownStart);
+    expect(applyModeStart).toBeGreaterThan(end);
+    expect(applyModeEnd).toBeGreaterThan(applyModeStart);
+
+    const listeners = new Map<string, (event: unknown) => void>();
+    const replaceState = vi.fn();
+    const send = vi.fn();
+    const ccall = vi.fn((..._args: unknown[]) => 1);
+    const context = vm.createContext({
+      send,
+      failCommand: vi.fn(),
+      Module: { ccall },
+      runtimeReady: true,
+      nativeExportAvailable: () => true,
+      protocolVersion: 1,
+      previewActivityActive: true,
+      previewActivityVisible: true,
+      previewMode: 'stage',
+      previewShortcutMode: 'interactive',
+      document: { getElementById: () => ({ focus: vi.fn() }) },
+      window: {
+        innerWidth: 100,
+        innerHeight: 100,
+        location: { href: 'http://127.0.0.1:5000/?sessionToken=token' },
+        history: { replaceState },
+        addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+      },
+      URL,
+      performance: { now: () => 100 },
+    });
+    vm.runInContext(
+      widget.slice(start, end) +
+        '\n' +
+        widget.slice(applyModeStart, applyModeEnd) +
+        '\n' +
+        widget.slice(keydownStart, keydownEnd) +
+        '\nthis.api = { setStageEditConfiguration, applyPreviewShortcutMode };',
+      context,
+    );
+    const api = context.api as {
+      setStageEditConfiguration(config: unknown): void;
+      applyPreviewShortcutMode(message: unknown): boolean;
+    };
+
+    // Passive preview sets previewShortcuts=passive-preview on the URL.
+    expect(
+      api.applyPreviewShortcutMode({
+        version: 1,
+        type: 'set-preview-shortcut-mode',
+        requestId: 'req-1',
+        mode: 'passive-preview',
+      }),
+    ).toBe(true);
+    expect(String(replaceState.mock.calls.at(-1)?.[2])).toContain(
+      'previewShortcuts=passive-preview',
+    );
+
+    // Entering Stage Edit switches URL to previewShortcuts=edit and validates synced descriptors.
+    api.setStageEditConfiguration({
+      configurationId: 'cfg-shortcuts',
+      routeId: 'lease-shortcuts',
+      projectInstanceId: 'project',
+      recordId: 'stage',
+      revision: 'sha256:' + 'a'.repeat(64),
+      nodePath: [],
+      hostInput: false,
+      viewportShortcuts: {
+        'viewport.select': [],
+        'viewport.move': [{ ctrl: true, meta: false, alt: true, shift: false, key: 'M' }],
+        'viewport.rotate': [{ ctrl: false, meta: false, alt: false, shift: false, key: 'E' }],
+        'viewport.scale': [],
+        'viewport.orientation': [],
+        'viewport.pivot': [],
+        'viewport.frame': [{ ctrl: false, meta: false, alt: false, shift: false, key: 'G' }],
+        'viewport.cancel': [{ ctrl: false, meta: false, alt: false, shift: false, key: 'Escape' }],
+        'viewport.toggleCameraPreview': [
+          { ctrl: false, meta: false, alt: false, shift: false, key: 'C' },
+        ],
+      },
+    });
+    expect(String(replaceState.mock.calls.at(-1)?.[2])).toContain('previewShortcuts=edit');
+
+    const keydown = listeners.get('keydown')!;
+    const makeKey = (overrides: Record<string, unknown>) => ({
+      key: '',
+      code: '',
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      repeat: false,
+      isComposing: false,
+      preventDefault: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+      ...overrides,
+    });
+
+    // Unbound Q does nothing (no hardcoded fallback).
+    send.mockClear();
+    keydown(makeKey({ key: 'q', code: 'KeyQ' }));
+    expect(send).not.toHaveBeenCalled();
+
+    // Rebound modifier chord Ctrl+Alt+M dispatches move.
+    keydown(makeKey({ key: 'm', code: 'KeyM', ctrlKey: true, altKey: true }));
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'stage-viewport-shortcut', tool: 'move' }),
+    );
+
+    // Rebound C dispatches toggleCameraPreview.
+    keydown(makeKey({ key: 'c', code: 'KeyC' }));
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'stage-viewport-shortcut', tool: 'toggleCameraPreview' }),
+    );
+
+    // Rebound G frames camera instead of hardcoded F.
+    ccall.mockClear();
+    keydown(makeKey({ key: 'f', code: 'KeyF' }));
+    expect(ccall).not.toHaveBeenCalled();
+    keydown(makeKey({ key: 'g', code: 'KeyG' }));
+    expect(ccall.mock.calls[0]?.[0]).toBe('noveltea_viewport_camera');
+    expect((ccall.mock.calls[0]?.[3] as unknown[] | undefined)?.[0]).toBe('frame');
+
+    // Leaving Stage Edit restores the underlying passive-preview mode.
+    api.setStageEditConfiguration(null);
+    expect(String(replaceState.mock.calls.at(-1)?.[2])).toContain(
+      'previewShortcuts=passive-preview',
+    );
+  });
 });

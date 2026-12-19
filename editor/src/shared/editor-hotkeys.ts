@@ -668,17 +668,19 @@ export function resolveElectronMainHotkeyAction(options: {
 
   const isRepeat = Boolean(input.isAutoRepeat);
 
-  const windowId = matchEditorHotkeyInput(input, WINDOW_HOTKEY_IDS, overrides, platform);
-  if (windowId) {
+  const windowAction = (): ElectronMainHotkeyAction | null => {
+    const windowId = matchEditorHotkeyInput(input, WINDOW_HOTKEY_IDS, overrides, platform);
+    if (!windowId) return null;
     return {
       kind: 'window',
       id: windowId as WindowHotkeyId,
       execute: !isRepeat || EDITOR_HOTKEY_METADATA[windowId].allowRepeat,
     };
-  }
+  };
 
   // Normal main-frame focus keeps DOM-aware TanStack Hotkeys handling in renderer.
-  if (!childFrame || frameMode === 'unrelated') return null;
+  // Unauthenticated child frames own no shortcuts at all.
+  if (!childFrame || frameMode === 'unrelated') return childFrame ? null : windowAction();
 
   const hasPrimaryModifier = input.control || input.meta || input.alt;
   const isFunctionKey =
@@ -689,6 +691,8 @@ export function resolveElectronMainHotkeyAction(options: {
     // Unmodified keys in an Edit iframe must reach the viewport input owner so
     // RMB+WASD/QE Fly and Space pan always evaluate before tool shortcuts.
     if (!hasPrimaryModifier && !isFunctionKey) return null;
+    const windowShortcut = windowAction();
+    if (windowShortcut) return windowShortcut;
     const matched = matchEditorHotkeyInput(input, CHILD_FRAME_EDIT_IDS, overrides, platform);
     if (!matched) return null;
     return {
@@ -699,8 +703,11 @@ export function resolveElectronMainHotkeyAction(options: {
   }
 
   if (frameMode === 'passive-preview') {
-    // Passive visual previews allow global/workbench modifier shortcuts only.
+    // Passive visual previews allow bound global/window/workbench modifier and
+    // function-key shortcuts only; unmodified keys and viewport commands stay with the frame.
     if (!hasPrimaryModifier && !isFunctionKey) return null;
+    const windowShortcut = windowAction();
+    if (windowShortcut) return windowShortcut;
     const matched = matchEditorHotkeyInput(
       input,
       CHILD_FRAME_PASSIVE_PREVIEW_IDS,

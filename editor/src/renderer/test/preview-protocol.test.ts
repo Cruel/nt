@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   defaultWorldViewportStyle,
+  effectiveViewportShortcutBindings,
   isWorldViewportStyle,
   isDevtoolsDebugReport,
   isEditorToPreviewMessage,
@@ -9,6 +10,7 @@ import {
   isPreviewToEditorMessage,
   isRuntimeDebugSnapshot,
   isStageViewportHoverInput,
+  matchesStageViewportShortcutBinding,
   validatePreviewHandshake,
   type EnginePreviewSession,
 } from '../../shared/preview-protocol';
@@ -418,7 +420,10 @@ describe('preview protocol validation', () => {
       { ...patch, ops: [{ op: 'replace', path: '/id', value: 'renamed' }] },
       { ...patch, ops: [{ op: 'replace', path: 'no-leading-slash', value: 1 }] },
       { ...patch, ops: [{ op: 'replace', path: '/model/bad~2escape', value: 1 }] },
-      { ...patch, ops: [{ op: 'replace', path: '/light/intensity', value: Number.POSITIVE_INFINITY }] },
+      {
+        ...patch,
+        ops: [{ op: 'replace', path: '/light/intensity', value: Number.POSITIVE_INFINITY }],
+      },
       { ...patch, ops: [{ op: 'remove', path: '/light/intensity', value: 1 }] },
       { ...patch, ops: [{ op: 'move', path: '/light/intensity', from: '/a' }] },
     ])
@@ -2203,6 +2208,93 @@ describe('preview protocol validation', () => {
         host: { ...devtoolsSnapshot.host, hostGeneration: 0 },
       }),
     ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        version: 1,
+        type: 'set-preview-shortcut-mode',
+        requestId: 'shortcut-mode-1',
+        mode: 'passive-preview',
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        version: 1,
+        type: 'set-preview-shortcut-mode',
+        requestId: 'shortcut-mode-2',
+        mode: 'edit',
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        version: 1,
+        type: 'set-preview-shortcut-mode',
+        requestId: 'shortcut-mode-bad',
+        mode: 'unrelated',
+      }),
+    ).toBe(false);
+
+    const shortcuts = effectiveViewportShortcutBindings(
+      {
+        'viewport.move': 'Mod+Alt+M',
+        'viewport.rotate': null,
+        'viewport.toggleCameraPreview': 'C',
+      },
+      'linux',
+    );
+    expect(shortcuts['viewport.move']).toEqual([
+      { ctrl: true, meta: false, alt: true, shift: false, key: 'M' },
+    ]);
+    expect(shortcuts['viewport.rotate']).toEqual([]);
+    expect(
+      matchesStageViewportShortcutBinding(
+        { ctrlKey: true, metaKey: false, altKey: true, shiftKey: false, key: 'm', code: 'KeyM' },
+        shortcuts['viewport.move'][0]!,
+      ),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        version: 1,
+        type: 'set-stage-viewport-edit',
+        requestId: 'viewport-shortcuts-ok',
+        configuration: {
+          configurationId: 'cfg-1',
+          routeId: 'lease-1',
+          projectInstanceId: 'proj-1',
+          recordId: 'stage-1',
+          revision: 'sha256:' + 'a'.repeat(64),
+          nodePath: [],
+          viewportShortcuts: shortcuts,
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        version: 1,
+        type: 'set-stage-viewport-edit',
+        requestId: 'viewport-shortcuts-bad',
+        configuration: {
+          configurationId: 'cfg-1',
+          routeId: 'lease-1',
+          projectInstanceId: 'proj-1',
+          recordId: 'stage-1',
+          revision: 'sha256:' + 'a'.repeat(64),
+          nodePath: [],
+          viewportShortcuts: {
+            ...shortcuts,
+            'viewport.move': [{ ctrl: false, meta: false, alt: false, shift: false }],
+          },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        version: 1,
+        type: 'stage-viewport-shortcut',
+        configurationId: 'cfg-1',
+        routeId: 'lease-1',
+        tool: 'toggleCameraPreview',
+      }),
+    ).toBe(true);
   });
 
   it('rejects handshakes from the wrong source, origin, or token', () => {

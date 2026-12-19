@@ -894,6 +894,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
                       ownerTabId={tabId}
                       paneId="hotspot-focus"
                       previewMode="stage"
+                      shortcutFrameMode="interactive"
                       root={focusPreviewRoot}
                       inputs={focusPreviewInputs}
                       onLease={handleFocusLease}

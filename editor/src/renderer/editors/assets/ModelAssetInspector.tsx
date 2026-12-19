@@ -97,6 +97,7 @@ function ModelClipPreview({
         ownerTabId={ownerTabId}
         paneId="model-inspection"
         previewMode="stage"
+        shortcutFrameMode="passive-preview"
         root={{ kind: 'model-preview', recordId: assetId }}
         inputs={{ sceneIndex, sourceRevision, sampleTimeMs: null, clipIndex, ...overrides }}
         className="h-72 min-w-0 overflow-hidden rounded"

@@ -3973,6 +3973,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       <DerivedPreviewPane
         ownerTabId={tab.id}
         previewMode="scene"
+        shortcutFrameMode="interactive"
         previewDocument={previewDocument}
       />
     </div>

@@ -756,6 +756,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
             <DerivedPreviewPane
               ownerTabId={tab.id}
               previewMode="stage"
+              shortcutFrameMode="passive-preview"
               root={root}
               inputs={inputs}
               className="min-h-0 flex-1 bg-zinc-950"

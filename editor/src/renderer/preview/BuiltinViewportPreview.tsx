@@ -4,7 +4,14 @@ import { useWorldViewportStyle } from './use-world-viewport-style';
 import { EnginePreviewHost } from '@/components/engine-preview-host';
 import { useEnginePreview } from '@/hooks/use-engine-preview';
 import { usePreferencesStore } from '@/stores/preferences-store';
-import type { PreviewToEditorMessage } from '../../shared/preview-protocol';
+import { cameraPreviewVisibilityKey } from '../../shared/camera-preview-preferences';
+import {
+  effectiveViewportShortcutBindings,
+  type PreviewToEditorMessage,
+} from '../../shared/preview-protocol';
+import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
+import { useWorkbenchStore } from '@/workbench/workbench-store';
+import { detectPlatform } from '@tanstack/hotkeys';
 import {
   BuiltinViewportScene,
   type BuiltinViewportState,
@@ -38,30 +45,55 @@ export function BuiltinViewportPreview({
   const [error, setError] = useState<string | null>(null);
   const [readyGeneration, setReadyGeneration] = useState<string | null>(null);
   const [documentVisible, setDocumentVisible] = useState(!document.hidden);
+  const location = useOptionalWorkbenchEditorLocation();
+  const activeGroupId = useWorkbenchStore((state) => state.activeGroupId);
+  const persistentActive =
+    !location ||
+    (location.isActiveInGroup && location.isVisible && activeGroupId === location.groupId);
+  const persistentActiveRef = useRef(persistentActive);
+  persistentActiveRef.current = persistentActive;
   const active = visible && documentVisible;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const hotkeyOverrides = usePreferencesStore((s) => s.hotkeys);
+  const viewportShortcuts = useMemo(
+    () => effectiveViewportShortcutBindings(hotkeyOverrides, detectPlatform()),
+    [hotkeyOverrides],
+  );
+  const viewportShortcutsRef = useRef(viewportShortcuts);
+  viewportShortcutsRef.current = viewportShortcuts;
   const showFpsCounter = usePreferencesStore((s) => s.showPreviewFpsCounter);
   const fpsCap = usePreferencesStore((s) => s.previewFpsCap);
   const rmluiRasterSnap = usePreferencesStore((s) => s.previewRmlUiRasterSnap);
-  const onMessage = useCallback((message: PreviewToEditorMessage) => {
-    if (message.type === 'ready') {
-      setReadyGeneration(`${message.hostGeneration}:${message.transportGeneration}`);
-    } else if (
-      message.type === 'stage-viewport-drag' ||
-      message.type === 'stage-viewport-selection' ||
-      message.type === 'stage-viewport-hover' ||
-      message.type === 'stage-viewport-shortcut'
-    ) {
-      const scene = sceneRef.current;
-      if (!scene || message.routeId !== scene.routeId) return false;
-      const handled = scene.handle(message);
-      return dispatchStageViewportEvent(scene.routeId, message) || handled;
-    }
-  }, []);
+  const onMessage = useCallback(
+    (message: PreviewToEditorMessage) => {
+      if (message.type === 'ready') {
+        setReadyGeneration(`${message.hostGeneration}:${message.transportGeneration}`);
+      } else if (
+        message.type === 'stage-viewport-drag' ||
+        message.type === 'stage-viewport-selection' ||
+        message.type === 'stage-viewport-hover' ||
+        message.type === 'stage-viewport-shortcut'
+      ) {
+        if (!persistentActiveRef.current) return false;
+        if (message.type === 'stage-viewport-shortcut' && message.tool === 'toggleCameraPreview') {
+          const prefs = usePreferencesStore.getState();
+          const visibility = cameraPreviewVisibilityKey(space);
+          prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
+          return true;
+        }
+        const scene = sceneRef.current;
+        if (!scene || message.routeId !== scene.routeId) return false;
+        const handled = scene.handle(message);
+        return dispatchStageViewportEvent(scene.routeId, message) || handled;
+      }
+    },
+    [space],
+  );
   const controller = useEnginePreview({
     source: { kind: 'builtin', scene: 'viewport-demo' },
     embedded: true,
+    shortcutFrameMode: 'interactive',
     timeoutMs: 15000,
     onReady: noop,
     onMessage,
@@ -90,7 +122,12 @@ export function BuiltinViewportPreview({
   useEffect(() => {
     if (!readyGeneration) return;
     setError(null);
-    const scene = new BuiltinViewportScene(controller, setState, space);
+    const scene = new BuiltinViewportScene(
+      controller,
+      setState,
+      space,
+      viewportShortcutsRef.current,
+    );
     sceneRef.current = scene;
     setState(scene.snapshot());
     void scene.setVisible(activeRef.current);
@@ -100,6 +137,9 @@ export function BuiltinViewportPreview({
       if (sceneRef.current === scene) sceneRef.current = null;
     };
   }, [controller, readyGeneration, space]);
+  useEffect(() => {
+    sceneRef.current?.setViewportShortcuts(viewportShortcuts);
+  }, [viewportShortcuts]);
   useEffect(() => {
     void sceneRef.current?.setVisible(active);
   }, [active]);
@@ -114,7 +154,12 @@ export function BuiltinViewportPreview({
     };
   }, [controller, readyGeneration, showFpsCounter, fpsCap, rmluiRasterSnap]);
   const onShortcut = (tool: string) => {
-    if (tool === 'orientation') sceneRef.current?.toggleOrientation();
+    if (!persistentActive) return;
+    if (tool === 'toggleCameraPreview') {
+      const prefs = usePreferencesStore.getState();
+      const visibility = cameraPreviewVisibilityKey(space);
+      prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
+    } else if (tool === 'orientation') sceneRef.current?.toggleOrientation();
     else if (tools.includes(tool as BuiltinViewportTool))
       sceneRef.current?.setTool(tool as BuiltinViewportTool);
   };
@@ -194,6 +239,7 @@ export function BuiltinViewportPreview({
             routeId={sceneRef.current.routeId}
             onToolShortcut={onShortcut}
             visible={active}
+            shortcutsEnabled={persistentActive}
             activate={noop}
           />
         )}

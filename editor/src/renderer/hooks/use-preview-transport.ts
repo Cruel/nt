@@ -14,6 +14,7 @@ import {
   type AuthoredPreviewEnvironment,
   type PreviewDocument,
   type PreviewMode,
+  type PreviewShortcutMode,
   type FocusedControllerAction,
   type FocusedControllerInputs,
   type FocusedControllerState,
@@ -880,6 +881,8 @@ export function usePreviewTransport({
           : send({ type: 'set-preview-activity', active, visible }),
       setPreviewWheelRouting: (policy: PreviewWheelPolicy, routeId: string) =>
         send({ type: 'set-preview-wheel-routing', policy, routeId }),
+      setPreviewShortcutMode: (mode: PreviewShortcutMode) =>
+        send({ type: 'set-preview-shortcut-mode', mode }),
       requestPreviewState: () => send({ type: 'request-preview-state' }),
       requestPreviewSnapshot: (snapshotId: string) =>
         send({ type: 'request-preview-snapshot', snapshotId }),

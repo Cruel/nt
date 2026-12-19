@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { useEnginePreviewHost, type EnginePreviewSource } from '@/hooks/use-engine-preview-host';
 import { usePreviewTransport } from '@/hooks/use-preview-transport';
-import type { PreviewToEditorMessage } from '../../shared/preview-protocol';
+import type { PreviewShortcutMode, PreviewToEditorMessage } from '../../shared/preview-protocol';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
 
 export function useEnginePreview({
@@ -13,6 +13,7 @@ export function useEnginePreview({
   wheelPolicy,
   audioEnabled = false,
   source,
+  shortcutFrameMode,
 }: {
   embedded?: boolean;
   onReady: () => void;
@@ -22,8 +23,15 @@ export function useEnginePreview({
   wheelPolicy?: PreviewWheelPolicy;
   audioEnabled?: boolean;
   source?: EnginePreviewSource;
+  shortcutFrameMode?: PreviewShortcutMode;
 }) {
-  const host = useEnginePreviewHost({ embedded, wheelPolicy, audioEnabled, source });
+  const host = useEnginePreviewHost({
+    embedded,
+    wheelPolicy,
+    audioEnabled,
+    source,
+    shortcutFrameMode,
+  });
   const { iframeRef, iframeKey, iframeSrc, session, loadSession: loadHostSession } = host;
   const transport = usePreviewTransport({
     iframeRef,

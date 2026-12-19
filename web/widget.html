@@ -182,9 +182,99 @@
       return true;
     }
 
+    const stageViewportShortcutIds = [
+      'viewport.select','viewport.move','viewport.rotate','viewport.scale','viewport.orientation',
+      'viewport.pivot','viewport.frame','viewport.cancel','viewport.toggleCameraPreview',
+    ];
+    function stageValidShortcutToken(value) {
+      if (typeof value !== 'string' || value.length === 0 || value.length > 32) return false;
+      for (let i = 0; i < value.length; i += 1) {
+        const code = value.charCodeAt(i);
+        if (code <= 0x20 || code === 0x7f) return false;
+      }
+      return true;
+    }
+    function stageValidShortcutBinding(binding) {
+      if (!binding || typeof binding !== 'object' || Array.isArray(binding)) return false;
+      for (const k of Object.keys(binding)) {
+        if (k !== 'ctrl' && k !== 'meta' && k !== 'alt' && k !== 'shift' && k !== 'key' && k !== 'code')
+          return false;
+      }
+      if (typeof binding.ctrl !== 'boolean' || typeof binding.meta !== 'boolean' ||
+          typeof binding.alt !== 'boolean' || typeof binding.shift !== 'boolean') return false;
+      const hasKey = binding.key !== undefined;
+      const hasCode = binding.code !== undefined;
+      if (!hasKey && !hasCode) return false;
+      if (hasKey && !stageValidShortcutToken(binding.key)) return false;
+      if (hasCode && !stageValidShortcutToken(binding.code)) return false;
+      return true;
+    }
+    function validateStageViewportShortcuts(shortcuts) {
+      if (!shortcuts || typeof shortcuts !== 'object' || Array.isArray(shortcuts))
+        throw new Error('Invalid Stage viewport shortcuts.');
+      const keys = Object.keys(shortcuts);
+      if (keys.length !== stageViewportShortcutIds.length ||
+          !stageViewportShortcutIds.every(id => Object.hasOwn(shortcuts, id)))
+        throw new Error('Invalid Stage viewport shortcuts.');
+      for (const id of stageViewportShortcutIds) {
+        const bindings = shortcuts[id];
+        if (!Array.isArray(bindings) || bindings.length > 8)
+          throw new Error('Invalid Stage viewport shortcuts.');
+        for (const binding of bindings)
+          if (!stageValidShortcutBinding(binding)) throw new Error('Invalid Stage viewport shortcuts.');
+      }
+    }
+    function stageNormalizeKeyToken(value) {
+      const raw = String(value || '');
+      if (raw === ' ') return 'space';
+      const lower = raw.toLowerCase();
+      if (lower === 'esc') return 'escape';
+      if (lower === 'spacebar' || lower === 'space') return 'space';
+      if (lower === 'return') return 'enter';
+      if (lower === 'del') return 'delete';
+      if (lower === 'up') return 'arrowup';
+      if (lower === 'down') return 'arrowdown';
+      if (lower === 'left') return 'arrowleft';
+      if (lower === 'right') return 'arrowright';
+      return lower;
+    }
+    function stageMatchesViewportBinding(event, binding) {
+      if (Boolean(event.ctrlKey) !== binding.ctrl ||
+          Boolean(event.metaKey) !== binding.meta ||
+          Boolean(event.altKey) !== binding.alt ||
+          Boolean(event.shiftKey) !== binding.shift) return false;
+      if (binding.code !== undefined)
+        return String(event.code || '').toLowerCase() === binding.code.toLowerCase();
+      const wanted = stageNormalizeKeyToken(binding.key);
+      const key = stageNormalizeKeyToken(event.key);
+      const code = stageNormalizeKeyToken(event.code);
+      if (wanted === key || wanted === code) return true;
+      return wanted.length === 1 && /^[a-z0-9]$/.test(wanted) &&
+        (code === 'key' + wanted || code === 'digit' + wanted);
+    }
+    function stageMatchedViewportShortcut(event) {
+      const shortcuts = stageEditConfiguration?.viewportShortcuts;
+      if (!shortcuts) return null;
+      for (const id of stageViewportShortcutIds)
+        if (shortcuts[id].some(binding => stageMatchesViewportBinding(event, binding))) return id;
+      return null;
+    }
+    function syncPreviewShortcutUrl() {
+      const url = new URL(window.location.href);
+      const mode = stageEditConfiguration
+        ? 'edit'
+        : (typeof previewShortcutMode !== 'undefined' ? previewShortcutMode : 'interactive');
+      if (mode === 'edit' || mode === 'passive-preview')
+        url.searchParams.set('previewShortcuts', mode);
+      else url.searchParams.delete('previewShortcuts');
+      window.history.replaceState(null, '', url);
+    }
+
     function setStageEditConfiguration(configuration) {
       if (configuration && configuration.showGrid !== undefined && typeof configuration.showGrid !== 'boolean')
         throw new Error('Invalid Stage grid setting.');
+      if (configuration && configuration.viewportShortcuts !== undefined)
+        validateStageViewportShortcuts(configuration.viewportShortcuts);
       if (configuration?.snap !== undefined) {
         const snap=configuration.snap;
         if (!snap || Object.keys(snap).length!==4 || typeof snap.enabled!=='boolean' ||
@@ -193,8 +283,6 @@
           throw new Error('Invalid Stage snap settings.');
       }
       const previous = stageEditConfiguration;
-      const url = new URL(window.location.href);
-      url.searchParams.delete('previewShortcuts');
       const room = configuration?.ownerKind === 'room-preview';
       if (configuration && ('roomSemantics' in configuration || 'roomSelection' in configuration))
         throw new Error('Retired Room viewport configuration.');
@@ -228,9 +316,7 @@
           (configuration.ownerKind || 'stage-preview') !== (previous.ownerKind || 'stage-preview'))
         stageReleasedIds = [];
       stageEditConfiguration = configuration;
-      if (configuration) url.searchParams.set('previewShortcuts', 'edit');
-      else url.searchParams.delete('previewShortcuts');
-      window.history.replaceState(null, '', url);
+      syncPreviewShortcutUrl();
     }
 
     // The Room lease is read-only for authored Stage mounts. No Stage edit
@@ -704,6 +790,10 @@
     let lastDevtoolsTraceSequence = '0';
     let previewWheelPolicy = params.get('wheelPolicy') === 'editor-scroll' ? 'editor-scroll' : 'preview-input';
     let previewWheelRouteId = '';
+    let previewShortcutMode =
+      params.get('previewShortcuts') === 'edit' || params.get('previewShortcuts') === 'passive-preview'
+        ? params.get('previewShortcuts')
+        : 'interactive';
     let transportGeneration = 0;
     let previewPlayerLeaseId = null;
     let nativeHostGeneration = 0;
@@ -1021,6 +1111,20 @@ thead, tbody, tfoot {
         resizeCanvas();
         applyPendingResize();
       }
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+      return true;
+    }
+
+    function applyPreviewShortcutMode(message) {
+      if (!message || message.version !== protocolVersion || message.type !== 'set-preview-shortcut-mode' || typeof message.requestId !== 'string') {
+        return false;
+      }
+      if (message.mode !== 'edit' && message.mode !== 'interactive' && message.mode !== 'passive-preview') {
+        failCommand(message, 'Invalid preview shortcut mode command.', { category: 'preview-shortcuts' });
+        return true;
+      }
+      previewShortcutMode = message.mode;
+      syncPreviewShortcutUrl();
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
       return true;
     }
@@ -2945,7 +3049,6 @@ thead, tbody, tfoot {
         }
         return;
       }
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.code==='Space' &&
           !event.ctrlKey && !event.metaKey && !event.altKey) {
         stageSpaceDown=true;
@@ -2953,18 +3056,26 @@ thead, tbody, tfoot {
         event.stopImmediatePropagation();
         return;
       }
-      if (key==='escape') {
+      if (key==='escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
         stop();
         if (stageNavigation || stageDrag) cancelStageDrag();
         else publishStageSelection([]);
         return;
       }
-      if (stageNavigation || stageDrag || event.shiftKey) return;
-      if (key==='f') {stop();if (!event.repeat) navigateStageCamera('frame',[.5,.5]);return;}
-      const tool={q:'select',w:'move',e:'rotate',r:'scale',t:'orientation',v:'pivot'}[key];
-      if (!tool) return;
+      if (stageNavigation || stageDrag) return;
+      const shortcut=stageMatchedViewportShortcut(event);
+      if (!shortcut) return;
       stop();
-      if (!event.repeat) send({version:protocolVersion,type:'stage-viewport-shortcut',
+      if (event.repeat) return;
+      if (shortcut==='viewport.cancel') {
+        if (stageNavigation || stageDrag) cancelStageDrag();
+        else publishStageSelection([]);
+        return;
+      }
+      if (shortcut==='viewport.frame') {navigateStageCamera('frame',[.5,.5]);return;}
+      const tool=shortcut==='viewport.toggleCameraPreview'
+        ? 'toggleCameraPreview' : shortcut.slice('viewport.'.length);
+      send({version:protocolVersion,type:'stage-viewport-shortcut',
         configurationId:stageEditConfiguration.configurationId,routeId:stageEditConfiguration.routeId,tool});
     }, { capture: true });
     window.addEventListener('keyup', (event) => {
@@ -3031,7 +3142,7 @@ thead, tbody, tfoot {
         lastRuntimeDebugFingerprint = '';
         port.onmessage = function(event) {
           if (builtinViewportDemo && event.data?.type === 'stage-viewport-input' && event.data.kind === 'drop') return;
-          if (applyStageHostInput(event.data) || applyPreviewActivity(event.data) || applyPreviewWheelRouting(event.data)) return;
+          if (applyStageHostInput(event.data) || applyPreviewActivity(event.data) || applyPreviewWheelRouting(event.data) || applyPreviewShortcutMode(event.data)) return;
           enqueueCommand(event.data);
         };
         if (typeof port.start === 'function') port.start();
