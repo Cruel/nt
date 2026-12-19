@@ -419,17 +419,18 @@ export function StageViewportInputSurface({
         }
         return;
       }
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.code === 'Space') {
-        stop(event);
-        spaceDown = true;
-        return;
-      }
-      if (key === 'escape') {
-        stop(event);
-        if (pointer) cancel();
-        else send({ kind: 'clear-selection' });
-        return;
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.code === 'Space') {
+          stop(event);
+          spaceDown = true;
+          return;
+        }
+        if (key === 'escape') {
+          stop(event);
+          if (pointer) cancel();
+          else send({ kind: 'clear-selection' });
+          return;
+        }
       }
       if (pointer) return;
       const prefs = usePreferencesStore.getState();

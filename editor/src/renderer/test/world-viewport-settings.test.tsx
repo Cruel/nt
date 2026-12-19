@@ -136,6 +136,14 @@ it('stores camera inset visibility per space and shares size while displaying th
     target: { value: '42' },
   });
   expect(screen.getByText('Toggle preview shortcut')).toBeInTheDocument();
+  expect(screen.getByText('P')).toBeInTheDocument();
+  act(() => {
+    usePreferencesStore.getState().setHotkeyOverride('viewport.toggleCameraPreview', null);
+  });
+  expect(screen.getByText('Unbound')).toBeInTheDocument();
+  act(() => {
+    usePreferencesStore.getState().resetAllHotkeys();
+  });
   expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
     worldEnabled: true,
     canvasEnabled: false,

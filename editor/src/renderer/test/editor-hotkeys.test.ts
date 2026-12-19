@@ -3,10 +3,12 @@ import {
   EDITOR_HOTKEYS,
   EDITOR_HOTKEY_IDS,
   EDITOR_HOTKEY_METADATA,
+  MAX_HOTKEY_CHORD_LENGTH,
   classifyPreviewShortcutFrame,
   editorHotkeyOverridesSchema,
   editorHotkeyScopesOverlap,
   electronPlatformToHotkeyPlatform,
+  findAllEditorHotkeyConflicts,
   findDefaultEditorHotkeyConflicts,
   findEditorHotkeyConflicts,
   normalizeEditorHotkeyOverrides,
@@ -163,6 +165,18 @@ describe('editor-hotkeys validation and conflict detection', () => {
     expect(editorHotkeyScopesOverlap('window', 'workbench')).toBe(true);
     expect(editorHotkeyScopesOverlap('workbench', 'viewport-edit')).toBe(true);
 
+    // Pairwise registry conflict check catches non-global overlapping scopes (window vs workbench vs viewport-edit).
+    expect(
+      findAllEditorHotkeyConflicts(
+        { 'window.toggleFullscreen': 'Mod+Z', 'viewport.toggleCameraPreview': 'Mod+Z' },
+        ['linux'],
+      ).map((conflict) => conflict.ids),
+    ).toEqual([
+      ['edit.undo', 'window.toggleFullscreen'],
+      ['edit.undo', 'viewport.toggleCameraPreview'],
+      ['window.toggleFullscreen', 'viewport.toggleCameraPreview'],
+    ]);
+
     // Collides with view.commandPalette alternate Mod+P.
     expect(findEditorHotkeyConflicts('file.saveAll', 'Mod+P', undefined, 'linux')).toEqual([
       'view.commandPalette',
@@ -196,13 +210,20 @@ describe('editor-hotkeys validation and conflict detection', () => {
     );
     expect(editorHotkeyOverridesSchema.safeParse({ 'viewport.cancel': 'X' }).success).toBe(false);
     expect(editorHotkeyOverridesSchema.safeParse({ 'file.save': 'S' }).success).toBe(false);
+    expect(
+      editorHotkeyOverridesSchema.safeParse({
+        'file.save': `Mod+${'A'.repeat(MAX_HOTKEY_CHORD_LENGTH)}`,
+      }).success,
+    ).toBe(false);
 
+    // Strips invalid entries AND redundant default-matching entries to keep overrides sparse.
     expect(
       normalizeEditorHotkeyOverrides({
         'file.saveAll': 'Mod+Alt+S',
+        'file.save': 'Mod+S',
+        'view.togglePreview': null,
         'unknown.command': 'Mod+K',
         'viewport.cancel': 'X',
-        'file.save': 'S',
         'viewport.move': 'Space',
         'view.toggleSidebar': null,
       }),
@@ -219,19 +240,20 @@ describe('classifyPreviewShortcutFrame', () => {
   const session = { origin, sessionToken: 'session-token' };
   const base = `${session.origin}/?sessionToken=${session.sessionToken}`;
 
-  it('classifies edit, interactive, passive-preview, and rejects spoofed frames', () => {
+  it('classifies edit, interactive, passive-preview, and rejects spoofed or legacy-aliased frames', () => {
     expect(classifyPreviewShortcutFrame(base, session)).toBe('interactive');
-    expect(classifyPreviewShortcutFrame(`${base}&stageViewport=edit`, session)).toBe('edit');
     expect(classifyPreviewShortcutFrame(`${base}&previewShortcuts=edit`, session)).toBe('edit');
     expect(classifyPreviewShortcutFrame(`${base}&previewShortcuts=passive-preview`, session)).toBe(
       'passive-preview',
     );
-    expect(classifyPreviewShortcutFrame(`${base}tampered&stageViewport=edit`, session)).toBe(
+    // Retired legacy query param is not accepted as a dual alias.
+    expect(classifyPreviewShortcutFrame(`${base}&stageViewport=edit`, session)).toBe('interactive');
+    expect(classifyPreviewShortcutFrame(`${base}tampered&previewShortcuts=edit`, session)).toBe(
       'unrelated',
     );
     expect(
       classifyPreviewShortcutFrame(
-        `${spoofedOrigin}/?sessionToken=session-token&stageViewport=edit`,
+        `${spoofedOrigin}/?sessionToken=session-token&previewShortcuts=edit`,
         session,
       ),
     ).toBe('unrelated');

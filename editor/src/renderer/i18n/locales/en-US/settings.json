@@ -241,6 +241,7 @@
     "showCameraPreview": "Show camera preview",
     "cameraPreviewSize": "Preview size",
     "cameraPreviewShortcut": "Toggle preview shortcut",
+    "cameraPreviewShortcutUnbound": "Unbound",
     "title": "Viewport",
     "description": "Customize gizmos, selection outlines and picking in Canvas2D and World3D editing viewports.",
     "gizmoSize": "Gizmo size",

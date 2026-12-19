@@ -1232,6 +1232,9 @@ describe('hotkeys IPC trust-boundary schemas', () => {
     ).toThrow();
     expect(() => hotkeysSyncOverridesArgumentsSchema.parse([{ 'viewport.cancel': 'C' }])).toThrow();
     expect(() => hotkeysSyncOverridesArgumentsSchema.parse([{ 'file.save': 'S' }])).toThrow();
+    expect(() =>
+      hotkeysSyncOverridesArgumentsSchema.parse([{ 'file.save': `Mod+${'A'.repeat(64)}` }]),
+    ).toThrow();
     expect(() => hotkeysSyncOverridesArgumentsSchema.parse(['not-an-object'])).toThrow();
 
     expect(hotkeysSetRecordingArgumentsSchema.parse([true])).toEqual([true]);

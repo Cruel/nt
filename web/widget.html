@@ -194,7 +194,7 @@
       }
       const previous = stageEditConfiguration;
       const url = new URL(window.location.href);
-      url.searchParams.delete('stageViewport');
+      url.searchParams.delete('previewShortcuts');
       const room = configuration?.ownerKind === 'room-preview';
       if (configuration && ('roomSemantics' in configuration || 'roomSelection' in configuration))
         throw new Error('Retired Room viewport configuration.');
@@ -228,8 +228,8 @@
           (configuration.ownerKind || 'stage-preview') !== (previous.ownerKind || 'stage-preview'))
         stageReleasedIds = [];
       stageEditConfiguration = configuration;
-      if (configuration) url.searchParams.set('stageViewport', 'edit');
-      else url.searchParams.delete('stageViewport');
+      if (configuration) url.searchParams.set('previewShortcuts', 'edit');
+      else url.searchParams.delete('previewShortcuts');
       window.history.replaceState(null, '', url);
     }
 

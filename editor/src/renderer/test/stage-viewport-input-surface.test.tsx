@@ -73,6 +73,50 @@ describe('top-level Stage viewport input capture', () => {
     usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
   });
 
+  it('fires modifier-chord viewport hotkey overrides for camera preview and tools', () => {
+    usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
+    usePreferencesStore.getState().setHotkeyOverrides({
+      'viewport.toggleCameraPreview': 'Mod+Alt+P',
+      'viewport.move': 'Mod+Alt+M',
+    });
+    const onToolShortcut = vi.fn();
+    const config: StageViewportEditConfig = {
+      configurationId: 'modifier-override',
+      routeId: 'lease-mod',
+      projectInstanceId: 'project',
+      recordId: 'stage',
+      revision: 'sha256:' + 'b'.repeat(64),
+      nodePath: [],
+      hostInput: true,
+      space: 'world-3d',
+    };
+    const controller = {
+      stageInputConfiguration: () => config,
+      subscribeStageInputConfiguration: () => () => undefined,
+      sendStageInput: vi.fn(),
+      setStageCameraPreview: vi.fn().mockResolvedValue(undefined),
+    } as unknown as EnginePreviewController;
+    const { unmount } = render(
+      <StageViewportInputSurface
+        controller={controller}
+        routeId="lease-mod"
+        visible
+        activate={() => {}}
+        onToolShortcut={onToolShortcut}
+      />,
+    );
+    const surface = screen.getByLabelText('Stage viewport controls');
+    fireEvent.keyDown(surface, { key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+    expect(usePreferencesStore.getState().cameraPreview.worldEnabled).toBe(true);
+
+    fireEvent.keyDown(surface, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+    expect(onToolShortcut).toHaveBeenCalledWith('move');
+
+    unmount();
+    usePreferencesStore.getState().resetAllHotkeys();
+    usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
+  });
+
   it('normalizes document-level motion without grabbing the pointer, forwards camera keys, and cancels on lease loss', () => {
     let config: StageViewportEditConfig | null = {
       configurationId: 'edit-1',

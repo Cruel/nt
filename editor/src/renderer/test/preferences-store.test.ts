@@ -434,7 +434,21 @@ describe('preferences-store', () => {
       'view.toggleSidebar': null,
     });
 
+    // Setting a command back to its declared default removes the sparse override entry.
+    usePreferencesStore.getState().setHotkeyOverride('viewport.toggleCameraPreview', 'P');
+    usePreferencesStore.getState().setHotkeyOverride('file.saveAll', null);
+    expect(usePreferencesStore.getState().hotkeys).toEqual({
+      'view.toggleSidebar': null,
+    });
+    usePreferencesStore.getState().setHotkeyOverride('view.toggleSidebar', 'Mod+B');
+    expect(usePreferencesStore.getState().hotkeys).toEqual({});
+
+    usePreferencesStore.getState().setHotkeyOverride('file.saveAll', 'Mod+Alt+S');
     usePreferencesStore.getState().resetToDefaults();
+    expect(usePreferencesStore.getState().hotkeys).toEqual({});
+    expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);
+    usePreferencesStore.getState().setHotkeyOverride('file.save', 'Mod+S');
+    usePreferencesStore.getState().setHotkeyOverride('file.saveAll', null);
     expect(usePreferencesStore.getState().hotkeys).toEqual({});
     expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);
     expect(sync).toHaveBeenLastCalledWith({});

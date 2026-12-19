@@ -241,6 +241,7 @@
     "showCameraPreview": "Mostrar prévia da câmera",
     "cameraPreviewSize": "Tamanho da prévia",
     "cameraPreviewShortcut": "Atalho da prévia",
+    "cameraPreviewShortcutUnbound": "Sem atalho",
     "title": "Viewport",
     "description": "Personalize gizmos, contornos de seleção e interação nas viewports de edição Canvas2D e World3D.",
     "gizmoSize": "Tamanho do gizmo",

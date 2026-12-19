@@ -1,13 +1,13 @@
 import {
   areHotkeysEqual,
   defineAppHotkeys,
-  findAppHotkeyConflicts,
   hasNonModifierKey,
   matchesKeyboardEvent,
   parseHotkey,
   resolveHotkeys,
   validateHotkey,
   type AppHotkeyBinding,
+  type AppHotkeyConflict,
   type CustomHotkeys,
   type HotkeyChord,
   type HotkeyPlatform,
@@ -246,113 +246,51 @@ export type WindowHotkeyId = Extract<EditorHotkeyId, `window.${string}`>;
 export type ViewportHotkeyId = Extract<EditorHotkeyId, `viewport.${string}`>;
 export type EditorHotkeyOverrides = Partial<Record<EditorHotkeyId, HotkeyChord | null>>;
 
-function metadataEntry(
-  id: EditorHotkeyId,
-  category: EditorHotkeyCategory,
-  scope: EditorHotkeyScope,
-  options: {
-    owner?: EditorHotkeyOwner;
-    allowRepeat?: boolean;
-    ignoreInputs?: boolean;
-    terminalAllowed?: boolean;
-    rebindable?: boolean;
-  } = {},
-): EditorHotkeyMetadata {
-  return {
-    category,
-    scope,
-    owner: options.owner ?? 'renderer',
-    allowRepeat: options.allowRepeat ?? false,
-    ignoreInputs: options.ignoreInputs ?? false,
-    terminalAllowed: options.terminalAllowed ?? false,
-    rebindable: options.rebindable ?? true,
-    labelKey: `shortcuts.commands.${id}.label`,
-    descriptionKey: `shortcuts.commands.${id}.description`,
-    categoryLabelKey: EDITOR_HOTKEY_CATEGORY_LABEL_KEYS[category],
-  };
+interface EditorHotkeyPolicyOverride {
+  readonly owner?: EditorHotkeyOwner;
+  readonly terminalAllowed?: boolean;
+  readonly rebindable?: boolean;
 }
 
-export const EDITOR_HOTKEY_METADATA: Readonly<Record<EditorHotkeyId, EditorHotkeyMetadata>> = {
-  'file.new': metadataEntry('file.new', 'file', 'global'),
-  'file.open': metadataEntry('file.open', 'file', 'global'),
-  'file.save': metadataEntry('file.save', 'file', 'global'),
-  'file.saveAll': metadataEntry('file.saveAll', 'file', 'global'),
-  'file.saveAs': metadataEntry('file.saveAs', 'file', 'global'),
-  'edit.undo': metadataEntry('edit.undo', 'edit', 'workbench', {
-    allowRepeat: true,
-    ignoreInputs: true,
-  }),
-  'edit.redo': metadataEntry('edit.redo', 'edit', 'workbench', {
-    allowRepeat: true,
-    ignoreInputs: true,
-  }),
-  'workbench.closeActiveTab': metadataEntry('workbench.closeActiveTab', 'view', 'workbench'),
-  'workbench.reopenClosedTab': metadataEntry('workbench.reopenClosedTab', 'view', 'workbench'),
-  'view.commandPalette': metadataEntry('view.commandPalette', 'view', 'global'),
-  'view.toggleBottomPanel': metadataEntry('view.toggleBottomPanel', 'view', 'global', {
-    terminalAllowed: true,
-  }),
-  'view.toggleTerminal': metadataEntry('view.toggleTerminal', 'view', 'global', {
-    terminalAllowed: true,
-  }),
-  'view.toggleSidebar': metadataEntry('view.toggleSidebar', 'view', 'global'),
-  'view.togglePreview': metadataEntry('view.togglePreview', 'view', 'workbench'),
-  'window.toggleFullscreen': metadataEntry('window.toggleFullscreen', 'window', 'window', {
-    owner: 'main',
-    terminalAllowed: true,
-  }),
-  'window.toggleDevTools': metadataEntry('window.toggleDevTools', 'window', 'window', {
-    owner: 'main',
-    terminalAllowed: true,
-  }),
-  'window.zoomIn': metadataEntry('window.zoomIn', 'window', 'window', {
-    owner: 'main',
-    allowRepeat: true,
-    terminalAllowed: true,
-  }),
-  'window.zoomOut': metadataEntry('window.zoomOut', 'window', 'window', {
-    owner: 'main',
-    allowRepeat: true,
-    terminalAllowed: true,
-  }),
-  'window.resetZoom': metadataEntry('window.resetZoom', 'window', 'window', {
-    owner: 'main',
-    terminalAllowed: true,
-  }),
-  'viewport.select': metadataEntry('viewport.select', 'viewport', 'viewport-edit', {
-    ignoreInputs: true,
-  }),
-  'viewport.move': metadataEntry('viewport.move', 'viewport', 'viewport-edit', {
-    ignoreInputs: true,
-  }),
-  'viewport.rotate': metadataEntry('viewport.rotate', 'viewport', 'viewport-edit', {
-    ignoreInputs: true,
-  }),
-  'viewport.scale': metadataEntry('viewport.scale', 'viewport', 'viewport-edit', {
-    ignoreInputs: true,
-  }),
-  'viewport.orientation': metadataEntry('viewport.orientation', 'viewport', 'viewport-edit', {
-    ignoreInputs: true,
-  }),
-  'viewport.pivot': metadataEntry('viewport.pivot', 'viewport', 'viewport-edit', {
-    ignoreInputs: true,
-  }),
-  'viewport.frame': metadataEntry('viewport.frame', 'viewport', 'viewport-edit', {
-    ignoreInputs: true,
-  }),
-  'viewport.cancel': metadataEntry('viewport.cancel', 'viewport', 'viewport-edit', {
-    ignoreInputs: true,
-    rebindable: false,
-  }),
-  'viewport.toggleCameraPreview': metadataEntry(
-    'viewport.toggleCameraPreview',
-    'viewport',
-    'viewport-edit',
-    { ignoreInputs: true },
-  ),
+const EDITOR_HOTKEY_POLICY_OVERRIDES: Readonly<
+  Partial<Record<EditorHotkeyId, EditorHotkeyPolicyOverride>>
+> = {
+  'view.toggleBottomPanel': { terminalAllowed: true },
+  'view.toggleTerminal': { terminalAllowed: true },
+  'window.toggleFullscreen': { owner: 'main', terminalAllowed: true },
+  'window.toggleDevTools': { owner: 'main', terminalAllowed: true },
+  'window.zoomIn': { owner: 'main', terminalAllowed: true },
+  'window.zoomOut': { owner: 'main', terminalAllowed: true },
+  'window.resetZoom': { owner: 'main', terminalAllowed: true },
+  'viewport.cancel': { rebindable: false },
 };
 
 export const EDITOR_HOTKEY_IDS = Object.keys(EDITOR_HOTKEYS) as readonly EditorHotkeyId[];
+
+export const EDITOR_HOTKEY_METADATA: Readonly<Record<EditorHotkeyId, EditorHotkeyMetadata>> =
+  Object.freeze(
+    Object.fromEntries(
+      EDITOR_HOTKEY_IDS.map((id) => {
+        const entry = EDITOR_HOTKEYS[id];
+        const category = entry.meta?.group as EditorHotkeyCategory;
+        const scope = entry.scope as EditorHotkeyScope;
+        const policy = EDITOR_HOTKEY_POLICY_OVERRIDES[id];
+        const metadata: EditorHotkeyMetadata = {
+          category,
+          scope,
+          owner: policy?.owner ?? 'renderer',
+          allowRepeat: entry.options?.requireReset === false,
+          ignoreInputs: entry.options?.ignoreInputs === true,
+          terminalAllowed: policy?.terminalAllowed ?? false,
+          rebindable: policy?.rebindable ?? true,
+          labelKey: entry.meta?.name ?? `shortcuts.commands.${id}.label`,
+          descriptionKey: `shortcuts.commands.${id}.description`,
+          categoryLabelKey: EDITOR_HOTKEY_CATEGORY_LABEL_KEYS[category],
+        };
+        return [id, metadata];
+      }),
+    ) as Record<EditorHotkeyId, EditorHotkeyMetadata>,
+  );
 
 export const WINDOW_HOTKEY_IDS = EDITOR_HOTKEY_IDS.filter(
   (id): id is WindowHotkeyId => EDITOR_HOTKEY_METADATA[id].owner === 'main',
@@ -517,37 +455,102 @@ export function findEditorHotkeyConflicts(
   return conflicts;
 }
 
-export function findDefaultEditorHotkeyConflicts(
-  platforms: readonly HotkeyPlatform[] = ['mac', 'windows', 'linux'],
-) {
-  return findAppHotkeyConflicts(EDITOR_HOTKEYS, { platforms: [...platforms] });
+export const MAX_HOTKEY_CHORD_LENGTH = 64;
+
+export function isDefaultEditorHotkeyBinding(
+  id: EditorHotkeyId,
+  binding: HotkeyChord | null,
+  platform: HotkeyPlatform = 'linux',
+): boolean {
+  const defaultChords = resolveHotkeys(EDITOR_HOTKEYS[id].defaultHotkey, platform).filter(
+    (entry): entry is HotkeyChord => typeof entry === 'string',
+  );
+  if (defaultChords.length === 0) return binding === null;
+  if (defaultChords.length === 1 && binding !== null) {
+    return areHotkeysEqual(binding, defaultChords[0]!, platform);
+  }
+  return false;
 }
 
-export function normalizeEditorHotkeyOverrides(value: unknown): EditorHotkeyOverrides {
+export function findAllEditorHotkeyConflicts(
+  overrides?: EditorHotkeyOverrides,
+  platforms: readonly HotkeyPlatform[] = ['mac', 'windows', 'linux'],
+): Array<AppHotkeyConflict<EditorHotkeyId>> {
+  const conflicts: Array<AppHotkeyConflict<EditorHotkeyId>> = [];
+  for (const platform of platforms) {
+    for (let i = 0; i < EDITOR_HOTKEY_IDS.length; i += 1) {
+      const leftId = EDITOR_HOTKEY_IDS[i]!;
+      const leftScope = EDITOR_HOTKEY_METADATA[leftId].scope;
+      const leftChords = resolveEffectiveEditorHotkeys(leftId, overrides, platform);
+      if (leftChords.length === 0) continue;
+      for (let j = i + 1; j < EDITOR_HOTKEY_IDS.length; j += 1) {
+        const rightId = EDITOR_HOTKEY_IDS[j]!;
+        if (!editorHotkeyScopesOverlap(leftScope, EDITOR_HOTKEY_METADATA[rightId].scope)) continue;
+        const rightChords = resolveEffectiveEditorHotkeys(rightId, overrides, platform);
+        if (rightChords.length === 0) continue;
+        let pairCollision: [HotkeyChord, HotkeyChord] | null = null;
+        for (const leftChord of leftChords) {
+          for (const rightChord of rightChords) {
+            if (areHotkeysEqual(leftChord, rightChord, platform)) {
+              pairCollision = [leftChord, rightChord];
+              break;
+            }
+          }
+          if (pairCollision) break;
+        }
+        if (pairCollision) {
+          conflicts.push({
+            platform,
+            ids: [leftId, rightId],
+            hotkeys: pairCollision,
+          });
+        }
+      }
+    }
+  }
+  return conflicts;
+}
+
+export function findDefaultEditorHotkeyConflicts(
+  platforms: readonly HotkeyPlatform[] = ['mac', 'windows', 'linux'],
+): Array<AppHotkeyConflict<EditorHotkeyId>> {
+  return findAllEditorHotkeyConflicts(undefined, platforms);
+}
+
+export function normalizeEditorHotkeyOverrides(
+  value: unknown,
+  platform: HotkeyPlatform = 'linux',
+): EditorHotkeyOverrides {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const result: EditorHotkeyOverrides = {};
   for (const [rawId, rawBinding] of Object.entries(value as Record<string, unknown>)) {
     if (!isEditorHotkeyId(rawId)) continue;
     if (rawBinding !== null && typeof rawBinding !== 'string') continue;
-    if (!validateEditorHotkeyBinding(rawId, rawBinding).valid) continue;
-    result[rawId] = rawBinding as HotkeyChord | null;
+    if (typeof rawBinding === 'string' && rawBinding.length > MAX_HOTKEY_CHORD_LENGTH) continue;
+    if (!validateEditorHotkeyBinding(rawId, rawBinding, platform).valid) continue;
+    const chord = rawBinding as HotkeyChord | null;
+    if (isDefaultEditorHotkeyBinding(rawId, chord, platform)) continue;
+    result[rawId] = chord;
   }
   return result;
 }
 
+const hotkeyOverrideValueSchema = z
+  .union([z.string().min(1).max(MAX_HOTKEY_CHORD_LENGTH), z.null()])
+  .optional();
+
+const editorHotkeyOverridesShape = Object.fromEntries(
+  EDITOR_HOTKEY_IDS.map((id) => [id, hotkeyOverrideValueSchema]),
+) as Record<EditorHotkeyId, typeof hotkeyOverrideValueSchema>;
+
 export const editorHotkeyOverridesSchema: z.ZodType<EditorHotkeyOverrides> = z
-  .record(z.string(), z.union([z.string(), z.null()]))
+  .object(editorHotkeyOverridesShape)
+  .strict()
   .superRefine((record, context) => {
     for (const [rawId, rawBinding] of Object.entries(record)) {
-      if (!isEditorHotkeyId(rawId)) {
-        context.addIssue({
-          code: 'custom',
-          path: [rawId],
-          message: `Unknown editor hotkey command "${rawId}".`,
-        });
-        continue;
-      }
-      const validation = validateEditorHotkeyBinding(rawId, rawBinding);
+      if (rawBinding === undefined) continue;
+      const id = rawId as EditorHotkeyId;
+      const validation = validateEditorHotkeyBinding(id, rawBinding);
       if (!validation.valid) {
         context.addIssue({
           code: 'custom',
@@ -557,7 +560,7 @@ export const editorHotkeyOverridesSchema: z.ZodType<EditorHotkeyOverrides> = z
       }
     }
   })
-  .transform((record) => record as EditorHotkeyOverrides);
+  .transform((record) => normalizeEditorHotkeyOverrides(record));
 
 export function toTanStackCustomHotkeys(
   overrides: EditorHotkeyOverrides,
@@ -732,7 +735,7 @@ export function classifyPreviewShortcutFrame(
       return 'unrelated';
     }
     const explicitMode = url.searchParams.get('previewShortcuts');
-    if (explicitMode === 'edit' || url.searchParams.get('stageViewport') === 'edit') {
+    if (explicitMode === 'edit') {
       return 'edit';
     }
     if (explicitMode === 'passive-preview') {

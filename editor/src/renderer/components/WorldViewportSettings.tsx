@@ -25,10 +25,11 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
   const cameraPreview = usePreferencesStore((s) => s.cameraPreview);
   const setCameraPreview = usePreferencesStore((s) => s.setCameraPreview);
   const hotkeyOverrides = usePreferencesStore((s) => s.hotkeys);
+  const hotkeyPlatform = detectPlatform();
   const cameraPreviewShortcutChord = resolvePrimaryEditorHotkey(
     'viewport.toggleCameraPreview',
     hotkeyOverrides,
-    detectPlatform(),
+    hotkeyPlatform,
   );
   const [space, setSpace] = useState<'canvas-2d' | 'world-3d'>('world-3d');
   const visibility = cameraPreviewVisibilityKey(space);
@@ -225,8 +226,8 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
                 <span>{t('viewport.cameraPreviewShortcut')}</span>
                 <kbd className="rounded border bg-muted px-2 py-0.5 font-mono text-[11px]">
                   {cameraPreviewShortcutChord
-                    ? formatForDisplay(cameraPreviewShortcutChord, { platform: detectPlatform() })
-                    : '—'}
+                    ? formatForDisplay(cameraPreviewShortcutChord, { platform: hotkeyPlatform })
+                    : t('viewport.cameraPreviewShortcutUnbound')}
                 </kbd>
               </div>
             </fieldset>

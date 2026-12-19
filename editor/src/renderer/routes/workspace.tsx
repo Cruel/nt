@@ -126,6 +126,7 @@ import {
   type WorkspaceToolbarCommandDetail,
 } from '@/workspace/workspace-toolbar-events';
 import { toggleTabPreview } from '@/workbench/preview-visibility-command';
+import { cameraPreviewVisibilityKey } from '../../shared/camera-preview-preferences';
 import { createFileRoute } from '@tanstack/react-router';
 import { LoaderCircle, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -1917,8 +1918,17 @@ export function WorkspacePage() {
           break;
         }
         case 'viewport.toggleCameraPreview': {
+          const workbench = useWorkbenchStore.getState();
+          const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
+          const activeTab = tabId ? workbench.tabsById[tabId] : undefined;
+          const currentProject = authoringProjectForEditor(useProjectStore.getState().document);
+          const stageSpace =
+            activeTab?.resource?.collection === 'stages' && activeTab.resource.entityId
+              ? currentProject?.stages?.[activeTab.resource.entityId]?.data.space
+              : undefined;
+          const visibility = cameraPreviewVisibilityKey(stageSpace);
           const prefs = usePreferencesStore.getState();
-          prefs.setCameraPreview({ worldEnabled: !prefs.cameraPreview.worldEnabled });
+          prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
           break;
         }
         case 'view.toggleSidebar':

@@ -26,6 +26,7 @@ import {
   type CameraPreviewPreferences,
 } from '../../shared/camera-preview-preferences';
 import {
+  isDefaultEditorHotkeyBinding,
   normalizeEditorHotkeyOverrides,
   validateEditorHotkeyBinding,
   type EditorHotkeyId,
@@ -395,12 +396,20 @@ export const usePreferencesStore = create<PreferencesState>()(
         })),
       setHotkeyOverride: (id, binding) => {
         if (!validateEditorHotkeyBinding(id, binding).valid) return;
-        set((state) => ({
-          hotkeys: {
-            ...state.hotkeys,
-            [id]: binding,
-          },
-        }));
+        set((state) => {
+          if (isDefaultEditorHotkeyBinding(id, binding)) {
+            if (!Object.hasOwn(state.hotkeys, id)) return state;
+            const next = { ...state.hotkeys };
+            delete next[id];
+            return { hotkeys: next };
+          }
+          return {
+            hotkeys: {
+              ...state.hotkeys,
+              [id]: binding,
+            },
+          };
+        });
       },
       setHotkeyOverrides: (overrides) =>
         set({ hotkeys: normalizeEditorHotkeyOverrides(overrides) }),
