@@ -1,3 +1,4 @@
+import { getHotkeyManager } from '@tanstack/hotkeys';
 import { EDITOR_HOTKEY_METADATA, type EditorHotkeyId } from '../../shared/editor-hotkeys';
 import { cameraPreviewVisibilityKey } from '../../shared/camera-preview-preferences';
 import { projectForEditor as authoringProjectForEditor } from '@/project/project-for-editor';
@@ -19,6 +20,38 @@ function dispatchHotspotHistory(action: 'undo' | 'redo') {
   return true;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'range',
+  'color',
+  'button',
+  'submit',
+  'reset',
+  'file',
+  'image',
+]);
+
+function isEditableTextTarget(target: Element | null): boolean {
+  if (!target) return false;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  if (
+    target.closest(
+      '.cm-editor, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"], [role="searchbox"]',
+    )
+  ) {
+    return true;
+  }
+  const control = target.closest('input, textarea, select');
+  if (!control) return false;
+  if (control instanceof HTMLTextAreaElement) return !control.readOnly;
+  if (control instanceof HTMLSelectElement) return true;
+  if (control instanceof HTMLInputElement) {
+    return !control.readOnly && !NON_TEXT_INPUT_TYPES.has((control.type || 'text').toLowerCase());
+  }
+  return false;
+}
+
 const handledEvents = new WeakSet<KeyboardEvent>();
 
 export function dispatchEditorHotkey(command: EditorHotkeyId, event?: KeyboardEvent) {
@@ -30,25 +63,22 @@ export function dispatchEditorHotkey(command: EditorHotkeyId, event?: KeyboardEv
     (event && (event.defaultPrevented || handledEvents.has(event)))
   )
     return false;
+  // Query TanStack's authoritative exclusive scope instead of DOM dialog roles so
+  // non-modal Base UI Popovers (which also carry role="dialog") do not block shortcuts.
+  if (getHotkeyManager().scopes.state.exclusive !== null) return false;
   const target = event?.target instanceof Element ? event.target : document.activeElement;
-  if (document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open]'))
-    return false;
   if (target?.closest('[data-terminal-panel]') && !metadata.terminalAllowed) return false;
   const pane = target?.closest('[data-workbench-editor-pane]');
   const workbench = useWorkbenchStore.getState();
   if (
     pane &&
     (pane.hasAttribute('inert') ||
+      pane.getAttribute('data-hidden') === 'true' ||
+      pane.getAttribute('aria-hidden') === 'true' ||
       pane.getAttribute('data-workbench-group-id') !== workbench.activeGroupId)
   )
     return false;
-  if (
-    metadata.ignoreInputs &&
-    target?.closest(
-      'textarea, select, [contenteditable="true"], .cm-editor, [role="textbox"], input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="file"]):not([type="image"])',
-    )
-  )
-    return false;
+  if (metadata.ignoreInputs && isEditableTextTarget(target)) return false;
   if (event) handledEvents.add(event);
   event?.preventDefault();
   event?.stopPropagation();

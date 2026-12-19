@@ -2637,7 +2637,7 @@ export function WorkspacePage() {
           useWorkbenchStore.getState().reopenLastClosedTab();
           break;
         case 'toggle-bottom-panel':
-          setBottomPanelVisible(!bottomPanelVisible);
+          setBottomPanelVisible(!useBottomPanelStore.getState().visible);
           break;
         case 'command-palette':
           setCommandPaletteOpen(true);

@@ -1,27 +1,30 @@
 import { HotkeysProvider, useHotkeys } from '@tanstack/react-hotkeys';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import type { CustomHotkeys } from '@tanstack/hotkeys';
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import {
   EDITOR_HOTKEYS,
   EDITOR_HOTKEY_IDS,
   EDITOR_HOTKEY_METADATA,
   electronPlatformToHotkeyPlatform,
   toTanStackCustomHotkeys,
+  type EditorHotkeyOverrides,
 } from '../../shared/editor-hotkeys';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { dispatchEditorHotkey } from './editor-hotkey-dispatcher';
 
+const RENDERER_HOTKEY_IDS = EDITOR_HOTKEY_IDS.filter((id) => {
+  const metadata = EDITOR_HOTKEY_METADATA[id];
+  return metadata.owner === 'renderer' && metadata.scope !== 'viewport-edit';
+});
+
 function EditorHotkeyBindings() {
   useHotkeys(
-    EDITOR_HOTKEY_IDS.filter((id) => {
-      const metadata = EDITOR_HOTKEY_METADATA[id];
-      return metadata.owner === 'renderer' && metadata.scope !== 'viewport-edit';
-    }).map((id) => ({
+    RENDERER_HOTKEY_IDS.map((id) => ({
       hotkey: EDITOR_HOTKEYS[id],
       callback: (event: KeyboardEvent) => {
         dispatchEditorHotkey(id, event);
       },
       options: {
-        scope: 'editor',
         preventDefault: false,
         stopPropagation: false,
         target: window,
@@ -44,15 +47,25 @@ export function EditorHotkeysProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, []);
+  const customHotkeys = useMemo(() => toTanStackCustomHotkeys(overrides), [overrides]);
+  const defaultOptions = useMemo(
+    () => ({ platform, hotkey: { ignoreDefaultPrevented: true } }),
+    [platform],
+  );
+  const handleCustomHotkeysChange = useCallback((next: CustomHotkeys<typeof EDITOR_HOTKEYS>) => {
+    usePreferencesStore.getState().setHotkeyOverrides(next as EditorHotkeyOverrides);
+  }, []);
   return (
     <HotkeysProvider
       appHotkeys={EDITOR_HOTKEYS}
-      customHotkeys={toTanStackCustomHotkeys(overrides)}
-      defaultOptions={{ platform, hotkey: { ignoreDefaultPrevented: true } }}
-      scope="editor"
+      customHotkeys={customHotkeys}
+      onCustomHotkeysChange={handleCustomHotkeysChange}
+      defaultOptions={defaultOptions}
     >
-      <EditorHotkeyBindings />
-      {children}
+      <HotkeysProvider scope="workbench">
+        <EditorHotkeyBindings />
+        {children}
+      </HotkeysProvider>
     </HotkeysProvider>
   );
 }
