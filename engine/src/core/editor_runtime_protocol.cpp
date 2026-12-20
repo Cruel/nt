@@ -4258,8 +4258,8 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_patched_stage_previe
             // convert an array replacement into an insertion.
             const auto slash = op.path.rfind('/');
             std::error_code parent_ec;
-            const auto& parent =
-                jsoncons::jsonpointer::get(*target_node, op.path.substr(0, slash), parent_ec);
+            const auto parent_path = op.path.substr(0, slash);
+            const auto& parent = jsoncons::jsonpointer::get(*target_node, parent_path, parent_ec);
             if (!parent_ec && parent.is_object()) {
                 patch[0]["op"] = "add";
                 patch_ec.clear();

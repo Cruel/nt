@@ -363,7 +363,7 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 }
 
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command,
-                                           const WorldMeshBatch& batch)
+                                           const WorldMeshBatch& batch, bool outline)
 {
     const auto pipeline = world_material_pipeline(m_shader_materials, command);
     if (pipeline.mtoon && !NOVELTEA_ENABLE_MODEL_VRM)
@@ -385,9 +385,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
     if (command.model) {
 #if NOVELTEA_ENABLE_MODEL_3D
         const auto& part = *command.model;
-        for (const bool outline : {false, true}) {
-            if (outline && !pipeline.outline)
-                break;
+        {
             bgfx::ProgramHandle program{pipeline.mtoon ? m_model_mtoon_program
                                         : part.pbr     ? m_model_pbr_program
                                                        : m_model_program};
@@ -464,12 +462,12 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                 state |= (core::model_transform_mirrored(command.world) != outline)
                              ? BGFX_STATE_CULL_CCW
                              : BGFX_STATE_CULL_CW;
-            if (command.transparent)
+            if (command.transparent || outline)
                 state |=
                     BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
             if (!command.transparent || pipeline.transparent_with_z_write)
                 state |= BGFX_STATE_WRITE_Z;
-            bgfx::setState(state);
+            bgfx::setState(state | BGFX_STATE_MSAA);
             bgfx::setScissor(UINT16_MAX);
             m_render_host->pass(view).submit_model(program, part);
             if (outline)
@@ -499,9 +497,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
     if (command.material_binding) {
         if (!m_shader_materials || !m_render_host->material_binder || command.surface_source)
             return false;
-        for (const bool outline : {false, true}) {
-            if (outline && !pipeline.outline)
-                break;
+        {
             auto world = pack_world_material_inputs(batch, command);
             world.mtoon_outline = outline;
             world.neutral_normal = bgfx::TextureHandle{m_neutral_normal_texture};
@@ -526,6 +522,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             if (pipeline.transparent_with_z_write)
                 state |= BGFX_STATE_WRITE_Z;
             if (outline) {
+                state |=
+                    BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
                 state &= ~(BGFX_STATE_CULL_CW | BGFX_STATE_CULL_CCW);
                 state |= core::model_transform_mirrored(command.world) ? BGFX_STATE_CULL_CW
                                                                        : BGFX_STATE_CULL_CCW;

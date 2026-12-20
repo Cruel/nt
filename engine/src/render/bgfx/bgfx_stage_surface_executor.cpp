@@ -783,10 +783,24 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                         return !a.command->transparent;
                     return a.command->transparent && a.depth > b.depth;
                 });
-            for (const auto& draw : ordered)
-                if (!m_geometry.submit_world_mesh(view, *draw.command, *world))
-                    return recover({{.code = "stage.world_submission_failed",
-                                     .message = "World mesh submission failed"}});
+            // Fading hulls blend over the completed opaque and masked surfaces.
+            const auto transparent = std::ranges::find_if(
+                ordered, [](const auto& draw) { return draw.pipeline.tier() >= 2; });
+            const auto failed = [&] {
+                return recover({{.code = "stage.world_submission_failed",
+                                 .message = "World mesh submission failed"}});
+            };
+            for (auto it = ordered.begin(); it != transparent; ++it)
+                if (!m_geometry.submit_world_mesh(view, *it->command, *world, false))
+                    return failed();
+            for (auto it = ordered.begin(); it != ordered.end(); ++it) {
+                if (it >= transparent &&
+                    !m_geometry.submit_world_mesh(view, *it->command, *world, false))
+                    return failed();
+                if (it->pipeline.outline &&
+                    !m_geometry.submit_world_mesh(view, *it->command, *world, true))
+                    return failed();
+            }
             continue;
         }
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000);

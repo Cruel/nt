@@ -197,7 +197,7 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
         state |= BGFX_STATE_WRITE_Z;
     if (pipeline_state)
         state = *pipeline_state;
-    bgfx::setState(state);
+    bgfx::setState(state | BGFX_STATE_MSAA);
     bgfx::setScissor(UINT16_MAX);
     host.pass(view).submit_transient(program, tvb, tib);
     return true;

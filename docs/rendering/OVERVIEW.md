@@ -105,12 +105,24 @@ alias an earlier asset generation.
 Camera and shadow commands consume the same prepared deformation; rigid draws retain immutable
 vertex buffers. Deformation admission errors retain the preceding complete surface sample.
 
+World camera passes default to single sampling. For native player runs set the environment
+variable `NOVELTEA_WORLD_MSAA_SAMPLES` to `2` or `4` before launch to request MSAA on
+temporary World color and depth attachments. Other values and unavailable attachments
+fall back to single sampling. The backend can limit the sample count. MSAA increases
+attachment storage and resolve bandwidth. Retained outputs, Canvas, shadow maps and
+editor classification masks stay single-sampled. This launch option is independent of
+RmlUi and is not stored in the Project.
+
 VRM MToon reuses this preparation for its surface and optional inverted hull, without a
 second skin or morph stream. The material binder resolves the shared slot color/UV
 expression sample, and StageSurfaceExecutor sorts World draws into opaque, masked,
 transparent-with-Z-write, and ordinary transparent tiers. MToon queue offsets precede
 the distance tie-break within each transparent tier. The hull is submitted only by the
 camera pass, with reversed culling including mirrored transforms, never by shadow producers.
+World-space outlines fade smoothly from full opacity at one raster pixel to zero at
+0.2 pixels to suppress intermittent dark specks. Screen-space widths remain authored.
+Opaque and masked hulls blend after the solid surfaces so partial opacity reveals the
+geometry behind them. Transparent hulls retain their material ordering.
 UV animation elapsed time is a disposable retained World/Stage sample, reset on static
 scrub and restore, not a saved gameplay clock.
 

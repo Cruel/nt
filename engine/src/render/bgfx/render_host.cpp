@@ -112,7 +112,8 @@ std::optional<RenderSurfaceResource> allocate_shadow_resource(RenderSurfaceExten
     return std::nullopt;
 }
 std::optional<RenderSurfaceResource> allocate_surface_resource(RenderSurfaceExtent size,
-                                                               bool with_depth
+                                                               bool with_depth,
+                                                               uint64_t target = BGFX_TEXTURE_RT
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
                                                                ,
                                                                bool editor_mask = false
@@ -124,14 +125,16 @@ std::optional<RenderSurfaceResource> allocate_surface_resource(RenderSurfaceExte
     const auto* caps = bgfx::getCaps();
     if (size.width > caps->limits.maxTextureSize || size.height > caps->limits.maxTextureSize)
         return std::nullopt;
-    constexpr auto flags = BGFX_TEXTURE_RT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+    const auto flags = target | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+    if (!bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RGBA8, flags))
+        return std::nullopt;
     const auto texture =
         bgfx::createTexture2D(size.width, size.height, false, 1, bgfx::TextureFormat::RGBA8, flags);
     if (!bgfx::isValid(texture))
         return std::nullopt;
     bgfx::TextureHandle attachments[]{texture, BGFX_INVALID_HANDLE};
     if (with_depth) {
-        constexpr auto depth_flags = BGFX_TEXTURE_RT_WRITE_ONLY;
+        const auto depth_flags = target | BGFX_TEXTURE_RT_WRITE_ONLY;
         for (const auto format : {bgfx::TextureFormat::D24S8, bgfx::TextureFormat::D32F,
                                   bgfx::TextureFormat::D24, bgfx::TextureFormat::D16}) {
             if (!(caps->formats[format] & BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER) ||
@@ -761,7 +764,7 @@ RenderHost::create_editor_mask_surface(RenderSurfaceExtent extent)
         return core::DiagnosticResult<RenderSurface>::failure(
             {"render_host.uninitialized", "Render host is not initialized"});
     auto result = m_surfaces.acquire(extent, [](RenderSurfaceExtent size) {
-        return allocate_surface_resource(size, true, true);
+        return allocate_surface_resource(size, true, BGFX_TEXTURE_RT, true);
     });
     if (result) {
         m_spatial_counters.color_target_allocations += 2;
@@ -839,7 +842,17 @@ RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent
     if (!scratch.resource || scratch.extent != extent ||
         m_stage_surface_scratch_depth[slot] != depth) {
         // Scratch storage must not consume an admission slot in the public pool.
-        auto resource = allocate_surface_resource(extent, depth);
+        // Resolve World geometry before promotion. Retained outputs stay single-sampled.
+        std::optional<RenderSurfaceResource> resource;
+        if (depth) {
+            const auto* samples = std::getenv("NOVELTEA_WORLD_MSAA_SAMPLES");
+            if (samples && std::string_view(samples) == "4")
+                resource = allocate_surface_resource(extent, true, BGFX_TEXTURE_RT_MSAA_X4);
+            else if (samples && std::string_view(samples) == "2")
+                resource = allocate_surface_resource(extent, true, BGFX_TEXTURE_RT_MSAA_X2);
+        }
+        if (!resource)
+            resource = allocate_surface_resource(extent, depth);
         if (!resource)
             return Result::failure(
                 {"stage.scratch_allocation_failed", "Stage scratch framebuffer unavailable"});

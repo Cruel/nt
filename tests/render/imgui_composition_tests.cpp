@@ -2455,6 +2455,18 @@ TEST_CASE("MToon hull uses the surface deformation and submits only when enabled
     CHECK(std::ranges::any_of(outlined, [](const auto& pixel) {
         return pixel[0] <= 2 && pixel[1] <= 2 && pixel[2] >= 253;
     }));
+    if (mode == ModelMToonOutlineMode::WorldCoordinates) {
+        const auto original_width = part.mtoon->parameters.outline_width;
+        // At 32 pixels per unit, a 0.64-pixel hull must blend even without MSAA.
+        part.mtoon->parameters.outline_width = .02f;
+        const auto thin = render(1);
+        CHECK(std::ranges::any_of(
+            thin, [](const auto& pixel) { return pixel[2] > pixel[0] + 10 && pixel[2] < 250; }));
+        CHECK(std::ranges::none_of(thin, [](const auto& pixel) { return pixel[2] >= 250; }));
+        part.mtoon->parameters.outline_width = .005f;
+        CHECK(render(1) == no_outline);
+        part.mtoon->parameters.outline_width = original_width;
+    }
     const std::array<std::uint8_t, 4> black{0, 0, 0, 255};
     fixture.sprite_texture =
         bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_POINT,

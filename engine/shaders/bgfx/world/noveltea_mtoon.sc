@@ -77,13 +77,20 @@ void main()
     vec3 rim = (matcap + u_mtoonRimColor.rgb * fresnel) * texture2D(s_mtoonRim, uv).rgb;
     rgb += rim * mix(vec3_splat(1.0), illumination, clamp(u_mtoonRimParams.z, 0.0, 1.0));
     rgb += texture2D(s_emissive, uv).rgb * u_emissiveFactor.rgb * u_emissiveFactor.a;
+    highp float coverage = 1.0;
     if (u_mtoonState.y > 0.5)
     {
-        if (u_mtoonPipeline.z < 0.5 || u_mtoonPipeline.w <= 0.0 ||
-            texture2D(s_mtoonOutlineWidth, uv).g <= 0.0)
+        highp float width = u_mtoonPipeline.w * texture2D(s_mtoonOutlineWidth, uv).g;
+        // World-space hulls become intermittent below a pixel. Screen widths are intentional.
+        if (u_mtoonPipeline.z < 1.5)
+        {
+            highp float pixels = width * 0.5 * u_viewRect.w * abs(u_proj[1][1]) * gl_FragCoord.w;
+            coverage = smoothstep(0.2, 1.0, pixels);
+        }
+        if (u_mtoonPipeline.z < 0.5 || width <= 0.0 || coverage <= 0.0)
             discard;
         rgb = u_mtoonOutlineColor.rgb *
             mix(vec3_splat(1.0), rgb, clamp(u_mtoonOutlineColor.a, 0.0, 1.0));
     }
-    gl_FragColor = noveltea_3d_output(noveltea_apply_tone_mapping(rgb, u_cameraWorldPos.w), base.a);
+    gl_FragColor = coverage * noveltea_3d_output(noveltea_apply_tone_mapping(rgb, u_cameraWorldPos.w), base.a);
 }
