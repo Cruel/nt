@@ -97,8 +97,8 @@ export function StageMeshInspector({
         min={0.001}
         step={0.1}
         disabled={disabled}
-        onScrub={scrubSize}
-        onScrubCancel={() => transientScrub?.cancel()}
+        onScrub={transientScrub ? scrubSize : undefined}
+        onScrubCancel={transientScrub ? () => transientScrub.cancel() : undefined}
         onCommit={(nextSize) => commitMesh({ ...mesh, size: nextSize })}
       />
 

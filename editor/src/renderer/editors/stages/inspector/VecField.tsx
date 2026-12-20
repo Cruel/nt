@@ -13,6 +13,7 @@ export interface VecFieldProps {
   precision?: number;
   suffix?: string;
   disabled?: boolean;
+  liveCommitDebounceMs?: number;
   onScrub?: (next: Vec3Tuple) => void;
   onScrubCancel?: () => void;
   onCommit: (next: Vec3Tuple) => void | Promise<unknown>;
@@ -32,6 +33,7 @@ export function VecField({
   precision = 3,
   suffix,
   disabled = false,
+  liveCommitDebounceMs,
   onScrub,
   onScrubCancel,
   onCommit,
@@ -61,6 +63,7 @@ export function VecField({
             precision={precision}
             suffix={suffix}
             disabled={disabled}
+            liveCommitDebounceMs={liveCommitDebounceMs}
             onScrub={onScrub ? (next) => onScrub(replaceAxis(index, next)) : undefined}
             onScrubCancel={onScrubCancel}
             onCommit={(next) => onCommit(replaceAxis(index, next))}

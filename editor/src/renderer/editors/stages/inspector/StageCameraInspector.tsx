@@ -40,7 +40,10 @@ export function StageCameraInspector({
     return ok;
   };
 
-  const scrubNumericField = (field: 'fovDeg' | 'verticalSize' | 'zoom', value: number) => {
+  const scrubNumericField = (
+    field: 'fovDeg' | 'verticalSize' | 'zoom' | 'near' | 'far' | 'referenceSize' | 'containment',
+    value: unknown,
+  ) => {
     if (disabled) return;
     const current = (camera as Record<string, unknown>)[field];
     transientScrub?.previewOps([
@@ -51,6 +54,14 @@ export function StageCameraInspector({
       },
     ]);
   };
+  const cancelScrub = transientScrub ? () => transientScrub.cancel() : undefined;
+  const maybeScrub = (
+    field: 'fovDeg' | 'verticalSize' | 'zoom' | 'near' | 'far' | 'referenceSize' | 'containment',
+    transform?: (next: number) => unknown,
+  ) =>
+    transientScrub
+      ? (next: number) => scrubNumericField(field, transform ? transform(next) : next)
+      : undefined;
 
   const handleProjectionChange = (projection: CameraData['projection']) => {
     if (projection === camera.projection) return;
@@ -109,8 +120,8 @@ export function StageCameraInspector({
             precision={2}
             suffix="°"
             disabled={disabled}
-            onScrub={(next) => scrubNumericField('fovDeg', next)}
-            onScrubCancel={() => transientScrub?.cancel()}
+            onScrub={maybeScrub('fovDeg')}
+            onScrubCancel={cancelScrub}
             onCommit={(fovDeg) => commitCamera({ ...camera, fovDeg })}
           />
           <div className="grid grid-cols-2 gap-1.5">
@@ -121,6 +132,8 @@ export function StageCameraInspector({
               min={0.001}
               step={0.05}
               disabled={disabled}
+              onScrub={maybeScrub('near')}
+              onScrubCancel={cancelScrub}
               onCommit={(near) => commitCamera({ ...camera, near })}
             />
             <ScrubNumberField
@@ -130,6 +143,8 @@ export function StageCameraInspector({
               min={0.01}
               step={1}
               disabled={disabled}
+              onScrub={maybeScrub('far')}
+              onScrubCancel={cancelScrub}
               onCommit={(far) => commitCamera({ ...camera, far })}
             />
           </div>
@@ -145,8 +160,8 @@ export function StageCameraInspector({
             min={0.01}
             step={0.1}
             disabled={disabled}
-            onScrub={(next) => scrubNumericField('verticalSize', next)}
-            onScrubCancel={() => transientScrub?.cancel()}
+            onScrub={maybeScrub('verticalSize')}
+            onScrubCancel={cancelScrub}
             onCommit={(verticalSize) => commitCamera({ ...camera, verticalSize })}
           />
           <div className="grid grid-cols-2 gap-1.5">
@@ -156,6 +171,8 @@ export function StageCameraInspector({
               value={camera.near ?? 0.1}
               step={0.1}
               disabled={disabled}
+              onScrub={maybeScrub('near')}
+              onScrubCancel={cancelScrub}
               onCommit={(near) => commitCamera({ ...camera, near })}
             />
             <ScrubNumberField
@@ -164,6 +181,8 @@ export function StageCameraInspector({
               value={camera.far ?? 100}
               step={1}
               disabled={disabled}
+              onScrub={maybeScrub('far')}
+              onScrubCancel={cancelScrub}
               onCommit={(far) => commitCamera({ ...camera, far })}
             />
           </div>
@@ -179,8 +198,8 @@ export function StageCameraInspector({
             min={0.01}
             step={0.05}
             disabled={disabled}
-            onScrub={(next) => scrubNumericField('zoom', next)}
-            onScrubCancel={() => transientScrub?.cancel()}
+            onScrub={maybeScrub('zoom')}
+            onScrubCancel={cancelScrub}
             onCommit={(zoom) => commitCamera({ ...camera, zoom })}
           />
 
@@ -197,6 +216,11 @@ export function StageCameraInspector({
                 step={10}
                 precision={0}
                 disabled={disabled}
+                onScrub={maybeScrub('referenceSize', (width) => [
+                  width,
+                  camera.referenceSize?.[1] ?? 1080,
+                ])}
+                onScrubCancel={cancelScrub}
                 onCommit={(width) =>
                   commitCamera({
                     ...camera,
@@ -212,6 +236,11 @@ export function StageCameraInspector({
                 step={10}
                 precision={0}
                 disabled={disabled}
+                onScrub={maybeScrub('referenceSize', (height) => [
+                  camera.referenceSize?.[0] ?? 1920,
+                  height,
+                ])}
+                onScrubCancel={cancelScrub}
                 onCommit={(height) =>
                   commitCamera({
                     ...camera,
@@ -266,6 +295,8 @@ export function StageCameraInspector({
                   value={camera.containment.x}
                   step={1}
                   disabled={disabled}
+                  onScrub={maybeScrub('containment', (x) => ({ ...camera.containment!, x }))}
+                  onScrubCancel={cancelScrub}
                   onCommit={(x) =>
                     commitCamera({ ...camera, containment: { ...camera.containment!, x } })
                   }
@@ -276,6 +307,8 @@ export function StageCameraInspector({
                   value={camera.containment.y}
                   step={1}
                   disabled={disabled}
+                  onScrub={maybeScrub('containment', (y) => ({ ...camera.containment!, y }))}
+                  onScrubCancel={cancelScrub}
                   onCommit={(y) =>
                     commitCamera({ ...camera, containment: { ...camera.containment!, y } })
                   }
@@ -287,6 +320,11 @@ export function StageCameraInspector({
                   min={0.001}
                   step={1}
                   disabled={disabled}
+                  onScrub={maybeScrub('containment', (width) => ({
+                    ...camera.containment!,
+                    width,
+                  }))}
+                  onScrubCancel={cancelScrub}
                   onCommit={(width) =>
                     commitCamera({ ...camera, containment: { ...camera.containment!, width } })
                   }
@@ -298,6 +336,11 @@ export function StageCameraInspector({
                   min={0.001}
                   step={1}
                   disabled={disabled}
+                  onScrub={maybeScrub('containment', (height) => ({
+                    ...camera.containment!,
+                    height,
+                  }))}
+                  onScrubCancel={cancelScrub}
                   onCommit={(height) =>
                     commitCamera({ ...camera, containment: { ...camera.containment!, height } })
                   }

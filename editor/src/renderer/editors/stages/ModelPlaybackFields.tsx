@@ -13,9 +13,25 @@ import {
 import { Switch } from '@/components/ui/switch';
 import type { ModelAttachment, ModelSelector, ModelMorphOption } from './model-occurrence-editing';
 import { vrmaClipOptionKey, type VrmaClipOption } from '../assets/useVrmaClips';
+import { ScrubNumberField } from './inspector/ScrubNumberField';
 
 type InitialClip = NonNullable<ModelAttachment['clips']>[number];
 export type ModelPlaybackFieldsValue = InitialClip & { fadeMs?: number };
+
+function suppressNextContextMenu(): void {
+  if (typeof window === 'undefined') return;
+  const cleanup = () => {
+    window.clearTimeout(timer);
+    window.removeEventListener('contextmenu', swallow, true);
+  };
+  const swallow = (event: Event) => {
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
+    cleanup();
+  };
+  const timer = window.setTimeout(cleanup, 500);
+  window.addEventListener('contextmenu', swallow, true);
+}
 
 function NumberField({
   label,
@@ -34,26 +50,19 @@ function NumberField({
   disabled: boolean;
   onChange: (value: number) => void;
 }) {
+  const numericStep = typeof step === 'number' && Number.isFinite(step) ? step : 0.05;
   return (
-    <label className="block space-y-1">
-      <span className="block text-[11px] text-muted-foreground">{label}</span>
-      <Input
-        key={value}
-        className="h-6 font-mono text-xs"
-        type="number"
-        defaultValue={value}
-        min={min}
-        max={max}
-        step={step}
-        disabled={disabled}
-        onBlur={(event) => {
-          const next = event.currentTarget.valueAsNumber;
-          if (event.currentTarget.validity.valid && Number.isFinite(next) && next !== value)
-            onChange(next);
-          event.currentTarget.value = String(value);
-        }}
-      />
-    </label>
+    <ScrubNumberField
+      label={label}
+      ariaLabel={label}
+      value={Number.isFinite(value) ? value : min}
+      min={min}
+      max={max}
+      step={numericStep}
+      precision={numericStep >= 1 ? 0 : 3}
+      disabled={disabled}
+      onCommit={onChange}
+    />
   );
 }
 
@@ -310,6 +319,7 @@ function ScrubWeightField({
   onScrubCancelRef.current = onScrubCancel;
   const onCommitRef = useRef(onCommit);
   onCommitRef.current = onCommit;
+  const canceledChordRef = useRef(false);
 
   const supersedePendingCommit = () => {
     const current = pendingCommitRef.current;
@@ -421,16 +431,55 @@ function ScrubWeightField({
   }, [disabled, abortScrub]);
 
   useEffect(() => {
-    const handlePointerUp = () => {
+    const cancelByRightClick = (event: Event) => {
+      if (event.cancelable) event.preventDefault();
+      event.stopPropagation();
+      canceledChordRef.current = true;
+      suppressNextContextMenu();
+      abortScrub();
+    };
+    const handleChordCancel = (event: PointerEvent | MouseEvent) => {
+      if (!pointerActiveRef.current) return;
+      if (event.button === 2 || (event.buttons & 2) !== 0) {
+        cancelByRightClick(event);
+      }
+    };
+    const handleContextMenu = (event: Event) => {
+      if (!pointerActiveRef.current) return;
+      cancelByRightClick(event);
+    };
+    const handlePointerUp = (event: PointerEvent) => {
+      if (canceledChordRef.current) {
+        if (event.buttons === 0 || event.button === 0) canceledChordRef.current = false;
+        return;
+      }
       if (pointerActiveRef.current) finishScrub();
     };
+    const handleMouseUp = (event: MouseEvent) => {
+      if (canceledChordRef.current && (event.buttons === 0 || event.button === 0)) {
+        canceledChordRef.current = false;
+      }
+    };
     const handlePointerCancel = () => {
+      canceledChordRef.current = false;
       if (pointerActiveRef.current) abortScrub();
     };
+    window.addEventListener('pointerdown', handleChordCancel, true);
+    window.addEventListener('pointermove', handleChordCancel, true);
+    window.addEventListener('mousedown', handleChordCancel, true);
+    window.addEventListener('mousemove', handleChordCancel, true);
+    window.addEventListener('contextmenu', handleContextMenu, true);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('mouseup', handleMouseUp);
     window.addEventListener('pointercancel', handlePointerCancel);
     return () => {
+      window.removeEventListener('pointerdown', handleChordCancel, true);
+      window.removeEventListener('pointermove', handleChordCancel, true);
+      window.removeEventListener('mousedown', handleChordCancel, true);
+      window.removeEventListener('mousemove', handleChordCancel, true);
+      window.removeEventListener('contextmenu', handleContextMenu, true);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('mouseup', handleMouseUp);
       window.removeEventListener('pointercancel', handlePointerCancel);
     };
   }, [finishScrub, abortScrub]);
@@ -471,18 +520,37 @@ function ScrubWeightField({
             setEditingNumber(true);
             setNumberText(event.currentTarget.value);
           }}
-          onChange={(event) => setNumberText(event.currentTarget.value)}
+          onChange={(event) => {
+            const raw = event.currentTarget.value;
+            setNumberText(raw);
+            const parsed = Number(raw);
+            if (
+              raw.trim() !== '' &&
+              Number.isFinite(parsed) &&
+              parsed >= min &&
+              parsed <= max &&
+              onScrub
+            ) {
+              setDraft(parsed);
+              onScrub(parsed);
+            }
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.currentTarget.blur();
             } else if (event.key === 'Escape') {
               setEditingNumber(false);
               setNumberText('');
+              if (draft !== null) {
+                setDraft(null);
+                onScrubCancel?.();
+              }
               event.currentTarget.blur();
             }
           }}
           onBlur={() => {
             if (editingNumber) {
+              setDraft(null);
               commitNumericInput(numberText);
               setEditingNumber(false);
               setNumberText('');
@@ -499,8 +567,9 @@ function ScrubWeightField({
         step={0.01}
         disabled={disabled}
         value={displayValue}
-        onPointerDown={() => {
-          if (disabled) return;
+        onPointerDown={(event) => {
+          if (disabled || event.button !== 0) return;
+          canceledChordRef.current = false;
           const startValue = displayValue;
           pointerSupersededRef.current = supersedePendingCommit();
           pointerActiveRef.current = true;
@@ -518,7 +587,7 @@ function ScrubWeightField({
           if (pointerActiveRef.current) abortScrub();
         }}
         onChange={(event) => {
-          if (disabled) return;
+          if (disabled || canceledChordRef.current) return;
           const next = event.currentTarget.valueAsNumber;
           if (!Number.isFinite(next)) return;
           if (!pointerActiveRef.current) {

@@ -13,6 +13,8 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { InspectorSection } from './inspector/InspectorSection';
+import { ScrubNumberField } from './inspector/ScrubNumberField';
+import { VecField } from './inspector/VecField';
 import {
   modelAuthoritativeGazeSchema,
   modelIkIntentSchema,
@@ -25,12 +27,6 @@ type Ik = NonNullable<ModelAttachment['ik']>[number];
 type Vector = [number, number, number];
 type Fields = Pick<ModelAttachment, 'gaze' | 'gazeBinding' | 'ik'>;
 const limbs = ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'] as const;
-
-const AXIS_BADGE_STYLES = [
-  'bg-rose-500/15 text-rose-500 border-rose-500/30',
-  'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
-  'bg-sky-500/15 text-sky-500 border-sky-500/30',
-] as const;
 
 function Choice({
   label,
@@ -90,20 +86,20 @@ function NumberField({
   max?: number;
   step?: number | 'any';
 }) {
+  const numericStep = typeof step === 'number' && Number.isFinite(step) ? step : 0.05;
   return (
-    <label className="block space-y-1">
-      <span className="block text-[11px] text-muted-foreground">{label}</span>
-      <Input
-        className="h-6 font-mono text-xs"
-        type="number"
-        step={step}
-        min={min}
-        max={max}
-        disabled={disabled}
-        value={Number.isFinite(value) ? value : ''}
-        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
-      />
-    </label>
+    <ScrubNumberField
+      label={label}
+      ariaLabel={label}
+      value={Number.isFinite(value) ? value : 0}
+      min={min}
+      max={max}
+      step={numericStep}
+      precision={numericStep >= 1 ? 0 : 3}
+      disabled={disabled}
+      liveCommitDebounceMs={0}
+      onCommit={onChange}
+    />
   );
 }
 
@@ -120,35 +116,15 @@ export function ModelVectorFields({
 }) {
   return (
     <div role="group" aria-label={label} className="space-y-1">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className="grid grid-cols-3 gap-1">
-        {(['X', 'Y', 'Z'] as const).map((axis, index) => (
-          <div
-            key={axis}
-            className="flex h-6 min-w-0 items-center overflow-hidden rounded border border-input bg-background text-xs focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40"
-          >
-            <span
-              aria-hidden="true"
-              className={`flex h-full w-5 shrink-0 select-none items-center justify-center border-r font-mono text-[10px] font-semibold uppercase ${AXIS_BADGE_STYLES[index]}`}
-            >
-              {axis}
-            </span>
-            <input
-              aria-label={`${label} ${axis}`}
-              type="number"
-              step="any"
-              disabled={disabled}
-              value={Number.isFinite(value[index]!) ? value[index]! : ''}
-              onChange={(event) => {
-                const next = [...value] as Vector;
-                next[index] = event.currentTarget.valueAsNumber;
-                onChange(next);
-              }}
-              className="h-full min-w-0 flex-1 bg-transparent px-1.5 font-mono text-[11px] text-foreground outline-none disabled:cursor-not-allowed disabled:opacity-50"
-            />
-          </div>
-        ))}
-      </div>
+      <VecField
+        label={label}
+        value={value}
+        dimensions={3}
+        step={0.1}
+        disabled={disabled}
+        liveCommitDebounceMs={0}
+        onCommit={onChange}
+      />
     </div>
   );
 }
@@ -437,21 +413,27 @@ export function IkChainFields({
       {'start' in binding &&
         (['start', 'mid', 'end'] as const).map((key) =>
           numericBindings ? (
-            <NumberField
-              key={key}
-              label={t(`humanoidModel.${key}`)}
-              min={0}
-              max={1023}
-              step={1}
-              disabled={disabled}
-              value={binding[key] === '' ? NaN : Number(binding[key])}
-              onChange={(value) =>
-                onChange({
-                  ...chain,
-                  binding: { ...binding, [key]: Number.isFinite(value) ? String(value) : '' },
-                })
-              }
-            />
+            <label key={key} className="block space-y-1">
+              <span className="block text-[11px] text-muted-foreground">
+                {t(`humanoidModel.${key}`)}
+              </span>
+              <Input
+                className="h-6 font-mono text-xs"
+                type="number"
+                min={0}
+                max={1023}
+                step={1}
+                disabled={disabled}
+                value={binding[key] === '' ? '' : binding[key]}
+                onChange={(event) => {
+                  const next = event.currentTarget.valueAsNumber;
+                  onChange({
+                    ...chain,
+                    binding: { ...binding, [key]: Number.isFinite(next) ? String(next) : '' },
+                  });
+                }}
+              />
+            </label>
           ) : (
             <NodeChoice
               key={key}

@@ -92,6 +92,18 @@ export function StageVisualInspector({
     [project],
   );
 
+  const scrubField = (field: 'bounds' | 'sourceUv' | 'scrollPerSecond', value: unknown) => {
+    if (disabled) return;
+    transientScrub?.previewOps([
+      {
+        op: node[field] === undefined ? 'add' : 'replace',
+        path: `/${field}`,
+        value,
+      },
+    ]);
+  };
+  const cancelScrub = transientScrub ? () => transientScrub.cancel() : undefined;
+
   const commit = async (patch: Partial<StageNodeData>): Promise<boolean> => {
     if (disabled) return false;
     transientScrub?.markCommitted(true);
@@ -334,17 +346,21 @@ export function StageVisualInspector({
         step={0.01}
         precision={3}
         disabled={disabled}
-        onScrub={(next) => {
-          if (disabled) return;
-          transientScrub?.previewOps([
-            {
-              op: node.visualOpacity === undefined ? 'add' : 'replace',
-              path: '/visualOpacity',
-              value: next,
-            },
-          ]);
-        }}
-        onScrubCancel={() => transientScrub?.cancel()}
+        onScrub={
+          transientScrub
+            ? (next) => {
+                if (disabled) return;
+                transientScrub.previewOps([
+                  {
+                    op: node.visualOpacity === undefined ? 'add' : 'replace',
+                    path: '/visualOpacity',
+                    value: next,
+                  },
+                ]);
+              }
+            : undefined
+        }
+        onScrubCancel={cancelScrub}
         onCommit={(visualOpacity) =>
           commit({ visualOpacity: visualOpacity === 1 ? undefined : visualOpacity })
         }
@@ -392,6 +408,10 @@ export function StageVisualInspector({
               value={node.bounds.x}
               step={is2d ? 1 : 0.05}
               disabled={disabled}
+              onScrub={
+                transientScrub ? (x) => scrubField('bounds', { ...node.bounds!, x }) : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(x) => commit({ bounds: { ...node.bounds!, x } })}
             />
             <ScrubNumberField
@@ -400,6 +420,10 @@ export function StageVisualInspector({
               value={node.bounds.y}
               step={is2d ? 1 : 0.05}
               disabled={disabled}
+              onScrub={
+                transientScrub ? (y) => scrubField('bounds', { ...node.bounds!, y }) : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(y) => commit({ bounds: { ...node.bounds!, y } })}
             />
             <ScrubNumberField
@@ -409,6 +433,12 @@ export function StageVisualInspector({
               min={0.001}
               step={is2d ? 1 : 0.05}
               disabled={disabled}
+              onScrub={
+                transientScrub
+                  ? (width) => scrubField('bounds', { ...node.bounds!, width })
+                  : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(width) => commit({ bounds: { ...node.bounds!, width } })}
             />
             <ScrubNumberField
@@ -418,6 +448,12 @@ export function StageVisualInspector({
               min={0.001}
               step={is2d ? 1 : 0.05}
               disabled={disabled}
+              onScrub={
+                transientScrub
+                  ? (height) => scrubField('bounds', { ...node.bounds!, height })
+                  : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(height) => commit({ bounds: { ...node.bounds!, height } })}
             />
           </div>
@@ -461,6 +497,10 @@ export function StageVisualInspector({
               max={Math.max(0, 1 - node.sourceUv.width)}
               step={0.01}
               disabled={disabled}
+              onScrub={
+                transientScrub ? (x) => scrubField('sourceUv', { ...node.sourceUv!, x }) : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(x) => updateSourceUv({ ...node.sourceUv!, x })}
             />
             <ScrubNumberField
@@ -471,6 +511,10 @@ export function StageVisualInspector({
               max={Math.max(0, 1 - node.sourceUv.height)}
               step={0.01}
               disabled={disabled}
+              onScrub={
+                transientScrub ? (y) => scrubField('sourceUv', { ...node.sourceUv!, y }) : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(y) => updateSourceUv({ ...node.sourceUv!, y })}
             />
             <ScrubNumberField
@@ -481,6 +525,12 @@ export function StageVisualInspector({
               max={1 - node.sourceUv.x}
               step={0.01}
               disabled={disabled}
+              onScrub={
+                transientScrub
+                  ? (width) => scrubField('sourceUv', { ...node.sourceUv!, width })
+                  : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(width) => updateSourceUv({ ...node.sourceUv!, width })}
             />
             <ScrubNumberField
@@ -491,6 +541,12 @@ export function StageVisualInspector({
               max={1 - node.sourceUv.y}
               step={0.01}
               disabled={disabled}
+              onScrub={
+                transientScrub
+                  ? (height) => scrubField('sourceUv', { ...node.sourceUv!, height })
+                  : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(height) => updateSourceUv({ ...node.sourceUv!, height })}
             />
           </div>
@@ -553,6 +609,12 @@ export function StageVisualInspector({
               value={node.scrollPerSecond[0]}
               step={0.05}
               disabled={disabled}
+              onScrub={
+                transientScrub
+                  ? (u) => scrubField('scrollPerSecond', [u, node.scrollPerSecond![1]])
+                  : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(u) => commit({ scrollPerSecond: [u, node.scrollPerSecond![1]] })}
             />
             <ScrubNumberField
@@ -561,6 +623,12 @@ export function StageVisualInspector({
               value={node.scrollPerSecond[1]}
               step={0.05}
               disabled={disabled}
+              onScrub={
+                transientScrub
+                  ? (v) => scrubField('scrollPerSecond', [node.scrollPerSecond![0], v])
+                  : undefined
+              }
+              onScrubCancel={cancelScrub}
               onCommit={(v) => commit({ scrollPerSecond: [node.scrollPerSecond![0], v] })}
             />
           </div>

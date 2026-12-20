@@ -127,7 +127,7 @@ describe('Shared Stage Inspector primitives', () => {
     const onScrubCancel = vi.fn();
     const onCommit = vi.fn();
 
-    const { container } = render(
+    const { container, rerender } = render(
       <ScrubNumberField
         axis="x"
         label="Position"
@@ -192,6 +192,217 @@ describe('Shared Stage Inspector primitives', () => {
     fireEvent.pointerUp(handle, { pointerId: 3, clientX: 100 });
     expect(onScrubCancel).toHaveBeenCalledTimes(1);
     expect(onCommit).not.toHaveBeenCalled();
+
+    // Window-tracked drag works even when pointermove/pointerup leave the handle
+    onCommit.mockClear();
+    onScrub.mockClear();
+    onScrubCancel.mockClear();
+    fireEvent.pointerDown(handle, { pointerId: 4, button: 0, buttons: 1, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 4, buttons: 1, clientX: 120 }); // +5 steps
+    expect(onScrub).toHaveBeenLastCalledWith(15);
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { pointerId: 4, clientX: 120 });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(15);
+
+    // Mid-drag Shift fine precision accumulates relative delta without jumping back
+    rerender(
+      <ScrubNumberField
+        axis="x"
+        label="Position"
+        value={15}
+        min={0}
+        max={100}
+        step={1}
+        dragPixelsPerStep={4}
+        onScrub={onScrub}
+        onScrubCancel={onScrubCancel}
+        onCommit={onCommit}
+      />,
+    );
+    onCommit.mockClear();
+    onScrub.mockClear();
+    fireEvent.pointerDown(handle, { pointerId: 5, button: 0, buttons: 1, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 5, buttons: 1, clientX: 120 }); // 20
+    fireEvent.pointerMove(window, { pointerId: 5, buttons: 1, shiftKey: true, clientX: 124 }); // +0.1
+    expect(onScrub).toHaveBeenLastCalledWith(20.1);
+    fireEvent.pointerUp(window, { pointerId: 5, clientX: 124 });
+    expect(onCommit).toHaveBeenCalledWith(20.1);
+
+    // Missed pointerup recovers when buttons drops to 0
+    rerender(
+      <ScrubNumberField
+        axis="x"
+        label="Position"
+        value={20.1}
+        min={0}
+        max={100}
+        step={1}
+        dragPixelsPerStep={4}
+        onScrub={onScrub}
+        onScrubCancel={onScrubCancel}
+        onCommit={onCommit}
+      />,
+    );
+    onCommit.mockClear();
+    onScrub.mockClear();
+    fireEvent.pointerDown(handle, { pointerId: 6, button: 0, buttons: 1, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 6, buttons: 1, clientX: 116 }); // +4
+    fireEvent.pointerMove(window, { pointerId: 6, buttons: 0, clientX: 116 });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(24.1);
+
+    // Compatibility mousemove/mouseup fallback keeps scrubbing working if PointerEvents are dropped
+    rerender(
+      <ScrubNumberField
+        axis="x"
+        label="Position"
+        value={24.1}
+        min={0}
+        max={100}
+        step={1}
+        dragPixelsPerStep={4}
+        onScrub={onScrub}
+        onScrubCancel={onScrubCancel}
+        onCommit={onCommit}
+      />,
+    );
+    onCommit.mockClear();
+    onScrub.mockClear();
+    fireEvent.mouseDown(handle, { button: 0, buttons: 1, clientX: 100 });
+    fireEvent.mouseMove(window, { buttons: 1, clientX: 112 }); // +3 steps
+    expect(onScrub).toHaveBeenLastCalledWith(27.1);
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.mouseUp(window, { button: 0, clientX: 112 });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(27.1);
+
+    // Right-clicking while dragging cancels the scrub, suppresses contextmenu, and does not commit
+    rerender(
+      <ScrubNumberField
+        axis="x"
+        label="Position"
+        value={27.1}
+        min={0}
+        max={100}
+        step={1}
+        dragPixelsPerStep={4}
+        onScrub={onScrub}
+        onScrubCancel={onScrubCancel}
+        onCommit={onCommit}
+      />,
+    );
+    onCommit.mockClear();
+    onScrub.mockClear();
+    onScrubCancel.mockClear();
+    fireEvent.pointerDown(handle, { pointerId: 7, button: 0, buttons: 1, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 7, buttons: 1, clientX: 120 }); // +5 steps
+    expect(onScrub).toHaveBeenLastCalledWith(32.1);
+    fireEvent.mouseDown(window, { button: 2, buttons: 3, clientX: 120 });
+    expect(onScrubCancel).toHaveBeenCalledTimes(1);
+    const contextEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    window.dispatchEvent(contextEvent);
+    expect(contextEvent.defaultPrevented).toBe(true);
+    fireEvent.pointerMove(window, { pointerId: 7, buttons: 1, clientX: 140 });
+    fireEvent.pointerUp(window, { pointerId: 7, button: 0, clientX: 140 });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(input).toHaveValue('27.1');
+  });
+
+  it('live-updates while typing with onScrub, prevents Enter double-commit, and cancels on Escape without committing', () => {
+    const onScrub = vi.fn();
+    const onScrubCancel = vi.fn();
+    const onCommit = vi.fn();
+
+    const { rerender } = render(
+      <ScrubNumberField
+        label="Opacity"
+        value={10}
+        min={0}
+        max={100}
+        step={1}
+        onScrub={onScrub}
+        onScrubCancel={onScrubCancel}
+        onCommit={onCommit}
+      />,
+    );
+
+    const input = screen.getByLabelText('Opacity');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '25' } });
+    expect(onScrub).toHaveBeenLastCalledWith(25);
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // Enter commits once even though blur follows synchronously
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(25);
+    rerender(
+      <ScrubNumberField
+        label="Opacity"
+        value={25}
+        min={0}
+        max={100}
+        step={1}
+        onScrub={onScrub}
+        onScrubCancel={onScrubCancel}
+        onCommit={onCommit}
+      />,
+    );
+
+    // Escape cancels live preview and must not commit stale text on blur
+    onScrub.mockClear();
+    onScrubCancel.mockClear();
+    onCommit.mockClear();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '40' } });
+    expect(onScrub).toHaveBeenLastCalledWith(40);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onScrubCancel).toHaveBeenCalledTimes(1);
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // Reverting typed value back to original clears the transient preview without committing
+    onScrub.mockClear();
+    onScrubCancel.mockClear();
+    onCommit.mockClear();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.change(input, { target: { value: '25' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onScrubCancel).toHaveBeenCalledTimes(1);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('debounces live commits while typing when onScrub is omitted and cancels on Escape', () => {
+    vi.useFakeTimers();
+    try {
+      const onCommit = vi.fn();
+      render(
+        <ScrubNumberField label="Order" value={1} min={0} max={100} step={1} onCommit={onCommit} />,
+      );
+
+      const input = screen.getByLabelText('Order');
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: '42' } });
+      expect(onCommit).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(260);
+      });
+      expect(onCommit).toHaveBeenCalledTimes(1);
+      expect(onCommit).toHaveBeenCalledWith(42);
+      expect(input).toHaveValue('42');
+
+      onCommit.mockClear();
+      fireEvent.change(input, { target: { value: '99' } });
+      fireEvent.keyDown(input, { key: 'Escape' });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(onCommit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('renders 2D and 3D VecField axis inputs', () => {
@@ -414,6 +625,27 @@ describe('Progressive-disclosure Stage Node Inspector (#861)', () => {
     await waitFor(() => expect(readNode().plane).toBe('world-overlay'));
     fireEvent.click(screen.getByRole('switch', { name: 'Flatten' }));
     await waitFor(() => expect(readNode().flatten).toBe(true));
+
+    // Painter Order now has a draggable label handle wired to transient scrub
+    const orderInput = screen.getByLabelText('Painter Order');
+    const orderHandle = orderInput.parentElement?.querySelector(
+      '[data-scrub-handle="label"]',
+    ) as HTMLElement;
+    expect(orderHandle).toBeTruthy();
+    host.transientPatch.mockClear();
+    fireEvent.pointerDown(orderHandle, { pointerId: 12, button: 0, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 12, clientX: 112 }); // +3
+    await act(async () => {
+      await flushRaf();
+    });
+    expect(host.transientPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodePath: ['hero'],
+        ops: [{ op: 'add', path: '/painterOrder', value: 3 }],
+      }),
+    );
+    fireEvent.pointerUp(window, { pointerId: 12, clientX: 112 });
+    await waitFor(() => expect(readNode().painterOrder).toBe(3));
   });
 
   it('renames inline from Node Header with external Room warning and toggles Visible / Anchor', async () => {

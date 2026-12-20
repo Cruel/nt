@@ -1166,24 +1166,27 @@ export function PreviewHostManagerProvider({
       if (!(target instanceof Element)) return false;
       return Boolean(
         target.closest(
-          '[data-separator], [role="separator"], .cursor-col-resize, .cursor-row-resize',
+          '[data-separator], [role="separator"], .cursor-col-resize, .cursor-row-resize, [data-scrub-handle]:not([data-scrub-disabled="true"])',
         ),
       );
     };
 
     const stopResizeDrag = () => setResizePointerEventsDisabled(false);
     const handlePointerDown = (event: PointerEvent) => {
-      if (startsResizeDrag(event.target)) setResizePointerEventsDisabled(true);
+      if (event.button === 0 && startsResizeDrag(event.target))
+        setResizePointerEventsDisabled(true);
     };
 
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('pointerup', stopResizeDrag, true);
     window.addEventListener('pointercancel', stopResizeDrag, true);
+    window.addEventListener('mouseup', stopResizeDrag, true);
     window.addEventListener('blur', stopResizeDrag);
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('pointerup', stopResizeDrag, true);
       window.removeEventListener('pointercancel', stopResizeDrag, true);
+      window.removeEventListener('mouseup', stopResizeDrag, true);
       window.removeEventListener('blur', stopResizeDrag);
     };
   }, []);

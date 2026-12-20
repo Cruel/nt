@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCommandHotkeyLabels } from '@/hotkeys/use-command-hotkey-label';
 import type { ViewportHotkeyId } from '../../../shared/editor-hotkeys';
+import { ScrubNumberField } from './inspector/ScrubNumberField';
 import {
   isStageViewportSnapConfig,
   type StageViewportEditConfig,
@@ -282,29 +283,29 @@ export function StageViewportToolbar({
                 <div className="font-medium text-foreground">{t('stageShell.snapSettings')}</div>
                 {(
                   [
-                    ['moveStep', t('stageShell.snapMove'), 'Move snap step'],
-                    ['rotateStepDeg', t('stageShell.snapRotate'), 'Rotate snap step (degrees)'],
-                    ['scaleStep', t('stageShell.snapScale'), 'Scale snap step'],
+                    [
+                      'moveStep',
+                      t('stageShell.snapMove'),
+                      'Move snap step',
+                      space === 'canvas-2d' ? 1 : 0.05,
+                    ],
+                    ['rotateStepDeg', t('stageShell.snapRotate'), 'Rotate snap step (degrees)', 1],
+                    ['scaleStep', t('stageShell.snapScale'), 'Scale snap step', 0.05],
                   ] as const
-                ).map(([field, visibleLabel, ariaLabel]) => (
-                  <label
+                ).map(([field, visibleLabel, ariaLabel, step]) => (
+                  <ScrubNumberField
                     key={field}
-                    className="flex items-center justify-between gap-2 text-muted-foreground"
-                  >
-                    <span>{visibleLabel}</span>
-                    <input
-                      type="number"
-                      aria-label={ariaLabel}
-                      title={ariaLabel}
-                      className="h-7 w-20 rounded border border-input bg-background px-2 text-right font-mono text-xs text-foreground"
-                      step="any"
-                      value={snap[field]}
-                      onChange={(event) => {
-                        const next = { ...snap, [field]: event.currentTarget.valueAsNumber };
-                        if (isStageViewportSnapConfig(next)) onChangeSnap(next);
-                      }}
-                    />
-                  </label>
+                    label={visibleLabel}
+                    ariaLabel={ariaLabel}
+                    value={snap[field]}
+                    min={0.001}
+                    step={step}
+                    liveCommitDebounceMs={0}
+                    onCommit={(value) => {
+                      const next = { ...snap, [field]: value };
+                      if (isStageViewportSnapConfig(next)) onChangeSnap(next);
+                    }}
+                  />
                 ))}
               </PopoverContent>
             </Popover>

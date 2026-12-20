@@ -44,7 +44,16 @@ export function StageLightInspector({
     commitLight({ ...light, ...patch } as LightData);
 
   const scrubLightField = (
-    field: 'intensity' | 'range' | 'innerConeAngleDeg' | 'outerConeAngleDeg',
+    field:
+      | 'intensity'
+      | 'range'
+      | 'innerConeAngleDeg'
+      | 'outerConeAngleDeg'
+      | 'shadowExtent'
+      | 'shadowNear'
+      | 'shadowFar'
+      | 'shadowBias'
+      | 'shadowNormalBias',
     value: number,
   ) => {
     if (disabled) return;
@@ -57,6 +66,19 @@ export function StageLightInspector({
       },
     ]);
   };
+  const cancelScrub = transientScrub ? () => transientScrub.cancel() : undefined;
+  const maybeScrub = (
+    field:
+      | 'intensity'
+      | 'range'
+      | 'innerConeAngleDeg'
+      | 'outerConeAngleDeg'
+      | 'shadowExtent'
+      | 'shadowNear'
+      | 'shadowFar'
+      | 'shadowBias'
+      | 'shadowNormalBias',
+  ) => (transientScrub ? (next: number) => scrubLightField(field, next) : undefined);
 
   const handleKindChange = (kind: string) => {
     if (!kind) {
@@ -172,8 +194,8 @@ export function StageLightInspector({
         min={0}
         step={0.05}
         disabled={disabled}
-        onScrub={(next) => scrubLightField('intensity', next)}
-        onScrubCancel={() => transientScrub?.cancel()}
+        onScrub={maybeScrub('intensity')}
+        onScrubCancel={cancelScrub}
         onCommit={(intensity) => patchLight({ intensity })}
       />
 
@@ -185,8 +207,8 @@ export function StageLightInspector({
           min={light.kind === 'spot' && light.castShadows ? shadowNear + 0.01 : 0.01}
           step={0.25}
           disabled={disabled}
-          onScrub={(next) => scrubLightField('range', next)}
-          onScrubCancel={() => transientScrub?.cancel()}
+          onScrub={maybeScrub('range')}
+          onScrubCancel={cancelScrub}
           onCommit={(range) => patchLight({ range })}
         />
       ) : null}
@@ -203,8 +225,8 @@ export function StageLightInspector({
             precision={2}
             suffix="°"
             disabled={disabled}
-            onScrub={(next) => scrubLightField('innerConeAngleDeg', next)}
-            onScrubCancel={() => transientScrub?.cancel()}
+            onScrub={maybeScrub('innerConeAngleDeg')}
+            onScrubCancel={cancelScrub}
             onCommit={(innerConeAngleDeg) => patchLight({ innerConeAngleDeg })}
           />
           <ScrubNumberField
@@ -217,8 +239,8 @@ export function StageLightInspector({
             precision={2}
             suffix="°"
             disabled={disabled}
-            onScrub={(next) => scrubLightField('outerConeAngleDeg', next)}
-            onScrubCancel={() => transientScrub?.cancel()}
+            onScrub={maybeScrub('outerConeAngleDeg')}
+            onScrubCancel={cancelScrub}
             onCommit={(outerConeAngleDeg) => patchLight({ outerConeAngleDeg })}
           />
         </div>
@@ -260,58 +282,50 @@ export function StageLightInspector({
               </div>
 
               {light.kind === 'directional' ? (
-                <div className="space-y-1">
-                  <div className="text-[11px] text-muted-foreground">
-                    {t('lighting.shadowExtent')}
-                  </div>
-                  <ScrubNumberField
-                    ariaLabel={t('lighting.shadowExtent')}
-                    value={light.shadowExtent ?? 10}
-                    min={0.01}
-                    step={0.5}
-                    disabled={disabled}
-                    onCommit={(shadowExtent) => patchLight({ shadowExtent })}
-                  />
-                </div>
+                <ScrubNumberField
+                  label={t('lighting.shadowExtent')}
+                  ariaLabel={t('lighting.shadowExtent')}
+                  value={light.shadowExtent ?? 10}
+                  min={0.01}
+                  step={0.5}
+                  disabled={disabled}
+                  onScrub={maybeScrub('shadowExtent')}
+                  onScrubCancel={cancelScrub}
+                  onCommit={(shadowExtent) => patchLight({ shadowExtent })}
+                />
               ) : null}
 
-              <div className={light.kind === 'directional' ? 'grid grid-cols-2 gap-1.5' : ''}>
-                <div className="space-y-1">
-                  <div className="text-[11px] text-muted-foreground">
-                    {t('lighting.shadowNear')}
-                  </div>
-                  <ScrubNumberField
-                    ariaLabel={t('lighting.shadowNear')}
-                    value={shadowNear}
-                    min={0.001}
-                    max={
-                      light.kind === 'directional'
-                        ? Math.max(0.002, (light.shadowFar ?? 40) - 0.01)
-                        : light.castShadows
-                          ? Math.max(0.002, spotRange - 0.01)
-                          : undefined
-                    }
-                    step={0.05}
-                    disabled={disabled}
-                    onCommit={(nextNear) => patchLight({ shadowNear: nextNear })}
-                  />
-                </div>
-                {light.kind === 'directional' ? (
-                  <div className="space-y-1">
-                    <div className="text-[11px] text-muted-foreground">
-                      {t('lighting.shadowFar')}
-                    </div>
-                    <ScrubNumberField
-                      ariaLabel={t('lighting.shadowFar')}
-                      value={light.shadowFar ?? 40}
-                      min={shadowNear + 0.01}
-                      step={1}
-                      disabled={disabled}
-                      onCommit={(shadowFar) => patchLight({ shadowFar })}
-                    />
-                  </div>
-                ) : null}
-              </div>
+              <ScrubNumberField
+                label={t('lighting.shadowNear')}
+                ariaLabel={t('lighting.shadowNear')}
+                value={shadowNear}
+                min={0.001}
+                max={
+                  light.kind === 'directional'
+                    ? Math.max(0.002, (light.shadowFar ?? 40) - 0.01)
+                    : light.castShadows
+                      ? Math.max(0.002, spotRange - 0.01)
+                      : undefined
+                }
+                step={0.05}
+                disabled={disabled}
+                onScrub={maybeScrub('shadowNear')}
+                onScrubCancel={cancelScrub}
+                onCommit={(nextNear) => patchLight({ shadowNear: nextNear })}
+              />
+              {light.kind === 'directional' ? (
+                <ScrubNumberField
+                  label={t('lighting.shadowFar')}
+                  ariaLabel={t('lighting.shadowFar')}
+                  value={light.shadowFar ?? 40}
+                  min={shadowNear + 0.01}
+                  step={1}
+                  disabled={disabled}
+                  onScrub={maybeScrub('shadowFar')}
+                  onScrubCancel={cancelScrub}
+                  onCommit={(shadowFar) => patchLight({ shadowFar })}
+                />
+              ) : null}
 
               <label className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-muted-foreground">
@@ -336,36 +350,30 @@ export function StageLightInspector({
                 </select>
               </label>
 
-              <div className="grid grid-cols-2 gap-1.5">
-                <div className="space-y-1">
-                  <div className="text-[11px] text-muted-foreground">
-                    {t('lighting.shadowBias')}
-                  </div>
-                  <ScrubNumberField
-                    ariaLabel={t('lighting.shadowBias')}
-                    value={light.shadowBias ?? 0.001}
-                    min={0}
-                    step={0.0005}
-                    precision={5}
-                    disabled={disabled}
-                    onCommit={(shadowBias) => patchLight({ shadowBias })}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[11px] text-muted-foreground">
-                    {t('lighting.shadowNormalBias')}
-                  </div>
-                  <ScrubNumberField
-                    ariaLabel={t('lighting.shadowNormalBias')}
-                    value={light.shadowNormalBias ?? 0.02}
-                    min={0}
-                    step={0.005}
-                    precision={4}
-                    disabled={disabled}
-                    onCommit={(shadowNormalBias) => patchLight({ shadowNormalBias })}
-                  />
-                </div>
-              </div>
+              <ScrubNumberField
+                label={t('lighting.shadowBias')}
+                ariaLabel={t('lighting.shadowBias')}
+                value={light.shadowBias ?? 0.001}
+                min={0}
+                step={0.0005}
+                precision={5}
+                disabled={disabled}
+                onScrub={maybeScrub('shadowBias')}
+                onScrubCancel={cancelScrub}
+                onCommit={(shadowBias) => patchLight({ shadowBias })}
+              />
+              <ScrubNumberField
+                label={t('lighting.shadowNormalBias')}
+                ariaLabel={t('lighting.shadowNormalBias')}
+                value={light.shadowNormalBias ?? 0.02}
+                min={0}
+                step={0.005}
+                precision={4}
+                disabled={disabled}
+                onScrub={maybeScrub('shadowNormalBias')}
+                onScrubCancel={cancelScrub}
+                onCommit={(shadowNormalBias) => patchLight({ shadowNormalBias })}
+              />
             </div>
           ) : null}
         </div>

@@ -79,28 +79,24 @@ export function StageCanvasLayoutInspector({
         </select>
       </label>
 
-      <div className="space-y-1">
-        <div className="text-[11px] text-muted-foreground">
-          {t('stageInspector.canvasLayout.order')}
-        </div>
-        <ScrubNumberField
-          ariaLabel={t('stageInspector.canvasLayout.order')}
-          value={canvasLayout.order ?? 0}
-          min={-2147483648}
-          max={2147483647}
-          step={1}
-          precision={0}
-          disabled={disabled}
-          onCommit={(order) => {
-            const intOrder = Math.trunc(order);
-            if (intOrder === 0) {
-              const { order: _old, ...rest } = canvasLayout;
-              return onCommit(rest);
-            }
-            return onCommit({ ...canvasLayout, order: intOrder });
-          }}
-        />
-      </div>
+      <ScrubNumberField
+        label={t('stageInspector.canvasLayout.order')}
+        ariaLabel={t('stageInspector.canvasLayout.order')}
+        value={canvasLayout.order ?? 0}
+        min={-2147483648}
+        max={2147483647}
+        step={1}
+        precision={0}
+        disabled={disabled}
+        onCommit={(order) => {
+          const intOrder = Math.trunc(order);
+          if (intOrder === 0) {
+            const { order: _old, ...rest } = canvasLayout;
+            return onCommit(rest);
+          }
+          return onCommit({ ...canvasLayout, order: intOrder });
+        }}
+      />
 
       {project ? (
         <div className="space-y-1.5">

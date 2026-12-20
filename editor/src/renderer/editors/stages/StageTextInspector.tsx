@@ -4,7 +4,7 @@ import {
   stageTextSchema,
   type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
-import { Input } from '@/components/ui/input';
+import { ScrubNumberField } from './inspector/ScrubNumberField';
 import {
   Select,
   SelectContent,
@@ -84,9 +84,9 @@ export function StageTextInspector({
     .sort();
   const styles = Object.keys(project.typography?.styles ?? {});
   const numericFields = [
-    ['reveal', 1, 0, 1],
-    ['revealFeatherGlyphs', 1, 0, undefined],
-    ['pixelsPerMeter', 100, 0, undefined],
+    ['reveal', 1, 0, 1, 0.05],
+    ['revealFeatherGlyphs', 1, 0, undefined, 0.5],
+    ['pixelsPerMeter', 100, 0.001, undefined, 5],
   ] as const;
   return (
     <div className="space-y-2 text-xs" aria-label={t('stageTextInspector.title')}>
@@ -196,26 +196,21 @@ export function StageTextInspector({
         />
       </div>
       <div className="space-y-1.5">
-        {numericFields.map(([field, fallback, min, max]) => (
-          <label key={field} className="block space-y-1">
-            <span className="block text-[11px] text-muted-foreground">
-              {t(`stageTextInspector.${field}`)}
-            </span>
-            <Input
-              key={text[field]}
-              type="number"
-              min={min}
-              max={max}
-              step="any"
-              disabled={disabled}
-              className="h-6 font-mono text-xs"
-              defaultValue={text[field] ?? fallback}
-              onBlur={(event) => {
-                const value = event.currentTarget.valueAsNumber;
-                if (value !== (text[field] ?? fallback)) change({ [field]: value });
-              }}
-            />
-          </label>
+        {numericFields.map(([field, fallback, min, max, step]) => (
+          <ScrubNumberField
+            key={field}
+            label={t(`stageTextInspector.${field}`)}
+            ariaLabel={t(`stageTextInspector.${field}`)}
+            value={text[field] ?? fallback}
+            min={min}
+            max={max}
+            step={step}
+            disabled={disabled}
+            onReject={() => onError(t('stageTextInspector.invalid'))}
+            onCommit={(value) => {
+              if (value !== (text[field] ?? fallback)) change({ [field]: value });
+            }}
+          />
         ))}
       </div>
       <div className="space-y-1">
@@ -224,24 +219,20 @@ export function StageTextInspector({
         </span>
         <div className="grid grid-cols-2 gap-1.5">
           {(['x', 'y', 'width', 'height'] as const).map((field) => (
-            <label key={field} className="block space-y-0.5">
-              <span className="block text-[10px] text-muted-foreground">
-                {t(`stageTextInspector.${field}`)}
-              </span>
-              <Input
-                key={text.bounds[field]}
-                type="number"
-                step="any"
-                disabled={disabled}
-                className="h-6 font-mono text-xs"
-                defaultValue={text.bounds[field]}
-                onBlur={(event) => {
-                  const value = event.currentTarget.valueAsNumber;
-                  if (value !== text.bounds[field])
-                    change({ bounds: { ...text.bounds, [field]: value } });
-                }}
-              />
-            </label>
+            <ScrubNumberField
+              key={field}
+              label={t(`stageTextInspector.${field}`)}
+              ariaLabel={t(`stageTextInspector.${field}`)}
+              value={text.bounds[field]}
+              min={field === 'width' || field === 'height' ? 0.001 : undefined}
+              step={1}
+              disabled={disabled}
+              onReject={() => onError(t('stageTextInspector.invalid'))}
+              onCommit={(value) => {
+                if (value !== text.bounds[field])
+                  change({ bounds: { ...text.bounds, [field]: value } });
+              }}
+            />
           ))}
         </div>
       </div>

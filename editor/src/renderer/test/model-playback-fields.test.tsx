@@ -206,6 +206,21 @@ it('scrubs ModelMorphWeightsFields sliders without committing until release and 
   expect(onChange).toHaveBeenCalledTimes(1);
   expect(onScrubCancel).toHaveBeenCalledTimes(2);
 
+  // Right-click mid-drag reverts local UI, suppresses contextmenu, ignores subsequent chord moves, and commits 0 times.
+  fireEvent.pointerDown(slider, { button: 0, buttons: 1 });
+  fireEvent.change(slider, { target: { value: '0.2' } });
+  expect(slider.value).toBe('0.2');
+  fireEvent.mouseDown(window, { button: 2, buttons: 3 });
+  expect(slider.value).toBe('0.8');
+  expect(onScrubCancel).toHaveBeenCalledTimes(3);
+  const contextEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  window.dispatchEvent(contextEvent);
+  expect(contextEvent.defaultPrevented).toBe(true);
+  fireEvent.change(slider, { target: { value: '0.4' } });
+  fireEvent.pointerUp(slider, { button: 0, buttons: 0 });
+  expect(slider.value).toBe('0.8');
+  expect(onChange).toHaveBeenCalledTimes(1);
+
   // Keyboard adjustment streams onScrub and commits once on keyUp.
   fireEvent.change(slider, { target: { value: '0.65' } });
   expect(onChange).toHaveBeenCalledTimes(1);
@@ -238,7 +253,8 @@ it('preserves ModelMorphWeightsFields live-mode and non-scrub NumberField caller
     />,
   );
   const numberInput = screen.getByLabelText('smile') as HTMLInputElement;
-  expect(numberInput.type).toBe('number');
+  expect(numberInput.type).toBe('text');
+  expect(numberInput.inputMode).toBe('decimal');
   fireEvent.change(numberInput, { target: { value: '0.9' } });
   fireEvent.blur(numberInput);
   expect(onNumberChange).toHaveBeenCalledWith({ smile: 0.9 });

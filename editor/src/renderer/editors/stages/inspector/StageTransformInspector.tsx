@@ -93,15 +93,46 @@ export function StageTransformInspector({
     transientScrub?.previewOps(buildTransformScrubOp(node.transform, field, value));
   };
 
-  const cancelScrub = () => {
-    transientScrub?.cancel();
+  const cancelScrub = transientScrub ? () => transientScrub.cancel() : undefined;
+
+  const scrubNodeField = (
+    field: 'bounds' | 'painterOrder' | 'zpos' | 'gridMesh',
+    value: unknown,
+  ) => {
+    if (disabled) return;
+    const current = node[field];
+    if (value === undefined) {
+      if (current === undefined) {
+        transientScrub?.cancel();
+        return;
+      }
+      transientScrub?.previewOps([{ op: 'remove', path: `/${field}` }]);
+      return;
+    }
+    transientScrub?.previewOps([
+      {
+        op: current === undefined ? 'add' : 'replace',
+        path: `/${field}`,
+        value,
+      },
+    ]);
+  };
+
+  const commitLayering = async (patch: LayeringPatch): Promise<boolean> => {
+    if (disabled) return false;
+    transientScrub?.markCommitted(true);
+    const ok = await onCommitLayering(patch);
+    if (!ok) {
+      transientScrub?.cancel();
+    }
+    return ok;
   };
 
   const commitTransformField = async <K extends keyof TransformData>(
     field: K,
     value: TransformData[K],
-  ) => {
-    if (disabled) return;
+  ): Promise<boolean> => {
+    if (disabled) return false;
     transientScrub?.markCommitted(true);
     const next: TransformData = { ...node.transform };
     if (value === undefined) {
@@ -114,6 +145,7 @@ export function StageTransformInspector({
     if (!ok) {
       transientScrub?.cancel();
     }
+    return ok;
   };
 
   const engine2dMaterials = project
@@ -135,7 +167,7 @@ export function StageTransformInspector({
           dimensions={dimensions}
           step={is2d ? 1 : 0.1}
           disabled={disabled}
-          onScrub={(next) => scrubTransformField('position', next)}
+          onScrub={transientScrub ? (next) => scrubTransformField('position', next) : undefined}
           onScrubCancel={cancelScrub}
           onCommit={(next) => commitTransformField('position', next)}
         />
@@ -152,8 +184,10 @@ export function StageTransformInspector({
               step={1}
               suffix="°"
               disabled={disabled}
-              onScrub={(z) =>
-                scrubTransformField('rotationDeg', [rotationDeg[0], rotationDeg[1], z])
+              onScrub={
+                transientScrub
+                  ? (z) => scrubTransformField('rotationDeg', [rotationDeg[0], rotationDeg[1], z])
+                  : undefined
               }
               onScrubCancel={cancelScrub}
               onCommit={(z) =>
@@ -169,7 +203,9 @@ export function StageTransformInspector({
             step={1}
             suffix="°"
             disabled={disabled}
-            onScrub={(next) => scrubTransformField('rotationDeg', next)}
+            onScrub={
+              transientScrub ? (next) => scrubTransformField('rotationDeg', next) : undefined
+            }
             onScrubCancel={cancelScrub}
             onCommit={(next) => commitTransformField('rotationDeg', next)}
           />
@@ -181,7 +217,7 @@ export function StageTransformInspector({
           dimensions={dimensions}
           step={0.05}
           disabled={disabled}
-          onScrub={(next) => scrubTransformField('scale', next)}
+          onScrub={transientScrub ? (next) => scrubTransformField('scale', next) : undefined}
           onScrubCancel={cancelScrub}
           onCommit={(next) => commitTransformField('scale', next)}
         />
@@ -192,7 +228,7 @@ export function StageTransformInspector({
           dimensions={dimensions}
           step={is2d ? 1 : 0.05}
           disabled={disabled}
-          onScrub={(next) => scrubTransformField('pivot', next)}
+          onScrub={transientScrub ? (next) => scrubTransformField('pivot', next) : undefined}
           onScrubCancel={cancelScrub}
           onCommit={(next) => commitTransformField('pivot', next)}
         />
@@ -265,7 +301,13 @@ export function StageTransformInspector({
                   value={activeBounds.x}
                   step={1}
                   disabled={disabled}
-                  onCommit={(x) => onCommitLayering({ bounds: { ...activeBounds, x } })}
+                  onScrub={
+                    transientScrub
+                      ? (x) => scrubNodeField('bounds', { ...activeBounds, x })
+                      : undefined
+                  }
+                  onScrubCancel={cancelScrub}
+                  onCommit={(x) => commitLayering({ bounds: { ...activeBounds, x } })}
                 />
                 <ScrubNumberField
                   label="Y"
@@ -273,7 +315,13 @@ export function StageTransformInspector({
                   value={activeBounds.y}
                   step={1}
                   disabled={disabled}
-                  onCommit={(y) => onCommitLayering({ bounds: { ...activeBounds, y } })}
+                  onScrub={
+                    transientScrub
+                      ? (y) => scrubNodeField('bounds', { ...activeBounds, y })
+                      : undefined
+                  }
+                  onScrubCancel={cancelScrub}
+                  onCommit={(y) => commitLayering({ bounds: { ...activeBounds, y } })}
                 />
                 <ScrubNumberField
                   label="W"
@@ -282,7 +330,13 @@ export function StageTransformInspector({
                   min={0.001}
                   step={1}
                   disabled={disabled}
-                  onCommit={(width) => onCommitLayering({ bounds: { ...activeBounds, width } })}
+                  onScrub={
+                    transientScrub
+                      ? (width) => scrubNodeField('bounds', { ...activeBounds, width })
+                      : undefined
+                  }
+                  onScrubCancel={cancelScrub}
+                  onCommit={(width) => commitLayering({ bounds: { ...activeBounds, width } })}
                 />
                 <ScrubNumberField
                   label="H"
@@ -291,7 +345,13 @@ export function StageTransformInspector({
                   min={0.001}
                   step={1}
                   disabled={disabled}
-                  onCommit={(height) => onCommitLayering({ bounds: { ...activeBounds, height } })}
+                  onScrub={
+                    transientScrub
+                      ? (height) => scrubNodeField('bounds', { ...activeBounds, height })
+                      : undefined
+                  }
+                  onScrubCancel={cancelScrub}
+                  onCommit={(height) => commitLayering({ bounds: { ...activeBounds, height } })}
                 />
               </div>
             ) : null}
@@ -324,40 +384,44 @@ export function StageTransformInspector({
             </select>
           </label>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            <div className="space-y-1">
-              <div className="text-[11px] text-muted-foreground">
-                {t('stageInspector.layering2d.painterOrder')}
-              </div>
-              <ScrubNumberField
-                ariaLabel={t('stageInspector.layering2d.painterOrder')}
-                value={node.painterOrder ?? 0}
-                min={-2147483648}
-                max={2147483647}
-                step={1}
-                precision={0}
-                disabled={disabled}
-                onCommit={(painterOrder) =>
-                  onCommitLayering({
-                    painterOrder:
-                      Math.trunc(painterOrder) === 0 ? undefined : Math.trunc(painterOrder),
-                  })
-                }
-              />
-            </div>
-            <div className="space-y-1">
-              <div className="text-[11px] text-muted-foreground">
-                {t('stageInspector.layering2d.zpos')}
-              </div>
-              <ScrubNumberField
-                ariaLabel={t('stageInspector.layering2d.zpos')}
-                value={node.zpos ?? 0}
-                step={0.1}
-                disabled={disabled}
-                onCommit={(zpos) => onCommitLayering({ zpos: zpos === 0 ? undefined : zpos })}
-              />
-            </div>
-          </div>
+          <ScrubNumberField
+            label={t('stageInspector.layering2d.painterOrder')}
+            ariaLabel={t('stageInspector.layering2d.painterOrder')}
+            value={node.painterOrder ?? 0}
+            min={-2147483648}
+            max={2147483647}
+            step={1}
+            precision={0}
+            disabled={disabled}
+            onScrub={
+              transientScrub
+                ? (painterOrder) => {
+                    const intOrder = Math.trunc(painterOrder);
+                    scrubNodeField('painterOrder', intOrder === 0 ? undefined : intOrder);
+                  }
+                : undefined
+            }
+            onScrubCancel={cancelScrub}
+            onCommit={(painterOrder) =>
+              commitLayering({
+                painterOrder: Math.trunc(painterOrder) === 0 ? undefined : Math.trunc(painterOrder),
+              })
+            }
+          />
+          <ScrubNumberField
+            label={t('stageInspector.layering2d.zpos')}
+            ariaLabel={t('stageInspector.layering2d.zpos')}
+            value={node.zpos ?? 0}
+            step={0.1}
+            disabled={disabled}
+            onScrub={
+              transientScrub
+                ? (zpos) => scrubNodeField('zpos', zpos === 0 ? undefined : zpos)
+                : undefined
+            }
+            onScrubCancel={cancelScrub}
+            onCommit={(zpos) => commitLayering({ zpos: zpos === 0 ? undefined : zpos })}
+          />
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] text-muted-foreground">
@@ -437,8 +501,18 @@ export function StageTransformInspector({
                       step={1}
                       precision={0}
                       disabled={disabled}
+                      onScrub={
+                        transientScrub
+                          ? (columns) =>
+                              scrubNodeField('gridMesh', {
+                                ...node.gridMesh!,
+                                columns: Math.max(1, Math.trunc(columns)),
+                              })
+                          : undefined
+                      }
+                      onScrubCancel={cancelScrub}
                       onCommit={(columns) =>
-                        onCommitLayering({
+                        commitLayering({
                           gridMesh: {
                             ...node.gridMesh!,
                             columns: Math.max(1, Math.trunc(columns)),
@@ -455,8 +529,18 @@ export function StageTransformInspector({
                       step={1}
                       precision={0}
                       disabled={disabled}
+                      onScrub={
+                        transientScrub
+                          ? (rows) =>
+                              scrubNodeField('gridMesh', {
+                                ...node.gridMesh!,
+                                rows: Math.max(1, Math.trunc(rows)),
+                              })
+                          : undefined
+                      }
+                      onScrubCancel={cancelScrub}
                       onCommit={(rows) =>
-                        onCommitLayering({
+                        commitLayering({
                           gridMesh: { ...node.gridMesh!, rows: Math.max(1, Math.trunc(rows)) },
                         })
                       }

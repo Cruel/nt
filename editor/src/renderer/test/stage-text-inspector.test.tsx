@@ -33,7 +33,7 @@ describe('Stage Text inspector', () => {
     expect(screen.getByRole('combobox', { name: 'Chave da mensagem' })).toHaveTextContent(
       'missing.message (ausente)',
     );
-    const reveal = screen.getByRole('spinbutton', { name: 'Revelação' });
+    const reveal = screen.getByLabelText('Revelação');
     fireEvent.change(reveal, { target: { value: '2' } });
     fireEvent.blur(reveal);
     expect(onError).toHaveBeenCalledWith('Anexo de texto inválido.');
