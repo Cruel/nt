@@ -151,8 +151,6 @@ export async function prepareOpaqueVideoMotion(
     .update('\0')
     .update(
       JSON.stringify({
-        animationId: request.animationId,
-        motionId: request.motionId,
         canvas: request.canvas,
         sourceRange: request.sourceRange ?? null,
         sampling,

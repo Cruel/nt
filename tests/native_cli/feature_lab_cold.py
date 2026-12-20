@@ -241,8 +241,11 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
 
     # Kill real CLI processes during costly preparation, after generation
     # staging, and after ZIP staging. Neither output may be half-published.
+    # Clear verified media entries so the rebuild actually starts an active encode.
     old_pointer = (cache_root / "current").read_text()
     partials = package_cold_project / ".noveltea/build/prepared-media"
+    if partials.exists():
+        shutil.rmtree(partials)
     interrupt_at(None, lambda: any(partials.glob("*.partial-*")), force=True)
     assert (cache_root / "current").read_text() == old_pointer
     existing_manifests = set((cache_root / "generations").glob("*/manifest.json"))

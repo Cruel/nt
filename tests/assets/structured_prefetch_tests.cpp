@@ -791,7 +791,8 @@ core::LoadedCompiledPackage video_animation_collector_package()
     REQUIRE(project);
     auto manifest_json = package_manifest_for(project.value());
     constexpr std::string_view video_path =
-        "assets/.prepared-media/video-loop/idle/aaaaaaaaaaaaaaaa/opaque.webm";
+        "assets/.prepared-media/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
+        "opaque.webm";
     manifest_json["entries"].push_back(
         jsoncons::json::object({{"path", video_path}, {"size", 10}}));
     auto manifest = core::decode_runtime_package_manifest(manifest_json);
@@ -1606,7 +1607,8 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
     constexpr std::string_view frame_a =
-        "project:/assets/.prepared-media/video-loop/idle/aaaaaaaaaaaaaaaa/opaque.webm";
+        "project:/assets/.prepared-media/"
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/opaque.webm";
     REQUIRE(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
         return request.path == frame_a && request.video_sample &&
                request.video_sample->time_ms == 25.0;

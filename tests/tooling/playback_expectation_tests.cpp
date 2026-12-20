@@ -1463,7 +1463,7 @@ TEST_CASE("package export certifies prepared video through the normal media inve
                           {"kind", "video"},
                           {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video"}})},
                           {"markers", jsoncons::json::array()}})})}})});
-    const std::string browser = "assets/.prepared-media/video/opaque.webm";
+    const std::string browser = "assets/.prepared-media/" + std::string(64, 'a') + "/opaque.webm";
     const jsoncons::json media = jsoncons::json::object(
         {{"schema", "noveltea.private.prepared-media"},
          {"version", 1},

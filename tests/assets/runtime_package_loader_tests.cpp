@@ -335,7 +335,8 @@ TEST_CASE("loose compiled Project admits prepared video motions for Play")
                    {"sourceRange", jsoncons::json::object({{"startMs", 100}, {"endMs", 1100}})},
                    {"markers", jsoncons::json::array()}})})}}),
     });
-    const auto media_path = "assets/.prepared-media/video-animation/idle/a/opaque.webm";
+    const std::string media_path =
+        "assets/.prepared-media/" + std::string(64, 'a') + "/opaque.webm";
     jsoncons::json catalog = jsoncons::json::object({
         {"schema", "noveltea.private.prepared-media"},
         {"version", 1},

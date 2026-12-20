@@ -51,6 +51,10 @@ struct WorkingRuntimePhysicalInputs {
     std::function<std::string(const std::string&, const std::string&, std::string_view)>
         pin_source{};
     WorkingRuntimeModelCache* models = nullptr;
+    // Content-addressed prepared video encodes are verified by source bytes and
+    // effective encode recipe. Editor Play may share the Project's disposable
+    // prepared-media cache while keeping all other working outputs isolated.
+    bool share_verified_media_cache = false;
 };
 
 // Physical preparation is deliberately separate from pure artifact assembly.

@@ -482,11 +482,21 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
             add_assembly_error(diagnostics, "runtime_package.invalid_prepared_video_motion",
                                "Prepared media must match a semantic video Animation motion.",
                                "/prepared_media/motions/" + std::to_string(index));
+        const bool valid_hash =
+            prepared.content_hash.size() == 64 &&
+            std::all_of(prepared.content_hash.begin(), prepared.content_hash.end(), [](char ch) {
+                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+            });
+        const auto expected_video_path =
+            valid_hash ? ("assets/.prepared-media/" + prepared.content_hash + "/opaque.webm")
+                       : std::string{};
+        const auto expected_alpha_path =
+            valid_hash ? ("assets/.prepared-media/" + prepared.content_hash + "/alpha.webp")
+                       : std::string{};
         if (prepared.browser_video) {
             const auto& browser = *prepared.browser_video;
-            if (!ProjectPackageWriter::is_allowed_package_path(browser.path) ||
-                !browser.path.starts_with("assets/.prepared-media/") ||
-                !browser.path.ends_with(".webm") || !declared.contains(browser.path) ||
+            if (!valid_hash || !ProjectPackageWriter::is_allowed_package_path(browser.path) ||
+                browser.path != expected_video_path || !declared.contains(browser.path) ||
                 animation == project.animations().end() ||
                 browser.width != animation->canvas.width ||
                 browser.height != animation->canvas.height)
@@ -497,15 +507,11 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
         }
         if (prepared.alpha_webp) {
             const auto& alpha = prepared.alpha_webp->path;
-            const bool safe = ProjectPackageWriter::is_allowed_package_path(alpha) &&
-                              alpha.starts_with("assets/.prepared-media/") &&
-                              alpha.ends_with("/alpha.webp");
-            const bool colocated =
-                prepared.browser_video && prepared.browser_video->path.ends_with("/opaque.webm") &&
-                alpha ==
-                    prepared.browser_video->path.substr(0, prepared.browser_video->path.size() -
-                                                               std::string("opaque.webm").size()) +
-                        "alpha.webp";
+            const bool safe = valid_hash && ProjectPackageWriter::is_allowed_package_path(alpha) &&
+                              alpha == expected_alpha_path;
+            const bool colocated = prepared.browser_video &&
+                                   prepared.browser_video->path == expected_video_path &&
+                                   alpha == expected_alpha_path;
             if (!safe || !declared.contains(alpha) || !colocated)
                 add_assembly_error(
                     diagnostics, "runtime_package.invalid_video_alpha",
@@ -525,9 +531,8 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
             const auto& frame = prepared.frames[frame_index];
             const auto frame_path = "/prepared_media/motions/" + std::to_string(index) +
                                     "/frames/" + std::to_string(frame_index);
-            if (!ProjectPackageWriter::is_allowed_package_path(frame.path) ||
-                !frame.path.starts_with("assets/.prepared-media/") ||
-                !frame.path.ends_with(".webm") || !declared.contains(frame.path))
+            if (!valid_hash || !ProjectPackageWriter::is_allowed_package_path(frame.path) ||
+                frame.path != expected_video_path || !declared.contains(frame.path))
                 add_assembly_error(
                     diagnostics, "runtime_package.invalid_prepared_video_frame",
                     "Prepared video stream is missing or outside the private media namespace.",

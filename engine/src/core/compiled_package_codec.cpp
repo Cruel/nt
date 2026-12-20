@@ -677,10 +677,11 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                               pointer + "/representation");
             auto hash = hash_value ? decoder.string(*hash_value, pointer + "/contentHash", true)
                                    : std::nullopt;
-            if (hash && (hash->size() != 64 || !std::all_of(hash->begin(), hash->end(), [](char c) {
-                             return std::isdigit(static_cast<unsigned char>(c)) ||
-                                    (c >= 'a' && c <= 'f');
-                         })))
+            const bool valid_hash =
+                hash && hash->size() == 64 && std::all_of(hash->begin(), hash->end(), [](char c) {
+                    return std::isdigit(static_cast<unsigned char>(c)) || (c >= 'a' && c <= 'f');
+                });
+            if (hash && !valid_hash)
                 decoder.error("invalid_hash",
                               "Prepared media content hash must be lowercase SHA-256 hex.",
                               pointer + "/contentHash");
@@ -700,11 +701,17 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                 auto height = height_value ? decoder.integer<std::uint16_t>(*height_value,
                                                                             bp + "/height", true)
                                            : std::nullopt;
-                if (path &&
-                    (!ProjectPackageWriter::is_allowed_package_path(*path) ||
-                     !path->starts_with("assets/.prepared-media/") || !path->ends_with(".webm")))
-                    decoder.error("invalid_path", "Browser video must be private WebM media.",
-                                  bp + "/path");
+                const auto expected_video_path =
+                    valid_hash ? ("assets/.prepared-media/" + *hash + "/opaque.webm")
+                               : std::string{};
+                if (path && (!ProjectPackageWriter::is_allowed_package_path(*path) ||
+                             (valid_hash ? *path != expected_video_path
+                                         : (!path->starts_with("assets/.prepared-media/") ||
+                                            !path->ends_with("/opaque.webm")))))
+                    decoder.error(
+                        "invalid_path",
+                        "Browser video path must match the content-addressed private WebM layout.",
+                        bp + "/path");
                 if (width && height && (*width > 10000 || *height > 10000))
                     decoder.error("out_of_range",
                                   "Browser video dimensions exceed preparation limits.", bp);
@@ -721,10 +728,16 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                     const auto* path_value = decoder.required(*alpha, "path", ap);
                     auto path =
                         path_value ? decoder.string(*path_value, ap + "/path", true) : std::nullopt;
+                    const auto expected_alpha_path =
+                        valid_hash ? ("assets/.prepared-media/" + *hash + "/alpha.webp")
+                                   : std::string{};
                     if (path && (!ProjectPackageWriter::is_allowed_package_path(*path) ||
-                                 !path->starts_with("assets/.prepared-media/") ||
-                                 !path->ends_with("/alpha.webp")))
-                        decoder.error("invalid_path", "Video alpha must be a private WebP sidecar.",
+                                 (valid_hash ? *path != expected_alpha_path
+                                             : (!path->starts_with("assets/.prepared-media/") ||
+                                                !path->ends_with("/alpha.webp")))))
+                        decoder.error("invalid_path",
+                                      "Video alpha path must match the content-addressed private "
+                                      "WebP sidecar layout.",
                                       ap + "/path");
                     if (path)
                         alpha_webp = PreparedVideoAlpha{std::move(*path)};

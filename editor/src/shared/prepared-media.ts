@@ -76,6 +76,14 @@ export const opaqueVideoPreparationResultSchema = strict({
   }).optional(),
 });
 
+export function preparedVideoPackagePath(contentHash: string): string {
+  return `assets/.prepared-media/${contentHash}/opaque.webm`;
+}
+
+export function preparedVideoAlphaPackagePath(contentHash: string): string {
+  return `assets/.prepared-media/${contentHash}/alpha.webp`;
+}
+
 export const preparedMediaManifestSchema = strict({
   schema: z.literal(PREPARED_MEDIA_SCHEMA),
   version: z.literal(PREPARED_MEDIA_VERSION),
@@ -92,16 +100,25 @@ export const preparedMediaManifestSchema = strict({
       }),
       frames: z.array(strict({ durationMs: z.number().int().positive() })).min(1),
       alphaWebp: strict({ path: z.string().min(1) }).optional(),
+    }).superRefine((motion, ctx) => {
+      if (motion.browserVideo.path !== preparedVideoPackagePath(motion.contentHash)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['browserVideo', 'path'],
+          message: 'Browser video path must match the content-addressed private WebM layout.',
+        });
+      }
+      if (
+        motion.alphaWebp &&
+        motion.alphaWebp.path !== preparedVideoAlphaPackagePath(motion.contentHash)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['alphaWebp', 'path'],
+          message: 'Video alpha path must match the content-addressed private WebP sidecar layout.',
+        });
+      }
     }),
   ),
 });
 export type PreparedMediaManifest = z.infer<typeof preparedMediaManifestSchema>;
-
-export function preparedVideoPackagePath(
-  animationId: string,
-  motionId: string,
-  contentHash: string,
-): string {
-  const segment = (value: string) => value.replace(/[^a-zA-Z0-9._-]+/gu, '-');
-  return `assets/.prepared-media/${segment(animationId)}/${segment(motionId)}/${contentHash.slice(0, 16)}/opaque.webm`;
-}

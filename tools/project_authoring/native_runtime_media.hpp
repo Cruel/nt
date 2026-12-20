@@ -31,10 +31,17 @@ focused_media_work_directory(const std::filesystem::path& cache_root,
 
 // Prepare the private runtime representation of semantic video Animation
 // motions. Failure is an exception; the caller discards the candidate artifact.
+// When cache_root is empty, verified media caches under root. When
+// read_cache_root is supplied and differs from cache_root, verified hits may be
+// reused read-only from read_cache_root while misses publish only into cache_root.
+// When focused_private_root is non-empty, staging occurs inside the supervisor's
+// focused media work directory.
 void prepare_native_runtime_media(jsoncons::json& artifact, const jsoncons::json& project,
                                   const jsoncons::json& source_revisions,
                                   const std::filesystem::path& root,
                                   const std::function<bool()>& cancelled,
-                                  const std::filesystem::path& cache_root = {});
+                                  const std::filesystem::path& cache_root = {},
+                                  const std::filesystem::path& read_cache_root = {},
+                                  const std::filesystem::path& focused_private_root = {});
 
 } // namespace noveltea::cli

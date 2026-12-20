@@ -1102,8 +1102,12 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         if (stopped())
             return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalMediaMicros);
+        const fs::path media_cache_root =
+            working ? (working->share_verified_media_cache ? root : output_root) : root;
+        const fs::path media_read_cache_root =
+            (working && !working->share_verified_media_cache) ? root : fs::path{};
         prepare_native_runtime_media(artifact, admitted.at("project"), revisions, root, cancelled,
-                                     working ? output_root : fs::path{});
+                                     media_cache_root, media_read_cache_root);
         if (stopped())
             return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalFileProofMicros);

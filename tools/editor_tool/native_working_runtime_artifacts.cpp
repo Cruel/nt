@@ -428,7 +428,9 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         // private copy, not just matching an XXH admission identity.
         std::map<std::string, std::shared_ptr<Content>> source_pins;
         const cli::WorkingRuntimePhysicalInputs physical{
-            budget.root, inputs.overlays, inputs.deletions,
+            budget.root,
+            inputs.overlays,
+            inputs.deletions,
             [&](const std::string& relative, const std::string& revision, std::string_view bytes) {
                 if (const auto found = source_pins_.find(relative);
                     found != source_pins_.end() && found->second.revision == revision) {
@@ -445,7 +447,8 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                 source_pins_.insert_or_assign(relative, SourcePin{revision, hash, pinned});
                 return hash;
             },
-            &models_};
+            &models_,
+            true};
         timer.next(RuntimePreparationMetric::runtimeArtifactPhysicalMicros);
         auto prepared = cli::prepare_native_runtime_physical(
             assembled.at("artifact"), admitted, runtime_path_to_utf8(inputs.project_root), stopped,

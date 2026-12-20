@@ -127,8 +127,10 @@ Opaque-video runtime-artifact preparation preserves the creator Video Asset and 
 semantic frame metadata and opaque VP9/WebM through the pinned authoring FFmpeg. Embedded audio is
 omitted and yields an authoring warning because generic Animation is visual-only. Native players use
 libwebm plus persistent hardware-preferred/libvpx fallback decoding of that same prepared WebM;
-browser preview retains browser decoding. The prepared-media package stores one encoded WebM per
-motion plus semantic sample durations, without intermediate PNGs or a raster fallback.
+browser preview retains browser decoding. The prepared-media package deduplicates identical encodes
+under `assets/.prepared-media/<contentHash>/opaque.webm` (and optional colocated `alpha.webp`) and
+maps each video motion to its shared stream plus semantic sample durations in
+`assets/.prepared-media/manifest.json`, without intermediate PNGs or a raster fallback.
 Native YUV upload/conversion and sample residency use the existing typed transactions and
 asynchronous requests; see `docs/assets/NATIVE_VIDEO.md`. Ordinary publication and causal finite named-motion startup require only the selected
 initial sample (including the operation's initial marker) and Material closure, not every video

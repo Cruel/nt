@@ -414,15 +414,18 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
         files.push_back({path, 0, std::nullopt});
     }
 
+    std::set<std::string> prepared_media_paths;
+    const auto add_prepared_media = [&](const std::string& path) {
+        if (!prepared_media_paths.insert(path).second)
+            return;
+        entries.push_back(Json::object({{"path", path}, {"size", 0}}));
+        files.push_back({path, 0, std::nullopt});
+    };
     for (const auto& motion : prepared_media.motions) {
-        if (motion.browser_video) {
-            entries.push_back(Json::object({{"path", motion.browser_video->path}, {"size", 0}}));
-            files.push_back({motion.browser_video->path, 0, std::nullopt});
-        }
-        if (motion.alpha_webp) {
-            entries.push_back(Json::object({{"path", motion.alpha_webp->path}, {"size", 0}}));
-            files.push_back({motion.alpha_webp->path, 0, std::nullopt});
-        }
+        if (motion.browser_video)
+            add_prepared_media(motion.browser_video->path);
+        if (motion.alpha_webp)
+            add_prepared_media(motion.alpha_webp->path);
     }
 
     Json manifest = Json::object({

@@ -14,7 +14,12 @@ import {
   probeOpaqueVideoTimeline,
   runVideoMediaToolProcess,
 } from '../../test-support/media-qualification/opaque-video-preparation-service';
-import { opaqueVideoPreparationResultSchema } from '../../shared/prepared-media';
+import {
+  opaqueVideoPreparationResultSchema,
+  preparedMediaManifestSchema,
+  preparedVideoAlphaPackagePath,
+  preparedVideoPackagePath,
+} from '../../shared/prepared-media';
 import { targetFpsDuplicatesSource } from '../../shared/video-fps-duplicates';
 import { videoCanvasNotice } from '../../shared/native-video-playback-limits';
 import { probeProjectVideoTimeline } from '../../main/services/project-video-preparation-service';
@@ -906,5 +911,78 @@ describe('private media preparation tool', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it('enforces content-addressed prepared-media paths and deduplicated sharing', () => {
+    const hash = 'a'.repeat(64);
+    expect(preparedVideoPackagePath(hash)).toBe(`assets/.prepared-media/${hash}/opaque.webm`);
+    expect(preparedVideoAlphaPackagePath(hash)).toBe(`assets/.prepared-media/${hash}/alpha.webp`);
+
+    const shared = preparedMediaManifestSchema.parse({
+      schema: 'noveltea.private.prepared-media',
+      version: 1,
+      motions: [
+        {
+          animationId: 'anim-a',
+          motionId: 'idle',
+          representation: 'opaque-vp9-webm',
+          contentHash: hash,
+          browserVideo: { path: preparedVideoPackagePath(hash), width: 96, height: 64 },
+          alphaWebp: { path: preparedVideoAlphaPackagePath(hash) },
+          frames: [{ durationMs: 500 }],
+        },
+        {
+          animationId: 'anim-b',
+          motionId: 'copy',
+          representation: 'opaque-vp9-webm',
+          contentHash: hash,
+          browserVideo: { path: preparedVideoPackagePath(hash), width: 96, height: 64 },
+          alphaWebp: { path: preparedVideoAlphaPackagePath(hash) },
+          frames: [{ durationMs: 500 }],
+        },
+      ],
+    });
+    expect(shared.motions).toHaveLength(2);
+
+    expect(
+      preparedMediaManifestSchema.safeParse({
+        schema: 'noveltea.private.prepared-media',
+        version: 1,
+        motions: [
+          {
+            animationId: 'anim-a',
+            motionId: 'idle',
+            representation: 'opaque-vp9-webm',
+            contentHash: hash,
+            browserVideo: {
+              path: `assets/.prepared-media/anim-a/idle/${hash.slice(0, 16)}/opaque.webm`,
+              width: 96,
+              height: 64,
+            },
+            frames: [{ durationMs: 500 }],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      preparedMediaManifestSchema.safeParse({
+        schema: 'noveltea.private.prepared-media',
+        version: 1,
+        motions: [
+          {
+            animationId: 'anim-a',
+            motionId: 'idle',
+            representation: 'opaque-vp9-webm',
+            contentHash: hash,
+            browserVideo: { path: preparedVideoPackagePath(hash), width: 96, height: 64 },
+            alphaWebp: {
+              path: `assets/.prepared-media/${'b'.repeat(64)}/alpha.webp`,
+            },
+            frames: [{ durationMs: 500 }],
+          },
+        ],
+      }).success,
+    ).toBe(false);
   });
 });

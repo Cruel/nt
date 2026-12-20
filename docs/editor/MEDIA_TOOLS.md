@@ -56,13 +56,21 @@ not the Electron executable location. It returns sample timestamps and endpoint,
 not prepared runtime media. Independent media encoding/decoder qualification
 helpers are test-only (`editor/src/test-support/media-qualification/`) and
 production closure forbids them.
-It hashes the source bytes plus semantic
-preparation inputs and the pinned tool release, selects only the first video stream, disables
-audio/subtitle/data output, fits the image into the Animation logical canvas, and emits a deterministic source-timed VP9 WebM beneath `.noveltea/build/prepared-media/`,
+It hashes the verified source bytes plus effective encoding inputs (canvas, source range,
+frame sampling, representation version, and pinned tool release — excluding Animation and motion
+IDs), selects only the first video stream, disables audio/subtitle/data output, fits the image into
+the Animation logical canvas, and emits a deterministic source-timed VP9 WebM (plus optional
+lossless animated WebP alpha sidecar) beneath `.noveltea/build/prepared-media/<contentHash>/`,
 preserving source VFR samples, author-selected target rational FPS, or retained-frame VFR timing.
-Runtime-package assembly stages the encoded stream under `assets/.prepared-media/` with
-private timestamp metadata. PQ/HLG BT.2020 video is tone-mapped through zimg linear-light float
-processing before 8-bit BT.709 output; unrecognized HDR primaries/matrix are rejected.
+Focused preview, editor Play, and saved CLI export consult and populate this verified cache with
+in-process request joining (where cancelling one consumer does not terminate work still needed by
+another), per-key cross-process locking, and atomic staging publication, while isolated working
+callers reuse verified entries read-only without publishing into saved outputs.
+Runtime-package assembly deduplicates identical outputs into
+`assets/.prepared-media/<contentHash>/opaque.webm` (and colocated `alpha.webp`) with per-motion
+references and private timestamp metadata in `assets/.prepared-media/manifest.json`. PQ/HLG BT.2020
+video is tone-mapped through zimg linear-light float processing before 8-bit BT.709 output;
+unrecognized HDR primaries/matrix are rejected.
 Embedded source audio is detected only for the authoring warning; Animation remains
 visual-only. The private representation is not an authored/public schema commitment.
 

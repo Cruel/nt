@@ -46,8 +46,7 @@ def main():
         assert any(entry["packagePath"] == media_path and Path(entry["source"]).is_file()
                    for entry in artifact["fileEntries"])
     video_source = (root / "assets/video/opaque-colors.mp4").read_bytes()
-    key_data = {"animationId": "opaque-color-loop", "motionId": "colors",
-                "canvas": {"width": 96, "height": 64},
+    key_data = {"canvas": {"width": 96, "height": 64},
                 "sourceRange": {"startMs": 500, "endMs": 2500},
                 "sampling": {"mode": "source"}, "representationVersion": 5,
                 "toolRelease": "ffmpeg-r3"}
@@ -55,6 +54,9 @@ def main():
         key_data, separators=(",", ":"), ensure_ascii=False,
     ).encode()).hexdigest()
     assert manifest["motions"][0]["contentHash"] == canonical_hash
+    assert manifest["motions"][0]["browserVideo"]["path"] == (
+        f"assets/.prepared-media/{canonical_hash}/opaque.webm"
+    )
     assert "licenses/index.json" in {item["packagePath"]
                                       for item in artifact["packageOptions"]["textEntries"]}
     assert artifact["manifestPreview"]["entryCount"] > len(artifact["fileEntries"])
@@ -144,6 +146,11 @@ def main():
     assert cancelled["status"] == "cancelled" and "artifact" not in cancelled
     attempted["cancelled"] = False
     attempted["cancelAfterMs"] = 500
+    # Clear the verified media cache entry so in-flight cancellation observes an active encode.
+    cached_video = root / ".noveltea/build/prepared-media" / canonical_hash
+    if cached_video.exists():
+        import shutil
+        shutil.rmtree(cached_video)
     in_flight = invoke(["--prepare-physical-stdin"], attempted)
     assert in_flight["status"] == "cancelled" and "artifact" not in in_flight, in_flight
     del attempted["cancelAfterMs"]

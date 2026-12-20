@@ -2580,7 +2580,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
              {"diagnostics", Json::array()}});
         try {
             prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
-                                         cancelled, root);
+                                         cancelled, root, {}, private_dir);
         } catch (const MediaPreparationError& error) {
             const auto code = error.kind == MediaFailureKind::InvalidContent ? 4
                               : error.kind == MediaFailureKind::SourceDrift  ? 5
@@ -2595,6 +2595,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             warning.severity = core::ErrorSeverity::Warning;
             result.diagnostics.push_back(std::move(warning));
         }
+        std::map<std::string, std::pair<std::string, std::string>> staged_media;
         for (const auto& manifest : media.at("packageOptions").at("textEntries").array_range()) {
             const auto prepared = json_access::parse(manifest.at("text").as<std::string>()).value();
             for (const auto& motion : prepared.at("motions").array_range()) {
@@ -2617,11 +2618,21 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     const auto relative = path.lexically_relative(root);
                     if (relative.empty() || *relative.begin() == "..")
                         throw Failure(6, "Prepared media cache escaped the Project root.");
-                    const auto bytes = read_bounded(checked_path(root, relative.generic_string()),
+                    const auto relative_key = relative.generic_string();
+                    const auto expected_hash =
+                        found->at("expectedSha256").template as<std::string>();
+                    if (const auto existing = staged_media.find(relative_key);
+                        existing != staged_media.end()) {
+                        if (existing->second.first != id ||
+                            existing->second.second != expected_hash)
+                            throw Failure(6, "Conflicting shared prepared media identity.");
+                        return;
+                    }
+                    const auto bytes = read_bounded(checked_path(root, relative_key),
                                                     Limits{}.max_resource_bytes, 6);
-                    if (Json(digest(bytes)) != found->at("expectedSha256"))
+                    if (digest(bytes) != expected_hash)
                         throw Failure(6, "Prepared media cache digest mismatch.");
-                    staging.stage_resource(relative.generic_string(), bytes,
+                    staging.stage_resource(relative_key, bytes,
                                            Json::object({{"resourceId", "asset:" + id},
                                                          {"sourceKind", "prepared-media"},
                                                          {"assetId", id},
@@ -2629,6 +2640,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                          {"sampling", "linear"},
                                                          {"width", video.at("width")},
                                                          {"height", video.at("height")}}));
+                    staged_media.emplace(relative_key, std::make_pair(id, expected_hash));
                 };
                 stage_media(video, stream_id, "video");
                 if (motion.contains("alphaWebp"))

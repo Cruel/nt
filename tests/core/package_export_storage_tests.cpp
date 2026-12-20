@@ -245,3 +245,88 @@ TEST_CASE("runtime package exporter rejects compressed entries required for stre
 
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE("runtime package exporter packages one stored stream for deduplicated video motions")
+{
+    const auto root =
+        std::filesystem::temp_directory_path() / "noveltea-package-dedup-prepared-media-test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    const std::string hash(64, 'd');
+    const std::string video_path = "assets/.prepared-media/" + hash + "/opaque.webm";
+    const std::string alpha_path = "assets/.prepared-media/" + hash + "/alpha.webp";
+    const std::string video_bytes = "VP9-DEDUP-PAYLOAD";
+    const std::string alpha_bytes = "WEBP-ALPHA-PAYLOAD";
+    write_file(root / "opaque.webm", video_bytes);
+    write_file(root / "alpha.webp", alpha_bytes);
+
+    const auto motion_entry = [&](const char* animation_id, const char* motion_id) {
+        return jsoncons::json::object(
+            {{"animationId", animation_id},
+             {"motionId", motion_id},
+             {"representation", "opaque-vp9-webm"},
+             {"contentHash", hash},
+             {"browserVideo",
+              jsoncons::json::object({{"path", video_path}, {"width", 96}, {"height", 64}})},
+             {"alphaWebp", jsoncons::json::object({{"path", alpha_path}})},
+             {"frames", jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})}});
+    };
+    const jsoncons::json manifest = jsoncons::json::object(
+        {{"schema", "noveltea.private.prepared-media"},
+         {"version", 1},
+         {"motions", jsoncons::json::array(
+                         {motion_entry("anim-a", "idle"), motion_entry("anim-b", "copy")})}});
+
+    PackageExportOptions options;
+    options.project_name = "Dedup Prepared Media";
+    options.project_version = "1.0.0";
+    options.display = jsoncons::json::object();
+    options.accessibility = jsoncons::json::object();
+    options.file_entries = {
+        PackageExportFileEntry{
+            .source = root / "opaque.webm",
+            .package_path = video_path,
+            .storage = PackageExportStorage::Stored,
+            .expected_sha256 = "sha256:" + sha256_hex(std::as_bytes(std::span(video_bytes))),
+        },
+        PackageExportFileEntry{
+            .source = root / "alpha.webp",
+            .package_path = alpha_path,
+            .storage = PackageExportStorage::Stored,
+            .expected_sha256 = "sha256:" + sha256_hex(std::as_bytes(std::span(alpha_bytes))),
+        },
+    };
+    options.text_entries = {
+        PackageExportTextEntry{
+            .text = json_access::dump(manifest),
+            .package_path = "assets/.prepared-media/manifest.json",
+            .storage = PackageExportStorage::Compressed,
+        },
+    };
+
+    std::vector<std::byte> package;
+    const auto result =
+        ProjectPackageWriter::write_to_memory(jsoncons::json::object(), options, package);
+    REQUIRE(result.success);
+    CHECK(result.diagnostics.empty());
+
+    mz_zip_archive archive{};
+    REQUIRE(mz_zip_reader_init_mem(&archive, package.data(), package.size(), 0));
+    CHECK(method_for(archive, video_path.c_str()) == 0);
+    CHECK(method_for(archive, alpha_path.c_str()) == 0);
+    int video_entries = 0;
+    int alpha_entries = 0;
+    const auto total = mz_zip_reader_get_num_files(&archive);
+    for (mz_uint i = 0; i < total; ++i) {
+        mz_zip_archive_file_stat stat{};
+        REQUIRE(mz_zip_reader_file_stat(&archive, i, &stat));
+        if (video_path == stat.m_filename)
+            ++video_entries;
+        if (alpha_path == stat.m_filename)
+            ++alpha_entries;
+    }
+    CHECK(video_entries == 1);
+    CHECK(alpha_entries == 1);
+    REQUIRE(mz_zip_reader_end(&archive));
+    std::filesystem::remove_all(root);
+}

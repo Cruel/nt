@@ -2,6 +2,8 @@
 #include <noveltea/core/json_access.hpp>
 #include "native_focused_room_projection.hpp"
 #include "native_authoring_messages.hpp"
+#include "native_runtime_media.hpp"
+#include "native_runtime_physical.hpp"
 #include "pseudo_localization.hpp"
 #include "source_authority.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
@@ -9,12 +11,20 @@
 #include <noveltea/core/prepared_model_codec.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <span>
+#include <sstream>
 #include <stdexcept>
+#include <thread>
+#if !defined(_WIN32)
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace {
 namespace fs = std::filesystem;
@@ -44,11 +54,667 @@ struct Fixture {
         fs::remove_all(directory, ignored);
     }
 };
+
+#if !defined(_WIN32)
+struct ScopedEnv {
+    std::string name;
+    std::optional<std::string> previous;
+    ScopedEnv(std::string key, const std::string& value) : name(std::move(key))
+    {
+        if (const auto* old = std::getenv(name.c_str()))
+            previous = std::string(old);
+        ::setenv(name.c_str(), value.c_str(), 1);
+    }
+    ~ScopedEnv()
+    {
+        if (previous)
+            ::setenv(name.c_str(), previous->c_str(), 1);
+        else
+            ::unsetenv(name.c_str());
+    }
+};
+
+std::string read_file_bytes(const fs::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    require(bool(input), "Could not read file: " + path.string());
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+void write_file_bytes(const fs::path& path, std::string_view bytes)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    output.close();
+    require(bool(output), "Could not write file: " + path.string());
+}
+
+struct FfmpegCounts {
+    int video_encodes = 0;
+    int alpha_encodes = 0;
+    int probes = 0;
+    int versions = 0;
+};
+
+FfmpegCounts parse_ffmpeg_counts(const fs::path& log_path)
+{
+    FfmpegCounts counts;
+    if (!fs::is_regular_file(log_path))
+        return counts;
+    std::istringstream lines(read_file_bytes(log_path));
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line == "video_encode")
+            ++counts.video_encodes;
+        else if (line == "alpha_encode")
+            ++counts.alpha_encodes;
+        else if (line == "probe")
+            ++counts.probes;
+        else if (line == "version")
+            ++counts.versions;
+    }
+    return counts;
+}
+
+jsoncons::json make_empty_media_artifact()
+{
+    return jsoncons::json::object(
+        {{"fileEntries", jsoncons::json::array()},
+         {"diagnostics", jsoncons::json::array()},
+         {"packageOptions", jsoncons::json::object({{"fileEntries", jsoncons::json::array()},
+                                                    {"textEntries", jsoncons::json::array()}})},
+         {"manifestPreview", jsoncons::json::object({{"entryCount", 0}, {"assetCount", 0}})}});
+}
+
+jsoncons::json extract_prepared_manifest(const jsoncons::json& artifact)
+{
+    for (const auto& entry : artifact.at("packageOptions").at("textEntries").array_range()) {
+        if (entry.at("packagePath") == "assets/.prepared-media/manifest.json")
+            return core::json_access::parse(entry.at("text").as<std::string>()).value();
+    }
+    throw std::runtime_error("Missing assets/.prepared-media/manifest.json in prepared artifact.");
+}
+
+jsoncons::json make_video_project(const std::string& source_path,
+                                  const jsoncons::json& animations_obj)
+{
+    return jsoncons::json::object(
+        {{"assets",
+          jsoncons::json::object(
+              {{"opaque-colors",
+                jsoncons::json::object(
+                    {{"data",
+                      jsoncons::json::object(
+                          {{"kind", "video"},
+                           {"source", jsoncons::json::object({{"path", source_path}})}})}})}})},
+         {"animations", animations_obj}});
+}
+
+jsoncons::json make_animation_record(const std::string& label, int width, int height,
+                                     const jsoncons::json& motions)
+{
+    return jsoncons::json::object(
+        {{"data", jsoncons::json::object(
+                      {{"label", label},
+                       {"canvas", jsoncons::json::object({{"width", width}, {"height", height}})},
+                       {"motions", motions}})}});
+}
+
+jsoncons::json make_video_motion(const std::string& id, int start_ms, int end_ms)
+{
+    return jsoncons::json::object(
+        {{"id", id},
+         {"kind", "video"},
+         {"video",
+          jsoncons::json::object({{"$ref", jsoncons::json::object({{"id", "opaque-colors"}})}})},
+         {"sourceRange", jsoncons::json::object({{"startMs", start_ms}, {"endMs", end_ms}})}});
+}
+
+int run_prepare_video_child(const fs::path& request_file)
+{
+    const auto request = core::json_access::parse(read_file_bytes(request_file)).value();
+    const auto root = fs::path(request.at("root").as<std::string>());
+    const auto output_file = fs::path(request.at("output").as<std::string>());
+    auto artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(artifact, request.at("project"),
+                                      request.at("sourceRevisions"), root, {});
+    write_file_bytes(output_file, core::json_access::dump(artifact));
+    return 0;
+}
+
+void run_child_process(const fs::path& exe, const fs::path& req_file, pid_t& out_pid)
+{
+    const pid_t pid = ::fork();
+    require(pid >= 0, "Failed to fork cross-process prepared-media child.");
+    if (pid == 0) {
+        std::string exe_str = exe.string();
+        std::string flag = "--prepare-video-child";
+        std::string req_str = req_file.string();
+        char* child_argv[] = {exe_str.data(), flag.data(), req_str.data(), nullptr};
+        ::execv(exe_str.c_str(), child_argv);
+        ::_exit(127);
+    }
+    out_pid = pid;
+}
+
+void wait_child_success(pid_t pid, const char* label)
+{
+    int status = 0;
+    require(::waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            std::string("Cross-process prepared-media child failed: ") + label);
+}
+
+void run_ffmpeg_direct(const fs::path& ffmpeg, const std::vector<std::string>& args)
+{
+    const pid_t pid = ::fork();
+    require(pid >= 0, "Failed to fork FFmpeg fixture helper.");
+    if (pid == 0) {
+        std::vector<char*> argv;
+        std::string bin = ffmpeg.string();
+        argv.push_back(bin.data());
+        std::vector<std::string> owned = args;
+        for (auto& arg : owned)
+            argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        ::execv(bin.c_str(), argv.data());
+        ::_exit(127);
+    }
+    int status = 0;
+    require(::waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "Direct FFmpeg fixture command failed.");
+}
+
+void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::path& projects_dir)
+{
+    const auto feature_lab = projects_dir / "feature-lab";
+    const auto video_fixture = feature_lab / "assets/video/opaque-colors.mp4";
+    if (!fs::is_regular_file(video_fixture))
+        return;
+    fs::path real_ffmpeg;
+    if (const auto* env_ffmpeg = std::getenv("NOVELTEA_FFMPEG"); env_ffmpeg && *env_ffmpeg)
+        real_ffmpeg = env_ffmpeg;
+    else
+        real_ffmpeg =
+            projects_dir.parent_path().parent_path() / "build/cli/linux/tools/ffmpeg/bin/ffmpeg";
+    if (!fs::is_regular_file(real_ffmpeg)) {
+        std::cout << "Skipping shared video encode certification (pinned FFmpeg unavailable).\n";
+        return;
+    }
+
+    const auto scratch =
+        fs::temp_directory_path() /
+        ("noveltea-shared-video-cert-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct ScratchGuard {
+        fs::path path;
+        ~ScratchGuard()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } guard{scratch};
+    fs::create_directories(scratch);
+    const auto project_root = scratch / "project";
+    fs::copy(feature_lab, project_root, fs::copy_options::recursive);
+    fs::remove_all(project_root / ".noveltea");
+
+    const auto log_path = scratch / "ffmpeg-invocations.log";
+    const auto delay_file = scratch / "encode-delay-ms";
+    const auto signal_file = scratch / "encode-started";
+    const auto release_file = scratch / "encode-release";
+    const auto wrapper = scratch / "counting-ffmpeg.sh";
+    write_file_bytes(wrapper, "#!/usr/bin/env bash\n"
+                              "set -euo pipefail\n"
+                              "REAL_FFMPEG=\"" +
+                                  real_ffmpeg.string() +
+                                  "\"\n"
+                                  "LOG_PATH=\"" +
+                                  log_path.string() +
+                                  "\"\n"
+                                  "DELAY_FILE=\"" +
+                                  delay_file.string() +
+                                  "\"\n"
+                                  "SIGNAL_FILE=\"" +
+                                  signal_file.string() +
+                                  "\"\n"
+                                  "RELEASE_FILE=\"" +
+                                  release_file.string() +
+                                  "\"\n"
+                                  "kind=\"other\"\n"
+                                  "prev=\"\"\n"
+                                  "for arg in \"$@\"; do\n"
+                                  "  if [[ \"$arg\" == \"-version\" ]]; then kind=\"version\"; fi\n"
+                                  "  if [[ \"$prev\" == \"-c:v\" && \"$arg\" == \"libvpx-vp9\" ]]; "
+                                  "then kind=\"video_encode\"; fi\n"
+                                  "  if [[ \"$prev\" == \"-c:v\" && \"$arg\" == \"libwebp_anim\" "
+                                  "]]; then kind=\"alpha_encode\"; fi\n"
+                                  "  if [[ \"$prev\" == \"-f\" && \"$arg\" == \"null\" && "
+                                  "\"$kind\" == \"other\" ]]; then kind=\"probe\"; fi\n"
+                                  "  prev=\"$arg\"\n"
+                                  "done\n"
+                                  "echo \"$kind\" >> \"$LOG_PATH\"\n"
+                                  "if [[ \"$kind\" == \"video_encode\" ]]; then\n"
+                                  "  if [[ -f \"$DELAY_FILE\" ]]; then\n"
+                                  "    touch \"$SIGNAL_FILE\"\n"
+                                  "    ms=$(cat \"$DELAY_FILE\")\n"
+                                  "    if [[ \"$ms\" == \"wait\" ]]; then\n"
+                                  "      for _ in $(seq 1 100); do\n"
+                                  "        [[ -f \"$RELEASE_FILE\" ]] && break\n"
+                                  "        sleep 0.05\n"
+                                  "      done\n"
+                                  "    else\n"
+                                  "      sleep \"$ms\"\n"
+                                  "    fi\n"
+                                  "  fi\n"
+                                  "fi\n"
+                                  "exec \"$REAL_FFMPEG\" \"$@\"\n");
+    fs::permissions(wrapper, fs::perms::owner_all, fs::perm_options::replace);
+    ScopedEnv env_ffmpeg("NOVELTEA_FFMPEG", wrapper.string());
+
+    const auto reset_counts = [&]() {
+        std::error_code ignored;
+        fs::remove(log_path, ignored);
+    };
+
+    const std::string video_rel = "assets/video/opaque-colors.mp4";
+    const auto original_video_bytes = read_file_bytes(project_root / video_rel);
+    const auto original_rev = authoring::exact_source_revision(original_video_bytes);
+    jsoncons::json revisions = jsoncons::json::object({{video_rel, original_rev}});
+
+    // 1. Cold focused preview miss encodes once and populates the verified cache.
+    reset_counts();
+    std::string open_error;
+    auto session = authoring::ProjectSession::open(project_root, open_error);
+    require(bool(session),
+            "Could not open Feature Lab copy for shared video checks: " + open_error);
+    const auto anim_snapshot =
+        session->prepare_focused_working(0, "animation", "opaque-color-loop");
+    require(anim_snapshot.accepted, anim_snapshot.error);
+    const auto focused_dir_1 = scratch / "focused-1";
+    fs::create_directory(focused_dir_1);
+    cli::FocusedStageOptions anim_opts{.id = "opaque-color-loop", .request_id = "video-cold"};
+    anim_opts.subject = "animation";
+    const auto focused_1 =
+        cli::prepare_focused_stage(anim_snapshot, project_root, focused_dir_1, anim_opts);
+    require(focused_1.prepared.has_value(), "Cold focused Animation video preparation failed.");
+    const auto cold_counts = parse_ffmpeg_counts(log_path);
+    require(cold_counts.video_encodes == 1 && cold_counts.probes >= 2,
+            "Cold focused preview must run exactly 1 full video encode separately from probes.");
+
+    // 2. Saved export & identical motions with different Animation/Motion IDs reuse the warm cache
+    //    with 0 encodes and 0 probes, and deduplicate fileEntries / packageOptions.fileEntries.
+    reset_counts();
+    const auto shared_project = make_video_project(
+        video_rel,
+        jsoncons::json::object(
+            {{"opaque-color-loop",
+              make_animation_record(
+                  "Original Label", 96, 64,
+                  jsoncons::json::array({make_video_motion("colors", 500, 2500),
+                                         make_video_motion("colors-dup", 500, 2500)}))},
+             {"other-animation", make_animation_record("Second Animation", 96, 64,
+                                                       jsoncons::json::array({make_video_motion(
+                                                           "alt-motion", 500, 2500)}))}}));
+    auto saved_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(saved_artifact, shared_project, revisions, project_root, {});
+    const auto dedup_counts = parse_ffmpeg_counts(log_path);
+    require(dedup_counts.video_encodes == 0 && dedup_counts.probes == 0 &&
+                dedup_counts.versions == 0,
+            "Identical motions and saved export must reuse verified focused cache with 0 FFmpeg "
+            "invocations.");
+    const auto dedup_manifest = extract_prepared_manifest(saved_artifact);
+    require(dedup_manifest.at("motions").size() == 3,
+            "All three identical motions must appear in the prepared-media manifest.");
+    const auto base_hash = dedup_manifest.at("motions").at(0).at("contentHash").as<std::string>();
+    const auto expected_pkg_path = "assets/.prepared-media/" + base_hash + "/opaque.webm";
+    for (const auto& m : dedup_manifest.at("motions").array_range()) {
+        require(m.at("contentHash").as<std::string>() == base_hash &&
+                    m.at("browserVideo").at("path").as<std::string>() == expected_pkg_path,
+                "Identical motions with different IDs must share one content-addressed path.");
+    }
+    require(saved_artifact.at("fileEntries").size() == 1 &&
+                saved_artifact.at("packageOptions").at("fileEntries").size() == 1 &&
+                saved_artifact.at("fileEntries").at(0).at("assetId").as<std::string>() ==
+                    "prepared-media:" + base_hash + ":browser",
+            "Identical motions must deduplicate into one physical archive file entry.");
+
+    // 3. Relabeling and cold restart (fresh ProjectSession) hit warm cache with 0 FFmpeg calls.
+    reset_counts();
+    const auto relabeled_project = make_video_project(
+        video_rel,
+        jsoncons::json::object(
+            {{"opaque-color-loop", make_animation_record("Renamed Label After Restart", 96, 64,
+                                                         jsoncons::json::array({make_video_motion(
+                                                             "colors", 500, 2500)}))}}));
+    auto relabeled_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(relabeled_artifact, relabeled_project, revisions,
+                                      project_root, {});
+    open_error.clear();
+    auto restarted_session = authoring::ProjectSession::open(project_root, open_error);
+    require(bool(restarted_session),
+            "Could not reopen ProjectSession for warm restart: " + open_error);
+    const auto restarted_snapshot =
+        restarted_session->prepare_focused_working(0, "animation", "opaque-color-loop");
+    require(restarted_snapshot.accepted, restarted_snapshot.error);
+    const auto focused_dir_2 = scratch / "focused-2";
+    fs::create_directory(focused_dir_2);
+    const auto focused_2 =
+        cli::prepare_focused_stage(restarted_snapshot, project_root, focused_dir_2, anim_opts);
+    require(focused_2.prepared.has_value(), "Warm restart focused preview failed.");
+    const auto restart_counts = parse_ffmpeg_counts(log_path);
+    require(restart_counts.video_encodes == 0 && restart_counts.probes == 0,
+            "Relabeling and cold restart with warm cache must incur 0 encodes and 0 probes.");
+
+    // 4. Two distinct trims must produce distinct hashes, distinct frame durations, and never
+    //    serve the wrong trim's frames.
+    reset_counts();
+    const auto two_trims_project = make_video_project(
+        video_rel,
+        jsoncons::json::object(
+            {{"opaque-color-loop",
+              make_animation_record(
+                  "Two Trims", 96, 64,
+                  jsoncons::json::array({make_video_motion("colors", 500, 2500),
+                                         make_video_motion("short-trim", 500, 1200)}))}}));
+    auto trims_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(trims_artifact, two_trims_project, revisions, project_root,
+                                      {});
+    const auto trim_counts = parse_ffmpeg_counts(log_path);
+    require(trim_counts.video_encodes == 1,
+            "Second distinct trim must trigger exactly 1 new encode while first trim hits cache.");
+    const auto trims_manifest = extract_prepared_manifest(trims_artifact);
+    require(trims_manifest.at("motions").size() == 2, "Expected two trim entries.");
+    const auto& m0 = trims_manifest.at("motions").at(0);
+    const auto& m1 = trims_manifest.at("motions").at(1);
+    require(m0.at("contentHash") != m1.at("contentHash") &&
+                m0.at("browserVideo").at("path") != m1.at("browserVideo").at("path"),
+            "Distinct sourceRange trims must never share a contentHash or package path.");
+    const auto sum_durations = [](const jsoncons::json& frames) {
+        std::uint64_t total = 0;
+        for (const auto& f : frames.array_range())
+            total += f.at("durationMs").as<std::uint64_t>();
+        return total;
+    };
+    require(sum_durations(m0.at("frames")) == 2000 && sum_durations(m1.at("frames")) == 700,
+            "Trimmed motions must preserve their exact distinct frame durations.");
+
+    // 5. Working vs saved consumers: shared read-only fallback preserves working write isolation,
+    //    and Play (share_verified_media_cache) reuses warm cache without mutating saved trims.
+    reset_counts();
+    const auto isolated_working_root = scratch / "isolated-working-cache";
+    fs::create_directory(isolated_working_root);
+    auto working_hit_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(working_hit_artifact, relabeled_project, revisions,
+                                      project_root, {}, isolated_working_root, project_root);
+    const auto working_hit_counts = parse_ffmpeg_counts(log_path);
+    require(working_hit_counts.video_encodes == 0 && working_hit_counts.probes == 0 &&
+                !fs::exists(isolated_working_root / ".noveltea/build/prepared-media"),
+            "Isolated working consumer must reuse verified project cache read-only.");
+    const auto unsaved_trim_project = make_video_project(
+        video_rel,
+        jsoncons::json::object(
+            {{"opaque-color-loop", make_animation_record("Unsaved Trim", 96, 64,
+                                                         jsoncons::json::array({make_video_motion(
+                                                             "colors", 1000, 1800)}))}}));
+    auto unsaved_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(unsaved_artifact, unsaved_trim_project, revisions,
+                                      project_root, {}, isolated_working_root, project_root);
+    require(parse_ffmpeg_counts(log_path).video_encodes == 1 &&
+                fs::exists(isolated_working_root / ".noveltea/build/prepared-media"),
+            "Isolated working miss must encode into working cache only.");
+    const auto unsaved_hash = extract_prepared_manifest(unsaved_artifact)
+                                  .at("motions")
+                                  .at(0)
+                                  .at("contentHash")
+                                  .as<std::string>();
+    require(unsaved_hash != base_hash &&
+                !fs::exists(project_root / ".noveltea/build/prepared-media" / unsaved_hash),
+            "Isolated working encode must not publish into saved project cache.");
+
+    // 6. Concurrent same-process requests join (1 encode), and cancelling one consumer never
+    //    kills work still needed by another consumer.
+    fs::remove_all(project_root / ".noveltea/build/prepared-media" / base_hash);
+    reset_counts();
+    write_file_bytes(delay_file, "wait");
+    std::error_code ignored_ec;
+    fs::remove(signal_file, ignored_ec);
+    fs::remove(release_file, ignored_ec);
+    {
+        auto a1 = make_empty_media_artifact();
+        auto a2 = make_empty_media_artifact();
+        std::string err1, err2;
+        std::thread t1([&]() {
+            try {
+                cli::prepare_native_runtime_media(a1, relabeled_project, revisions, project_root,
+                                                  {});
+            } catch (const std::exception& e) {
+                err1 = e.what();
+            }
+        });
+        // Wait until t1 is inside FFmpeg video_encode, then start t2 to join it.
+        for (int i = 0; i < 200 && !fs::exists(signal_file); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        require(fs::exists(signal_file), "Timed out waiting for concurrent encode to start.");
+        std::thread t2([&]() {
+            try {
+                cli::prepare_native_runtime_media(a2, relabeled_project, revisions, project_root,
+                                                  {});
+            } catch (const std::exception& e) {
+                err2 = e.what();
+            }
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        write_file_bytes(release_file, "go");
+        t1.join();
+        t2.join();
+        require(err1.empty() && err2.empty(),
+                "Concurrent same-process join failed: " + err1 + " / " + err2);
+        require(parse_ffmpeg_counts(log_path).video_encodes == 1,
+                "Simultaneous equivalent same-process requests must share exactly 1 encode.");
+    }
+
+    // 6b. Cancelling the initiator while a second consumer is joined must NOT kill the encode.
+    fs::remove_all(project_root / ".noveltea/build/prepared-media" / base_hash);
+    reset_counts();
+    fs::remove(signal_file, ignored_ec);
+    fs::remove(release_file, ignored_ec);
+    {
+        std::atomic<bool> cancel_initiator{false};
+        auto a1 = make_empty_media_artifact();
+        auto a2 = make_empty_media_artifact();
+        bool initiator_failed = false;
+        std::string survivor_error;
+        std::thread t1([&]() {
+            try {
+                cli::prepare_native_runtime_media(a1, relabeled_project, revisions, project_root,
+                                                  [&]() { return cancel_initiator.load(); });
+            } catch (const std::exception&) {
+                initiator_failed = true;
+            }
+        });
+        for (int i = 0; i < 200 && !fs::exists(signal_file); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        require(fs::exists(signal_file), "Timed out waiting for cancellation-isolation encode.");
+        std::thread t2([&]() {
+            try {
+                cli::prepare_native_runtime_media(a2, relabeled_project, revisions, project_root,
+                                                  {});
+            } catch (const std::exception& e) {
+                survivor_error = e.what();
+            }
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        cancel_initiator.store(true);
+        t1.join();
+        require(initiator_failed, "Cancelled initiator must exit with cancellation error.");
+        write_file_bytes(release_file, "go");
+        t2.join();
+        require(survivor_error.empty(),
+                "Cancelling one consumer must not kill work needed by another: " + survivor_error);
+        require(parse_ffmpeg_counts(log_path).video_encodes == 1,
+                "Survivor after peer cancellation must reuse the single in-flight encode.");
+    }
+
+    // 7. Cross-process concurrent requests serialize on per-key lock and perform 1 encode total.
+    fs::remove_all(project_root / ".noveltea/build/prepared-media" / base_hash);
+    reset_counts();
+    write_file_bytes(delay_file, "0.35");
+    fs::remove(signal_file, ignored_ec);
+    fs::remove(release_file, ignored_ec);
+    {
+        const auto req1 = scratch / "child1-req.json";
+        const auto req2 = scratch / "child2-req.json";
+        const auto out1 = scratch / "child1-out.json";
+        const auto out2 = scratch / "child2-out.json";
+        const auto make_child_req = [&](const fs::path& out) {
+            return core::json_access::dump(
+                jsoncons::json::object({{"root", project_root.string()},
+                                        {"output", out.string()},
+                                        {"project", relabeled_project},
+                                        {"sourceRevisions", revisions}}));
+        };
+        write_file_bytes(req1, make_child_req(out1));
+        write_file_bytes(req2, make_child_req(out2));
+        pid_t p1 = -1, p2 = -1;
+        run_child_process(self_exe, req1, p1);
+        run_child_process(self_exe, req2, p2);
+        wait_child_success(p1, "child1");
+        wait_child_success(p2, "child2");
+        const auto m_c1 =
+            extract_prepared_manifest(core::json_access::parse(read_file_bytes(out1)).value());
+        const auto m_c2 =
+            extract_prepared_manifest(core::json_access::parse(read_file_bytes(out2)).value());
+        require(m_c1.at("motions").at(0).at("contentHash") ==
+                    m_c2.at("motions").at(0).at("contentHash"),
+                "Concurrent cross-process consumers must receive the same contentHash.");
+        require(parse_ffmpeg_counts(log_path).video_encodes == 1,
+                "Concurrent cross-process producers must share 1 full encode via lock + recheck.");
+    }
+    fs::remove(delay_file, ignored_ec);
+
+    // 8. Transparent (alpha) video deduplication and warm-cache reuse.
+    const auto alpha_rel = "assets/video/transparent-test.mov";
+    const auto alpha_path_disk = project_root / alpha_rel;
+    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner",
+                                    "-loglevel",
+                                    "error",
+                                    "-nostdin",
+                                    "-y",
+                                    "-i",
+                                    (project_root / video_rel).string(),
+                                    "-an",
+                                    "-vf",
+                                    "format=yuva444p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
+                                    "a='if(lt(X,32),0,if(lt(X,64),128,255))'",
+                                    "-c:v",
+                                    "prores_ks",
+                                    "-profile:v",
+                                    "4444",
+                                    "-pix_fmt",
+                                    "yuva444p10le",
+                                    "-alpha_bits",
+                                    "16",
+                                    "-threads",
+                                    "2",
+                                    alpha_path_disk.string()});
+    const auto alpha_revisions = jsoncons::json::object(
+        {{alpha_rel, authoring::exact_source_revision(read_file_bytes(alpha_path_disk))}});
+    const auto alpha_project = make_video_project(
+        alpha_rel,
+        jsoncons::json::object(
+            {{"alpha-a",
+              make_animation_record("Alpha A", 96, 64,
+                                    jsoncons::json::array({make_video_motion("m1", 500, 1500)}))},
+             {"alpha-b", make_animation_record(
+                             "Alpha B", 96, 64,
+                             jsoncons::json::array({make_video_motion("m2", 500, 1500)}))}}));
+    reset_counts();
+    auto alpha_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(alpha_artifact, alpha_project, alpha_revisions, project_root,
+                                      {});
+    const auto alpha_cold = parse_ffmpeg_counts(log_path);
+    require(alpha_cold.video_encodes == 1 && alpha_cold.alpha_encodes == 1,
+            "Two identical transparent motions must encode color once and alpha once.");
+    require(alpha_artifact.at("fileEntries").size() == 2 &&
+                alpha_artifact.at("packageOptions").at("fileEntries").size() == 2,
+            "Two identical transparent motions must deduplicate to one WebM and one WebP entry.");
+    reset_counts();
+    auto alpha_warm = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(alpha_warm, alpha_project, alpha_revisions, project_root, {});
+    const auto alpha_warm_counts = parse_ffmpeg_counts(log_path);
+    require(alpha_warm_counts.video_encodes == 0 && alpha_warm_counts.alpha_encodes == 0 &&
+                alpha_warm_counts.probes == 0,
+            "Warm transparent media cache must incur 0 encodes and 0 probes.");
+
+    // 9. Corrupt metadata and corrupt stream never satisfy a request and self-repair atomically.
+    const auto cache_dir = project_root / ".noveltea/build/prepared-media" / base_hash;
+    write_file_bytes(cache_dir / "focused-cache.json", "{not valid json");
+    reset_counts();
+    auto repaired_meta = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(repaired_meta, relabeled_project, revisions, project_root,
+                                      {});
+    require(parse_ffmpeg_counts(log_path).video_encodes == 1,
+            "Corrupt focused-cache.json must trigger a fresh verified encode.");
+    reset_counts();
+    auto after_meta_repair = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(after_meta_repair, relabeled_project, revisions, project_root,
+                                      {});
+    require(parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Repaired focused-cache.json must satisfy subsequent requests.");
+
+    write_file_bytes(cache_dir / "opaque.webm", "corrupted stream bytes");
+    reset_counts();
+    auto repaired_stream = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(repaired_stream, relabeled_project, revisions, project_root,
+                                      {});
+    require(parse_ffmpeg_counts(log_path).video_encodes == 1 &&
+                read_file_bytes(cache_dir / "opaque.webm").starts_with("\x1a\x45\xdf\xa3"),
+            "Corrupt cached opaque.webm must be rejected and repaired atomically.");
+
+    // 10. Changed source invalidates stale revisions (0 encodes) and produces fresh media once
+    //     re-admitted while preserving the authoritative original file bytes.
+    const auto negated_video = scratch / "negated.mp4";
+    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                                    (project_root / video_rel).string(), "-an", "-vf", "negate",
+                                    "-c:v", "mpeg4", "-q:v", "4", negated_video.string()});
+    const auto changed_bytes = read_file_bytes(negated_video);
+    write_file_bytes(project_root / video_rel, changed_bytes);
+    reset_counts();
+    bool drift_caught = false;
+    try {
+        auto stale = make_empty_media_artifact();
+        cli::prepare_native_runtime_media(stale, relabeled_project, revisions, project_root, {});
+    } catch (const cli::MediaPreparationError& error) {
+        drift_caught = error.kind == cli::MediaFailureKind::SourceDrift;
+    }
+    require(drift_caught && parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Unadmitted source drift must fail closed before consulting cache or encoding.");
+    const auto changed_revisions =
+        jsoncons::json::object({{video_rel, authoring::exact_source_revision(changed_bytes)}});
+    auto changed_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(changed_artifact, relabeled_project, changed_revisions,
+                                      project_root, {});
+    const auto changed_hash = extract_prepared_manifest(changed_artifact)
+                                  .at("motions")
+                                  .at(0)
+                                  .at("contentHash")
+                                  .as<std::string>();
+    require(changed_hash != base_hash && parse_ffmpeg_counts(log_path).video_encodes == 1 &&
+                read_file_bytes(project_root / video_rel) == changed_bytes,
+            "Admitted source change must produce fresh media while preserving original bytes.");
+    std::cout << "Shared verified video encode certification passed.\n";
+}
+#endif
 } // namespace
 
 int main(int argc, char** argv)
 {
     try {
+#if !defined(_WIN32)
+        if (argc == 3 && std::string_view(argv[1]) == "--prepare-video-child")
+            return run_prepare_video_child(argv[2]);
+#endif
         if (argc == 3 && std::string_view(argv[1]) == "--model-package-admission") {
             // Exercise the actual exported ZIP through the ordinary player
             // bootstrap boundary, not a synthetic manifest or mocked loader.
@@ -1527,6 +2193,10 @@ data:
                         live_data.at("cursors").at("hotspotCursor") == "pointer",
                     "Live Layout lost interactive source, event behavior or cursor settings.");
         }
+#if !defined(_WIN32)
+        certify_shared_verified_video_encodes(fs::weakly_canonical(argv[0]),
+                                              fs::path(argv[1]).parent_path());
+#endif
         std::cout << "Focused Stage preparation certification passed.\n";
         return 0;
     } catch (const std::exception& error) {
