@@ -14,6 +14,10 @@
 #include "audio_filter_chain.hpp"
 #include "continuous_audio_source.hpp"
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -1014,6 +1018,69 @@ public:
             length == 0)
             return std::nullopt;
         return std::clamp(static_cast<double>(cursor) / static_cast<double>(length), 0.0, 1.0);
+    }
+
+    std::optional<double> voice_position_ms(AudioVoiceHandle voice) const override
+    {
+        auto it = m_voices.find(voice.id);
+        if (it == m_voices.end() || !it->second)
+            return std::nullopt;
+        if (const auto& source = it->second->continuous) {
+            return static_cast<double>(source->cursor()) * 1000.0 /
+                   static_cast<double>(miniaudio_detail::ContinuousAudioSource::sample_rate);
+        }
+        ma_uint64 cursor = 0;
+        if (ma_sound_get_cursor_in_pcm_frames(&it->second->sound, &cursor) != MA_SUCCESS)
+            return std::nullopt;
+        ma_uint32 sample_rate = kPreparedAudioSampleRate;
+        (void)ma_sound_get_data_format(&it->second->sound, nullptr, nullptr, &sample_rate, nullptr,
+                                       0);
+        if (sample_rate == 0)
+            sample_rate = kPreparedAudioSampleRate;
+        return static_cast<double>(cursor) * 1000.0 / static_cast<double>(sample_rate);
+    }
+
+    bool audio_output_suspended() const noexcept override
+    {
+#if defined(__EMSCRIPTEN__)
+        if (!m_initialized || !m_config.enable_device)
+            return false;
+        // clang-format off
+        return EM_ASM_INT({
+            var ma = typeof window !== 'undefined' ? window.miniaudio : null;
+            if (!ma || !ma.devices) return 0;
+            for (var i = 0; i < ma.devices.length; ++i) {
+                var d = ma.devices[i];
+                if (d && d.webaudio && d.webaudio.state === 'suspended') return 1;
+            }
+            return 0;
+        }) != 0;
+        // clang-format on
+#else
+        return false;
+#endif
+    }
+
+    void try_resume_audio_output() noexcept override
+    {
+#if defined(__EMSCRIPTEN__)
+        if (!m_initialized || !m_config.enable_device)
+            return;
+        // clang-format off
+        EM_ASM({
+            var ma = typeof window !== 'undefined' ? window.miniaudio : null;
+            if (!ma || !ma.devices) return;
+            for (var i = 0; i < ma.devices.length; ++i) {
+                var d = ma.devices[i];
+                if (d && d.webaudio && d.webaudio.state === 'suspended' &&
+                    typeof d.webaudio.resume === 'function') {
+                    var p = d.webaudio.resume();
+                    if (p && typeof p.then === 'function') p.then(function() {}, function() {});
+                }
+            }
+        });
+        // clang-format on
+#endif
     }
 
     bool set_voice_loop_range(AudioVoiceHandle handle,

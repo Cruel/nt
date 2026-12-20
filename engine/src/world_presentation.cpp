@@ -362,6 +362,16 @@ private:
 
 } // namespace
 
+std::shared_ptr<WorldVideoStream> make_prepared_video_stream(
+    assets::AssetManager& assets, core::ResolvedPreparedVideoMotion representation,
+    std::string diagnostic_context, Rect content_rect, std::size_t initial_index,
+    assets::AssetLease<assets::TextureAsset> initial)
+{
+    return std::make_shared<PreparedVideoStream>(assets, std::move(representation),
+                                                 std::move(diagnostic_context), content_rect,
+                                                 initial_index, std::move(initial));
+}
+
 void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledProject& project,
                                                           std::string_view active_locale)
 {

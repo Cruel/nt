@@ -42,6 +42,7 @@ import { recordSaveUnitId } from '@/project/save-unit-registry';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { useEffect, useState } from 'react';
 import { emptyMaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
+import { parseAssetData } from '../../../shared/project-schema/authoring-assets';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import { roomStageAnchorIds } from '../../../shared/project-schema/authoring-rooms';
@@ -180,6 +181,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'set-composition-inputs'
       | 'set-stage-light'
       | 'model-playback'
+      | 'play-video'
       | 'transition-group';
   }
 > {
@@ -195,6 +197,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'set-composition-inputs' ||
     step.type === 'set-stage-light' ||
     step.type === 'model-playback' ||
+    step.type === 'play-video' ||
     step.type === 'transition-group'
   );
 }
@@ -1490,6 +1493,41 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   {stageEditError}
                 </p>
               )}
+            {selected.type === 'play-video' && (
+              <>
+                <Label>
+                  Video Asset
+                  <Select
+                    value={refId(selected.video)}
+                    onValueChange={(id) => {
+                      if (id)
+                        replaceStep({
+                          ...selected,
+                          video: { $ref: { collection: 'assets', id } },
+                        });
+                    }}
+                  >
+                    {Object.entries(project.assets)
+                      .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'video')
+                      .sort(([left], [right]) => left.localeCompare(right))
+                      .map(([id, asset]) => (
+                        <SelectItem key={id} value={id}>
+                          {asset.label || id}
+                        </SelectItem>
+                      ))}
+                  </Select>
+                </Label>
+                <Label className="flex items-center gap-2">
+                  Wait for completion
+                  <Switch
+                    checked={selected.waitForCompletion}
+                    onCheckedChange={(waitForCompletion) =>
+                      replaceStep({ ...selected, waitForCompletion })
+                    }
+                  />
+                </Label>
+              </>
+            )}
             {selected.type === 'set-background' && (
               <>
                 <Label>

@@ -29,6 +29,8 @@ class RuntimeSession final : private RuntimeCommandGatewayServices {
 public:
     using MotionDurationLookup = std::function<std::optional<std::uint64_t>(
         const core::AnimationId&, const core::AnimationMotionId&, std::string_view)>;
+    using VideoDurationLookup =
+        std::function<std::optional<std::uint64_t>(const core::AssetId&, std::string_view)>;
     // RuntimeSession is confined to the thread that constructs it. Platform/backend work returns
     // through later typed inputs; callbacks must never mutate the session directly.
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
@@ -36,13 +38,15 @@ public:
            PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
            core::TypedSaveSlotStore& saves, std::string runtime_locale = {},
            RuntimeBudgetConfiguration runtime_budget = {},
-           MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {});
+           MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {},
+           VideoDurationLookup video_duration_lookup = {});
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
     restore(const core::CompiledProject& project, ScriptInvocationPort& scripts,
             PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
             core::TypedSaveSlotStore& saves, core::TypedSaveSlotId slot,
             std::string runtime_locale = {}, RuntimeBudgetConfiguration runtime_budget = {},
-            MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {});
+            MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {},
+            VideoDurationLookup video_duration_lookup = {});
     // The caller owns a fresh Project script VM and candidate presentation ports.
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
     restore_structured(const core::CompiledProject& project, ScriptInvocationPort& scripts,
@@ -51,7 +55,8 @@ public:
                        core::SaveState save, std::string runtime_locale = {},
                        RuntimeBudgetConfiguration runtime_budget = {},
                        MotionDurationLookup motion_duration_lookup = {},
-                       RuntimeProfileContext profile = {});
+                       RuntimeProfileContext profile = {},
+                       VideoDurationLookup video_duration_lookup = {});
     ~RuntimeSession() override;
     [[nodiscard]] core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
     prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocationPort& scripts,
@@ -196,7 +201,8 @@ private:
                       std::optional<core::SaveCheckpointMetadata> metadata,
                       std::optional<core::SaveCheckpointThumbnail> thumbnail,
                       std::string runtime_locale, RuntimeBudgetConfiguration runtime_budget,
-                      MotionDurationLookup motion_duration_lookup, RuntimeProfileContext profile);
+                      MotionDurationLookup motion_duration_lookup, RuntimeProfileContext profile,
+                      VideoDurationLookup video_duration_lookup = {});
     [[nodiscard]] bool logical_stage_sample_settled() const;
     struct PredictionRequirementsCache {
         FlowPredictionContext discovery_context;
@@ -228,6 +234,7 @@ private:
         core::FlowFrameId owner;
         core::PresentationFlowBlockerHandle completion;
         bool room_navigation = false;
+        bool cinematic = false;
         std::optional<core::ScriptInvocationHandle> script = std::nullopt;
     };
 
@@ -325,8 +332,8 @@ private:
                    PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
                    core::TypedSaveSlotStore& saves, std::unique_ptr<RuntimeExecutor> executor,
                    std::string runtime_locale, RuntimeBudgetConfiguration runtime_budget,
-                   MotionDurationLookup motion_duration_lookup,
-                   RuntimeProfileContext profile) noexcept;
+                   MotionDurationLookup motion_duration_lookup, RuntimeProfileContext profile,
+                   VideoDurationLookup video_duration_lookup = {}) noexcept;
 
     [[nodiscard]] WorkResult apply_input(const core::RuntimeInputMessage& input,
                                          bool scripted = false);
@@ -369,7 +376,8 @@ private:
                                 const DeferredRuntimeCommand& command) const;
     [[nodiscard]] core::Diagnostics
     complete_presentation(core::PresentationOperationId operation, const core::FlowFrameId& owner,
-                          const core::PresentationFlowBlockerHandle& completion, bool cancel);
+                          const core::PresentationFlowBlockerHandle& completion, bool cancel,
+                          std::optional<core::Diagnostic> failure = std::nullopt);
     [[nodiscard]] core::Diagnostics complete_audio(core::AudioOperationId operation,
                                                    const core::FlowFrameId& owner,
                                                    const core::AudioCompletionHandle& completion,
@@ -401,6 +409,9 @@ private:
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_play_video(PlayVideoRequest request) override;
+    [[nodiscard]] std::optional<PlayVideoOutcome> take_last_play_video_outcome() override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_audio(core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
                   std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain,
@@ -439,6 +450,8 @@ private:
     std::shared_ptr<LayoutProfileWriteScope> m_layout_profile_scope;
     std::vector<LayoutProfileWork> m_layout_profile_work;
     MotionDurationLookup m_motion_duration_lookup;
+    VideoDurationLookup m_video_duration_lookup;
+    std::optional<PlayVideoOutcome> m_last_play_video_outcome;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;
     PresentationRuntimePort& m_presentation;

@@ -472,6 +472,10 @@ public:
                             core::PresentationOwner owner) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_play_video(PlayVideoRequest request) const;
+    [[nodiscard]] core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>
+    take_last_play_video_outcome() const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_material_selection(core::DesiredMaterialSelection value) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     remove_material_selection(core::MaterialSelectionTarget target,

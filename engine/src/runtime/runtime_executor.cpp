@@ -3120,6 +3120,58 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);
                     return core::FlowPresentationBoundaryOutcome{};
+                } else if constexpr (std::is_same_v<T, core::compiled::PlayVideoInstruction>) {
+                    auto resolved_owner =
+                        resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!resolved_owner)
+                        return fault(resolved_owner.error());
+                    const auto* asset = m_project.find_asset(value.video);
+                    if (!asset || asset->kind != core::compiled::AssetKind::Video) {
+                        m_flow_diagnostics.push_back(
+                            core::Diagnostic{.code = "presentation.cinematic_playback_failed",
+                                             .message = "Play Video Asset '" + value.video.text() +
+                                                        "' is unavailable.",
+                                             .severity = core::ErrorSeverity::Warning});
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    }
+                    std::optional<std::uint64_t> duration_ms;
+                    if (m_video_duration_lookup) {
+                        duration_ms = m_video_duration_lookup(value.video, runtime_locale);
+                        if (!duration_ms || *duration_ms == 0) {
+                            m_flow_diagnostics.push_back(core::Diagnostic{
+                                .code = "presentation.cinematic_playback_failed",
+                                .message = "Prepared cinematic video '" + value.video.text() +
+                                           "' is unavailable or has zero duration.",
+                                .severity = core::ErrorSeverity::Warning});
+                            return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                        }
+                    } else {
+                        // Headless semantic test fallback when no prepared-media catalog is bound.
+                        duration_ms = 1000;
+                    }
+                    const core::SessionState source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    const core::PresentationInstructionWait wait =
+                        value.wait_for_completion
+                            ? core::PresentationInstructionWait{core::PresentationCompletionWait{}}
+                            : core::PresentationInstructionWait{core::ImmediateWait{}};
+                    auto completion =
+                        advance_scene_for_presentation(frame->scene, step, sequential, wait);
+                    if (!completion) {
+                        m_state = source_state;
+                        return fault(completion.error());
+                    }
+                    stage_pending_presentation(
+                        PendingPlayVideoOperation{
+                            *resolved_owner.value_if(), value.video,
+                            std::chrono::milliseconds{static_cast<std::int64_t>(*duration_ms)},
+                            true, *completion.value_if(), std::nullopt},
+                        source_state, source_room);
+                    return completion.value_if()->has_value()
+                               ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{
+                                     *m_state.blocker()}}
+                               : std::optional<core::FlowRunOutcome>{
+                                     core::FlowPresentationBoundaryOutcome{}};
                 } else if constexpr (std::is_same_v<T, core::compiled::SetStageLightInstruction>) {
                     auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
                     if (!owner)

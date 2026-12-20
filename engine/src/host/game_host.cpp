@@ -498,10 +498,17 @@ GameHost::GameHost(Dependencies dependencies) noexcept
       m_fallback_save_slots(&dependencies.save_slots),
       m_runtime_audio_adapter(dependencies.audio, m_project_audio_assets,
                               dependencies.content_assets),
+      m_cinematic_host(dependencies.content_assets, dependencies.audio, m_runtime_audio_adapter,
+                       [this]() -> CinematicVideoPlaybackHost::PackageContext {
+                           if (!m_running_game)
+                               return {};
+                           return {&m_running_game->package(), m_running_game->runtime_locale()};
+                       }),
       m_runtime_presentation(m_runtime_audio_adapter),
       m_system_layouts(dependencies.system_layout_host)
 {
     m_runtime_presentation.bind_world_transition_backend(dependencies.world_transitions);
+    m_runtime_presentation.bind_cinematic_video_host(&m_cinematic_host);
 }
 
 GameHost::~GameHost() { shutdown(); }

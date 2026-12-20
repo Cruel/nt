@@ -66,6 +66,10 @@ public:
     [[nodiscard]] bool track_active(const AudioTrackId& track_id) const noexcept;
     [[nodiscard]] std::optional<double>
     track_normalized_position(const AudioTrackId& track_id) const noexcept;
+    [[nodiscard]] std::optional<double>
+    track_position_ms(const AudioTrackId& track_id) const noexcept;
+    [[nodiscard]] bool audio_output_suspended() const noexcept;
+    void try_resume_audio_output() noexcept;
     [[nodiscard]] std::optional<AudioVoiceRms>
     track_voice_rms(const AudioTrackId& track_id) const noexcept;
 

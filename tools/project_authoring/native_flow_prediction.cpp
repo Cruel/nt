@@ -220,6 +220,8 @@ Json scene_deps(const Json& instruction, const MessageIconIndex& index)
                truthy(get(instruction, "material"))) {
         result.push_back(
             Json::object({{"kind", "material"}, {"material", instruction.at("material")}}));
+    } else if (kind == "play-video" && truthy(get(instruction, "video"))) {
+        result.push_back(Json::object({{"kind", "asset"}, {"asset", instruction.at("video")}}));
     } else if (kind == "transition-group") {
         for (const auto& child : array(instruction, "children").array_range()) {
             const auto child_kind = str(child, "kind");
@@ -267,7 +269,7 @@ std::string scene_frontier(const Json& instruction)
                                                                            : "strong-wait";
     if (kind == "show-text")
         return str(instruction, "wait") == "input" ? "strong-wait" : "normal";
-    if (kind == "audio-cue")
+    if (kind == "audio-cue" || kind == "play-video")
         return json_access::value_or(instruction, "waitForCompletion", false) ? "strong-wait"
                                                                               : "normal";
     if (kind == "set-background" || kind == "actor-cue" || kind == "set-layout" ||

@@ -826,9 +826,11 @@ public:
         if (install_barrier_on_presentation_accept) {
             const auto* group = std::get_if<core::SceneTransitionGroupOperation>(&operation);
             const auto* room = std::get_if<core::RoomNavigationTransitionOperation>(&operation);
-            const auto operation_id = group != nullptr && group->completion
-                                          ? std::optional{group->common.id}
-                                      : room != nullptr ? std::optional{room->common.id}
+            const auto* video = std::get_if<core::PlayVideoOperation>(&operation);
+            const auto operation_id =
+                group != nullptr && group->completion   ? std::optional{group->common.id}
+                : room != nullptr                       ? std::optional{room->common.id}
+                : video != nullptr && video->completion ? std::optional{video->common.id}
                                                         : std::nullopt;
             if (operation_id) {
                 status.revision = core::CheckpointStatusRevision::from_number(2);
@@ -1094,12 +1096,15 @@ struct Fixture {
     core::TypedMemorySaveSlotStore saves;
     std::unique_ptr<TypedRuntimeSession> session;
     runtime::RuntimeBudgetConfiguration runtime_budget;
+    TypedRuntimeSession::VideoDurationLookup video_duration_lookup;
 
     explicit Fixture(std::string_view filename = "comprehensive.json",
                      runtime::RuntimeBudgetConfiguration budget = {},
                      const std::function<void(jsoncons::json&)>& amend = {},
-                     TypedRuntimeSession::MotionDurationLookup motion_duration_lookup = {})
-        : project(load_project(filename, amend)), runtime_budget(budget)
+                     TypedRuntimeSession::MotionDurationLookup motion_duration_lookup = {},
+                     TypedRuntimeSession::VideoDurationLookup video_lookup = {})
+        : project(load_project(filename, amend)), runtime_budget(budget),
+          video_duration_lookup(std::move(video_lookup))
     {
         sources.add("project:/scripts/layout.lua", "return { fixture = true }\n");
         sources.add("project:/scripts/bootstrap.lua", "return {}\n");
@@ -1127,9 +1132,10 @@ struct Fixture {
         INFO(bootstrap_error);
         REQUIRE(static_cast<bool>(bootstrapped));
         REQUIRE(runtime.freeze_project_hooks());
-        auto created =
-            test_support::create_runtime_session(project, script_port, presentation, saves, "en",
-                                                 runtime_budget, std::move(motion_duration_lookup));
+        auto created = test_support::create_runtime_session(
+            project, script_port, presentation, saves, "en", runtime_budget,
+            std::move(motion_duration_lookup), runtime::RuntimeProfileContext{},
+            video_duration_lookup);
         REQUIRE(created);
         session = std::move(created).value();
     }
@@ -1152,7 +1158,8 @@ void commit_load_candidate(Fixture& fixture, core::TypedSaveSlotId slot)
 {
     auto replacement = runtime::RuntimeSession::restore(
         fixture.project, fixture.script_port, test_support::presentation_model(),
-        fixture.presentation, fixture.saves, slot, "en", fixture.runtime_budget);
+        fixture.presentation, fixture.saves, slot, "en", fixture.runtime_budget, {}, {},
+        fixture.video_duration_lookup);
     REQUIRE(replacement);
     auto initial = (*replacement.value_if())->publish_initial_state();
     REQUIRE(initial.diagnostics.empty());
@@ -11895,6 +11902,223 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
     CHECK(resumed.position.next_step->text() == "faulted");
     REQUIRE(rejected.blocker());
     CHECK(std::holds_alternative<core::InputFlowBlocker>(*rejected.blocker()));
+}
+
+TEST_CASE("blocking Scene play-video defers saves until next checkpoint, restores to replay "
+          "movie, and recovers safely from failure",
+          "[cinematic]")
+{
+    std::optional<std::uint64_t> video_duration = 800;
+    Fixture fixture(
+        "scene-program.json", {},
+        [](jsoncons::json& document) {
+            document["resources"]["assets"].push_back(
+                jsoncons::json::object({{"id", "intro-video"},
+                                        {"kind", "video"},
+                                        {"path", "assets/video/intro.mp4"},
+                                        {"aliases", jsoncons::json::array()}}));
+            auto& opening = document["definitions"]["scenes"][1];
+            REQUIRE(opening["id"] == "opening");
+            opening["program"]["events"] = scene_events(jsoncons::json::array(
+                {set_global_property_instruction("before-movie", "count", 2),
+                 jsoncons::json::object(
+                     {{"id", "wait-before"}, {"kind", "wait-input"}, {"skippable", false}}),
+                 jsoncons::json::object(
+                     {{"id", "play-intro"},
+                      {"kind", "play-video"},
+                      {"owner", "invocation"},
+                      {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "intro-video"}})},
+                      {"waitForCompletion", true}}),
+                 set_global_property_instruction("after-movie", "count", 9),
+                 jsoncons::json::object(
+                     {{"id", "wait-after"}, {"kind", "wait-input"}, {"skippable", false}})}));
+            document["flowPrediction"] = nullptr;
+        },
+        {},
+        [&](const core::AssetId& id, std::string_view) -> std::optional<std::uint64_t> {
+            return id.text() == "intro-video" ? video_duration : std::nullopt;
+        });
+    fixture.presentation.install_barrier_on_presentation_accept = true;
+
+    const auto count = make_id<core::PropertyIdTag>("count");
+    auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(started.diagnostics.empty());
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{2}});
+    REQUIRE(fixture.session->checkpoint_service().latest_checkpoint());
+    const auto pre_movie_checkpoint =
+        fixture.session->checkpoint_service().latest_checkpoint()->encoded_save;
+    const auto pre_slot = core::TypedSaveSlotId::manual(31);
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::SaveRuntimeInput{pre_slot}).diagnostics.empty());
+
+    // Advance from pre-movie checkpoint into blocking play-video.
+    auto played = fixture.session->dispatch(core::RuntimeInputMessage{core::ContinueInput{}});
+    REQUIRE(played.diagnostics.empty());
+    REQUIRE(fixture.presentation.presentation_operations.size() == 1);
+    const auto* op =
+        std::get_if<core::PlayVideoOperation>(&fixture.presentation.presentation_operations.back());
+    REQUIRE(op != nullptr);
+    CHECK(op->video.text() == "intro-video");
+    CHECK(op->pause_existing_audio);
+    CHECK(op->common.duration == std::chrono::milliseconds{800});
+    CHECK_FALSE(op->common.skippable);
+    CHECK(std::holds_alternative<core::ScenePresentationOwner>(op->owner));
+    REQUIRE(op->completion.has_value());
+
+    // Non-skippable by default in #886 and holds CausalBarrier preventing checkpoint capture.
+    CHECK(fixture.session->dispatch(core::FastForwardInput{}).disposition ==
+          runtime::RuntimeInputDisposition::Unhandled);
+    CHECK_FALSE(fixture.session->checkpoint_service().readiness().can_capture());
+    CHECK(std::any_of(
+        fixture.session->checkpoint_service().readiness().issues.begin(),
+        fixture.session->checkpoint_service().readiness().issues.end(), [](const auto& issue) {
+            return issue.reason == core::CheckpointReadinessReason::PresentationBarrierActive;
+        }));
+
+    // Save requests during blocking playback defer autosave and retain the preceding checkpoint.
+    const auto mid_slot = core::TypedSaveSlotId::manual(32);
+    REQUIRE(fixture.session->dispatch(core::SaveRuntimeInput{mid_slot}).diagnostics.empty());
+    CHECK(fixture.saves.read_slot(mid_slot).value() == pre_movie_checkpoint);
+    REQUIRE(fixture.session->dispatch(core::SaveRuntimeInput{core::TypedSaveSlotId::autosave()})
+                .diagnostics.empty());
+    CHECK(fixture.session->checkpoint_service().pending_deferred_autosave());
+
+    // Completing playback clears the barrier, executes after-movie, reaches wait-after checkpoint,
+    // and flushes the deferred autosave.
+    const auto op_id = op->common.id;
+    const auto op_completion = *op->completion;
+    fixture.presentation.status = {core::CheckpointStatusRevision::from_number(10), {}};
+    auto completed = fixture.session->dispatch(core::RuntimeInputMessage{
+        core::CompletePresentationInput{op_id, op_completion.owner, op_completion.blocker}});
+    REQUIRE(completed.diagnostics.empty());
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    CHECK_FALSE(fixture.session->checkpoint_service().pending_deferred_autosave());
+    const auto autosaved = fixture.saves.read_slot(core::TypedSaveSlotId::autosave());
+    REQUIRE(autosaved.has_value());
+    CHECK(autosaved.value() != pre_movie_checkpoint);
+
+    // Restoring the preceding checkpoint starts the movie again cleanly.
+    fixture.presentation.presentation_operations.clear();
+    commit_load_candidate(fixture, pre_slot);
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{2}});
+    auto replayed = fixture.session->dispatch(core::RuntimeInputMessage{core::ContinueInput{}});
+    REQUIRE(replayed.diagnostics.empty());
+    REQUIRE(fixture.presentation.presentation_operations.size() == 1);
+    const auto* replay_op =
+        std::get_if<core::PlayVideoOperation>(&fixture.presentation.presentation_operations.back());
+    REQUIRE(replay_op != nullptr);
+    REQUIRE(replay_op->completion.has_value());
+
+    // Runtime playback failure surfaces a warning diagnostic and resolves the Scene caller safely.
+    const auto replay_id = replay_op->common.id;
+    const auto replay_completion = *replay_op->completion;
+    fixture.presentation.status = {core::CheckpointStatusRevision::from_number(20), {}};
+    auto failed = fixture.session->dispatch(core::RuntimeInputMessage{core::CancelPresentationInput{
+        replay_id, replay_completion.owner, replay_completion.blocker,
+        core::Diagnostic{.code = "presentation.cinematic_playback_failed",
+                         .message = "Simulated decode failure"}}});
+    CHECK(diagnostics_have_code(failed.diagnostics, "presentation.cinematic_playback_failed"));
+    CHECK_FALSE(fixture.session->presentation_state().execution_fault().has_value());
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+
+    // Missing prepared media surfaces failure immediately and advances safely without stranding.
+    fixture.presentation.presentation_operations.clear();
+    commit_load_candidate(fixture, pre_slot);
+    video_duration.reset();
+    auto missing = fixture.session->dispatch(core::RuntimeInputMessage{core::ContinueInput{}});
+    CHECK(diagnostics_have_code(missing.diagnostics, "presentation.cinematic_playback_failed"));
+    CHECK(fixture.presentation.presentation_operations.empty());
+    CHECK_FALSE(fixture.session->presentation_state().execution_fault().has_value());
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+}
+
+TEST_CASE("Lua noveltea.presentation.play_video defaults to blocking Scene Invocation and "
+          "resolves completion and failure cleanly",
+          "[cinematic]")
+{
+    const auto run_lua_case = [](bool fail_playback) {
+        Fixture fixture(
+            "scene-program.json", {},
+            [](jsoncons::json& document) {
+                document["resources"]["assets"].push_back(
+                    jsoncons::json::object({{"id", "intro-video"},
+                                            {"kind", "video"},
+                                            {"path", "assets/video/intro.mp4"},
+                                            {"aliases", jsoncons::json::array()},
+                                            {"cinematic", true}}));
+                auto& opening = document["definitions"]["scenes"][1];
+                REQUIRE(opening["id"] == "opening");
+                opening["program"]["events"] = scene_events(jsoncons::json::array(
+                    {jsoncons::json::object(
+                         {{"id", "lua-play"},
+                          {"kind", "run-lua"},
+                          {"autosaveSafePoint", false},
+                          {"mayYield", true},
+                          {"source", "local ok, err, outcome = "
+                                     "noveltea.presentation.play_video('intro-video')\n"
+                                     "if ok and err == nil and outcome == 'completed' then\n"
+                                     "  assert(Game.set_prop('count', 11))\n"
+                                     "elseif (not ok) and err ~= nil and outcome == 'failed' then\n"
+                                     "  assert(Game.set_prop('count', 13))\n"
+                                     "else\n"
+                                     "  error('unexpected outcome: ' .. tostring(outcome))\n"
+                                     "end\n"}}),
+                     jsoncons::json::object(
+                         {{"id", "wait-end"}, {"kind", "wait-input"}, {"skippable", false}})}));
+                document["flowPrediction"] = nullptr;
+            },
+            {},
+            [](const core::AssetId& id, std::string_view) -> std::optional<std::uint64_t> {
+                return id.text() == "intro-video" ? std::optional<std::uint64_t>{600}
+                                                  : std::nullopt;
+            });
+        fixture.presentation.install_barrier_on_presentation_accept = true;
+
+        const auto count = make_id<core::PropertyIdTag>("count");
+        auto started =
+            fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+        REQUIRE(started.diagnostics.empty());
+        REQUIRE(fixture.presentation.presentation_operations.size() == 1);
+        const auto* op = std::get_if<core::PlayVideoOperation>(
+            &fixture.presentation.presentation_operations.back());
+        REQUIRE(op != nullptr);
+        CHECK(op->video.text() == "intro-video");
+        CHECK(op->pause_existing_audio);
+        CHECK(std::holds_alternative<core::ScenePresentationOwner>(op->owner));
+        REQUIRE(op->completion.has_value());
+        CHECK_FALSE(fixture.session->checkpoint_service().readiness().can_capture());
+
+        const auto op_id = op->common.id;
+        const auto op_completion = *op->completion;
+        fixture.presentation.status = {core::CheckpointStatusRevision::from_number(10), {}};
+        if (fail_playback) {
+            auto failed =
+                fixture.session->dispatch(core::RuntimeInputMessage{core::CancelPresentationInput{
+                    op_id, op_completion.owner, op_completion.blocker,
+                    core::Diagnostic{.code = "presentation.cinematic_playback_failed",
+                                     .message = "Simulated Lua playback failure"}}});
+            CHECK(diagnostics_have_code(failed.diagnostics,
+                                        "presentation.cinematic_playback_failed"));
+            CHECK_FALSE(fixture.session->presentation_state().execution_fault().has_value());
+            CHECK(fixture.session->gateway().global_property(count).value() ==
+                  core::RuntimeValue{std::int64_t{13}});
+        } else {
+            auto completed =
+                fixture.session->dispatch(core::RuntimeInputMessage{core::CompletePresentationInput{
+                    op_id, op_completion.owner, op_completion.blocker}});
+            REQUIRE(completed.diagnostics.empty());
+            CHECK(fixture.session->gateway().global_property(count).value() ==
+                  core::RuntimeValue{std::int64_t{11}});
+        }
+    };
+
+    run_lua_case(false);
+    run_lua_case(true);
 }
 
 } // namespace noveltea::script::test

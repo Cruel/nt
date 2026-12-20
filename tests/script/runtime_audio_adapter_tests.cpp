@@ -7,8 +7,13 @@
 #include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/assets/prepared_video_texture.hpp"
 #include "noveltea/audio/audio_backend.hpp"
+#include "noveltea/cinematic_video_host.hpp"
+#include "noveltea/core/compiled_package.hpp"
+#include "noveltea/core/compiled_package_codec.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime_audio_adapter.hpp"
 #include "noveltea/runtime_presentation_bridge.hpp"
@@ -19,9 +24,11 @@
 #include <noveltea/core/json_access.hpp>
 
 #include <bit>
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -240,6 +247,16 @@ public:
         return found == normalized_positions.end() ? std::nullopt
                                                    : std::optional<double>{found->second};
     }
+    std::optional<double> voice_position_ms(AudioVoiceHandle voice) const override
+    {
+        if (!voice_active(voice))
+            return std::nullopt;
+        const auto found = positions_ms.find(voice.id);
+        return found == positions_ms.end() ? std::optional<double>{0.0}
+                                           : std::optional<double>{found->second};
+    }
+    bool audio_output_suspended() const noexcept override { return output_suspended; }
+    void try_resume_audio_output() noexcept override { output_suspended = false; }
     std::optional<float> voice_rms(AudioVoiceHandle voice) const noexcept override
     {
         const auto found = speech_levels.find(voice.id);
@@ -269,7 +286,9 @@ public:
     std::uint32_t next_voice = 1;
     std::unordered_map<std::uint32_t, bool> active;
     std::unordered_map<std::uint32_t, double> normalized_positions;
+    std::unordered_map<std::uint32_t, double> positions_ms;
     std::unordered_map<std::uint32_t, float> speech_levels;
+    bool output_suspended = false;
     std::unordered_map<std::uint32_t, float> volumes;
     std::unordered_map<std::uint32_t, bool> paused_voices;
     std::unordered_map<std::uint32_t, float> pans;
@@ -2436,4 +2455,544 @@ TEST_CASE("Audio Filter publication admits updates only after successful candida
         return entry.first == AudioBus::Music &&
                entry.second.kind == core::AudioFilterKind::LowPass && entry.second.parameters;
     }));
+}
+
+TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, handles silent "
+          "sources, failure, and owner teardown",
+          "[cinematic]")
+{
+    class FakeCinematicTextureLoader final : public assets::TextureAssetLoader {
+    public:
+        class FakeSession final : public assets::VideoTextureSession {
+        public:
+            explicit FakeSession(FakeCinematicTextureLoader& owner, std::uint64_t id)
+                : m_owner(owner), m_id(id)
+            {
+            }
+            [[nodiscard]] std::uint64_t identity() const noexcept override { return m_id; }
+            [[nodiscard]] const char* backend() const noexcept override { return "fake-video"; }
+            [[nodiscard]] std::uint64_t uploads_on_owner() const noexcept override { return 1; }
+            void set_presented_texture_on_owner(std::uint16_t) noexcept override {}
+            [[nodiscard]] std::shared_ptr<assets::VideoTextureResidencyPin>
+            retain_residency(const assets::AssetLease<assets::TextureAsset>&) override
+            {
+                return {};
+            }
+            [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
+            create_texture_preparation_task(assets::TextureAssetRequest request) override
+            {
+                return m_owner.create_texture_preparation_task(request);
+            }
+
+        private:
+            FakeCinematicTextureLoader& m_owner;
+            std::uint64_t m_id = 0;
+        };
+
+        class FakeSource final : public assets::VideoTextureSource {
+        public:
+            explicit FakeSource(FakeCinematicTextureLoader& owner) : m_owner(owner) {}
+            [[nodiscard]] std::shared_ptr<assets::VideoTextureSession> create_session() override
+            {
+                return std::make_shared<FakeSession>(m_owner, m_owner.next_session_id++);
+            }
+
+        private:
+            FakeCinematicTextureLoader& m_owner;
+        };
+
+        std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
+        create_texture_preparation_task(const assets::TextureAssetRequest& request) override
+        {
+            class Task final : public assets::AssetPreparationTask<assets::TextureAsset> {
+            public:
+                Task(FakeCinematicTextureLoader& owner, assets::TextureAssetRequest request)
+                    : m_owner(owner), m_request(std::move(request))
+                {
+                }
+                [[nodiscard]] assets::ResidencyCost
+                estimated_cost_on_owner() const noexcept override
+                {
+                    return {.gpu_bytes = 64};
+                }
+                [[nodiscard]] jobs::JobStepOutcome step(jobs::JobContext&) noexcept override
+                {
+                    return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
+                }
+                [[nodiscard]] core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                           core::Diagnostics>
+                finalize_on_owner() noexcept override
+                {
+                    if (m_owner.fail_load) {
+                        return core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                            core::Diagnostics>::
+                            failure({{.code = "test.video_texture_failed",
+                                      .message = "Simulated video frame load failure"}});
+                    }
+                    assets::TextureAsset asset;
+                    asset.handle = m_owner.next_handle++;
+                    asset.width = 640;
+                    asset.height = 360;
+                    asset.path = m_request.path;
+                    asset.video_source = std::make_shared<FakeSource>(m_owner);
+                    return core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                        core::Diagnostics>::success({.asset = std::move(asset),
+                                                                     .cost = {.gpu_bytes = 64},
+                                                                     .destroy_on_owner = {}});
+                }
+
+            private:
+                FakeCinematicTextureLoader& m_owner;
+                assets::TextureAssetRequest m_request;
+            };
+            return std::make_unique<Task>(*this, request);
+        }
+
+        std::uint16_t next_handle = 100;
+        std::uint64_t next_session_id = 1;
+        bool fail_load = false;
+    };
+
+    const std::string video_hash(64, 'a');
+    const std::string silent_hash(64, 'c');
+    const std::string corrupt_hash(64, 'd');
+    const std::string audio_hash(64, 'b');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const std::string silent_path = "assets/.prepared-media/" + silent_hash + "/opaque.webm";
+    const std::string corrupt_path = "assets/.prepared-media/" + corrupt_hash + "/opaque.webm";
+    const std::string audio_path = "assets/.prepared-media/" + audio_hash + "/audio.flac";
+
+    const std::string project_path = std::string(NOVELTEA_SOURCE_DIR) +
+                                     "/editor/src/renderer/test/fixtures/compiled-project-golden/"
+                                     "minimal.json";
+    std::ifstream input(project_path);
+    REQUIRE(input.good());
+    const std::string source_text((std::istreambuf_iterator<char>(input)),
+                                  std::istreambuf_iterator<char>());
+    auto document = noveltea::core::json_access::parse(source_text).value();
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "audio-voice"},
+                                {"kind", "audio"},
+                                {"path", "assets/audio/voice.ogg"},
+                                {"aliases", jsoncons::json::array()}}));
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "movie-av"},
+                                {"kind", "video"},
+                                {"path", "assets/video/movie.mp4"},
+                                {"aliases", jsoncons::json::array()},
+                                {"cinematic", true}}));
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "movie-silent"},
+                                {"kind", "video"},
+                                {"path", "assets/video/silent.mp4"},
+                                {"aliases", jsoncons::json::array()},
+                                {"cinematic", true}}));
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "movie-corrupt"},
+                                {"kind", "video"},
+                                {"path", "assets/video/corrupt.mp4"},
+                                {"aliases", jsoncons::json::array()},
+                                {"cinematic", true}}));
+    auto decoded_project = core::decode_compiled_project(document, project_path);
+    REQUIRE(decoded_project.has_value());
+
+    jsoncons::json entries =
+        jsoncons::json::array({jsoncons::json::object({{"path", "game"}, {"size", 10}}),
+                               jsoncons::json::object({{"path", video_path}, {"size", 16}}),
+                               jsoncons::json::object({{"path", silent_path}, {"size", 16}}),
+                               jsoncons::json::object({{"path", corrupt_path}, {"size", 16}}),
+                               jsoncons::json::object({{"path", audio_path}, {"size", 32}})});
+    for (const auto& asset : decoded_project.value().assets()) {
+        if (asset.kind == core::compiled::AssetKind::Video)
+            continue;
+        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 8}}));
+    }
+    jsoncons::json manifest_json = jsoncons::json::object({
+        {"format", "noveltea.runtime-package"},
+        {"runtime_api_version", core::player_runtime_api_version},
+        {"kind", "runtime"},
+        {"created_by", "cinematic-host-test"},
+        {"project",
+         jsoncons::json::object({{"name", decoded_project.value().identity().name},
+                                 {"version", decoded_project.value().identity().version}})},
+        {"display",
+         jsoncons::json::object(
+             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", "#000000"}})},
+        {"accessibility",
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
+        {"shader_variants", jsoncons::json::array()},
+        {"entries", std::move(entries)},
+    });
+    auto manifest = core::decode_runtime_package_manifest(manifest_json);
+    REQUIRE(manifest.has_value());
+    std::vector<core::RuntimePackageFile> inventory;
+    for (const auto& entry : manifest.value().entries)
+        inventory.push_back({entry.path, entry.size, std::nullopt});
+
+    const jsoncons::json prepared_json = jsoncons::json::object(
+        {{"schema", "noveltea.private.prepared-media"},
+         {"version", 1},
+         {"videos",
+          jsoncons::json::array(
+              {jsoncons::json::object(
+                   {{"assetId", "movie-av"},
+                    {"representation", "opaque-vp9-webm"},
+                    {"contentHash", video_hash},
+                    {"browserVideo", jsoncons::json::object(
+                                         {{"path", video_path}, {"width", 640}, {"height", 360}})},
+                    {"cinematicAudio",
+                     jsoncons::json::object(
+                         {{"contentHash", audio_hash}, {"path", audio_path}, {"durationMs", 500}})},
+                    {"samples",
+                     jsoncons::json::array({jsoncons::json::object({{"durationMs", 250}}),
+                                            jsoncons::json::object({{"durationMs", 250}})})}}),
+               jsoncons::json::object(
+                   {{"assetId", "movie-silent"},
+                    {"representation", "opaque-vp9-webm"},
+                    {"contentHash", silent_hash},
+                    {"browserVideo", jsoncons::json::object(
+                                         {{"path", silent_path}, {"width", 640}, {"height", 360}})},
+                    {"samples",
+                     jsoncons::json::array({jsoncons::json::object({{"durationMs", 200}}),
+                                            jsoncons::json::object({{"durationMs", 200}})})}}),
+               jsoncons::json::object(
+                   {{"assetId", "movie-corrupt"},
+                    {"representation", "opaque-vp9-webm"},
+                    {"contentHash", corrupt_hash},
+                    {"browserVideo",
+                     jsoncons::json::object(
+                         {{"path", corrupt_path}, {"width", 640}, {"height", 360}})},
+                    {"samples",
+                     jsoncons::json::array({jsoncons::json::object({{"durationMs", 200}})})}})})}});
+    auto prepared = core::decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(prepared_json), "prepared-media.json");
+    REQUIRE(prepared.has_value());
+
+    auto package = core::assemble_compiled_package(
+        std::move(decoded_project).value(), std::move(manifest).value(), std::nullopt,
+        std::move(inventory), std::move(prepared).value());
+    REQUIRE(package.has_value());
+
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    FakeCinematicTextureLoader texture_loader;
+    assets.bind_texture_loader(&texture_loader);
+
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+
+    assets::MandatoryAssetGate gate(assets);
+    REQUIRE(gate.bind_package_on_owner(package.value(), "glsl-330",
+                                       assets.source_generation_on_owner(), "en"));
+
+    ProjectAudioAssetResolver resolver;
+    resolver.install(package.value().project());
+    RuntimeAudioAdapter runtime_audio(audio, resolver, assets);
+    CinematicVideoPlaybackHost cinematic_host(assets, audio, runtime_audio, [&]() {
+        return CinematicVideoPlaybackHost::PackageContext{&package.value(), "en"};
+    });
+
+    RuntimePresentationBridge bridge(runtime_audio);
+    bridge.bind_mandatory_asset_gate(&gate);
+    bridge.bind_cinematic_video_host(&cinematic_host);
+
+    auto state = core::SessionState::create(package.value().project());
+    REQUIRE(state.has_value());
+    const auto flow_owner = core::flow_frame_id(state.value().flow_stack().back());
+    const auto blocker = std::bit_cast<core::PresentationFlowBlockerHandle>(std::uint64_t{1});
+
+    const auto scene_owner = core::PresentationOwner{
+        core::ScenePresentationOwner{flow_owner, core::SceneId::create("opening").value()}};
+    const auto audio_asset = core::AssetId::create("audio-voice").value();
+
+    // Publish initial snapshot with playing Music and Ambience desired audio.
+    core::RuntimePresentationSnapshot initial;
+    initial.revision = core::PresentationSnapshotRevision::from_number(1);
+    initial.active_audio_owners = {session_audio_owner(), scene_owner};
+    initial.desired_audio = {
+        {.instance = core::DesiredAudioInstanceId::create("bgm").value(),
+         .owner = session_audio_owner(),
+         .purpose = core::compiled::AudioPurpose::Music,
+         .asset = audio_asset,
+         .gain = 0.8},
+        {.instance = core::DesiredAudioInstanceId::create("rain").value(),
+         .owner = session_audio_owner(),
+         .purpose = core::compiled::AudioPurpose::Ambience,
+         .asset = audio_asset,
+         .gain = 0.6},
+    };
+    REQUIRE(bridge.reconcile_snapshot(initial));
+    REQUIRE(executor.run_until_idle(32));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(fake->active_voice_count() == 2);
+    const std::uint32_t music_voice = 1;
+    const std::uint32_t ambience_voice = 2;
+    CHECK_FALSE(fake->paused_voices[music_voice]);
+    CHECK_FALSE(fake->paused_voices[ambience_voice]);
+
+    // 1. Audible cinematic playback: pauses Music & Ambience, syncs to audio clock, pauses with
+    // gameplay, completes cleanly, and restores prior Music & Ambience.
+    const auto op1 = core::PresentationOperationId::from_number(10);
+    auto snap2 = initial;
+    snap2.revision = core::PresentationSnapshotRevision::from_number(2);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap2, op1));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op1,
+                   .duration = std::chrono::milliseconds{500},
+                   .skippable = false,
+                   .revisions = {initial.revision, snap2.revision}},
+        .owner = scene_owner,
+        .video = core::AssetId::create("movie-av").value(),
+        .pause_existing_audio = true,
+        .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
+    REQUIRE(executor.run_until_idle(32));
+    auto started = bridge.flush();
+    CHECK(started.diagnostics.empty());
+    CHECK(cinematic_host.active());
+    REQUIRE(cinematic_host.active_render_frame().has_value());
+    CHECK(cinematic_host.active_render_frame()->video_width == 640);
+    CHECK(cinematic_host.active_render_frame()->video_height == 360);
+    // Prior Music & Ambience are paused while cinematic soundtrack plays.
+    CHECK(fake->paused_voices[music_voice]);
+    CHECK(fake->paused_voices[ambience_voice]);
+    const std::uint32_t cinematic_voice = fake->next_voice - 1;
+    CHECK(fake->active[cinematic_voice]);
+    CHECK_FALSE(fake->paused_voices[cinematic_voice]);
+
+    // Advance under Audio master clock.
+    fake->positions_ms[cinematic_voice] = 200.0;
+    cinematic_host.advance(200.0, false);
+    CHECK(cinematic_host.master_clock(op1) == core::CinematicMasterClock::Audio);
+    CHECK(cinematic_host.position_ms(op1) == Catch::Approx(200.0));
+
+    // Gameplay pause freezes cinematic audio & visual playhead together.
+    cinematic_host.advance(100.0, true);
+    CHECK(fake->paused_voices[cinematic_voice]);
+    CHECK(cinematic_host.position_ms(op1) == Catch::Approx(200.0));
+
+    // Resume continues picture & audio to exact completion.
+    fake->positions_ms[cinematic_voice] = 500.0;
+    cinematic_host.advance(300.0, false);
+    CHECK_FALSE(cinematic_host.active());
+    CHECK_FALSE(cinematic_host.active_render_frame().has_value());
+    CHECK_FALSE(fake->active[cinematic_voice]);
+    CHECK_FALSE(fake->paused_voices[music_voice]);
+    CHECK_FALSE(fake->paused_voices[ambience_voice]);
+
+    auto completed = bridge.flush();
+    CHECK(completed.diagnostics.empty());
+    REQUIRE(completed.inputs.size() == 1);
+    CHECK(std::holds_alternative<core::CompletePresentationInput>(completed.inputs.front()));
+
+    // 2. Silent cinematic source runs on Gameplay clock and still pauses/restores Music & Ambience.
+    const auto op2 = core::PresentationOperationId::from_number(11);
+    auto snap3 = snap2;
+    snap3.revision = core::PresentationSnapshotRevision::from_number(3);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap3, op2));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op2,
+                   .duration = std::chrono::milliseconds{400},
+                   .skippable = false,
+                   .revisions = {snap2.revision, snap3.revision}},
+        .owner = scene_owner,
+        .video = core::AssetId::create("movie-silent").value(),
+        .pause_existing_audio = true,
+        .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
+    REQUIRE(executor.run_until_idle(32));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    CHECK(cinematic_host.active());
+    CHECK(fake->paused_voices[music_voice]);
+    CHECK(fake->paused_voices[ambience_voice]);
+    cinematic_host.advance(150.0, false);
+    CHECK(cinematic_host.master_clock(op2) == core::CinematicMasterClock::Gameplay);
+    CHECK(cinematic_host.position_ms(op2) == Catch::Approx(150.0));
+    cinematic_host.advance(250.0, false);
+    CHECK_FALSE(cinematic_host.active());
+    CHECK_FALSE(fake->paused_voices[music_voice]);
+    CHECK_FALSE(fake->paused_voices[ambience_voice]);
+    auto silent_done = bridge.flush();
+    REQUIRE(silent_done.inputs.size() == 1);
+    CHECK(std::holds_alternative<core::CompletePresentationInput>(silent_done.inputs.front()));
+
+    // 3. Scene Invocation owner teardown cancels playback and restores prior audio immediately.
+    const auto op3 = core::PresentationOperationId::from_number(12);
+    auto snap4 = snap3;
+    snap4.revision = core::PresentationSnapshotRevision::from_number(4);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap4, op3));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op3,
+                   .duration = std::chrono::milliseconds{500},
+                   .skippable = false,
+                   .revisions = {snap3.revision, snap4.revision}},
+        .owner = scene_owner,
+        .video = core::AssetId::create("movie-av").value(),
+        .pause_existing_audio = true,
+        .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
+    REQUIRE(executor.run_until_idle(32));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    CHECK(cinematic_host.active());
+    CHECK(fake->paused_voices[music_voice]);
+    CHECK(fake->paused_voices[ambience_voice]);
+
+    auto after_owner_end = snap4;
+    after_owner_end.revision = core::PresentationSnapshotRevision::from_number(5);
+    after_owner_end.active_audio_owners = {session_audio_owner()};
+    REQUIRE(bridge.reconcile_snapshot(after_owner_end));
+    REQUIRE(executor.run_until_idle(32));
+    auto torn_down = bridge.flush();
+    CHECK_FALSE(cinematic_host.active());
+    CHECK_FALSE(fake->paused_voices[music_voice]);
+    CHECK_FALSE(fake->paused_voices[ambience_voice]);
+    CHECK(std::ranges::any_of(torn_down.inputs, [](const auto& input) {
+        return std::holds_alternative<core::CancelPresentationInput>(input);
+    }));
+
+    // 4. Mandatory asset load failure on cinematic operation fails cleanly without hanging.
+    texture_loader.fail_load = true;
+    const auto op4 = core::PresentationOperationId::from_number(13);
+    auto snap6 = after_owner_end;
+    snap6.revision = core::PresentationSnapshotRevision::from_number(6);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap6, op4));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op4,
+                   .duration = std::chrono::milliseconds{200},
+                   .skippable = false,
+                   .revisions = {after_owner_end.revision, snap6.revision}},
+        .owner = session_audio_owner(),
+        .video = core::AssetId::create("movie-corrupt").value(),
+        .pause_existing_audio = true,
+        .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
+    REQUIRE(executor.run_until_idle(32));
+    auto failed_load = bridge.flush();
+    CHECK_FALSE(cinematic_host.active());
+    CHECK_FALSE(fake->paused_voices[music_voice]);
+    CHECK_FALSE(fake->paused_voices[ambience_voice]);
+    REQUIRE(failed_load.operation_publication.has_value());
+    CHECK_FALSE(failed_load.operation_publication->admitted);
+    REQUIRE(failed_load.operation_publication->fallback_cancel_inputs.size() == 1);
+    const auto* cancel = std::get_if<core::CancelPresentationInput>(
+        &failed_load.operation_publication->fallback_cancel_inputs.front());
+    REQUIRE(cancel != nullptr);
+    CHECK(cancel->failure.has_value());
+
+    assets.bind_texture_loader(nullptr);
+    executor.begin_shutdown();
+    (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+}
+
+TEST_CASE("headless miniaudio backend reports accurate voice_position_ms across playback, pause, "
+          "and resume",
+          "[cinematic][audio]")
+{
+    constexpr std::uint32_t sample_rate = 48000;
+    constexpr std::uint32_t channels = 2;
+    constexpr std::uint32_t total_frames = sample_rate; // 1.0 s stereo 48 kHz
+    constexpr std::uint32_t data_bytes = total_frames * channels * sizeof(std::int16_t);
+    std::vector<std::uint8_t> wav;
+    wav.reserve(44 + data_bytes);
+    const auto put_text = [&](std::string_view text) {
+        wav.insert(wav.end(), text.begin(), text.end());
+    };
+    const auto put_le = [&](std::uint32_t value, unsigned count) {
+        for (unsigned i = 0; i < count; ++i)
+            wav.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+    };
+    put_text("RIFF");
+    put_le(36 + data_bytes, 4);
+    put_text("WAVEfmt ");
+    put_le(16, 4);
+    put_le(1, 2);
+    put_le(channels, 2);
+    put_le(sample_rate, 4);
+    put_le(sample_rate * channels * 2, 4);
+    put_le(channels * 2, 2);
+    put_le(16, 2);
+    put_text("data");
+    put_le(data_bytes, 4);
+    for (std::uint32_t frame = 0; frame < total_frames; ++frame) {
+        const auto s = static_cast<std::int16_t>(
+            12000.0 * std::sin(2.0 * std::numbers::pi * 440.0 * frame / sample_rate));
+        put_le(static_cast<std::uint16_t>(s), 2);
+        put_le(static_cast<std::uint16_t>(s), 2);
+    }
+
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add("project:/cinematic-tone.wav", std::move(wav));
+    assets::AssetManager assets;
+    assets.mount("project", std::move(source));
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(backend->initialize(assets,
+                                {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+
+    class InlineContext final : public jobs::JobContext {
+    public:
+        [[nodiscard]] bool cancellation_requested() const noexcept override { return false; }
+        [[nodiscard]] bool cooperative_budget_expired() const noexcept override { return false; }
+        void report_progress(jobs::JobProgress) noexcept override {}
+    };
+
+    auto task =
+        backend->create_audio_preparation_task(assets, {.path = "project:/cinematic-tone.wav",
+                                                        .mode = AudioLoadMode::Stream,
+                                                        .kind = AudioClipKind::Music});
+    REQUIRE(task);
+    InlineContext ctx;
+    for (unsigned i = 0; i < 4096; ++i) {
+        const auto outcome = task->step(ctx);
+        REQUIRE(outcome.status != jobs::JobStepStatus::Failed);
+        if (outcome.status == jobs::JobStepStatus::Completed)
+            break;
+    }
+    auto finalized = task->finalize_on_owner();
+    REQUIRE(finalized.has_value());
+    const AudioClipHandle clip = finalized.value().asset.clip;
+
+    const auto voice =
+        backend->play(clip, AudioPlaybackDesc{.bus = AudioBus::Music, .volume = 1.0f});
+    REQUIRE(voice.id != 0);
+
+    // Advance 256 ms of PCM (12,288 frames = 24 * 512 @ 48 kHz).
+    std::vector<float> pcm(12288 * channels, 0.0f);
+    REQUIRE(backend->read_headless_pcm(pcm));
+    const auto pos_256 = backend->voice_position_ms(voice);
+    REQUIRE(pos_256.has_value());
+    CHECK(*pos_256 == Catch::Approx(256.0).margin(2.0));
+
+    // Pause freezes the audio clock cursor across headless PCM reads.
+    backend->set_paused(voice, true);
+    REQUIRE(backend->read_headless_pcm(pcm));
+    const auto pos_paused = backend->voice_position_ms(voice);
+    REQUIRE(pos_paused.has_value());
+    CHECK(*pos_paused == Catch::Approx(*pos_256).margin(1.0));
+
+    // Resume advances another 256 ms smoothly to ~512 ms.
+    backend->set_paused(voice, false);
+    REQUIRE(backend->read_headless_pcm(pcm));
+    const auto pos_512 = backend->voice_position_ms(voice);
+    REQUIRE(pos_512.has_value());
+    CHECK(*pos_512 == Catch::Approx(512.0).margin(2.0));
+
+    backend->stop(voice);
+    if (finalized.value().destroy_on_owner)
+        finalized.value().destroy_on_owner(finalized.value().asset);
+    backend->shutdown();
 }

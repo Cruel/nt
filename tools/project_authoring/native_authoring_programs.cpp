@@ -577,6 +577,11 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result["playbackRate"] =
                 step.contains("playbackRate") ? step.at("playbackRate") : Json(1);
         }
+    } else if (type == "play-video") {
+        result["owner"] = step.contains("owner") ? step.at("owner") : Json("invocation");
+        result["video"] = ref(step.at("video"), "asset");
+        result["waitForCompletion"] =
+            step.contains("waitForCompletion") ? step.at("waitForCompletion") : Json(true);
     } else if (type == "transition-group") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "durationMs", "color", "waitForCompletion", "skippable"})));

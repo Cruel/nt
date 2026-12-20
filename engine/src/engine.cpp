@@ -3541,6 +3541,15 @@ void Engine::Impl::handle_events()
             }
         }
         switch (normalized.kind) {
+        case host::NormalizedHostEventKind::MouseButtonDown:
+        case host::NormalizedHostEventKind::KeyDown:
+        case host::NormalizedHostEventKind::TouchDown:
+            m_audio.try_resume_audio_output();
+            break;
+        default:
+            break;
+        }
+        switch (normalized.kind) {
         case host::NormalizedHostEventKind::MouseMotion:
         case host::NormalizedHostEventKind::MouseButtonDown:
         case host::NormalizedHostEventKind::MouseButtonUp:
@@ -4114,6 +4123,9 @@ void Engine::Impl::update_presentation_audio_backends(bool runtime_input_admitte
 {
     const auto& clocks = m_game_host_values.frame_clock;
     m_stage_transitions.advance(clocks);
+    const double gameplay_dt_ms =
+        std::chrono::duration<double, std::milli>(clocks.gameplay_delta).count();
+    m_game_host.advance_cinematic(gameplay_dt_ms, current_effective_gameplay_pause().paused);
     (void)m_game_host.flush_runtime_presentation();
     const auto seconds = [](std::chrono::microseconds duration) {
         return std::chrono::duration<double>(duration).count();
@@ -5529,6 +5541,26 @@ void Engine::Impl::render()
 #endif
             }
         }
+    }
+    if (const auto cinematic = m_game_host.active_cinematic_frame()) {
+        m_renderer.draw_fullscreen_color(Color{0.0f, 0.0f, 0.0f, 1.0f});
+        const auto ref_w_u = static_cast<std::uint32_t>(std::max(1, m_renderer.reference_width()));
+        const auto ref_h_u = static_cast<std::uint32_t>(std::max(1, m_renderer.reference_height()));
+        const float ref_w = static_cast<float>(ref_w_u);
+        const float ref_h = static_cast<float>(ref_h_u);
+        const auto fit = core::prepared_video_content_rect(ref_w_u, ref_h_u, cinematic->video_width,
+                                                           cinematic->video_height);
+        QuadBatch batch;
+        QuadCommand quad{};
+        quad.rect = {fit[0] * ref_w, fit[1] * ref_h, fit[2] * ref_w, fit[3] * ref_h};
+        quad.uv = {0.0f, 0.0f, 1.0f, 1.0f};
+        quad.color = Color{1.0f, 1.0f, 1.0f, 1.0f};
+        quad.texture = cinematic->texture;
+        quad.video_alpha_mask = cinematic->alpha_mask;
+        quad.layer = GameLayer::UIOverlay;
+        batch.draw(std::move(quad));
+        m_renderer.draw_stage_canvas(batch, {0.0f, 0.0f, ref_w, ref_h},
+                                     WorldCompositionPass::GameUiUnderlay);
     }
     const bool screenshot_capture_frame = m_renderer.screenshot_capture_frame_active();
     m_runtime_ui.end_frame(!screenshot_capture_frame);

@@ -87,6 +87,10 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                         CameraFiniteEffect{CameraFlashEffect{value.color, value.opacity}}};
             else if constexpr (std::is_same_v<T, LayoutFinitePresentationOperation>)
                 return {value.common, LayoutFiniteEffect{value.target}};
+            else if constexpr (std::is_same_v<T, PlayVideoOperation>)
+                return {value.common,
+                        CinematicVideoFiniteEffect{value.common.id, value.owner, value.video,
+                                                   value.pause_existing_audio}};
             else
                 return {value.common, MaterialParameterFiniteEffect{
                                           value.target, value.source_value, value.target_value}};
@@ -103,6 +107,8 @@ FinitePresentationOperationTarget operation_target(const FinitePresentationOpera
                 return WholeStageOperationTarget{};
             else if constexpr (std::is_same_v<T, CameraFiniteEffect>)
                 return CameraOperationTarget{};
+            else if constexpr (std::is_same_v<T, CinematicVideoFiniteEffect>)
+                return CinematicVideoOperationTarget{value.id};
             else
                 return value.target;
         },

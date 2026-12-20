@@ -472,21 +472,43 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                });
     };
     std::unordered_set<AssetId> required_videos;
+    std::unordered_set<AssetId> cinematic_videos;
+    const auto add_video_realizations = [&](const AssetId& logical, bool cinematic) {
+        bool selected = false;
+        for (const auto& locale : project.localization().locales) {
+            if (!locale.supported)
+                continue;
+            selected = true;
+            const auto* resolved = project.resolve_asset(logical, locale.locale);
+            const auto& physical = resolved ? resolved->id : logical;
+            required_videos.insert(physical);
+            if (cinematic)
+                cinematic_videos.insert(physical);
+        }
+        if (!selected) {
+            required_videos.insert(logical);
+            if (cinematic)
+                cinematic_videos.insert(logical);
+        }
+    };
     for (const auto& animation : project.animations()) {
         for (const auto& motion : animation.motions) {
             if (!motion.video)
                 continue;
-            bool selected = false;
-            for (const auto& locale : project.localization().locales) {
-                if (!locale.supported)
-                    continue;
-                selected = true;
-                const auto* resolved = project.resolve_asset(*motion.video, locale.locale);
-                required_videos.insert(resolved ? resolved->id : *motion.video);
-            }
-            if (!selected)
-                required_videos.insert(*motion.video);
+            add_video_realizations(*motion.video, false);
         }
+    }
+    for (const auto& scene : project.scenes()) {
+        for (const auto& instruction : scene.program.instructions) {
+            if (const auto* play_video =
+                    std::get_if<compiled::PlayVideoInstruction>(&instruction)) {
+                add_video_realizations(play_video->video, true);
+            }
+        }
+    }
+    for (const auto& asset : project.assets()) {
+        if (asset.kind == compiled::AssetKind::Video && asset.cinematic)
+            add_video_realizations(asset.id, true);
     }
     std::unordered_set<std::string> media_paths;
     std::unordered_set<AssetId> prepared_video_assets;
@@ -499,6 +521,8 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
         media_paths.insert(prepared.browser_video.path);
         if (prepared.alpha_webp)
             media_paths.insert(prepared.alpha_webp->path);
+        if (prepared.cinematic_audio)
+            media_paths.insert(prepared.cinematic_audio->path);
         if (!prepared_video_assets.insert(prepared.asset).second)
             add_assembly_error(diagnostics, "runtime_package.duplicate_prepared_video",
                                "Prepared media contains a duplicate Video Asset entry.", pointer);
@@ -538,6 +562,30 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                         alpha.path + ", validPath=" + (safe ? "yes" : "no") +
                         ", declared=" + (declared.contains(alpha.path) ? "yes" : "no") + ").",
                     pointer);
+        }
+        if (prepared.cinematic_audio) {
+            if (!cinematic_videos.contains(prepared.asset)) {
+                add_assembly_error(diagnostics, "runtime_package.unexpected_cinematic_audio",
+                                   "Silent-only Video Asset '" + prepared.asset.text() +
+                                       "' must not ship extracted cinematic audio.",
+                                   pointer + "/cinematicAudio");
+            } else {
+                const auto& audio = *prepared.cinematic_audio;
+                const bool valid_audio_hash = is_valid_sha256(audio.content_hash);
+                const auto expected_audio_path =
+                    valid_audio_hash
+                        ? ("assets/.prepared-media/" + audio.content_hash + "/audio.flac")
+                        : std::string{};
+                const bool safe = valid_audio_hash &&
+                                  ProjectPackageWriter::is_allowed_package_path(audio.path) &&
+                                  audio.path == expected_audio_path;
+                if (!safe || !declared.contains(audio.path) || audio.duration_ms == 0)
+                    add_assembly_error(
+                        diagnostics, "runtime_package.invalid_cinematic_audio",
+                        "Prepared cinematic audio must be a content-addressed private FLAC in the "
+                        "package inventory with positive duration.",
+                        pointer + "/cinematicAudio");
+            }
         }
         if (prepared.samples.empty())
             add_assembly_error(diagnostics, "runtime_package.empty_prepared_video",

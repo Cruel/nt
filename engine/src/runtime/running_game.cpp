@@ -353,6 +353,17 @@ RuntimeSession::MotionDurationLookup RunningGame::motion_duration_lookup() const
     };
 }
 
+RuntimeSession::VideoDurationLookup RunningGame::video_duration_lookup() const
+{
+    return [this](const core::AssetId& asset_id,
+                  std::string_view locale) -> std::optional<std::uint64_t> {
+        const auto* resolved_asset = m_package.project().resolve_asset(asset_id, locale);
+        const core::AssetId& video_asset = resolved_asset ? resolved_asset->id : asset_id;
+        const auto* prepared = m_package.prepared_media().find_video(video_asset);
+        return prepared ? core::prepared_video_duration_ms(*prepared) : std::nullopt;
+    };
+}
+
 core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 RunningGame::create(core::LoadedCompiledPackage package, ScriptCertificationPort& script_certifier,
                     ScriptInvocationPort& scripts, PresentationModelPort& presentation_model,
@@ -398,10 +409,10 @@ RunningGame::create(core::LoadedCompiledPackage package, ScriptCertificationPort
     runtime->m_runtime_locale = runtime_locale;
     runtime->m_startup_context = std::move(startup_context);
     runtime->m_runtime_budget = runtime_budget;
-    auto session =
-        RuntimeSession::create(runtime->m_package.project(), scripts, presentation_model,
-                               presentation, saves, std::move(runtime_locale), runtime_budget,
-                               runtime->motion_duration_lookup(), std::move(profile));
+    auto session = RuntimeSession::create(runtime->m_package.project(), scripts, presentation_model,
+                                          presentation, saves, std::move(runtime_locale),
+                                          runtime_budget, runtime->motion_duration_lookup(),
+                                          std::move(profile), runtime->video_duration_lookup());
     if (!session)
         return core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -421,10 +432,10 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
               .message = "Running game cannot construct a reset candidate"}});
     }
 
-    auto session =
-        RuntimeSession::create(m_package.project(), scripts, *m_presentation_model, presentation,
-                               *m_saves, m_runtime_locale, m_runtime_budget,
-                               motion_duration_lookup(), m_session->replacement_profile_context());
+    auto session = RuntimeSession::create(
+        m_package.project(), scripts, *m_presentation_model, presentation, *m_saves,
+        m_runtime_locale, m_runtime_budget, motion_duration_lookup(),
+        m_session->replacement_profile_context(), video_duration_lookup());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -459,10 +470,10 @@ RunningGame::prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocation
               .message = "Running game cannot construct a load candidate"}});
     }
 
-    auto session =
-        RuntimeSession::restore(m_package.project(), scripts, *m_presentation_model, presentation,
-                                *m_saves, slot, m_runtime_locale, m_runtime_budget,
-                                motion_duration_lookup(), m_session->replacement_profile_context());
+    auto session = RuntimeSession::restore(
+        m_package.project(), scripts, *m_presentation_model, presentation, *m_saves, slot,
+        m_runtime_locale, m_runtime_budget, motion_duration_lookup(),
+        m_session->replacement_profile_context(), video_duration_lookup());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -523,9 +534,9 @@ RunningGame::prepare_profile_title_candidate(ScriptInvocationPort& scripts,
 {
     // Do not execute the entrypoint under Title. The newly selected profile
     // must not earn unlocks, seen credit or autosaves until Start.
-    auto session = RuntimeSession::create(m_package.project(), scripts, *m_presentation_model,
-                                          presentation, saves, std::move(locale), m_runtime_budget,
-                                          motion_duration_lookup(), std::move(profile));
+    auto session = RuntimeSession::create(
+        m_package.project(), scripts, *m_presentation_model, presentation, saves, std::move(locale),
+        m_runtime_budget, motion_duration_lookup(), std::move(profile), video_duration_lookup());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());

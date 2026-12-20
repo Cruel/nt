@@ -93,6 +93,7 @@ export const sceneStepTypeValues = [
   'set-composition-inputs',
   'set-stage-light',
   'model-playback',
+  'play-video',
   'transition-group',
   'comment',
 ] as const;
@@ -691,6 +692,13 @@ const stageMotionStepSchema = z.discriminatedUnion('mode', [
     playbackRate: z.number().finite().positive().max(64).default(1),
   }),
 ]);
+const playVideoStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('play-video'),
+  owner: z.enum(scenePresentationOwnerValues).default('invocation'),
+  video: sceneAssetRefSchema,
+  waitForCompletion: z.boolean().default(true),
+});
 const transitionGroupChildSchema = z.discriminatedUnion('type', [
   strict({
     id: entityIdSchema,
@@ -778,6 +786,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   setCompositionInputsStepSchema,
   setStageLightStepSchema,
   modelPlaybackStepSchema,
+  playVideoStepSchema,
   transitionGroupStepSchema,
   commentStepSchema,
 ]);
@@ -1108,6 +1117,14 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         owner: 'active-room',
         target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
         action: 'stop',
+      };
+    case 'play-video':
+      return {
+        ...common,
+        type,
+        owner: 'invocation',
+        video: { $ref: { collection: 'assets', id: 'video' } },
+        waitForCompletion: true,
       };
     case 'stage-motion':
       return {
@@ -1497,6 +1514,7 @@ export function validateSceneData(
           candidate.type === 'set-layout' ||
           candidate.type === 'material-parameter' ||
           candidate.type === 'transition-group' ||
+          candidate.type === 'play-video' ||
           candidate.type === 'audio-cue') &&
         candidate.waitForCompletion
       )
@@ -1561,6 +1579,7 @@ export function validateSceneData(
               target.type === 'set-layout' ||
               target.type === 'material-parameter' ||
               (target.type === 'stage-motion' && target.mode === 'once') ||
+              target.type === 'play-video' ||
               target.type === 'transition-group'
             )
           )
@@ -1992,7 +2011,19 @@ export function validateSceneData(
           );
       }
     }
-    if (step.type === 'stage-motion') {
+      if (step.type === 'play-video') {
+        const videoId = step.video.$ref.id;
+        const asset = project.assets[videoId];
+        if (!asset)
+          diagnostics.push(
+            diagnostic(`${path}/video/$ref`, `Missing video asset '${videoId}'.`),
+          );
+        else if (parseAssetData(asset.data)?.kind !== 'video')
+          diagnostics.push(
+            diagnostic(`${path}/video`, 'Play Video requires a Video Asset.'),
+          );
+      }
+      if (step.type === 'stage-motion') {
       if (step.mode === 'ambient') {
         if (step.action === 'set' && !step.track)
           diagnostics.push(

@@ -387,6 +387,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:clip|clipAsset|loopMode|rate|paused|replace|seconds|node|transform|additive|layer|weight|mask|morphTarget|morphWeight|gaze|ik|expression|expressionWeight)(?:\/|$)/,
     OWNER,
   ],
+  // #886 adds the canonical `play-video` Scene step referencing a Video Asset.
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/video(?:\/|$)/, OWNER],
   [
     /^\/(?:stages|compositions|rooms)\/\*\/data\/(?:.*\/)?nodes\/\*\/model\/(?:clips\/\*\/(?:layer|mode|weight|mask)|morphWeights|nodeVisibility|sceneOrdinal|gazeBinding)(?:\/|$)/,
     OWNER,
@@ -1932,7 +1934,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: '78fa2ddc',
-    scenes: '3b3088aa',
+    scenes: '2e5ea569',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',

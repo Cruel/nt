@@ -11,6 +11,10 @@ import {
   parseCompiledProjectWire,
   serializeCompiledProjectWire,
 } from '../../shared/project-schema/compiled-project';
+import {
+  preparedMediaManifestSchema,
+  preparedVideoAudioPackagePath,
+} from '../../shared/prepared-media';
 
 nativeIt('preserves the exact pre-Controller Save Contract for the unchanged golden', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
@@ -2133,5 +2137,85 @@ describe('compiled project wire', () => {
 
     const reorderedRoot = Object.fromEntries(Object.entries(fixture).reverse());
     expect(serializeCompiledProjectWire(reorderedRoot)).toBe(serialized);
+  });
+
+  it('validates play-video instructions, cinematic video flags, and prepared cinematicAudio', () => {
+    const fixture = parseCompiledProjectWire(representativeWireFixture());
+    fixture.resources.assets.push({
+      id: 'intro-video',
+      kind: 'video',
+      aliases: [],
+      path: 'assets/video/intro.mp4',
+      cinematic: true,
+    });
+    fixture.definitions.scenes[0].program.events.unshift({
+      id: 'play-intro',
+      timeline: { trackId: 'main', startMs: 0, durationMs: 0 },
+      completionDependencies: [],
+      instruction: {
+        id: 'play-intro',
+        kind: 'play-video',
+        owner: 'invocation',
+        video: { kind: 'asset', id: 'intro-video' },
+        waitForCompletion: true,
+      },
+    });
+    expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+
+    const videoHash = 'a'.repeat(64);
+    const audioHash = 'b'.repeat(64);
+    const validManifest = {
+      schema: 'noveltea.private.prepared-media',
+      version: 1,
+      videos: [
+        {
+          assetId: 'intro-video',
+          representation: 'opaque-vp9-webm',
+          contentHash: videoHash,
+          browserVideo: {
+            path: `assets/.prepared-media/${videoHash}/opaque.webm`,
+            width: 640,
+            height: 360,
+          },
+          cinematicAudio: {
+            contentHash: audioHash,
+            path: preparedVideoAudioPackagePath(audioHash),
+            durationMs: 500,
+          },
+          samples: [{ durationMs: 250 }, { durationMs: 250 }],
+        },
+      ],
+    };
+    expect(preparedMediaManifestSchema.safeParse(validManifest).success).toBe(true);
+    expect(
+      preparedMediaManifestSchema.safeParse({
+        ...validManifest,
+        videos: [
+          {
+            ...validManifest.videos[0],
+            cinematicAudio: {
+              contentHash: audioHash,
+              path: `assets/.prepared-media/${audioHash}/wrong.ogg`,
+              durationMs: 500,
+            },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      preparedMediaManifestSchema.safeParse({
+        ...validManifest,
+        videos: [
+          {
+            ...validManifest.videos[0],
+            cinematicAudio: {
+              contentHash: audioHash,
+              path: preparedVideoAudioPackagePath(audioHash),
+              durationMs: 0,
+            },
+          },
+        ],
+      }).success,
+    ).toBe(false);
   });
 });

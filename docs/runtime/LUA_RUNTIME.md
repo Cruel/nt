@@ -411,6 +411,13 @@ The current capability surface includes:
   target committed before finite realization, and the usual `owner`/`room` selection. The
   `_and_wait` form suspends the yielding invocation until the exact operation completes; backend
   failure cancels the invocation with a typed diagnostic.
+- `noveltea.presentation.play_video(asset, options)` and `play_video_and_wait(asset, options)` play
+  a synchronized fullscreen Fit cinematic Video Asset once, defaulting to blocking completion
+  (`wait=true`), initiating Scene Invocation ownership (`owner='scene'`), and pausing prior Music
+  and Ambience (`pause_existing_audio=true`). Returns `(ok, err, outcome)` with
+  `outcome='completed'|'failed'|'started'`; playback failure surfaces a warning diagnostic and
+  resolves the Lua caller safely without faulting the session. See
+  `docs/runtime/CINEMATIC_PLAYBACK.md`.
 - `noveltea.presentation.set_material_selection`, `clear_material_selection`, and
   `material_selection` for temporary runtime Interactable Material-selection overrides. Selection
   targets are `{kind='interactable-definition', id='...'}` or `{kind='interactable', id='...'}`;

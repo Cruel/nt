@@ -15,6 +15,7 @@ set(NOVELTEA_MODULE_CLASSIFICATION_TARGETS
 set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/audio_filter_parameters.hpp
     engine/include/noveltea/core/audio_loop_range.hpp
+    engine/include/noveltea/core/cinematic_playback.hpp
     engine/include/noveltea/core/compiled_project.hpp
     engine/include/noveltea/core/composition_contract.hpp
     engine/include/noveltea/core/composition_value.hpp
@@ -89,6 +90,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/render/material.hpp
     engine/include/noveltea/render/material_contract.hpp
     engine/include/noveltea/render/shader.hpp
+    engine/src/core/cinematic_playback.cpp
     engine/src/core/compiled_project.cpp
     engine/src/core/composition_contract.cpp
     engine/src/core/contextual_presentation.cpp
@@ -342,6 +344,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/renderer.hpp
     engine/include/noveltea/render_diagnostics.hpp
     engine/include/noveltea/runtime_audio_adapter.hpp
+    engine/include/noveltea/cinematic_video_host.hpp
     engine/include/noveltea/runtime_presentation_bridge.hpp
     engine/include/noveltea/runtime_preview_controller.hpp
     engine/include/noveltea/runtime_ui_contracts.hpp
@@ -478,6 +481,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/text/bgfx_glyph_atlas.cpp
     engine/src/render/bgfx/text/bgfx_glyph_atlas.hpp
     engine/src/runtime_audio_adapter.cpp
+    engine/src/cinematic_video_host.cpp
     engine/src/runtime_presentation_bridge.cpp
     engine/src/runtime_preview_controller.cpp
     engine/src/host/project_audio_asset_resolver.cpp

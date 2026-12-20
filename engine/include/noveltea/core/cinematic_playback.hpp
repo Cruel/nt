@@ -1,0 +1,117 @@
+#pragma once
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace noveltea::core {
+
+enum class CinematicMasterClock : std::uint8_t {
+    Gameplay,
+    Audio,
+};
+
+struct CinematicMarker {
+    std::string name;
+    std::uint64_t time_ms = 0;
+    bool operator==(const CinematicMarker&) const = default;
+};
+
+struct CinematicPlaybackConfig {
+    std::uint64_t duration_ms = 0;
+    std::optional<std::uint64_t> audio_duration_ms = std::nullopt;
+    bool has_audio = false;
+    double speed = 1.0;
+    bool muted = false;
+    std::vector<CinematicMarker> markers;
+};
+
+struct CinematicAudioObservation {
+    bool active = false;
+    std::optional<double> position_ms = std::nullopt;
+    bool seek_pending = false;
+    bool output_suspended = false;
+};
+
+struct CinematicSyncDirective {
+    double position_ms = 0.0;
+    CinematicMasterClock master_clock = CinematicMasterClock::Gameplay;
+    bool audio_should_pause = false;
+    bool audio_should_mute = false;
+    bool stop_audio = false;
+    std::optional<std::uint64_t> seek_audio_ms = std::nullopt;
+    bool autoplay_blocked = false;
+    bool completed = false;
+    std::vector<std::size_t> crossed_markers;
+};
+
+// Synchronized cinematic A/V timeline controller.
+//
+// Sync contract:
+// - Audio clock is master while audio is present, unmuted, at 1.0x speed, active,
+//   unpaused, and audio output is running.
+// - Gameplay clock is fallback when the source is silent, muted, outside 1.0x
+//   speed, or after an audio stream finishes earlier than the picture timeline.
+// - Outside 1.0x speed, cinematic audio is muted and paused to avoid pitch
+//   distortion; returning to 1.0x seeks audio to the live visual playhead and
+//   resumes audio-master tracking without jumping the playhead.
+// - Drift within kDriftDeadbandMs (15 ms) is absorbed monotonically without
+//   backward frame steps; drift between 15 ms and kDriftResyncThresholdMs
+//   (80 ms) slews smoothly; drift exceeding 80 ms snaps or seeks to resync.
+// - When WebAudio output is suspended (autoplay blocked) for an audible 1.0x
+//   cinematic, playback holds at the current position until unlocked by a user
+//   gesture, then starts picture and audio together.
+class CinematicPlaybackController final {
+public:
+    static constexpr double kDriftDeadbandMs = 15.0;
+    static constexpr double kDriftResyncThresholdMs = 80.0;
+
+    explicit CinematicPlaybackController(CinematicPlaybackConfig config = {});
+
+    [[nodiscard]] bool valid() const noexcept { return m_duration_ms > 0; }
+    [[nodiscard]] std::uint64_t duration_ms() const noexcept { return m_duration_ms; }
+    [[nodiscard]] double position_ms() const noexcept { return m_position_ms; }
+    [[nodiscard]] double speed() const noexcept { return m_speed; }
+    [[nodiscard]] bool muted() const noexcept { return m_muted; }
+    [[nodiscard]] bool has_audio() const noexcept { return m_has_audio; }
+    [[nodiscard]] bool gameplay_paused() const noexcept { return m_gameplay_paused; }
+    [[nodiscard]] bool autoplay_blocked() const noexcept { return m_autoplay_blocked; }
+    [[nodiscard]] bool completed() const noexcept { return m_completed; }
+    [[nodiscard]] CinematicMasterClock master_clock() const noexcept { return m_master_clock; }
+    [[nodiscard]] const std::vector<CinematicMarker>& markers() const noexcept { return m_markers; }
+
+    void set_gameplay_paused(bool paused) noexcept;
+    void set_muted(bool muted) noexcept;
+    [[nodiscard]] bool set_speed(double speed) noexcept;
+    void seek(double target_ms) noexcept;
+    void mark_audio_seek_settled() noexcept;
+
+    [[nodiscard]] CinematicSyncDirective advance(double gameplay_dt_ms,
+                                                 const CinematicAudioObservation& audio);
+
+private:
+    [[nodiscard]] bool audio_audible_at_normal_speed() const noexcept;
+    void collect_crossed_markers(double previous_ms, double current_ms,
+                                 std::vector<std::size_t>& out);
+
+    std::uint64_t m_duration_ms = 0;
+    std::optional<std::uint64_t> m_audio_duration_ms = std::nullopt;
+    bool m_has_audio = false;
+    double m_speed = 1.0;
+    bool m_muted = false;
+    bool m_gameplay_paused = false;
+    bool m_autoplay_blocked = false;
+    bool m_completed = false;
+    bool m_started = false;
+    bool m_audio_needs_seek = false;
+    bool m_waiting_audio_seek = false;
+    double m_position_ms = 0.0;
+    CinematicMasterClock m_master_clock = CinematicMasterClock::Gameplay;
+    std::vector<CinematicMarker> m_markers;
+    std::vector<bool> m_emitted_markers;
+};
+
+} // namespace noveltea::core

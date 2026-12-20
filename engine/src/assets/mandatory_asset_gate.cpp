@@ -4,6 +4,7 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/prepared_video_texture.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
@@ -1880,6 +1881,7 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     MandatoryAssetRequestGroup::Clock::time_point now) noexcept
 {
     const auto* navigation = std::get_if<core::RoomNavigationTransitionOperation>(&operation);
+    const auto* play_video = std::get_if<core::PlayVideoOperation>(&operation);
     const bool transition_material = navigation && navigation->material;
     const core::MotionOperationTarget* target = nullptr;
     const core::AnimationMotionId* motion = nullptr;
@@ -1899,7 +1901,9 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
         operation);
     if (transition_material)
         common = &navigation->common;
-    if (!target && !transition_material)
+    if (play_video)
+        common = &play_video->common;
+    if (!target && !transition_material && !play_video)
         return core::Result<void, core::Diagnostics>::success();
     if (m_impl->package == nullptr || !m_impl->collector || !m_impl->latest_snapshot) {
         return core::Result<void, core::Diagnostics>::failure(
@@ -1912,6 +1916,64 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             {group_diagnostic("assets.mandatory_motion_revision_mismatch",
                               "Finite motion preparation requires the exact committed target "
                               "presentation revision")});
+    }
+    if (play_video) {
+        const auto* resolved_asset =
+            m_impl->package->project().resolve_asset(play_video->video, m_impl->active_locale);
+        const core::AssetId physical = resolved_asset ? resolved_asset->id : play_video->video;
+        const auto* prepared = m_impl->package->prepared_media().find_video(physical);
+        if (!prepared) {
+            return core::Result<void, core::Diagnostics>::failure({group_diagnostic(
+                "presentation.cinematic_playback_failed",
+                "Prepared cinematic media is missing for Video Asset '" + physical.text() + "'.")});
+        }
+        const auto resolved_motion = core::resolve_prepared_video_motion(*prepared);
+        if (!resolved_motion || resolved_motion->frames.empty()) {
+            return core::Result<void, core::Diagnostics>::failure({group_diagnostic(
+                "presentation.cinematic_playback_failed",
+                "Prepared cinematic video '" + physical.text() + "' has no valid samples.")});
+        }
+        if (!m_impl->group) {
+            m_impl->dependencies =
+                m_impl->collector->collect(m_impl->context_for(*m_impl->latest_snapshot));
+            if (!m_impl->dependencies.diagnostics.empty())
+                return core::Result<void, core::Diagnostics>::failure(
+                    m_impl->dependencies.diagnostics);
+            m_impl->snapshot_revision = m_impl->latest_snapshot->revision;
+            m_impl->pending_snapshot = *m_impl->latest_snapshot;
+        }
+        const auto generation = m_impl->assets.source_generation_on_owner();
+        const auto append_unique = [&](StructuredAssetRequestDescriptor descriptor) {
+            const auto duplicate =
+                std::ranges::find_if(m_impl->dependencies.requests, [&](const auto& current) {
+                    return current.cache_key == descriptor.cache_key;
+                });
+            if (duplicate == m_impl->dependencies.requests.end())
+                m_impl->dependencies.requests.push_back(std::move(descriptor));
+        };
+        const auto video_request = prepared_video_texture_request(*resolved_motion, 0);
+        append_unique(StructuredAssetRequestDescriptor{
+            .request = video_request,
+            .cache_key = make_texture_cache_key(video_request, generation)});
+        if (prepared->cinematic_audio) {
+            const AudioAssetRequest audio_request{
+                .path = logical_project_path(prepared->cinematic_audio->path),
+                .mode = AudioLoadMode::Stream,
+                .kind = AudioClipKind::Music};
+            append_unique(StructuredAssetRequestDescriptor{
+                .request = audio_request,
+                .cache_key = make_audio_cache_key(audio_request, generation)});
+        }
+        m_impl->group = MandatoryAssetRequestGroup(
+            m_impl->assets, m_impl->dependencies.requests,
+            MandatoryAssetGroupOptions{.phase = core::LoadingPhase::LoadingRuntimeDemand,
+                                       .reason = AssetRequestReason::Demand,
+                                       .overlay_grace = std::chrono::milliseconds{100},
+                                       .show_overlay_immediately = true,
+                                       .presentation_revision = m_impl->snapshot_revision},
+            now);
+        m_impl->group->poll_on_owner(now);
+        return core::Result<void, core::Diagnostics>::success();
     }
 
     auto operation_snapshot = *m_impl->latest_snapshot;

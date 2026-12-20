@@ -14,6 +14,7 @@
 namespace noveltea {
 
 class PresentationTransitionBackend;
+class CinematicVideoPlaybackHost;
 
 struct RuntimeCharacterPresentationCue {
     core::PresentationOperationRef operation;
@@ -146,6 +147,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     bind_snapshot_backend(SnapshotBackend backend);
     void bind_world_transition_backend(PresentationTransitionBackend* backend) noexcept;
+    void bind_cinematic_video_host(CinematicVideoPlaybackHost* host) noexcept;
     void bind_mandatory_asset_gate(assets::MandatoryAssetGate* gate) noexcept;
     [[nodiscard]] bool mandatory_assets_pending() const noexcept;
     [[nodiscard]] bool mandatory_asset_commit_held() const noexcept
@@ -184,7 +186,8 @@ private:
     [[nodiscard]] core::Diagnostics poll_audio_preparations();
     [[nodiscard]] RuntimePresentationDispatchResult drain_backend_facts();
     [[nodiscard]] std::optional<core::RuntimeInputMessage>
-    terminal_input(const core::PresentationOperationLifecycle& lifecycle, bool completed) const;
+    terminal_input(const core::PresentationOperationLifecycle& lifecycle, bool completed,
+                   std::optional<core::Diagnostic> failure = std::nullopt) const;
     void queue_composition_marker(const RuntimeStageMotionMarker& marker,
                                   std::vector<core::RuntimeInputMessage>& inputs);
 
@@ -223,6 +226,7 @@ private:
     std::vector<core::CoordinatedOperationDelivery> m_admission_layout_deliveries;
     std::optional<core::RuntimePresentationSnapshot> m_primed_predecessor_snapshot;
     PresentationTransitionBackend* m_world_transition_backend = nullptr;
+    CinematicVideoPlaybackHost* m_cinematic_host = nullptr;
     assets::MandatoryAssetGate* m_mandatory_asset_gate = nullptr;
     std::optional<core::RuntimePresentationSnapshot> m_pending_mandatory_snapshot;
     std::optional<core::RuntimePresentationSnapshot> m_published_snapshot;

@@ -527,7 +527,8 @@ struct CancelPresentationInput {
     PresentationOperationId operation;
     FlowFrameId owner;
     PresentationFlowBlockerHandle completion;
-    auto operator<=>(const CancelPresentationInput&) const = default;
+    std::optional<Diagnostic> failure = std::nullopt;
+    bool operator==(const CancelPresentationInput&) const = default;
 };
 struct CompleteAudioInput {
     AudioOperationId operation;

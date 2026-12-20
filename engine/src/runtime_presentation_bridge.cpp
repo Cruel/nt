@@ -1,4 +1,5 @@
 #include "noveltea/runtime_presentation_bridge.hpp"
+#include "noveltea/cinematic_video_host.hpp"
 #include "model_phase_update.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
 #include "noveltea/world_transition.hpp"
@@ -84,7 +85,8 @@ RuntimePresentationBridge::accept(const core::PresentationOperation& operation)
                 return value.material.has_value();
             else
                 return std::is_same_v<T, core::PlayMotionOperation> ||
-                       std::is_same_v<T, core::TransitionMotionOperation>;
+                       std::is_same_v<T, core::TransitionMotionOperation> ||
+                       std::is_same_v<T, core::PlayVideoOperation>;
         },
         operation);
     if (finite_resource_demand && m_mandatory_asset_gate) {
@@ -257,7 +259,12 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
             m_hold_mandatory_commit)
             return result;
         const bool ready = state.disposition == assets::MandatoryAssetGateDisposition::Ready;
-        if (!ready && !operation) {
+        const bool same_snapshot_operation =
+            m_published_snapshot && *m_pending_mandatory_snapshot == *m_published_snapshot &&
+            std::ranges::any_of(m_coordinator.lifecycles(), [](const auto& lifecycle) {
+                return std::holds_alternative<core::PresentationOperationAccepted>(lifecycle.state);
+            });
+        if (!ready && !operation && !same_snapshot_operation) {
             if (state.disposition == assets::MandatoryAssetGateDisposition::Canceled)
                 core::append_diagnostics(result.diagnostics, state.diagnostics);
             return result;
@@ -309,6 +316,11 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
     if (!delivered) {
         core::append_diagnostics(result.diagnostics, std::move(delivered).error());
         return result;
+    }
+    if (m_cinematic_host) {
+        auto facts = m_cinematic_host->take_acknowledgements();
+        m_backend_facts.insert(m_backend_facts.end(), std::make_move_iterator(facts.begin()),
+                               std::make_move_iterator(facts.end()));
     }
     if (m_world_transition_backend) {
         auto facts = m_world_transition_backend->take_acknowledgements();
@@ -447,7 +459,18 @@ RuntimePresentationBridge::realize(const core::CoordinatedOperationDelivery& del
                                    delivery.metadata.owner, core::BackendOperationRunning{}});
         return core::Result<void, core::Diagnostics>::success();
     }
-    if (std::holds_alternative<core::FinitePresentationOperation>(delivery.operation)) {
+    if (const auto* finite = std::get_if<core::FinitePresentationOperation>(&delivery.operation)) {
+        if (std::holds_alternative<core::CinematicVideoFiniteEffect>(finite->effect)) {
+            if (m_cinematic_host)
+                return m_cinematic_host->start(delivery);
+            m_backend_facts.push_back(
+                {delivery.metadata.operation, delivery.metadata.sequence, delivery.metadata.owner,
+                 core::BackendOperationFailed{
+                     core::PresentationFailureDomain::WorldPresentation,
+                     {.code = "presentation.cinematic_host_unavailable",
+                      .message = "Cinematic video playback host is not bound"}}});
+            return core::Result<void, core::Diagnostics>::success();
+        }
         if (m_world_transition_backend)
             return m_world_transition_backend->realize(delivery);
         m_backend_facts.push_back(
@@ -516,7 +539,10 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
             continue;
         }
         if (completed || failed) {
-            if (auto input = terminal_input(lifecycle, completed))
+            std::optional<core::Diagnostic> failure_diag;
+            if (const auto* fail_fact = std::get_if<core::BackendOperationFailed>(&fact.fact))
+                failure_diag = fail_fact->diagnostic;
+            if (auto input = terminal_input(lifecycle, completed, std::move(failure_diag)))
                 result.inputs.push_back(std::move(*input));
         }
         if (const auto* failed = std::get_if<core::BackendOperationFailed>(&fact.fact)) {
@@ -533,7 +559,8 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
 
 std::optional<core::RuntimeInputMessage>
 RuntimePresentationBridge::terminal_input(const core::PresentationOperationLifecycle& lifecycle,
-                                          bool completed) const
+                                          bool completed,
+                                          std::optional<core::Diagnostic> failure) const
 {
     return std::visit(
         [&](const auto& target) -> std::optional<core::RuntimeInputMessage> {
@@ -546,7 +573,7 @@ RuntimePresentationBridge::terminal_input(const core::PresentationOperationLifec
                                  : core::RuntimeInputMessage{core::CancelPresentationInput{
                                        std::get<core::PresentationOperationId>(
                                            lifecycle.metadata.operation),
-                                       target.owner, target.blocker}};
+                                       target.owner, target.blocker, std::move(failure)}};
             } else if constexpr (std::is_same_v<T, core::AudioFlowCompletion>) {
                 const auto operation =
                     std::get<core::AudioOperationId>(lifecycle.metadata.operation);
@@ -672,6 +699,11 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
     const auto operation = *advanced_value->operation;
     if (const auto* audio = std::get_if<core::AudioOperationId>(&operation))
         m_audio.retire_operation(*audio);
+    if (m_cinematic_host) {
+        auto facts = m_cinematic_host->take_acknowledgements();
+        m_backend_facts.insert(m_backend_facts.end(), std::make_move_iterator(facts.begin()),
+                               std::make_move_iterator(facts.end()));
+    }
     if (m_world_transition_backend) {
         m_world_transition_backend->skip_operation(operation);
         // Another operation's earlier Skip may have deferred crossings for
@@ -997,6 +1029,8 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     if (snapshot.snap_audio_filters && !reconstruct_audio)
         m_audio.snap_filters();
     m_audio.cancel_inactive_owners(snapshot.active_audio_owners);
+    if (m_cinematic_host)
+        m_cinematic_host->cancel_inactive_owners(snapshot.active_audio_owners);
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -1015,6 +1049,13 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
     const auto operation = std::exchange(m_pending_snapshot_operation, std::nullopt);
     const auto delivery =
         operation ? m_coordinator.pending_finite_delivery(*operation) : std::nullopt;
+    const bool cinematic_delivery =
+        delivery &&
+        std::holds_alternative<core::FinitePresentationOperation>(delivery->operation) &&
+        std::holds_alternative<core::CinematicVideoFiniteEffect>(
+            std::get<core::FinitePresentationOperation>(delivery->operation).effect);
+    const core::CoordinatedOperationDelivery* stage_delivery =
+        (delivery && !cinematic_delivery) ? &*delivery : nullptr;
     auto group = std::exchange(m_group_layout_ids, {});
     if (operation && !m_published_snapshot && m_primed_predecessor_snapshot && m_snapshot_backend) {
         // The candidate lease scope now covers both revisions. Do not
@@ -1046,9 +1087,8 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
     for (const auto id : group)
         if (auto extra = m_coordinator.pending_finite_delivery(id))
             m_admission_layout_deliveries.push_back(std::move(*extra));
-    auto committed = m_snapshot_backend
-                         ? m_snapshot_backend(candidate, admit, delivery ? &*delivery : nullptr)
-                         : admit();
+    auto committed =
+        m_snapshot_backend ? m_snapshot_backend(candidate, admit, stage_delivery) : admit();
     m_admission_layout_deliveries.clear();
     if (!committed) {
         m_audio.discard_prepared_desired();
@@ -1060,7 +1100,7 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
         m_pending_mandatory_snapshot.reset();
         return committed_audio;
     }
-    if (delivery && m_snapshot_backend)
+    if (stage_delivery && m_snapshot_backend)
         m_coordinator.mark_delivered(*operation);
     if (m_snapshot_backend)
         for (const auto id : group)
@@ -1069,6 +1109,8 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
     if (candidate.snap_audio_filters && !reconstruct_audio)
         m_audio.snap_filters();
     m_audio.cancel_inactive_owners(candidate.active_audio_owners);
+    if (m_cinematic_host)
+        m_cinematic_host->cancel_inactive_owners(candidate.active_audio_owners);
     m_pending_mandatory_snapshot.reset();
     return core::Result<void, core::Diagnostics>::success();
 }
@@ -1172,6 +1214,8 @@ void RuntimePresentationBridge::reset(core::PresentationCancellationReason reaso
     m_pending_composition_markers.clear();
     m_held_audio_replay_facts.clear();
     m_audio.reset(reason);
+    if (m_cinematic_host)
+        m_cinematic_host->reset(reason);
     if (m_world_transition_backend)
         m_world_transition_backend->reset(reason);
 }
@@ -1226,6 +1270,11 @@ void RuntimePresentationBridge::bind_world_transition_backend(
     PresentationTransitionBackend* backend) noexcept
 {
     m_world_transition_backend = backend;
+}
+
+void RuntimePresentationBridge::bind_cinematic_video_host(CinematicVideoPlaybackHost* host) noexcept
+{
+    m_cinematic_host = host;
 }
 
 } // namespace noveltea

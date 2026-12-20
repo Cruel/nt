@@ -17,6 +17,7 @@
 #include "noveltea/runtime/runtime_identity.hpp"
 #include "noveltea/runtime/runtime_ports.hpp"
 #include "noveltea/runtime_audio_adapter.hpp"
+#include "noveltea/cinematic_video_host.hpp"
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/presentation/runtime_system_layouts.hpp"
@@ -350,6 +351,14 @@ public:
     {
         return m_runtime_presentation;
     }
+    void advance_cinematic(double gameplay_dt_ms, bool gameplay_paused)
+    {
+        m_cinematic_host.advance(gameplay_dt_ms, gameplay_paused);
+    }
+    [[nodiscard]] std::optional<CinematicRenderFrame> active_cinematic_frame() const noexcept
+    {
+        return m_cinematic_host.active_render_frame();
+    }
     [[nodiscard]] presentation::RuntimeLayoutManager& runtime_layouts() noexcept
     {
         return m_runtime_layouts;
@@ -442,6 +451,7 @@ private:
     // the audio adapter outlives the presentation bridge that borrows it.
     ProjectAudioAssetResolver m_project_audio_assets;
     RuntimeAudioAdapter m_runtime_audio_adapter;
+    CinematicVideoPlaybackHost m_cinematic_host;
     RuntimePresentationBridge m_runtime_presentation;
     presentation::RuntimeLayoutManager m_runtime_layouts;
     presentation::RuntimeSystemLayouts m_system_layouts;

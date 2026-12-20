@@ -126,6 +126,16 @@ struct PendingStageMotionOperation {
     std::optional<core::PresentationFlowCompletion> completion;
 };
 
+struct PendingPlayVideoOperation {
+    core::PresentationOwner owner;
+    core::AssetId video;
+    std::chrono::milliseconds duration{0};
+    bool pause_existing_audio = true;
+    std::optional<core::PresentationFlowCompletion> completion = std::nullopt;
+    std::optional<core::ScriptInvocationHandle> script = std::nullopt;
+    bool skippable = false;
+};
+
 // A cut has no finite visual operation. It still needs the same admission
 // transaction and source-state rollback as a finite presentation operation.
 struct PendingSpatialCutOperation {
@@ -164,7 +174,7 @@ using PendingPresentationOperation =
                  PendingBackgroundOperation, PendingActorOperation, PendingLayoutOperation,
                  PendingMaterialParameterOperation, PendingMotionOperation,
                  PendingWorldCameraPoseOperation, PendingStageMotionOperation,
-                 PendingSpatialCutOperation>;
+                 PendingPlayVideoOperation, PendingSpatialCutOperation>;
 
 // Backend-neutral program executor for Scene, Dialogue, Interaction, and Room-transition frames.
 // External adapters remain outside this type and communicate through typed runtime ports.
@@ -369,6 +379,12 @@ public:
         m_room_presentation_diagnostics.clear();
         return diagnostics;
     }
+    void set_video_duration_lookup(
+        std::function<std::optional<std::uint64_t>(const core::AssetId&, std::string_view)>
+            lookup) noexcept
+    {
+        m_video_duration_lookup = std::move(lookup);
+    }
     [[nodiscard]] core::Diagnostics take_flow_diagnostics() noexcept
     {
         auto diagnostics = std::move(m_flow_diagnostics);
@@ -485,6 +501,8 @@ private:
         m_scene_event_presentation_operation_checker;
     std::function<bool(const core::FlowFrameId&, const core::SceneId&, const core::SceneStepId&)>
         m_scene_event_audio_operation_checker;
+    std::function<std::optional<std::uint64_t>(const core::AssetId&, std::string_view)>
+        m_video_duration_lookup;
     std::optional<core::RoomPresentationResolution> m_room_presentation;
     std::optional<core::SessionState> m_room_precommit_state;
     std::uint64_t m_presentation_rollback_serial = 0;

@@ -119,6 +119,13 @@ public:
         (void)voice;
         return std::nullopt;
     }
+    [[nodiscard]] virtual std::optional<double> voice_position_ms(AudioVoiceHandle voice) const
+    {
+        (void)voice;
+        return std::nullopt;
+    }
+    [[nodiscard]] virtual bool audio_output_suspended() const noexcept { return false; }
+    virtual void try_resume_audio_output() noexcept {}
     [[nodiscard]] virtual AudioBackendStats stats() const = 0;
     virtual void collect_finished_voices() = 0;
 

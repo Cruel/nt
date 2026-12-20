@@ -403,6 +403,37 @@ ProcessCacheRegistry& cache_registry()
         if (!parsed || !parsed->is_object())
             return false;
         const auto& metadata = *parsed;
+        if (metadata.contains("schema") &&
+            metadata.at("schema") == "noveltea.private.prepared-media-audio-cache") {
+            if (metadata.size() != 9 || !metadata.contains("version") ||
+                !metadata.contains("contentHash") || !metadata.contains("representationVersion") ||
+                !metadata.contains("toolRelease") || !metadata.contains("hasAudio") ||
+                !metadata.contains("audioContentHash") || !metadata.contains("audioSha256") ||
+                !metadata.contains("durationMs"))
+                return false;
+            if (metadata.at("version") != 1 || metadata.at("contentHash") != Json(key) ||
+                metadata.at("representationVersion") !=
+                    Json(kCurrentPreparedMediaRepresentationVersion) ||
+                metadata.at("toolRelease") != Json(kCurrentPreparedMediaToolRelease) ||
+                !metadata.at("hasAudio").is_bool())
+                return false;
+            std::error_code error;
+            const auto audio_path = entry_dir / "audio.flac";
+            const auto audio_status = fs::symlink_status(audio_path, error);
+            if (!metadata.at("hasAudio").as<bool>()) {
+                return metadata.at("audioContentHash").is_null() &&
+                       metadata.at("audioSha256").is_null() &&
+                       metadata.at("durationMs").is_null() && !fs::exists(audio_status) &&
+                       (!error || error == std::errc::no_such_file_or_directory);
+            }
+            if (!metadata.at("audioContentHash").is_string() ||
+                !metadata.at("audioSha256").is_string() || !metadata.at("durationMs").is_uint64() ||
+                metadata.at("durationMs").as<std::uint64_t>() == 0 || error ||
+                fs::is_symlink(audio_status) || !fs::is_regular_file(audio_status))
+                return false;
+            const auto audio_size = fs::file_size(audio_path, error);
+            return !error && audio_size > 0;
+        }
         if (metadata.size() != 13 || !metadata.contains("schema") ||
             !metadata.contains("version") || !metadata.contains("contentHash") ||
             !metadata.contains("representationVersion") || !metadata.contains("toolRelease") ||

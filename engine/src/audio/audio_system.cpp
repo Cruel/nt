@@ -371,6 +371,33 @@ AudioSystem::track_normalized_position(const AudioTrackId& track_id) const noexc
     return std::nullopt;
 }
 
+std::optional<double> AudioSystem::track_position_ms(const AudioTrackId& track_id) const noexcept
+{
+    if (!m_backend || !m_initialized)
+        return std::nullopt;
+    const auto found = m_tracks.find(track_id.empty() ? AudioTrackId{"bgm"} : track_id);
+    if (found == m_tracks.end())
+        return std::nullopt;
+    for (auto voice = found->second.rbegin(); voice != found->second.rend(); ++voice) {
+        if (!m_backend->voice_active(voice->voice))
+            continue;
+        if (auto position = m_backend->voice_position_ms(voice->voice))
+            return *position;
+    }
+    return std::nullopt;
+}
+
+bool AudioSystem::audio_output_suspended() const noexcept
+{
+    return m_backend && m_initialized && m_backend->audio_output_suspended();
+}
+
+void AudioSystem::try_resume_audio_output() noexcept
+{
+    if (m_backend && m_initialized)
+        m_backend->try_resume_audio_output();
+}
+
 void AudioSystem::update(float dt)
 {
     if (dt < 0.0f)

@@ -75,6 +75,13 @@ public:
     [[nodiscard]] core::Diagnostics take_async_diagnostics();
     void set_mix_settings(core::compiled::AudioMixSettings settings) noexcept;
     void set_gameplay_paused(bool paused) noexcept;
+    void add_cinematic_music_ambience_pause(core::PresentationOperationId operation);
+    void remove_cinematic_music_ambience_pause(core::PresentationOperationId operation) noexcept;
+    void clear_cinematic_music_ambience_pauses() noexcept;
+    [[nodiscard]] bool cinematic_music_ambience_paused() const noexcept
+    {
+        return !m_cinematic_pause_holds.empty();
+    }
     // Owner-thread aggregation once per presentation frame.
     [[nodiscard]] core::SpeechSignalFrame take_speech_frame();
     // A detached preview pause freezes even unscaled Controller voices.
@@ -235,6 +242,7 @@ private:
     std::vector<core::AcknowledgeAudioTerminationInput> m_terminated;
     core::compiled::AudioMixSettings m_mix_settings;
     bool m_gameplay_paused = false;
+    std::vector<core::PresentationOperationId> m_cinematic_pause_holds;
     core::SpeechSignalFrame m_speech_resets;
     std::uint64_t m_locale_transition_generation = 0;
     std::uint64_t m_next_desired_track = 1;

@@ -921,3 +921,218 @@ TEST_CASE("compiled package rejects inventory and cross-document reference failu
         CHECK(has_code(loaded.error(), "runtime_package.invalid_hotspot_material_role"));
     }
 }
+
+TEST_CASE("prepared media validates separate cinematic audio and keeps silent uses audio-free")
+{
+    const std::string video_hash(64, 'a');
+    const std::string audio_hash(64, 'b');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const std::string audio_path = "assets/.prepared-media/" + audio_hash + "/audio.flac";
+
+    const auto make_catalog = [&](const std::optional<jsoncons::json>& cinematic_audio) {
+        jsoncons::json video = jsoncons::json::object(
+            {{"assetId", "video-source"},
+             {"representation", "opaque-vp9-webm"},
+             {"contentHash", video_hash},
+             {"browserVideo",
+              jsoncons::json::object({{"path", video_path}, {"width", 640}, {"height", 360}})},
+             {"samples", jsoncons::json::array({jsoncons::json::object({{"durationMs", 250}}),
+                                                jsoncons::json::object({{"durationMs", 250}})})}});
+        if (cinematic_audio)
+            video["cinematicAudio"] = *cinematic_audio;
+        return jsoncons::json(
+            jsoncons::json::object({{"schema", "noveltea.private.prepared-media"},
+                                    {"version", 1},
+                                    {"videos", jsoncons::json::array({std::move(video)})}}));
+    };
+
+    const jsoncons::json valid_audio = jsoncons::json::object(
+        {{"contentHash", audio_hash}, {"path", audio_path}, {"durationMs", 500}});
+
+    SECTION("codec rejects malformed cinematicAudio entries")
+    {
+        auto bad_hash = valid_audio;
+        bad_hash["contentHash"] = "not-a-sha256";
+        CHECK_FALSE(
+            decode_prepared_media_catalog_json(
+                noveltea::core::json_access::dump(make_catalog(bad_hash)), "prepared-media.json")
+                .has_value());
+
+        auto bad_path = valid_audio;
+        bad_path["path"] = "assets/.prepared-media/" + audio_hash + "/wrong.ogg";
+        CHECK_FALSE(
+            decode_prepared_media_catalog_json(
+                noveltea::core::json_access::dump(make_catalog(bad_path)), "prepared-media.json")
+                .has_value());
+
+        auto zero_duration = valid_audio;
+        zero_duration["durationMs"] = 0;
+        CHECK_FALSE(decode_prepared_media_catalog_json(
+                        noveltea::core::json_access::dump(make_catalog(zero_duration)),
+                        "prepared-media.json")
+                        .has_value());
+    }
+
+    SECTION("silent-only Animation video rejects unexpected cinematicAudio")
+    {
+        auto document = read_json("minimal");
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "video-source"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/source.mov"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["animations"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "anim-a"},
+             {"canvas", jsoncons::json::object({{"width", 320}, {"height", 180}})},
+             {"defaultMotionId", "idle"},
+             {"motions",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "idle"},
+                   {"kind", "video"},
+                   {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video-source"}})},
+                   {"sourceRange", jsoncons::json::object({{"startMs", 0}, {"endMs", 500}})},
+                   {"markers", jsoncons::json::array()}})})}})});
+        auto project = decode_compiled_project(document, "silent-anim-video.json");
+        REQUIRE(project.has_value());
+        auto catalog = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(valid_audio)), "prepared-media.json");
+        REQUIRE(catalog.has_value());
+
+        auto manifest_json = package_manifest_for(project.value(), false);
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", audio_path}, {"size", 20}}));
+        auto manifest = decode_runtime_package_manifest(manifest_json);
+        REQUIRE(manifest.has_value());
+
+        auto assembled =
+            assemble_compiled_package(std::move(project).value(), manifest.value(), std::nullopt,
+                                      inventory_for(manifest.value()), std::move(catalog).value());
+        REQUIRE_FALSE(assembled.has_value());
+        CHECK(has_code(assembled.error(), "runtime_package.unexpected_cinematic_audio"));
+    }
+
+    SECTION("cinematic Scene play-video accepts shared picture + separate audio and silent sources")
+    {
+        auto document = read_json("minimal");
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "video-source"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/source.mov"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["animations"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "anim-a"},
+             {"canvas", jsoncons::json::object({{"width", 320}, {"height", 180}})},
+             {"defaultMotionId", "idle"},
+             {"motions",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "idle"},
+                   {"kind", "video"},
+                   {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video-source"}})},
+                   {"sourceRange", jsoncons::json::object({{"startMs", 0}, {"endMs", 500}})},
+                   {"markers", jsoncons::json::array()}})})}})});
+        document["definitions"]["scenes"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "opening"},
+             {"displayName",
+              jsoncons::json::object(
+                  {{"markup", "plain"},
+                   {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Opening"}})}})},
+             {"stage",
+              jsoncons::json::object({{"kind", "blank"},
+                                      {"background", jsoncons::json::object({{"asset", nullptr},
+                                                                             {"material", nullptr},
+                                                                             {"color", nullptr},
+                                                                             {"fit", "cover"}})},
+                                      {"layout", nullptr}})},
+             {"inputs", jsoncons::json::array()},
+             {"outcomes", jsoncons::json::array()},
+             {"terminal", jsoncons::json::object({{"kind", "complete-game"}})},
+             {"program",
+              jsoncons::json::object(
+                  {{"events", jsoncons::json::array({jsoncons::json::object(
+                                  {{"id", "play-intro"},
+                                   {"timeline",
+                                    jsoncons::json::object(
+                                        {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+                                   {"completionDependencies", jsoncons::json::array()},
+                                   {"instruction", jsoncons::json::object(
+                                                       {{"id", "play-intro"},
+                                                        {"kind", "play-video"},
+                                                        {"owner", "invocation"},
+                                                        {"video", jsoncons::json::object(
+                                                                      {{"kind", "asset"},
+                                                                       {"id", "video-source"}})},
+                                                        {"waitForCompletion", true}})}})})}})}})});
+        document["flowPrediction"] = nullptr;
+
+        auto project = decode_compiled_project(document, "cinematic-scene-video.json");
+        REQUIRE(project.has_value());
+
+        // With separate cinematicAudio artifact:
+        auto with_audio = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(valid_audio)), "prepared-media.json");
+        REQUIRE(with_audio.has_value());
+        auto manifest_json = package_manifest_for(project.value(), false);
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", audio_path}, {"size", 20}}));
+        auto manifest = decode_runtime_package_manifest(manifest_json);
+        REQUIRE(manifest.has_value());
+
+        auto assembled =
+            assemble_compiled_package(project.value(), manifest.value(), std::nullopt,
+                                      inventory_for(manifest.value()), with_audio.value());
+        REQUIRE(assembled.has_value());
+        REQUIRE(assembled.value().prepared_media().videos.size() == 1);
+        REQUIRE(assembled.value().prepared_media().videos[0].cinematic_audio.has_value());
+        CHECK(assembled.value().prepared_media().videos[0].cinematic_audio->path == audio_path);
+        CHECK(assembled.value().prepared_media().videos[0].cinematic_audio->duration_ms == 500);
+
+        // Silent cinematic source (no cinematicAudio):
+        auto silent = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(std::nullopt)), "prepared-media.json");
+        REQUIRE(silent.has_value());
+        auto silent_manifest_json = package_manifest_for(project.value(), false);
+        silent_manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        auto silent_manifest = decode_runtime_package_manifest(silent_manifest_json);
+        REQUIRE(silent_manifest.has_value());
+        auto assembled_silent =
+            assemble_compiled_package(project.value(), silent_manifest.value(), std::nullopt,
+                                      inventory_for(silent_manifest.value()), silent.value());
+        REQUIRE(assembled_silent.has_value());
+        CHECK_FALSE(
+            assembled_silent.value().prepared_media().videos[0].cinematic_audio.has_value());
+    }
+
+    SECTION("Lua-referenced cinematic video asset flag requires prepared media and allows audio")
+    {
+        auto document = read_json("minimal");
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "video-source"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/source.mov"},
+                                    {"aliases", jsoncons::json::array()},
+                                    {"cinematic", true}}));
+        auto project = decode_compiled_project(document, "lua-cinematic-video.json");
+        REQUIRE(project.has_value());
+        auto catalog = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(valid_audio)), "prepared-media.json");
+        REQUIRE(catalog.has_value());
+
+        auto manifest_json = package_manifest_for(project.value(), false);
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", audio_path}, {"size", 20}}));
+        auto manifest = decode_runtime_package_manifest(manifest_json);
+        REQUIRE(manifest.has_value());
+        auto assembled =
+            assemble_compiled_package(std::move(project).value(), manifest.value(), std::nullopt,
+                                      inventory_for(manifest.value()), std::move(catalog).value());
+        REQUIRE(assembled.has_value());
+        CHECK(assembled.value().prepared_media().videos[0].cinematic_audio->path == audio_path);
+    }
+}

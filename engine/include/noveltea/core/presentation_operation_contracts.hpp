@@ -52,6 +52,10 @@ struct MaterialParameterOperationTarget {
     std::string parameter;
     bool operator==(const MaterialParameterOperationTarget&) const = default;
 };
+struct CinematicVideoOperationTarget {
+    PresentationOperationId id;
+    auto operator<=>(const CinematicVideoOperationTarget&) const = default;
+};
 struct EnvironmentMotionOperationTarget {
     PresentationEnvironmentInstanceId environment;
     PresentationOwner owner;
@@ -79,7 +83,8 @@ using MotionOperationTarget =
                  ActorLayerMotionOperationTarget>;
 using FinitePresentationOperationTarget =
     std::variant<WholeStageOperationTarget, StageNodeOperationTarget, CameraOperationTarget,
-                 LayoutOperationTarget, MaterialParameterOperationTarget>;
+                 LayoutOperationTarget, MaterialParameterOperationTarget,
+                 CinematicVideoOperationTarget>;
 
 using PresentationEasing = compiled::TransitionEasing;
 
@@ -288,6 +293,15 @@ struct StageMotionOperation {
     bool operator==(const StageMotionOperation&) const = default;
 };
 
+struct PlayVideoOperation {
+    FinitePresentationOperationCommon common;
+    PresentationOwner owner;
+    AssetId video;
+    bool pause_existing_audio = true;
+    std::optional<PresentationFlowCompletion> completion;
+    bool operator==(const PlayVideoOperation&) const = default;
+};
+
 // Semantic requests produced by the instruction executor. These are lowered
 // at admission; the coordinator and live backend do not retain this variant.
 using AuthoredPresentationOperation =
@@ -297,7 +311,7 @@ using AuthoredPresentationOperation =
                  CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
                  LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
-                 WorldCameraPoseOperation, StageMotionOperation>;
+                 WorldCameraPoseOperation, StageMotionOperation, PlayVideoOperation>;
 
 struct WholeStageFiniteEffect {
     compiled::TransitionKind kind;
@@ -386,12 +400,19 @@ struct MaterialParameterFiniteEffect {
     compiled::MaterialParameterValue target_value;
     bool operator==(const MaterialParameterFiniteEffect&) const = default;
 };
+struct CinematicVideoFiniteEffect {
+    PresentationOperationId id;
+    PresentationOwner owner;
+    AssetId video;
+    bool pause_existing_audio = true;
+    bool operator==(const CinematicVideoFiniteEffect&) const = default;
+};
 
-// Exactly five finite operation domains. The common lifecycle, revision
-// binding, easing and clock are independent of the feature-specific sample.
+// Finite operation domains. The common lifecycle, revision binding, easing and
+// clock are independent of the feature-specific sample.
 using FinitePresentationEffect =
     std::variant<WholeStageFiniteEffect, StageNodeFiniteEffect, CameraFiniteEffect,
-                 LayoutFiniteEffect, MaterialParameterFiniteEffect>;
+                 LayoutFiniteEffect, MaterialParameterFiniteEffect, CinematicVideoFiniteEffect>;
 struct FinitePresentationOperation {
     FinitePresentationOperationCommon common;
     FinitePresentationEffect effect;

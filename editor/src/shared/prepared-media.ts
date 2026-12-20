@@ -84,6 +84,10 @@ export function preparedVideoAlphaPackagePath(contentHash: string): string {
   return `assets/.prepared-media/${contentHash}/alpha.webp`;
 }
 
+export function preparedVideoAudioPackagePath(contentHash: string): string {
+  return `assets/.prepared-media/${contentHash}/audio.flac`;
+}
+
 export const preparedMediaManifestSchema = strict({
   schema: z.literal(PREPARED_MEDIA_SCHEMA),
   version: z.literal(PREPARED_MEDIA_VERSION),
@@ -103,6 +107,11 @@ export const preparedMediaManifestSchema = strict({
         path: z.string().min(1),
         width: z.number().int().positive().max(8192),
         height: z.number().int().positive().max(8192),
+      }).optional(),
+      cinematicAudio: strict({
+        contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
+        path: z.string().min(1),
+        durationMs: z.number().int().positive(),
       }).optional(),
     }).superRefine((video, ctx) => {
       if (video.browserVideo.path !== preparedVideoPackagePath(video.contentHash)) {
@@ -131,6 +140,16 @@ export const preparedMediaManifestSchema = strict({
           code: 'custom',
           path: ['alphaWebp'],
           message: 'Video alpha dimensions must match the prepared browser video dimensions.',
+        });
+      }
+      if (
+        video.cinematicAudio &&
+        video.cinematicAudio.path !== preparedVideoAudioPackagePath(video.cinematicAudio.contentHash)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['cinematicAudio', 'path'],
+          message: 'Cinematic audio path must match its content-addressed private FLAC layout.',
         });
       }
     }),

@@ -5886,6 +5886,16 @@ private:
                                 error("compiled_project.material_parameter_not_interpolable",
                                       "Boolean and integer Material Parameters cannot be tweened.",
                                       instruction_path + "/transition");
+                        } else if constexpr (std::is_same_v<T, PlayVideoInstruction>) {
+                            const auto* video = asset(instruction.video);
+                            if (!video)
+                                error("compiled_project.unresolved_asset",
+                                      "Play Video references a missing Asset.",
+                                      instruction_path + "/video");
+                            else if (video->kind != AssetKind::Video)
+                                error("compiled_project.invalid_video_asset",
+                                      "Play Video requires a Video Asset.",
+                                      instruction_path + "/video");
                         } else if constexpr (std::is_same_v<T, SetStageLightInstruction>) {
                             if (!m_input.spatial ||
                                 !valid_stage_node_address(instruction.target.address) ||

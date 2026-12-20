@@ -101,6 +101,7 @@ public:
 private:
     explicit RunningGame(core::LoadedCompiledPackage package) noexcept;
     [[nodiscard]] RuntimeSession::MotionDurationLookup motion_duration_lookup() const;
+    [[nodiscard]] RuntimeSession::VideoDurationLookup video_duration_lookup() const;
 
     core::LoadedCompiledPackage m_package;
     ScriptInvocationPort* m_scripts = nullptr;

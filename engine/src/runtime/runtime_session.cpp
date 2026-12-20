@@ -327,6 +327,11 @@ std::optional<core::PresentationOperation> materialize_operation(
                     return core::StageMotionOperation{motion_common,     value.target,
                                                       value.track,       value.track_kind,
                                                       value.persistence, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingPlayVideoOperation>) {
+                    auto video_common = common;
+                    video_common.skippable = false;
+                    return core::PlayVideoOperation{video_common, value.owner, value.video,
+                                                    value.pause_existing_audio, value.completion};
                 } else {
                     auto material_common = common;
                     material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
@@ -433,9 +438,11 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
                                std::unique_ptr<RuntimeExecutor> kernel, std::string runtime_locale,
                                RuntimeBudgetConfiguration runtime_budget,
                                MotionDurationLookup motion_duration_lookup,
-                               RuntimeProfileContext profile) noexcept
+                               RuntimeProfileContext profile,
+                               VideoDurationLookup video_duration_lookup) noexcept
     : m_project(project), m_profile(project.profile_declarations(), std::move(profile)),
-      m_motion_duration_lookup(std::move(motion_duration_lookup)), m_scripts(scripts),
+      m_motion_duration_lookup(std::move(motion_duration_lookup)),
+      m_video_duration_lookup(std::move(video_duration_lookup)), m_scripts(scripts),
       m_presentation_model(presentation_model), m_presentation(presentation),
       m_checkpoint_service(project, saves), m_kernel(std::move(kernel)),
       m_runtime_budget(runtime_budget),
@@ -448,6 +455,7 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
         m_checkpoint_service.defer_candidate_writes();
     m_kernel->bind_profile(m_profile);
     m_kernel->gateway().bind_services(this);
+    m_kernel->set_video_duration_lookup(m_video_duration_lookup);
     m_kernel->bind_model_playback_source(
         [this](const core::StageNodeKey& key) { return model_playback_source(key); });
     m_kernel->world().bind_drop_move_source([this]() -> std::optional<DropMoveRequest> {
@@ -1942,7 +1950,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     }
 
     if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) &&
-        !std::holds_alternative<PendingStageMotionOperation>(*pending) && source_snapshot &&
+        !std::holds_alternative<PendingStageMotionOperation>(*pending) &&
+        !std::holds_alternative<PendingPlayVideoOperation>(*pending) && source_snapshot &&
         !pending_is_room_navigation(*pending) &&
         same_snapshot_value(presentation_value, *source_snapshot)) {
         const auto completion = pending_completion(*pending);
@@ -2099,11 +2108,14 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                                             pending_is_room_navigation(*pending)};
         }
         if (const auto completion = pending_completion(*pending)) {
-            m_pending_presentation =
-                PendingPresentationCompletion{operation_id, completion->owner, completion->blocker,
-                                              pending_is_room_navigation(*pending)};
+            m_pending_presentation = PendingPresentationCompletion{
+                operation_id, completion->owner, completion->blocker,
+                pending_is_room_navigation(*pending),
+                std::holds_alternative<PendingPlayVideoOperation>(*pending)};
             if (const auto* motion = std::get_if<PendingMotionOperation>(&*pending))
                 m_pending_presentation->script = motion->script;
+            else if (const auto* video = std::get_if<PendingPlayVideoOperation>(&*pending))
+                m_pending_presentation->script = video->script;
         } else if (!operations.empty()) {
             record_scene_event_presentation_operation(operation_id);
         }
@@ -4720,11 +4732,16 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::CompletePresentationInput> ||
                                      std::is_same_v<T, core::CancelPresentationInput>) {
-                    result.diagnostics =
-                        complete_presentation(value.operation, value.owner, value.completion,
-                                              std::is_same_v<T, core::CancelPresentationInput>);
-                    if (result.diagnostics.empty())
-                        result.diagnostics = run_kernel(result.events, result.observations);
+                    std::optional<core::Diagnostic> failure;
+                    if constexpr (std::is_same_v<T, core::CancelPresentationInput>)
+                        failure = value.failure;
+                    result.diagnostics = complete_presentation(
+                        value.operation, value.owner, value.completion,
+                        std::is_same_v<T, core::CancelPresentationInput>, std::move(failure));
+                    if (!has_blocking_diagnostic(result.diagnostics)) {
+                        auto continued = run_kernel(result.events, result.observations);
+                        core::append_diagnostics(result.diagnostics, std::move(continued));
+                    }
                 } else if constexpr (std::is_same_v<T, core::CompleteAudioInput> ||
                                      std::is_same_v<T, core::CancelAudioInput>) {
                     if (m_audio_replay_active) {

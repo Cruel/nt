@@ -2706,6 +2706,27 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                          true, *playback_rate, *persistence, std::move(wait), *skippable, *clock})
                    : std::nullopt;
     }
+    if (*kind == "play-video") {
+        SCENE_FIELDS("owner", "video", "waitForCompletion");
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* video_value = decoder.member(value, "video", pointer);
+        const auto* wait_value = decoder.member(value, "waitForCompletion", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        auto video = video_value
+                         ? decode_reference<AssetId>(decoder, *video_value,
+                                                     pointer_child(pointer, "video"), "asset")
+                         : std::nullopt;
+        auto wait_for_completion =
+            wait_value ? decoder.boolean(*wait_value, pointer_child(pointer, "waitForCompletion"))
+                       : std::nullopt;
+        return owner && video && wait_for_completion
+                   ? std::optional<SceneInstruction>(
+                         PlayVideoInstruction{std::move(*id), std::move(condition), *owner,
+                                              std::move(*video), *wait_for_completion})
+                   : std::nullopt;
+    }
     if (*kind == "transition-group") {
         SCENE_FIELDS("children", "color", "durationMs", "owner", "skippable", "transitionKind",
                      "waitForCompletion");

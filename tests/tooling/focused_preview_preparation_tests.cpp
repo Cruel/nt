@@ -13,10 +13,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <numbers>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -1137,6 +1139,270 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
 
     std::cout << "Video cache storage management certification passed.\n";
 }
+
+void certify_cinematic_video_audio_preparation(const fs::path& projects_dir)
+{
+    const auto feature_lab = projects_dir / "feature-lab";
+    const auto video_fixture = feature_lab / "assets/video/opaque-colors.mp4";
+    if (!fs::is_regular_file(video_fixture))
+        return;
+    fs::path real_ffmpeg;
+    if (const auto* env_ffmpeg = std::getenv("NOVELTEA_FFMPEG"); env_ffmpeg && *env_ffmpeg)
+        real_ffmpeg = env_ffmpeg;
+    else
+        real_ffmpeg =
+            projects_dir.parent_path().parent_path() / "build/cli/linux/tools/ffmpeg/bin/ffmpeg";
+    if (!fs::is_regular_file(real_ffmpeg)) {
+        std::cout << "Skipping cinematic video audio certification (pinned FFmpeg unavailable).\n";
+        return;
+    }
+
+    const auto scratch =
+        fs::temp_directory_path() /
+        ("noveltea-cinematic-audio-cert-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct ScratchGuard {
+        fs::path path;
+        ~ScratchGuard()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } guard{scratch};
+    fs::create_directories(scratch);
+    ScopedEnv isolated_user_config("NOVELTEA_USER_CONFIG_ROOT", (scratch / "config").string());
+    const auto project_root = scratch / "project";
+    fs::create_directories(project_root / "assets/video");
+
+    const auto write_tone_wav = [](const fs::path& path, double freq_hz) {
+        constexpr std::uint32_t sample_rate = 48000;
+        constexpr std::uint32_t channels = 2;
+        constexpr std::uint32_t frames = sample_rate / 2; // 500 ms
+        constexpr std::uint32_t data_bytes = frames * channels * sizeof(std::int16_t);
+        std::string wav;
+        wav.reserve(44 + data_bytes);
+        const auto put_le = [&](std::uint32_t value, unsigned count) {
+            for (unsigned i = 0; i < count; ++i)
+                wav.push_back(static_cast<char>((value >> (8 * i)) & 0xffU));
+        };
+        wav += "RIFF";
+        put_le(36 + data_bytes, 4);
+        wav += "WAVEfmt ";
+        put_le(16, 4);
+        put_le(1, 2);
+        put_le(channels, 2);
+        put_le(sample_rate, 4);
+        put_le(sample_rate * channels * 2, 4);
+        put_le(channels * 2, 2);
+        put_le(16, 2);
+        wav += "data";
+        put_le(data_bytes, 4);
+        for (std::uint32_t frame = 0; frame < frames; ++frame) {
+            const auto s = static_cast<std::int16_t>(
+                12000.0 * std::sin(2.0 * std::numbers::pi * freq_hz * frame / sample_rate));
+            put_le(static_cast<std::uint16_t>(s), 2);
+            put_le(static_cast<std::uint16_t>(s), 2);
+        }
+        write_file_bytes(path, wav);
+    };
+
+    const auto wav_en = scratch / "tone-en.wav";
+    const auto wav_fr = scratch / "tone-fr.wav";
+    write_tone_wav(wav_en, 440.0);
+    write_tone_wav(wav_fr, 660.0);
+
+    const std::string muxed_en_rel = "assets/video/muxed-en.mkv";
+    const std::string muxed_fr_rel = "assets/video/muxed-fr.mkv";
+    const std::string silent_rel = "assets/video/silent.mp4";
+    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                                    video_fixture.string(), "-i", wav_en.string(), "-map", "0:v:0",
+                                    "-map", "1:a:0", "-c:v", "copy", "-c:a", "pcm_s16le",
+                                    (project_root / muxed_en_rel).string()});
+    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                                    video_fixture.string(), "-i", wav_fr.string(), "-map", "0:v:0",
+                                    "-map", "1:a:0", "-c:v", "copy", "-c:a", "pcm_s16le",
+                                    (project_root / muxed_fr_rel).string()});
+    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                                    video_fixture.string(), "-an", "-c:v", "copy",
+                                    (project_root / silent_rel).string()});
+
+    const auto log_path = scratch / "ffmpeg-cinematic.log";
+    const auto wrapper = scratch / "counting-cinematic-ffmpeg.sh";
+    write_file_bytes(
+        wrapper,
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "prev=\"\"; kind=\"other\"\n"
+        "for arg in \"$@\"; do\n"
+        "  if [[ \"$prev\" == -c:v && \"$arg\" == libvpx-vp9 ]]; then kind=\"video_encode\"; fi\n"
+        "  if [[ \"$prev\" == -c:a && \"$arg\" == flac ]]; then kind=\"audio_encode\"; fi\n"
+        "  prev=\"$arg\"\n"
+        "done\n"
+        "echo \"$kind\" >> \"" +
+            log_path.string() +
+            "\"\n"
+            "exec \"" +
+            real_ffmpeg.string() + "\" \"$@\"\n");
+    fs::permissions(wrapper, fs::perms::owner_all, fs::perm_options::replace);
+    ScopedEnv ffmpeg_env("NOVELTEA_FFMPEG", wrapper.string());
+
+    const auto count_kind = [&](std::string_view target) {
+        int count = 0;
+        if (!fs::is_regular_file(log_path))
+            return count;
+        std::istringstream lines(read_file_bytes(log_path));
+        std::string line;
+        while (std::getline(lines, line))
+            if (line == target)
+                ++count;
+        return count;
+    };
+    const auto reset_log = [&]() {
+        std::error_code ignored;
+        fs::remove(log_path, ignored);
+    };
+
+    const auto revisions = jsoncons::json::object(
+        {{muxed_en_rel,
+          authoring::exact_source_revision(read_file_bytes(project_root / muxed_en_rel))},
+         {muxed_fr_rel,
+          authoring::exact_source_revision(read_file_bytes(project_root / muxed_fr_rel))},
+         {silent_rel,
+          authoring::exact_source_revision(read_file_bytes(project_root / silent_rel))}});
+
+    // 1. Silent-only Animation referencing muxed source: encodes video once, emits NO
+    // cinematicAudio,
+    //    and reports animation.video.audio-ignored warning.
+    auto silent_anim_project = make_video_project(
+        muxed_en_rel,
+        jsoncons::json::object(
+            {{"anim-a",
+              make_animation_record("Silent Stage", 96, 64,
+                                    jsoncons::json::array({make_video_motion("m", 0, 500)}))}}));
+    auto silent_anim_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(silent_anim_artifact, silent_anim_project, revisions,
+                                      project_root, {});
+    const auto silent_anim_manifest = extract_prepared_manifest(silent_anim_artifact);
+    require(silent_anim_manifest.at("videos").size() == 1 &&
+                !silent_anim_manifest.at("videos").at(0).contains("cinematicAudio"),
+            "Silent-only Animation must not extract or ship cinematicAudio.");
+    require(count_kind("video_encode") == 1 && count_kind("audio_encode") == 0,
+            "Silent-only Animation must encode picture once and skip audio extraction.");
+    bool saw_audio_ignored = false;
+    for (const auto& d : silent_anim_artifact.at("diagnostics").array_range())
+        if (d.at("code") == "animation.video.audio-ignored")
+            saw_audio_ignored = true;
+    require(saw_audio_ignored,
+            "Silent-only Animation on muxed video must still warn animation.video.audio-ignored.");
+
+    // 2. Adding a Scene play-video on the SAME muxed source reuses the cached video encode (0 new
+    //    video encodes!) and extracts a separate deterministic FLAC cinematicAudio artifact.
+    reset_log();
+    auto shared_cinematic_project = silent_anim_project;
+    auto shared_cinematic_artifact = make_empty_media_artifact();
+    shared_cinematic_artifact["compiledProject"] = core::json_access::parse(R"({
+        "resources":{"assets":[{"id":"opaque-colors","kind":"video"}]},
+        "definitions":{"scenes":[{"id":"intro","program":{"events":[
+            {"id":"pv","instruction":{"id":"pv","kind":"play-video","owner":"invocation",
+             "video":{"kind":"asset","id":"opaque-colors"},"waitForCompletion":true}}
+        ]}}]}
+    })")
+                                                       .value();
+    cli::prepare_native_runtime_media(shared_cinematic_artifact, shared_cinematic_project,
+                                      revisions, project_root, {});
+    require(count_kind("video_encode") == 0 && count_kind("audio_encode") == 1,
+            "Cinematic use of already-prepared silent video must reuse opaque.webm and only "
+            "extract audio.flac.");
+    const auto shared_manifest = extract_prepared_manifest(shared_cinematic_artifact);
+    require(shared_manifest.at("videos").size() == 1 &&
+                shared_manifest.at("videos").at(0).contains("cinematicAudio"),
+            "Cinematic video must include separate cinematicAudio in prepared-media manifest.");
+    const auto& ca = shared_manifest.at("videos").at(0).at("cinematicAudio");
+    const auto audio_pkg_path = ca.at("path").as<std::string>();
+    require(ca.at("durationMs").as<std::uint64_t>() >= 450 &&
+                ca.at("durationMs").as<std::uint64_t>() <= 550,
+            "Extracted cinematic FLAC audio duration must match 500 ms tone.");
+    bool found_flac = false;
+    for (const auto& entry :
+         shared_cinematic_artifact.at("packageOptions").at("fileEntries").array_range()) {
+        if (entry.at("packagePath") == audio_pkg_path) {
+            const auto flac_bytes = read_file_bytes(entry.at("source").as<std::string>());
+            require(flac_bytes.size() > 4 && flac_bytes.substr(0, 4) == "fLaC",
+                    "Packaged cinematic audio artifact must be a valid FLAC stream.");
+            found_flac = true;
+        }
+    }
+    require(found_flac, "Cinematic audio FLAC must be attached to packageOptions.fileEntries.");
+
+    // Warm cache reuse hits both video and audio with 0 encodes.
+    reset_log();
+    auto warm_artifact = make_empty_media_artifact();
+    warm_artifact["compiledProject"] = shared_cinematic_artifact.at("compiledProject");
+    cli::prepare_native_runtime_media(warm_artifact, shared_cinematic_project, revisions,
+                                      project_root, {});
+    require(count_kind("video_encode") == 0 && count_kind("audio_encode") == 0,
+            "Warm cinematic video + audio cache must incur 0 encodes.");
+
+    // 3. Silent cinematic video prepares opaque.webm cleanly with NO cinematicAudio.
+    reset_log();
+    auto silent_cinematic_project = jsoncons::json::object(
+        {{"assets",
+          jsoncons::json::object(
+              {{"silent-movie", jsoncons::json::object(
+                                    {{"data", jsoncons::json::object(
+                                                  {{"kind", "video"},
+                                                   {"source", jsoncons::json::object(
+                                                                  {{"path", silent_rel}})}})}})}})},
+         {"animations", jsoncons::json::object()}});
+    auto silent_cinematic_artifact = make_empty_media_artifact();
+    silent_cinematic_artifact["compiledProject"] = core::json_access::parse(R"({
+        "resources":{"assets":[{"id":"silent-movie","kind":"video","cinematic":true}]}
+    })")
+                                                       .value();
+    cli::prepare_native_runtime_media(silent_cinematic_artifact, silent_cinematic_project,
+                                      revisions, project_root, {});
+    const auto silent_cin_manifest = extract_prepared_manifest(silent_cinematic_artifact);
+    require(silent_cin_manifest.at("videos").size() == 1 &&
+                !silent_cin_manifest.at("videos").at(0).contains("cinematicAudio"),
+            "Silent cinematic video must prepare without cinematicAudio.");
+
+    // 4. Localized cinematic videos extract distinct localized cinematicAudio artifacts.
+    auto loc_project = jsoncons::json::object(
+        {{"assets",
+          jsoncons::json::object(
+              {{"intro-en", jsoncons::json::object(
+                                {{"data", jsoncons::json::object(
+                                              {{"kind", "video"},
+                                               {"source", jsoncons::json::object(
+                                                              {{"path", muxed_en_rel}})}})}})},
+               {"intro-fr", jsoncons::json::object(
+                                {{"data", jsoncons::json::object(
+                                              {{"kind", "video"},
+                                               {"source", jsoncons::json::object(
+                                                              {{"path", muxed_fr_rel}})}})}})}})},
+         {"animations", jsoncons::json::object()}});
+    auto loc_artifact = make_empty_media_artifact();
+    loc_artifact["compiledProject"] = core::json_access::parse(R"({
+        "resources":{"assets":[
+            {"id":"intro-en","kind":"video","cinematic":true,"localized":[
+                {"locale":"en","state":"source"},
+                {"locale":"fr","state":"variant","asset":{"kind":"asset","id":"intro-fr"}}
+            ]},
+            {"id":"intro-fr","kind":"video"}
+        ]}
+    })")
+                                          .value();
+    cli::prepare_native_runtime_media(loc_artifact, loc_project, revisions, project_root, {});
+    const auto loc_manifest = extract_prepared_manifest(loc_artifact);
+    require(loc_manifest.at("videos").size() == 2 &&
+                loc_manifest.at("videos").at(0).contains("cinematicAudio") &&
+                loc_manifest.at("videos").at(1).contains("cinematicAudio") &&
+                loc_manifest.at("videos").at(0).at("cinematicAudio").at("contentHash") !=
+                    loc_manifest.at("videos").at(1).at("cinematicAudio").at("contentHash"),
+            "Localized cinematic videos must prepare distinct localized cinematicAudio artifacts.");
+
+    std::cout << "Cinematic video audio preparation certification passed.\n";
+}
 #endif
 } // namespace
 
@@ -1146,6 +1412,10 @@ int main(int argc, char** argv)
 #if !defined(_WIN32)
         if (argc == 3 && std::string_view(argv[1]) == "--prepare-video-child")
             return run_prepare_video_child(argv[2]);
+        if (argc == 3 && std::string_view(argv[1]) == "--certify-cinematic-video-audio") {
+            certify_cinematic_video_audio_preparation(fs::weakly_canonical(argv[2]));
+            return 0;
+        }
 #endif
         if (argc == 3 && std::string_view(argv[1]) == "--model-package-admission") {
             // Exercise the actual exported ZIP through the ordinary player
@@ -2703,6 +2973,7 @@ data:
         certify_shared_verified_video_encodes(fs::weakly_canonical(argv[0]),
                                               fs::path(argv[1]).parent_path());
         certify_video_cache_storage_management(fs::path(argv[1]).parent_path());
+        certify_cinematic_video_audio_preparation(fs::path(argv[1]).parent_path());
 #endif
         std::cout << "Focused Stage preparation certification passed.\n";
         return 0;

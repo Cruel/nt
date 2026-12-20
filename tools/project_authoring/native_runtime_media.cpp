@@ -579,12 +579,53 @@ struct PreparedVideoReference {
     std::string motion_id;
 };
 
+[[nodiscard]] std::uint64_t audio_duration_ms_from_ffmpeg(std::string_view log,
+                                                          MediaFailureKind failure_kind)
+{
+    std::istringstream stream{std::string(log)};
+    std::string line;
+    std::uint64_t total_samples = 0;
+    bool found = false;
+    while (std::getline(stream, line)) {
+        if (line.find("Parsed_ashowinfo_") == line.npos)
+            continue;
+        if (line.find("rate:48000") == line.npos || line.find("channels:2") == line.npos)
+            throw VideoError("Extracted cinematic audio does not match 48 kHz stereo format.",
+                             failure_kind);
+        const auto pos = line.find("nb_samples:");
+        if (pos == line.npos)
+            continue;
+        const auto begin = line.find_first_not_of(" \t", pos + 11);
+        if (begin == line.npos)
+            continue;
+        const auto end = line.find_first_of(" \t\r", begin);
+        try {
+            const auto count = std::stoull(line.substr(begin, end - begin));
+            if (count > std::numeric_limits<std::uint64_t>::max() - total_samples)
+                throw VideoError("Extracted cinematic audio duration overflowed.", failure_kind);
+            total_samples += count;
+            found = true;
+        } catch (const VideoError&) {
+            throw;
+        } catch (...) {
+            throw VideoError("FFmpeg reported invalid extracted audio sample count.", failure_kind);
+        }
+    }
+    if (!found || total_samples == 0)
+        throw VideoError("FFmpeg did not report any decoded cinematic audio samples.",
+                         failure_kind);
+    const auto duration_ms = static_cast<std::uint64_t>(
+        std::llround(static_cast<double>(total_samples) * 1000.0 / 48000.0));
+    return std::max<std::uint64_t>(1, duration_ms);
+}
+
 // One projection for both freshly transcoded and verified cached media.
 [[nodiscard]] Json append_prepared_video(const std::string& asset_id,
                                          const std::vector<PreparedVideoReference>& references,
                                          const std::string& key, const fs::path& destination,
                                          const Json& metadata, Json& artifact,
-                                         std::set<std::string>& added_package_paths)
+                                         std::set<std::string>& added_package_paths,
+                                         bool cinematic = false)
 {
     const auto package_path = "assets/.prepared-media/" + key + "/opaque.webm";
     const auto width = metadata.at("width").as<int>();
@@ -634,11 +675,13 @@ struct PreparedVideoReference {
     }
     if (metadata.at("audioIgnored") == true) {
         if (references.empty()) {
-            const auto owner = "/assets/" + asset_id;
-            append_warning(owner, owner + "/data/source", "animation.video.audio-ignored",
-                           "Video Asset '" + asset_id +
-                               "' contains audio. Embedded audio is excluded from the prepared "
-                               "video picture stream.");
+            if (!cinematic) {
+                const auto owner = "/assets/" + asset_id;
+                append_warning(owner, owner + "/data/source", "animation.video.audio-ignored",
+                               "Video Asset '" + asset_id +
+                                   "' contains audio. Embedded audio is excluded from the prepared "
+                                   "video picture stream.");
+            }
         } else {
             for (const auto& ref : references) {
                 const auto owner = "/animations/" + ref.animation_id;
@@ -1257,6 +1300,288 @@ InFlightRegistry& in_flight_registry()
     return registry;
 }
 
+[[nodiscard]] std::optional<Json> verified_cinematic_audio_cache(const fs::path& destination,
+                                                                 const std::string& key)
+{
+    try {
+        const auto metadata_path = destination / "focused-cache.json";
+        if (fs::is_symlink(fs::symlink_status(destination)) ||
+            fs::is_symlink(fs::symlink_status(metadata_path)) ||
+            !fs::is_regular_file(metadata_path))
+            return std::nullopt;
+        auto parsed = json_access::parse(read(metadata_path, 4ull * 1024 * 1024));
+        if (!parsed || !parsed->is_object())
+            return std::nullopt;
+        auto& metadata = *parsed;
+        if (metadata.size() != 9 || !metadata.contains("schema") || !metadata.contains("version") ||
+            !metadata.contains("contentHash") || !metadata.contains("representationVersion") ||
+            !metadata.contains("toolRelease") || !metadata.contains("hasAudio") ||
+            !metadata.contains("audioContentHash") || !metadata.contains("audioSha256") ||
+            !metadata.contains("durationMs") ||
+            metadata.at("schema") != "noveltea.private.prepared-media-audio-cache" ||
+            metadata.at("version") != 1 || metadata.at("contentHash") != Json(key) ||
+            metadata.at("representationVersion") !=
+                Json(kCurrentPreparedMediaRepresentationVersion) ||
+            metadata.at("toolRelease") != Json(kCurrentPreparedMediaToolRelease) ||
+            !metadata.at("hasAudio").is_bool())
+            return std::nullopt;
+        const auto audio_path = destination / "audio.flac";
+        if (!metadata.at("hasAudio").as<bool>()) {
+            std::error_code error;
+            if (!metadata.at("audioContentHash").is_null() ||
+                !metadata.at("audioSha256").is_null() || !metadata.at("durationMs").is_null() ||
+                fs::exists(fs::symlink_status(audio_path, error)) ||
+                (error && error != std::errc::no_such_file_or_directory))
+                return std::nullopt;
+            return parsed;
+        }
+        if (!metadata.at("audioContentHash").is_string() ||
+            !metadata.at("audioSha256").is_string() || !metadata.at("durationMs").is_uint64() ||
+            metadata.at("durationMs").as<std::uint64_t>() == 0)
+            return std::nullopt;
+        const auto audio_hash = metadata.at("audioContentHash").as<std::string>();
+        if (audio_hash.size() != 64 ||
+            !std::all_of(
+                audio_hash.begin(), audio_hash.end(),
+                [](char ch) { return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'); }) ||
+            metadata.at("audioSha256").as<std::string>() != "sha256:" + audio_hash ||
+            fs::is_symlink(fs::symlink_status(audio_path)) || !fs::is_regular_file(audio_path))
+            return std::nullopt;
+        const auto bytes = read(audio_path, 128ull * 1024 * 1024);
+        if (bytes.empty() ||
+            "sha256:" + digest(bytes) != metadata.at("audioSha256").as<std::string>())
+            return std::nullopt;
+        return parsed;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+[[nodiscard]] std::optional<Json> append_cinematic_audio(const fs::path& destination,
+                                                         const Json& metadata, Json& artifact,
+                                                         std::set<std::string>& added_package_paths)
+{
+    if (!metadata.at("hasAudio").as<bool>())
+        return std::nullopt;
+    const auto audio_hash = metadata.at("audioContentHash").as<std::string>();
+    const auto audio_path = "assets/.prepared-media/" + audio_hash + "/audio.flac";
+    if (added_package_paths.insert(audio_path).second) {
+        Json entry = Json::object({{"source", runtime_path_to_utf8(destination / "audio.flac")},
+                                   {"packagePath", audio_path},
+                                   {"storage", "stored"},
+                                   {"expectedSha256", metadata.at("audioSha256")}});
+        artifact["packageOptions"]["fileEntries"].push_back(entry);
+        entry["assetId"] = "prepared-media:" + audio_hash + ":cinematic-audio";
+        entry["kind"] = "prepared-media";
+        artifact["fileEntries"].push_back(std::move(entry));
+    }
+    return Json::object({{"contentHash", audio_hash},
+                         {"path", audio_path},
+                         {"durationMs", metadata.at("durationMs")}});
+}
+
+[[nodiscard]] std::optional<Json> prepare_cinematic_audio(
+    const std::string& relative, const Json& revisions, const fs::path& root, Json& artifact,
+    const std::function<bool()>& cancelled, const fs::path& cache_root,
+    const fs::path& read_cache_root,
+    const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
+    std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
+    std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases)
+{
+    if (cancelled && cancelled())
+        throw VideoError("Video preparation was cancelled.");
+    if (!revisions.contains(relative))
+        throw VideoError("Video source is missing an admitted physical revision.",
+                         MediaFailureKind::InvalidContent);
+    const auto input = source_path(root, relative);
+    const auto source = read(input, 512ull * 1024 * 1024);
+    if (!revisions.at(relative).is_string() ||
+        !authoring::source_revision_matches(source, revisions.at(relative).as<std::string>()))
+        throw VideoError("Video source changed after Project admission.",
+                         MediaFailureKind::SourceDrift);
+
+    OrderedJson key_data =
+        OrderedJson::object({{"kind", "cinematic-audio"},
+                             {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
+                             {"toolRelease", kCurrentPreparedMediaToolRelease},
+                             {"audioRecipe", "flac:48000:stereo"}});
+    const auto key = digest(source + std::string(1, '\0') + json_access::dump(key_data));
+    const auto& cache = cache_root.empty() ? root : cache_root;
+    const auto parent = cache / ".noveltea/build/prepared-media";
+    ensure_safe_cache_hierarchy(cache, parent);
+    const auto destination = parent / key;
+    {
+        std::error_code exists_error;
+        const auto status = fs::symlink_status(destination, exists_error);
+        if (!exists_error && fs::is_directory(status)) {
+            auto lease = acquire_prepared_media_lease(cache, key, cache_budget_bytes);
+            if (const auto cached = verified_cinematic_audio_cache(destination, key)) {
+                touch_prepared_media_entry(destination);
+                referenced_keys.insert(key);
+                active_leases.push_back(std::move(lease));
+                return append_cinematic_audio(destination, *cached, artifact, added_package_paths);
+            }
+        }
+    }
+    if (!read_cache_root.empty() && read_cache_root != cache) {
+        const auto read_parent = read_cache_root / ".noveltea/build/prepared-media";
+        ensure_safe_cache_hierarchy(read_cache_root, read_parent);
+        const auto read_destination = read_parent / key;
+        std::error_code read_exists_error;
+        const auto read_status = fs::symlink_status(read_destination, read_exists_error);
+        if (!read_exists_error && fs::is_directory(read_status)) {
+            auto lease = acquire_prepared_media_lease(read_cache_root, key, cache_budget_bytes);
+            if (const auto cached = verified_cinematic_audio_cache(read_destination, key)) {
+                touch_prepared_media_entry(read_destination);
+                active_leases.push_back(std::move(lease));
+                return append_cinematic_audio(read_destination, *cached, artifact,
+                                              added_package_paths);
+            }
+        }
+    }
+
+    fs::create_directories(parent);
+    auto consumer_in_flight = register_prepared_media_in_flight(cache, key);
+    PreparedMediaKeyLock lock;
+    lock.acquire(parent, key, cancelled);
+    if (const auto cached = verified_cinematic_audio_cache(destination, key)) {
+        touch_prepared_media_entry(destination);
+        auto lease = acquire_prepared_media_lease(cache, key, cache_budget_bytes);
+        consumer_in_flight.release();
+        referenced_keys.insert(key);
+        active_leases.push_back(std::move(lease));
+        return append_cinematic_audio(destination, *cached, artifact, added_package_paths);
+    }
+
+    clear_prepared_media_reclaim_marker(cache, key);
+    const auto work_guard = ensure_work_guard ? ensure_work_guard() : nullptr;
+    const fs::path& stage_parent =
+        (work_guard && !work_guard->path.empty()) ? work_guard->path : parent;
+    fs::path stage;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    bool created = false;
+    for (int attempt = 0; attempt < 32 && !created; ++attempt) {
+        stage = stage_parent /
+                (key + ".partial-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+        created = fs::create_directory(stage);
+    }
+    if (!created)
+        throw VideoError("Unable to reserve an isolated cinematic audio staging directory.");
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } cleanup{stage};
+    auto stage_in_flight = register_prepared_media_in_flight(cache, {}, stage);
+    const auto snapshot = stage / "source.snapshot";
+    write(snapshot, source);
+    const auto version = run_ffmpeg({"-version"}, stage, cancelled).stdout_text;
+    if (!version.starts_with("ffmpeg version 9.0.1"))
+        throw VideoError("Video preparation requires NovelTea's pinned FFmpeg 9.0.1 (ffmpeg-r3).");
+    const auto probe = run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(snapshot), "-map",
+                                   "0:v:0", "-an", "-sn", "-dn", "-f", "null", "-"},
+                                  stage, cancelled, true);
+    const bool has_audio = probe.stderr_text.find(" Audio:") != std::string::npos;
+
+    Json metadata =
+        Json::object({{"schema", "noveltea.private.prepared-media-audio-cache"},
+                      {"version", 1},
+                      {"contentHash", key},
+                      {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
+                      {"toolRelease", kCurrentPreparedMediaToolRelease},
+                      {"hasAudio", has_audio},
+                      {"audioContentHash", Json(nullptr)},
+                      {"audioSha256", Json(nullptr)},
+                      {"durationMs", Json(nullptr)}});
+    if (has_audio) {
+        const auto stage_audio = stage / "audio.flac";
+        (void)run_ffmpeg({"-hide_banner",
+                          "-y",
+                          "-i",
+                          runtime_path_to_utf8(snapshot),
+                          "-map",
+                          "0:a:0",
+                          "-vn",
+                          "-sn",
+                          "-dn",
+                          "-ar",
+                          "48000",
+                          "-ac",
+                          "2",
+                          "-c:a",
+                          "flac",
+                          "-map_metadata",
+                          "-1",
+                          "-fflags",
+                          "+bitexact",
+                          "-f",
+                          "flac",
+                          runtime_path_to_utf8(stage_audio)},
+                         stage, cancelled, false, stage_audio);
+        const auto verification =
+            run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(stage_audio), "-map", "0:a:0",
+                        "-af", "ashowinfo", "-f", "null", "-"},
+                       stage, cancelled);
+        const auto duration_ms = audio_duration_ms_from_ffmpeg(verification.stderr_text,
+                                                               MediaFailureKind::Infrastructure);
+        const auto audio_bytes = read(stage_audio, 128ull * 1024 * 1024);
+        if (audio_bytes.empty())
+            throw VideoError("Extracted cinematic audio output is empty.");
+        const auto audio_hash = digest(audio_bytes);
+        metadata["audioContentHash"] = audio_hash;
+        metadata["audioSha256"] = "sha256:" + audio_hash;
+        metadata["durationMs"] = duration_ms;
+    }
+    if (cancelled && cancelled())
+        throw VideoError("Video preparation was cancelled.");
+    write(stage / "focused-cache.json", json_access::dump(metadata));
+    fs::remove(snapshot);
+    fs::remove(stage / "ffmpeg.stdout");
+    fs::remove(stage / "ffmpeg.stderr");
+
+    const auto existing_status = fs::symlink_status(destination);
+    if (fs::exists(existing_status) &&
+        (fs::is_symlink(existing_status) || !fs::is_directory(existing_status)))
+        throw VideoError("Existing cinematic audio cache destination is not a safe directory.");
+    stage_in_flight.release();
+    fs::path displaced;
+    if (fs::exists(existing_status)) {
+        for (int attempt = 0; attempt < 32; ++attempt) {
+            auto candidate = parent / (key + ".damaged-" + std::to_string(nonce) + "-" +
+                                       std::to_string(attempt));
+            if (!fs::exists(fs::symlink_status(candidate))) {
+                displaced = std::move(candidate);
+                break;
+            }
+        }
+        if (displaced.empty())
+            throw VideoError("Unable to quarantine damaged cinematic audio directory.");
+        fs::rename(destination, displaced);
+    }
+    try {
+        fs::rename(stage, destination);
+    } catch (...) {
+        if (!displaced.empty() && !fs::exists(destination)) {
+            std::error_code ignored;
+            fs::rename(displaced, destination, ignored);
+        }
+        throw;
+    }
+    if (!displaced.empty()) {
+        std::error_code ignored;
+        fs::remove_all(displaced, ignored);
+    }
+
+    auto lease = acquire_prepared_media_lease(cache, key, cache_budget_bytes);
+    consumer_in_flight.release();
+    referenced_keys.insert(key);
+    active_leases.push_back(std::move(lease));
+    return append_cinematic_audio(destination, metadata, artifact, added_package_paths);
+}
+
 [[nodiscard]] Json prepare_video(
     const std::string& asset_id, const std::string& relative,
     const std::vector<PreparedVideoReference>& references, const Json& revisions,
@@ -1265,7 +1590,7 @@ InFlightRegistry& in_flight_registry()
     const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
     std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
     std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases,
-    unsigned working_height, bool allow_sha256 = false)
+    unsigned working_height, bool allow_sha256 = false, bool cinematic = false)
 {
     if (cancelled && cancelled())
         throw VideoError("Video preparation was cancelled.");
@@ -1324,7 +1649,7 @@ InFlightRegistry& in_flight_registry()
                 active_leases.push_back(std::move(lease));
                 runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheHits);
                 return append_prepared_video(asset_id, references, key, destination, *cached,
-                                             artifact, added_package_paths);
+                                             artifact, added_package_paths, cinematic);
             }
         }
     }
@@ -1341,7 +1666,7 @@ InFlightRegistry& in_flight_registry()
                 active_leases.push_back(std::move(lease));
                 runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheHits);
                 return append_prepared_video(asset_id, references, key, read_destination, *cached,
-                                             artifact, added_package_paths);
+                                             artifact, added_package_paths, cinematic);
             }
         }
     }
@@ -1477,7 +1802,7 @@ InFlightRegistry& in_flight_registry()
     else
         runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheHits);
     return append_prepared_video(asset_id, references, key, destination, *job->metadata, artifact,
-                                 added_package_paths);
+                                 added_package_paths, cinematic);
 }
 
 } // namespace
@@ -1548,6 +1873,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     struct AssetDemand {
         std::string source_path;
         std::vector<PreparedVideoReference> references;
+        bool cinematic = false;
     };
     std::map<std::string, AssetDemand> required_videos;
     std::set<std::string> added_package_paths;
@@ -1559,16 +1885,50 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     // Export projects have already flattened inheritance and source fallback for
     // each selected locale. Focused preview instead pins one source per logical ID.
     std::map<std::string, std::set<std::string>> realizations;
+    std::set<std::string> cinematic_logical_videos;
     if (artifact.contains("compiledProject")) {
-        for (const auto& asset :
-             artifact.at("compiledProject").at("resources").at("assets").array_range()) {
-            if (asset.at("kind") != "video" || !asset.contains("localized"))
+        const auto& compiled = artifact.at("compiledProject");
+        for (const auto& asset : compiled.at("resources").at("assets").array_range()) {
+            if (asset.at("kind") != "video")
                 continue;
             const auto logical = asset.at("id").as<std::string>();
+            if (json_access::value_or(asset, "cinematic", false))
+                cinematic_logical_videos.insert(logical);
+            if (!asset.contains("localized"))
+                continue;
             for (const auto& mapping : asset.at("localized").array_range())
                 realizations[logical].insert(mapping.at("state") == "source"
                                                  ? logical
                                                  : mapping.at("asset").at("id").as<std::string>());
+        }
+        if (compiled.contains("definitions") && compiled.at("definitions").contains("scenes")) {
+            for (const auto& scene : compiled.at("definitions").at("scenes").array_range()) {
+                if (!scene.contains("program") || !scene.at("program").contains("events"))
+                    continue;
+                for (const auto& event : scene.at("program").at("events").array_range()) {
+                    if (!event.contains("instruction") || !event.at("instruction").is_object())
+                        continue;
+                    const auto& instruction = event.at("instruction");
+                    if (json_access::value_or(instruction, "kind", std::string{}) != "play-video")
+                        continue;
+                    if (instruction.contains("video") && instruction.at("video").contains("id"))
+                        cinematic_logical_videos.insert(
+                            instruction.at("video").at("id").as<std::string>());
+                }
+            }
+        }
+    } else if (project.contains("scenes") && project.at("scenes").is_object()) {
+        for (const auto& [_, scene] : project.at("scenes").object_range()) {
+            if (!scene.contains("data") || !scene.at("data").contains("events"))
+                continue;
+            for (const auto& step : scene.at("data").at("events").array_range()) {
+                if (json_access::value_or(step, "type", std::string{}) == "play-video" &&
+                    step.contains("video") && step.at("video").contains("$ref") &&
+                    step.at("video").at("$ref").contains("id")) {
+                    cinematic_logical_videos.insert(
+                        step.at("video").at("$ref").at("id").as<std::string>());
+                }
+            }
         }
     }
     for (const auto& [id, record] : animations.object_range()) {
@@ -1612,12 +1972,40 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             }
         }
     }
+    for (const auto& asset_id : cinematic_logical_videos) {
+        if (!assets.contains(asset_id) || assets.at(asset_id).at("data").at("kind") != "video")
+            throw VideoError("Cinematic video playback references an unknown or non-Video Asset '" +
+                                 asset_id + "'.",
+                             MediaFailureKind::InvalidContent);
+        auto& targets = realizations[asset_id];
+        if (targets.empty())
+            targets.insert(asset_id);
+        for (const auto& target : targets) {
+            if (!assets.contains(target) || assets.at(target).at("data").at("kind") != "video")
+                throw VideoError("Missing required Video Asset '" + target + "'.",
+                                 MediaFailureKind::InvalidContent);
+            auto& demand = required_videos[target];
+            demand.source_path =
+                assets.at(target).at("data").at("source").at("path").as<std::string>();
+            demand.cinematic = true;
+        }
+    }
     for (const auto& [asset_id, demand] : required_videos) {
         try {
-            manifest["videos"].push_back(prepare_video(
-                asset_id, demand.source_path, demand.references, revisions, root, artifact,
-                cancelled, cache_root, read_cache_root, ensure_work_guard, added_package_paths,
-                cache_budget_bytes, referenced_keys, active_leases, working_height));
+            auto prepared =
+                prepare_video(asset_id, demand.source_path, demand.references, revisions, root,
+                              artifact, cancelled, cache_root, read_cache_root, ensure_work_guard,
+                              added_package_paths, cache_budget_bytes, referenced_keys,
+                              active_leases, working_height, false, demand.cinematic);
+            if (demand.cinematic) {
+                if (auto audio = prepare_cinematic_audio(
+                        demand.source_path, revisions, root, artifact, cancelled, cache_root,
+                        read_cache_root, ensure_work_guard, added_package_paths, cache_budget_bytes,
+                        referenced_keys, active_leases)) {
+                    prepared["cinematicAudio"] = std::move(*audio);
+                }
+            }
+            manifest["videos"].push_back(std::move(prepared));
         } catch (const MediaPreparationError& error) {
             throw VideoError("Cannot prepare Video Asset '" + asset_id + "': " + error.what(),
                              error.kind);

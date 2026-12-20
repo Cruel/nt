@@ -158,6 +158,24 @@ struct MotionRequest {
     bool skippable = true;
 };
 
+enum class PlayVideoOutcomeKind : std::uint8_t {
+    Completed,
+    Failed,
+};
+
+struct PlayVideoOutcome {
+    PlayVideoOutcomeKind kind = PlayVideoOutcomeKind::Completed;
+    std::optional<core::Diagnostic> failure = std::nullopt;
+    bool operator==(const PlayVideoOutcome&) const = default;
+};
+
+struct PlayVideoRequest {
+    core::AssetId video;
+    core::PresentationOwner owner;
+    bool await_completion = true;
+    bool pause_existing_audio = true;
+};
+
 struct UpsertMotionSelectionCommand {
     core::DesiredMotionSelection value;
     bool operator==(const UpsertMotionSelectionCommand&) const = default;

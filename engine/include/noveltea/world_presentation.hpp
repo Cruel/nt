@@ -27,6 +27,11 @@ namespace noveltea {
 using WorldVideoStream = SpriteVideoStream;
 using WorldPreparedVisual = PreparedSpriteVisual;
 
+[[nodiscard]] std::shared_ptr<WorldVideoStream> make_prepared_video_stream(
+    assets::AssetManager& assets, core::ResolvedPreparedVideoMotion representation,
+    std::string diagnostic_context, Rect content_rect, std::size_t initial_index,
+    assets::AssetLease<assets::TextureAsset> initial);
+
 using WorldPreparedHotspotResources = PreparedHotspotResources;
 
 class WorldPresentationResourceResolver : public SpriteResourceResolver {

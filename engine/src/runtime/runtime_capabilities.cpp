@@ -1199,6 +1199,27 @@ RuntimeCapabilitySet::request_motion(MotionRequest request) const
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::request_play_video(PlayVideoRequest request) const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "cinematic video playback request"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->request_play_video(std::move(request));
+        });
+}
+
+core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>
+RuntimeCapabilitySet::take_last_play_video_outcome() const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "cinematic video playback outcome"),
+        [&](RuntimeCommandGateway* gateway) {
+            return core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>::success(
+                gateway->take_last_play_video_outcome());
+        });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_material_selection(core::DesiredMaterialSelection value) const
 {
     return invoke_checked(

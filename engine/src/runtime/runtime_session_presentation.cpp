@@ -225,6 +225,62 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
     record_structural_mutation();
     return Result::success();
 }
+
+core::Result<void, core::Diagnostics> RuntimeSession::request_play_video(PlayVideoRequest request)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto reject = [this](std::string code, std::string message) {
+        return Result::failure(core::Diagnostics{diagnostic(std::move(code), std::move(message))});
+    };
+    if (m_kernel->pending_presentation_operation() || m_pending_presentation)
+        return reject("runtime.play_video_pending",
+                      "Another presentation operation is already pending");
+    const auto* asset = m_project.find_asset(request.video);
+    if (!asset || asset->kind != core::compiled::AssetKind::Video)
+        return reject("runtime.invalid_video_asset",
+                      "Play Video requires an existing Video Asset ID");
+    std::optional<std::uint64_t> duration_ms;
+    if (m_video_duration_lookup) {
+        duration_ms = m_video_duration_lookup(request.video, m_runtime_locale);
+        if (!duration_ms || *duration_ms == 0)
+            return reject("presentation.cinematic_playback_failed",
+                          "Prepared cinematic video '" + request.video.text() +
+                              "' is unavailable or has zero duration");
+    } else {
+        duration_ms = 1000;
+    }
+    const auto* script =
+        request.await_completion ? active_blocker<core::ScriptFlowBlocker>(*m_kernel) : nullptr;
+    if (request.await_completion && !script)
+        return reject("runtime.play_video_wait_unavailable",
+                      "Awaited Play Video requires an active yield-capable Lua invocation");
+    std::optional<core::PresentationFlowCompletion> completion;
+    if (script) {
+        auto handle = m_kernel->flow().allocate_presentation_completion_handle();
+        if (!handle)
+            return Result::failure(handle.error());
+        completion = core::PresentationFlowCompletion{script->owner, *handle.value_if()};
+    }
+    const auto source = m_kernel->state();
+    std::optional<core::RoomPresentationResolution> source_room;
+    if (m_kernel->room_presentation())
+        source_room = *m_kernel->room_presentation();
+    m_last_play_video_outcome.reset();
+    m_kernel->stage_pending_presentation(
+        PendingPlayVideoOperation{
+            std::move(request.owner), std::move(request.video),
+            std::chrono::milliseconds{static_cast<std::int64_t>(*duration_ms)},
+            request.pause_existing_audio, completion,
+            script ? std::optional{script->handle} : std::nullopt},
+        source, std::move(source_room));
+    record_structural_mutation();
+    return Result::success();
+}
+
+std::optional<PlayVideoOutcome> RuntimeSession::take_last_play_video_outcome()
+{
+    return std::exchange(m_last_play_video_outcome, std::nullopt);
+}
 core::Result<runtime::PresentationAcceptance, core::Diagnostics>
 RuntimeSession::accept_presentation(const core::PresentationOperation& operation)
 {
@@ -238,18 +294,41 @@ RuntimeSession::accept_presentation(const core::PresentationOperation& operation
     }
     return accepted;
 }
-core::Diagnostics RuntimeSession::complete_presentation(
-    core::PresentationOperationId operation, const core::FlowFrameId& owner,
-    const core::PresentationFlowBlockerHandle& completion, bool cancel)
+core::Diagnostics
+RuntimeSession::complete_presentation(core::PresentationOperationId operation,
+                                      const core::FlowFrameId& owner,
+                                      const core::PresentationFlowBlockerHandle& completion,
+                                      bool cancel, std::optional<core::Diagnostic> failure)
 {
     if (!m_pending_presentation || m_pending_presentation->operation != operation ||
         m_pending_presentation->owner != owner || m_pending_presentation->completion != completion)
         return {diagnostic("runtime.stale_presentation_completion",
                            "Presentation completion does not match the pending operation")};
+    const bool cinematic = m_pending_presentation->cinematic;
     if (m_pending_presentation->script) {
         const auto script = *m_pending_presentation->script;
         m_pending_presentation.reset();
         core::Diagnostics diagnostics;
+        if (cinematic) {
+            if (cancel) {
+                core::Diagnostic surfaced =
+                    failure ? std::move(*failure)
+                            : diagnostic("presentation.cinematic_playback_failed",
+                                         "Cinematic video playback failed");
+                surfaced.severity = core::ErrorSeverity::Warning;
+                m_last_play_video_outcome =
+                    PlayVideoOutcome{PlayVideoOutcomeKind::Failed, surfaced};
+                diagnostics.push_back(std::move(surfaced));
+            } else {
+                m_last_play_video_outcome =
+                    PlayVideoOutcome{PlayVideoOutcomeKind::Completed, std::nullopt};
+            }
+            auto result = m_kernel->resume_script(owner, script);
+            if (!result)
+                core::append_diagnostics(diagnostics, as_diagnostics(result.error()));
+            record_structural_mutation();
+            return diagnostics;
+        }
         if (cancel) {
             auto result = m_kernel->cancel_script(owner, script);
             if (!result)
@@ -276,12 +355,25 @@ core::Diagnostics RuntimeSession::complete_presentation(
             core::AdvanceDialogueRevealInput{wait.frame, wait.dialogue, wait.segment,
                                              wait.target_progress, wait.skipping, wait.page});
     }
+    const bool room_navigation = m_pending_presentation->room_navigation;
+    m_pending_presentation.reset();
+    if (cinematic && cancel) {
+        // Resolve the awaiting Scene caller safely and surface the failure
+        // without stranding the Scene or faulting the entire RuntimeSession.
+        auto resumed = m_kernel->complete(owner, core::AnyFlowBlockerHandle{completion});
+        if (!resumed)
+            return std::move(resumed).error();
+        record_structural_mutation();
+        core::Diagnostic surfaced = failure ? std::move(*failure)
+                                            : diagnostic("presentation.cinematic_playback_failed",
+                                                         "Cinematic video playback failed");
+        surfaced.severity = core::ErrorSeverity::Warning;
+        return {std::move(surfaced)};
+    }
     auto result = cancel ? m_kernel->cancel(owner, core::AnyFlowBlockerHandle{completion})
                          : m_kernel->complete(owner, core::AnyFlowBlockerHandle{completion});
     if (!result)
         return std::move(result).error();
-    const bool room_navigation = m_pending_presentation->room_navigation;
-    m_pending_presentation.reset();
     if (cancel) {
         auto failed = m_kernel->fail_pending_presentation(
             room_navigation ? "execution.room_navigation_presentation_failed"

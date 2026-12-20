@@ -659,9 +659,10 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
         for (std::size_t index = 0; index < videos_value->size(); ++index) {
             const auto pointer = "/videos/" + std::to_string(index);
             const auto* value = json_access::element(*videos_value, index);
-            if (!value || !decoder.object(*value, pointer,
-                                          {"assetId", "representation", "contentHash",
-                                           "browserVideo", "samples", "alphaWebp"}))
+            if (!value ||
+                !decoder.object(*value, pointer,
+                                {"assetId", "representation", "contentHash", "browserVideo",
+                                 "samples", "alphaWebp", "cinematicAudio"}))
                 continue;
             const auto* asset_value = decoder.required(*value, "assetId", pointer);
             const auto* representation_value = decoder.required(*value, "representation", pointer);
@@ -764,6 +765,44 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                                                         *width, *height};
                 }
             }
+            std::optional<PreparedVideoAudio> cinematic_audio;
+            if (const auto* audio = json_access::member(*value, "cinematicAudio")) {
+                const auto ap = pointer + "/cinematicAudio";
+                if (decoder.object(*audio, ap, {"contentHash", "path", "durationMs"})) {
+                    const auto* audio_hash_value = decoder.required(*audio, "contentHash", ap);
+                    const auto* path_value = decoder.required(*audio, "path", ap);
+                    const auto* duration_value = decoder.required(*audio, "durationMs", ap);
+                    auto audio_hash = audio_hash_value ? decoder.string(*audio_hash_value,
+                                                                        ap + "/contentHash", true)
+                                                       : std::nullopt;
+                    const bool valid_audio_hash = audio_hash && is_valid_sha256_hex(*audio_hash);
+                    if (audio_hash && !valid_audio_hash)
+                        decoder.error("invalid_hash",
+                                      "Cinematic audio content hash must be lowercase SHA-256 hex.",
+                                      ap + "/contentHash");
+                    auto path =
+                        path_value ? decoder.string(*path_value, ap + "/path", true) : std::nullopt;
+                    auto duration_ms =
+                        duration_value ? decoder.integer<std::uint64_t>(*duration_value,
+                                                                        ap + "/durationMs", true)
+                                       : std::nullopt;
+                    const auto expected_audio_path =
+                        valid_audio_hash ? ("assets/.prepared-media/" + *audio_hash + "/audio.flac")
+                                         : std::string{};
+                    if (path &&
+                        (!ProjectPackageWriter::is_allowed_package_path(*path) ||
+                         (valid_audio_hash ? *path != expected_audio_path
+                                           : (!path->starts_with("assets/.prepared-media/") ||
+                                              !path->ends_with("/audio.flac")))))
+                        decoder.error("invalid_path",
+                                      "Cinematic audio path must match its content-addressed "
+                                      "private FLAC layout.",
+                                      ap + "/path");
+                    if (audio_hash && path && duration_ms)
+                        cinematic_audio = PreparedVideoAudio{std::move(*audio_hash),
+                                                             std::move(*path), *duration_ms};
+                }
+            }
             std::vector<PreparedVideoSample> samples;
             if (!samples_value || !samples_value->is_array()) {
                 if (samples_value)
@@ -793,7 +832,7 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
             if (asset && representation && hash && browser_video && !samples.empty())
                 output.videos.push_back({std::move(*asset), std::move(*hash),
                                          std::move(*browser_video), std::move(samples),
-                                         std::move(alpha_webp)});
+                                         std::move(alpha_webp), std::move(cinematic_audio)});
         }
     } else if (videos_value) {
         decoder.error("type", "Expected an array.", "/videos");

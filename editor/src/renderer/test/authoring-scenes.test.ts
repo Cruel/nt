@@ -596,4 +596,74 @@ describe('authoring scenes', () => {
       selectedStep: { type: 'show-text' },
     });
   });
+
+  it('defaults play-video to invocation ownership and blocking wait and enforces Video Asset kind', () => {
+    const project = createAuthoringProject();
+    project.assets['intro-video'] = {
+      id: 'intro-video',
+      label: 'Intro Video',
+      data: assetDataFromImportMetadata({
+        kind: 'video',
+        projectRelativePath: 'assets/video/intro.mp4',
+        extension: '.mp4',
+        byteSize: 100,
+        contentHash: 'video-hash',
+        importedAt: '2026-01-01T00:00:00.000Z',
+        originalName: 'intro.mp4',
+        originalPath: '/tmp/intro.mp4',
+        imageMetadata: null,
+      }),
+    };
+    project.assets['bg-image'] = {
+      id: 'bg-image',
+      label: 'Background Image',
+      data: assetDataFromImportMetadata({
+        kind: 'image',
+        projectRelativePath: 'assets/images/bg.png',
+        extension: '.png',
+        byteSize: 100,
+        contentHash: 'image-hash',
+        importedAt: '2026-01-01T00:00:00.000Z',
+        originalName: 'bg.png',
+        originalPath: '/tmp/bg.png',
+        imageMetadata: { width: 1280, height: 720, hasAlpha: false, orientation: 1 },
+      }),
+    };
+
+    const step = defaultSceneStep('play-video');
+    expect(step.owner).toBe('invocation');
+    expect(step.waitForCompletion).toBe(true);
+    expect(sceneStepDataSchema.safeParse(step).success).toBe(true);
+
+    const validScene = defaultSceneData('Opening');
+    validScene.events = [{ ...step, id: 'play-intro', video: sceneAssetRef('intro-video') }];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: validScene };
+    expect(validateSceneData(project, 'opening', project.scenes.opening)).toEqual([]);
+
+    const wrongKindScene = defaultSceneData('WrongKind');
+    wrongKindScene.events = [{ ...step, id: 'play-wrong', video: sceneAssetRef('bg-image') }];
+    project.scenes.wrong = { id: 'wrong', label: 'Wrong', data: wrongKindScene };
+    expect(validateSceneData(project, 'wrong', project.scenes.wrong)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/scenes/wrong/data/events/0/video' }),
+      ]),
+    );
+
+    // Blocking play-video is foreground-only and rejected as a detached Scene target.
+    const caller = defaultSceneData('Caller');
+    caller.events = [
+      {
+        ...defaultSceneStep('start-detached-scene'),
+        id: 'detached',
+        scene: { $ref: { collection: 'scenes', id: 'opening' } },
+        inputs: [],
+      },
+    ];
+    project.scenes.caller = { id: 'caller', label: 'Caller', data: caller };
+    expect(validateSceneData(project, 'caller', project.scenes.caller)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/scenes/caller/data/events/0/scene' }),
+      ]),
+    );
+  });
 });

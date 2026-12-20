@@ -1608,6 +1608,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
             {"aliases", "height", "id", "kind", "localized", "path", "sampling", "width"});
     } else if (*kind == AssetKind::Audio) {
         decoder.object(value, pointer, {"aliases", "audioLoop", "id", "kind", "localized", "path"});
+    } else if (*kind == AssetKind::Video) {
+        decoder.object(value, pointer, {"aliases", "cinematic", "id", "kind", "localized", "path"});
     } else if (*kind == AssetKind::Model) {
         decoder.object(value, pointer,
                        {"aliases", "id", "kind", "localized", "path", "modelSpawn", "modelVrm"});
@@ -1706,6 +1708,14 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
         if (!audio_loop)
             return std::nullopt;
     }
+    bool cinematic = false;
+    if (const auto* cinematic_value = json_access::member(value, "cinematic");
+        *kind == AssetKind::Video && cinematic_value) {
+        auto parsed = decoder.boolean(*cinematic_value, pointer_child(pointer, "cinematic"));
+        if (!parsed)
+            return std::nullopt;
+        cinematic = *parsed;
+    }
     if (!id || !path || !aliases || !localized ||
         (*kind == AssetKind::Image &&
          (!sampling || !width || !height || *width == 0 || *height == 0)))
@@ -1746,7 +1756,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
                          std::move(*localized),
                          std::move(audio_loop),
                          std::move(spawn),
-                         vrm};
+                         vrm,
+                         cinematic};
 }
 
 std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& value,

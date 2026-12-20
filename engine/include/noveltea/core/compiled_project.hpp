@@ -311,6 +311,7 @@ struct AssetResource {
     std::optional<AudioLoopRange> audio_loop = std::nullopt;
     std::shared_ptr<const ModelSpawnCatalog> model_spawn = {};
     std::optional<ModelVrmCapabilities> model_vrm = std::nullopt;
+    bool cinematic = false;
 };
 [[nodiscard]] inline std::optional<AudioLoopRange>
 resolve_audio_loop_range(const AssetResource& physical_asset,
@@ -2283,6 +2284,14 @@ struct TransitionGroupLayoutMutation {
 using TransitionGroupMutation =
     std::variant<TransitionGroupSetBackgroundMutation, TransitionGroupClearBackgroundMutation,
                  TransitionGroupActorMutation, TransitionGroupLayoutMutation>;
+struct PlayVideoInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    AssetId video;
+    bool wait_for_completion = true;
+    bool operator==(const PlayVideoInstruction&) const = default;
+};
 struct TransitionGroupInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -2341,7 +2350,8 @@ using SceneInstruction =
                  PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
                  SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
                  MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
-                 AudioFilterInstruction, ModelPlaybackInstruction, SetStageLightInstruction>;
+                 AudioFilterInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
+                 PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

@@ -672,10 +672,60 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                 referenced.insert(asset.as<std::string>());
         const auto& compiled = *decoded.value_if();
         // A motion may be selected dynamically even when it is not the default.
+        std::set<std::string> animation_only_videos;
+        std::set<std::string> cinematic_videos;
         for (const auto& animation : compiled.animations())
             for (const auto& motion : animation.motions)
-                if (motion.video)
+                if (motion.video) {
                     referenced.insert(motion.video->text());
+                    animation_only_videos.insert(motion.video->text());
+                }
+        for (const auto& scene : compiled.scenes())
+            for (const auto& instruction : scene.program.instructions)
+                if (const auto* play_video =
+                        std::get_if<core::compiled::PlayVideoInstruction>(&instruction)) {
+                    referenced.insert(play_video->video.text());
+                    cinematic_videos.insert(play_video->video.text());
+                }
+        // Any Video Asset referenced via Lua or additionalDependencies outside
+        // Animation-only usage may be played cinematically at runtime.
+        for (const auto& asset_id : referenced) {
+            if (!authored_assets.contains(asset_id))
+                continue;
+            const auto& asset_data = object(authored_assets.at(asset_id), "data");
+            if (string(asset_data, "kind") == "video" && !animation_only_videos.contains(asset_id))
+                cinematic_videos.insert(asset_id);
+        }
+        // Also honor explicit Lua additionalDependencies targeting a Video Asset
+        // even when that same asset is reused silently by an Animation motion.
+        const auto collect_lua_video_deps = [&](const auto& self, const Json& node) -> void {
+            if (node.is_object()) {
+                if (node.contains("additionalDependencies") &&
+                    node.at("additionalDependencies").is_object() &&
+                    node.at("additionalDependencies").contains("targets") &&
+                    node.at("additionalDependencies").at("targets").is_array()) {
+                    for (const auto& target :
+                         node.at("additionalDependencies").at("targets").array_range()) {
+                        if (string(target, "kind") == "record" &&
+                            string(target, "collection") == "assets") {
+                            const auto target_id = string(target, "id");
+                            if (authored_assets.contains(target_id) &&
+                                string(object(authored_assets.at(target_id), "data"), "kind") ==
+                                    "video") {
+                                referenced.insert(target_id);
+                                cinematic_videos.insert(target_id);
+                            }
+                        }
+                    }
+                }
+                for (const auto& [_, child] : node.object_range())
+                    self(self, child);
+            } else if (node.is_array()) {
+                for (const auto& child : node.array_range())
+                    self(self, child);
+            }
+        };
+        collect_lua_video_deps(collect_lua_video_deps, project);
         const auto authored_icons = compiled.active_text_icon_assets();
         if (const auto* graph = compiled.feature_contract()) {
             const auto append_resources = [&](const core::FeatureClosure& closure) {
@@ -813,6 +863,12 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                     }
                 }
                 has_mappings = !mappings.empty();
+            }
+            if (kind == "video") {
+                if (cinematic_videos.contains(id))
+                    entry["cinematic"] = true;
+                else
+                    entry.erase("cinematic");
             }
             if (has_mappings)
                 entry["localized"] = std::move(mappings);

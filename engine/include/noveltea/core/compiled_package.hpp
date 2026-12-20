@@ -117,12 +117,20 @@ struct PreparedVideoAlpha {
     bool operator==(const PreparedVideoAlpha&) const = default;
 };
 
+struct PreparedVideoAudio {
+    std::string content_hash;
+    std::string path;
+    std::uint64_t duration_ms = 0;
+    bool operator==(const PreparedVideoAudio&) const = default;
+};
+
 struct PreparedVideo {
     AssetId asset;
     std::string content_hash;
     PreparedBrowserVideo browser_video;
     std::vector<PreparedVideoSample> samples;
     std::optional<PreparedVideoAlpha> alpha_webp = std::nullopt;
+    std::optional<PreparedVideoAudio> cinematic_audio = std::nullopt;
     bool operator==(const PreparedVideo&) const = default;
 };
 

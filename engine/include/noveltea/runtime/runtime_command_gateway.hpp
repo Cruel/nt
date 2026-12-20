@@ -29,6 +29,9 @@ public:
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) = 0;
+    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    request_play_video(PlayVideoRequest request) = 0;
+    [[nodiscard]] virtual std::optional<PlayVideoOutcome> take_last_play_video_outcome() = 0;
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_audio(core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
@@ -68,6 +71,9 @@ public:
     RuntimeCommandGateway& operator=(const RuntimeCommandGateway&) = delete;
 
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_play_video(PlayVideoRequest request);
+    [[nodiscard]] std::optional<PlayVideoOutcome> take_last_play_video_outcome();
 
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }
     void bind_profile(RuntimeProfileProgression& profile) noexcept { m_profile = &profile; }

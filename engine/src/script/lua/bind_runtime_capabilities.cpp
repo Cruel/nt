@@ -4145,6 +4145,56 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             object["visible"] = (*resolved)->visible;
             return {sol::make_object(view, object), nil(view)};
         });
+    presentation.set_function(
+        "_play_video",
+        [binding](std::string asset_id, sol::object raw_options, bool await_completion,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            const sol::optional<sol::table> options =
+                raw_options.is<sol::table>()
+                    ? sol::optional<sol::table>{raw_options.as<sol::table>()}
+                    : sol::nullopt;
+            if (!filter_nil(raw_options) && !options)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                          invalid("runtime.invalid_play_video_options",
+                                                  "Play Video options must be a table")));
+            auto video = parse_id<core::AssetId>(std::move(asset_id));
+            if (!video)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(video.error()));
+            auto owner = parse_presentation_owner_options(
+                options, runtime::RuntimePresentationOwnerScope::Scene);
+            if (!owner)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(owner.error()));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner.value_if()->scope, std::move(owner.value_if()->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved_owner) {
+                                          return caps.request_play_video(runtime::PlayVideoRequest{
+                                              std::move(*video.value_if()),
+                                              std::move(resolved_owner), await_completion, true});
+                                      }));
+        });
+    presentation.set_function(
+        "_last_video_outcome",
+        [binding](sol::this_state state) -> std::tuple<sol::object, sol::object> {
+            sol::state_view view(state);
+            auto result = with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+                return caps.take_last_play_video_outcome();
+            });
+            if (!result || !result.value())
+                return {sol::make_object(view, "completed"), nil(view)};
+            const auto& outcome = *result.value();
+            if (outcome.kind == runtime::PlayVideoOutcomeKind::Failed) {
+                const auto message = outcome.failure
+                                         ? outcome.failure->message
+                                         : std::string("Cinematic video playback failed");
+                return {sol::make_object(view, "failed"), sol::make_object(view, message)};
+            }
+            return {sol::make_object(view, "completed"), nil(view)};
+        });
     noveltea["presentation"] = presentation;
     const auto presentation_wrappers = lua.safe_script(
         "noveltea.presentation.play_motion = function(interactable, motion, policy, options) "
@@ -4154,7 +4204,24 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
         "options) "
         "local ok, err = noveltea.presentation._play_motion(interactable, motion, policy, true, "
         "options); "
-        "if not ok then return false, err end; coroutine.yield(); return true, nil end",
+        "if not ok then return false, err end; coroutine.yield(); return true, nil end\n"
+        "noveltea.presentation.play_video = function(asset, options) "
+        "local wait = true; "
+        "if type(options) == 'table' and options.wait ~= nil then wait = options.wait end; "
+        "local ok, err = noveltea.presentation._play_video(asset, options, wait); "
+        "if not ok then return false, err, 'failed' end; "
+        "if not wait then return true, nil, 'started' end; "
+        "coroutine.yield(); "
+        "local outcome, failure = noveltea.presentation._last_video_outcome(); "
+        "if outcome == 'failed' then return false, failure, 'failed' end; "
+        "return true, nil, outcome or 'completed' end\n"
+        "noveltea.presentation.play_video_and_wait = function(asset, options) "
+        "local ok, err = noveltea.presentation._play_video(asset, options, true); "
+        "if not ok then return false, err, 'failed' end; "
+        "coroutine.yield(); "
+        "local outcome, failure = noveltea.presentation._last_video_outcome(); "
+        "if outcome == 'failed' then return false, failure, 'failed' end; "
+        "return true, nil, outcome or 'completed' end",
         sol::script_pass_on_error);
     (void)presentation_wrappers;
 

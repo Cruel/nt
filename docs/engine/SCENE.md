@@ -239,6 +239,11 @@ the longer-lived owner when it is authored. Invocation cancellation removes invo
 state and realization while owner-qualified Room/Session intent remains governed by those subsystem
 lifetimes.
 
+`PlayVideo` (`play-video`) plays a synchronized fullscreen Fit cinematic Video Asset once with
+`owner: "invocation"` and `waitForCompletion: true` by default, pausing existing Music and Ambience
+until completion, failure, or owner teardown and deferring save requests through blocking playback
+until the next Checkpoint Boundary. See `docs/runtime/CINEMATIC_PLAYBACK.md`.
+
 Scene `Wait` Events use typed, reconstructible semantic targets. Besides duration and semantic input,
 a Scene may wait on a pure condition, the exact finite presentation operation started by an earlier
 Event ID, the exact one-shot audio operation started by an earlier Audio Cue Event ID, or an exact

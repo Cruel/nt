@@ -2266,6 +2266,13 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   ]),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('play-video'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    video: assetReferenceSchema,
+    waitForCompletion: z.boolean(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     children: z.array(transitionGroupChildSchema).min(1),
     color: z.string().nullable(),
     durationMs: z.number().int().nonnegative(),
@@ -2741,9 +2748,17 @@ export const assetResourceSchema = z
     strict({
       aliases: z.array(z.string().min(1)),
       id,
-      kind: z.enum(['font', 'video', 'text', 'data', 'binary']),
+      kind: z.enum(['font', 'text', 'data', 'binary']),
       path: z.string().min(1),
       localized: z.array(localizedAssetRealizationSchema).optional(),
+    }),
+    strict({
+      aliases: z.array(z.string().min(1)),
+      id,
+      kind: z.literal('video'),
+      path: z.string().min(1),
+      localized: z.array(localizedAssetRealizationSchema).optional(),
+      cinematic: z.boolean().optional(),
     }),
     strict({
       aliases: z.array(z.string().min(1)),

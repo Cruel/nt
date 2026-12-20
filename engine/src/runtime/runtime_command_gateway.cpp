@@ -2260,6 +2260,23 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_motion(Moti
     return m_services->request_motion(std::move(request));
 }
 
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::request_play_video(PlayVideoRequest request)
+{
+    auto available = require_services("Play Video command");
+    if (!available)
+        return available;
+    auto owner = require_gameplay_owner(m_project, m_state, request.owner);
+    if (!owner)
+        return owner;
+    return m_services->request_play_video(std::move(request));
+}
+
+std::optional<PlayVideoOutcome> RuntimeCommandGateway::take_last_play_video_outcome()
+{
+    return m_services ? m_services->take_last_play_video_outcome() : std::nullopt;
+}
+
 core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_audio(
     core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
     std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain, double pan,

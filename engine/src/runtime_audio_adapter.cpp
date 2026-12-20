@@ -118,6 +118,7 @@ void RuntimeAudioAdapter::swap_session_state(RuntimeAudioAdapter& other) noexcep
     swap(m_terminated, other.m_terminated);
     swap(m_mix_settings, other.m_mix_settings);
     swap(m_gameplay_paused, other.m_gameplay_paused);
+    swap(m_cinematic_pause_holds, other.m_cinematic_pause_holds);
     swap(m_controller_paused, other.m_controller_paused);
     swap(m_locale_transition_generation, other.m_locale_transition_generation);
     // Identity counters are never rolled back; a candidate must not replace a
@@ -194,6 +195,31 @@ void RuntimeAudioAdapter::set_gameplay_paused(bool paused) noexcept
     refresh_mix_and_pause();
 }
 
+void RuntimeAudioAdapter::add_cinematic_music_ambience_pause(
+    core::PresentationOperationId operation)
+{
+    if (std::ranges::find(m_cinematic_pause_holds, operation) != m_cinematic_pause_holds.end())
+        return;
+    m_cinematic_pause_holds.push_back(operation);
+    refresh_mix_and_pause();
+}
+
+void RuntimeAudioAdapter::remove_cinematic_music_ambience_pause(
+    core::PresentationOperationId operation) noexcept
+{
+    const auto erased = std::erase(m_cinematic_pause_holds, operation);
+    if (erased > 0)
+        refresh_mix_and_pause();
+}
+
+void RuntimeAudioAdapter::clear_cinematic_music_ambience_pauses() noexcept
+{
+    if (m_cinematic_pause_holds.empty())
+        return;
+    m_cinematic_pause_holds.clear();
+    refresh_mix_and_pause();
+}
+
 float RuntimeAudioAdapter::effective_gain(core::compiled::AudioPurpose purpose,
                                           double gain) const noexcept
 {
@@ -242,11 +268,17 @@ void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
             m_retained_predecessor || m_controller_paused ||
                 (m_gameplay_paused && voice.clock == core::LayoutClockDomain::Gameplay));
     }
+    const auto suppressed_by_cinematic = [this](core::compiled::AudioPurpose purpose) noexcept {
+        return !m_cinematic_pause_holds.empty() &&
+               (purpose == core::compiled::AudioPurpose::Music ||
+                purpose == core::compiled::AudioPurpose::Ambience);
+    };
     for (const auto& active : m_active) {
         m_audio.set_track_volume(active.track, active.locale_suspended
                                                    ? 0.0F
                                                    : effective_gain(active.purpose, active.gain));
         m_audio.set_track_paused(active.track, active.locale_suspended ||
+                                                   suppressed_by_cinematic(active.purpose) ||
                                                    should_pause(active.pause_policy, active.owner));
     }
     for (const auto& desired : m_desired) {
@@ -256,6 +288,7 @@ void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
                                : effective_gain(desired.desired.purpose, desired.desired.gain));
         m_audio.set_track_paused(
             desired.track, desired.locale_suspended ||
+                               suppressed_by_cinematic(desired.desired.purpose) ||
                                should_pause(desired.desired.pause_policy, desired.desired.owner));
     }
 }
@@ -1645,6 +1678,7 @@ void RuntimeAudioAdapter::reset(
 {
     m_speech_resets = {};
     m_speech_resets.reset_all = true;
+    m_cinematic_pause_holds.clear();
     discard_prepared_desired();
     if (owns_shared_bus_state() && m_has_filter_state) {
         for (const auto bus :

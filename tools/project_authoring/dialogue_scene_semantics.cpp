@@ -312,7 +312,7 @@ void scene_local(ValidationResult& result, const Json& data)
                                target_kind == "set-layout" || target_kind == "material-parameter" ||
                                (target_kind == "stage-motion" &&
                                 str(target->second, "mode") == "once") ||
-                               target_kind == "transition-group");
+                               target_kind == "play-video" || target_kind == "transition-group");
                     if (!valid)
                         issue(result, base + "/eventId", "scene.wait.wrong-type",
                               "Wait targets an Event with an incompatible kind.");
@@ -590,10 +590,12 @@ ValidationResult validate_dialogue_scene_dependencies(
                             break;
                         }
                         static const std::set<std::string> presentation{
-                            "set-background",     "actor-cue",        "set-layout",
-                            "material-parameter", "transition-group", "audio-cue"};
-                        if (presentation.contains(type) && field(&step, "waitForCompletion") &&
-                            step.at("waitForCompletion") == true) {
+                            "set-background",   "actor-cue",  "set-layout", "material-parameter",
+                            "transition-group", "play-video", "audio-cue"};
+                        if (presentation.contains(type) &&
+                            ((field(&step, "waitForCompletion") &&
+                              step.at("waitForCompletion") == true) ||
+                             (type == "play-video" && !field(&step, "waitForCompletion")))) {
                             safe = false;
                             break;
                         }
@@ -628,6 +630,17 @@ ValidationResult validate_dialogue_scene_dependencies(
                         issue(result, "/data/events/" + std::to_string(i) + "/speaker",
                               "scene.audio.invalid_speech_options",
                               "Speech options require Voice playback.");
+                    if (str(&event, "type") == "play-video") {
+                        const auto video_id = ref(field(&event, "video"));
+                        const auto source = resolve("assets", video_id);
+                        if (source) {
+                            const auto parsed = Json::parse(*source);
+                            if (str(field(&parsed, "data"), "kind") != "video")
+                                issue(result, "/data/events/" + std::to_string(i) + "/video",
+                                      "scene.play-video.invalid-asset-kind",
+                                      "Play Video requires a Video Asset.");
+                        }
+                    }
                     if (str(&event, "type") == "call-scene" ||
                         str(&event, "type") == "start-detached-scene")
                         validate_bindings(event, "/data/events/" + std::to_string(i));

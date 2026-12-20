@@ -31,7 +31,8 @@ RuntimeSession::create(const core::CompiledProject& project, runtime::ScriptInvo
                        runtime::PresentationRuntimePort& presentation,
                        core::TypedSaveSlotStore& saves, std::string runtime_locale,
                        runtime::RuntimeBudgetConfiguration runtime_budget,
-                       MotionDurationLookup motion_duration_lookup, RuntimeProfileContext profile)
+                       MotionDurationLookup motion_duration_lookup, RuntimeProfileContext profile,
+                       VideoDurationLookup video_duration_lookup)
 {
     if (runtime_budget.instruction_limit == 0 || runtime_budget.command_limit == 0) {
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
@@ -54,10 +55,10 @@ RuntimeSession::create(const core::CompiledProject& project, runtime::ScriptInvo
     if (!ready_diagnostics.empty())
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(ready_diagnostics));
-    auto session = std::unique_ptr<RuntimeSession>(
-        new RuntimeSession(project, scripts, presentation_model, presentation, saves,
-                           std::move(*kernel.value_if()), std::move(runtime_locale), runtime_budget,
-                           std::move(motion_duration_lookup), std::move(profile)));
+    auto session = std::unique_ptr<RuntimeSession>(new RuntimeSession(
+        project, scripts, presentation_model, presentation, saves, std::move(*kernel.value_if()),
+        std::move(runtime_locale), runtime_budget, std::move(motion_duration_lookup),
+        std::move(profile), std::move(video_duration_lookup)));
     auto checkpoint = session->m_checkpoint_service.publish_candidate(session->m_kernel->state());
     if (!checkpoint)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
@@ -72,7 +73,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     runtime::PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
     core::TypedSaveSlotId slot, std::string runtime_locale,
     runtime::RuntimeBudgetConfiguration runtime_budget, MotionDurationLookup motion_duration_lookup,
-    RuntimeProfileContext profile)
+    RuntimeProfileContext profile, VideoDurationLookup video_duration_lookup)
 {
     if (runtime_budget.instruction_limit == 0 || runtime_budget.command_limit == 0) {
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
@@ -91,11 +92,11 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(decoded).error());
 
-    return restore_candidate(project, scripts, presentation_model, presentation, saves,
-                             std::move(decoded).value(), std::move(stored.value_if()->encoded_save),
-                             std::move(stored.value_if()->metadata),
-                             std::move(stored.value_if()->thumbnail), std::move(runtime_locale),
-                             runtime_budget, std::move(motion_duration_lookup), std::move(profile));
+    return restore_candidate(
+        project, scripts, presentation_model, presentation, saves, std::move(decoded).value(),
+        std::move(stored.value_if()->encoded_save), std::move(stored.value_if()->metadata),
+        std::move(stored.value_if()->thumbnail), std::move(runtime_locale), runtime_budget,
+        std::move(motion_duration_lookup), std::move(profile), std::move(video_duration_lookup));
 }
 
 core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession::restore_structured(
@@ -103,7 +104,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
     core::TypedSaveSlotStore& saves, core::SaveState save, std::string runtime_locale,
     RuntimeBudgetConfiguration runtime_budget, MotionDurationLookup motion_duration_lookup,
-    RuntimeProfileContext profile)
+    RuntimeProfileContext profile, VideoDurationLookup video_duration_lookup)
 {
     if (runtime_budget.instruction_limit == 0 || runtime_budget.command_limit == 0) {
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
@@ -120,7 +121,8 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     return restore_candidate(project, scripts, presentation_model, presentation, saves,
                              std::move(save), std::move(encoded).value(), std::nullopt,
                              std::nullopt, std::move(runtime_locale), runtime_budget,
-                             std::move(motion_duration_lookup), std::move(profile));
+                             std::move(motion_duration_lookup), std::move(profile),
+                             std::move(video_duration_lookup));
 }
 
 core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession::restore_candidate(
@@ -130,7 +132,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     std::optional<core::SaveCheckpointMetadata> metadata,
     std::optional<core::SaveCheckpointThumbnail> thumbnail, std::string runtime_locale,
     RuntimeBudgetConfiguration runtime_budget, MotionDurationLookup motion_duration_lookup,
-    RuntimeProfileContext profile)
+    RuntimeProfileContext profile, VideoDurationLookup video_duration_lookup)
 {
     if (runtime_locale.empty())
         runtime_locale = project.localization().default_locale;
@@ -209,10 +211,10 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(ready_diagnostics));
 
-    auto session = std::unique_ptr<RuntimeSession>(
-        new RuntimeSession(project, scripts, presentation_model, presentation, saves,
-                           std::move(*kernel.value_if()), std::move(runtime_locale), runtime_budget,
-                           std::move(motion_duration_lookup), std::move(profile)));
+    auto session = std::unique_ptr<RuntimeSession>(new RuntimeSession(
+        project, scripts, presentation_model, presentation, saves, std::move(*kernel.value_if()),
+        std::move(runtime_locale), runtime_budget, std::move(motion_duration_lookup),
+        std::move(profile), std::move(video_duration_lookup)));
 
     auto checkpoint = session->m_checkpoint_service.prepare_loaded_checkpoint(
         std::move(encoded_save), save, std::move(metadata), std::move(thumbnail));
@@ -243,7 +245,8 @@ RuntimeSession::prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocat
               .message = "Rollback target is unavailable at the current runtime boundary."}});
     auto restored = restore_structured(m_project, scripts, m_presentation_model, presentation,
                                        saves, *entry->state, m_runtime_locale, m_runtime_budget,
-                                       m_motion_duration_lookup, replacement_profile_context());
+                                       m_motion_duration_lookup, replacement_profile_context(),
+                                       m_video_duration_lookup);
     if (!restored)
         return restored;
     auto& candidate = *restored.value();
