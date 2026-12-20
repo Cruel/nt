@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
+import { Plus, X, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -504,60 +504,60 @@ function ScrubWeightField({
   };
 
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[11px] text-foreground">{label}</span>
-        <Input
-          aria-label={`${label} value`}
-          className="h-6 w-16 px-1.5 text-right font-mono text-[11px]"
-          type="number"
-          min={min}
-          max={max}
-          step="any"
-          disabled={disabled}
-          value={editingNumber ? numberText : String(displayValue)}
-          onFocus={(event) => {
-            setEditingNumber(true);
-            setNumberText(event.currentTarget.value);
-          }}
-          onChange={(event) => {
-            const raw = event.currentTarget.value;
-            setNumberText(raw);
-            const parsed = Number(raw);
-            if (
-              raw.trim() !== '' &&
-              Number.isFinite(parsed) &&
-              parsed >= min &&
-              parsed <= max &&
-              onScrub
-            ) {
-              setDraft(parsed);
-              onScrub(parsed);
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.currentTarget.blur();
-            } else if (event.key === 'Escape') {
-              setEditingNumber(false);
-              setNumberText('');
-              if (draft !== null) {
-                setDraft(null);
-                onScrubCancel?.();
-              }
-              event.currentTarget.blur();
-            }
-          }}
-          onBlur={() => {
-            if (editingNumber) {
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_3.5rem] items-center gap-2">
+      <span title={label} className="truncate text-[11px] text-foreground">
+        {label}
+      </span>
+      <Input
+        aria-label={`${label} value`}
+        className="order-last h-6 w-full px-1.5 text-right font-mono text-[11px]"
+        type="number"
+        min={min}
+        max={max}
+        step="any"
+        disabled={disabled}
+        value={editingNumber ? numberText : String(displayValue)}
+        onFocus={(event) => {
+          setEditingNumber(true);
+          setNumberText(event.currentTarget.value);
+        }}
+        onChange={(event) => {
+          const raw = event.currentTarget.value;
+          setNumberText(raw);
+          const parsed = Number(raw);
+          if (
+            raw.trim() !== '' &&
+            Number.isFinite(parsed) &&
+            parsed >= min &&
+            parsed <= max &&
+            onScrub
+          ) {
+            setDraft(parsed);
+            onScrub(parsed);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.currentTarget.blur();
+          } else if (event.key === 'Escape') {
+            setEditingNumber(false);
+            setNumberText('');
+            if (draft !== null) {
               setDraft(null);
-              commitNumericInput(numberText);
-              setEditingNumber(false);
-              setNumberText('');
+              onScrubCancel?.();
             }
-          }}
-        />
-      </div>
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={() => {
+          if (editingNumber) {
+            setDraft(null);
+            commitNumericInput(numberText);
+            setEditingNumber(false);
+            setNumberText('');
+          }
+        }}
+      />
       <input
         aria-label={label}
         className="block h-1.5 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
@@ -622,6 +622,45 @@ function ScrubWeightField({
   );
 }
 
+export function ModelActionSelect({
+  icon: Icon = Plus,
+  label,
+  options,
+  disabled,
+  onChange,
+}: {
+  icon?: LucideIcon;
+  label: string;
+  options: readonly Pick<ModelSelector, 'key' | 'label'>[];
+  disabled: boolean;
+  onChange: (key: string) => void;
+}) {
+  if (!options.length) return null;
+  return (
+    <Select
+      value={null}
+      disabled={disabled}
+      onValueChange={(key) => {
+        if (key) onChange(key);
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={label} className="w-full">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Icon className="size-3" aria-hidden="true" />
+          <span className="truncate">{label}</span>
+        </span>
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.key} value={option.key}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function ModelMorphWeightsFields({
   options,
   value,
@@ -646,15 +685,13 @@ export function ModelMorphWeightsFields({
   onScrubCancel?: () => void;
 }) {
   const { t } = useTranslation('workspace');
+  if (!options.length && !Object.keys(value).length) return null;
   const title = t(expression ? 'modelInspector.vrmExpressionPresets' : 'stageModel.morphWeights');
   return (
     <div role="group" aria-label={title} className="space-y-1.5 text-xs">
       <div className="text-[11px] font-medium text-muted-foreground">{title}</div>
       {Object.entries(value).map(([key, weight]) => (
-        <div
-          key={key}
-          className="flex items-center gap-1.5 rounded-md border border-border/50 bg-background/40 px-2 py-1.5"
-        >
+        <div key={key} className="flex items-center gap-1.5 py-0.5">
           <div className="min-w-0 flex-1">
             {live ? (
               <label className="block space-y-1">
@@ -714,12 +751,10 @@ export function ModelMorphWeightsFields({
           </Button>
         </div>
       ))}
-      <Choice
+      <ModelActionSelect
         label={t(expression ? 'humanoidModel.addExpression' : 'stageModel.addMorph')}
-        value=""
         options={options.filter((option) => !Object.hasOwn(value, option.key))}
         disabled={disabled}
-        empty="—"
         onChange={(key) => {
           const option = options.find((item) => item.key === key);
           if (option)

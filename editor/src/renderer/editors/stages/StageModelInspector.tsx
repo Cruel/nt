@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Film, Layers, Palette, PersonStanding, Smile, SunMedium, X } from 'lucide-react';
+import {
+  Box,
+  Film,
+  Layers,
+  Palette,
+  PersonStanding,
+  Play,
+  Smile,
+  SunMedium,
+  X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -28,6 +38,7 @@ import {
 import { InspectorSection } from './inspector/InspectorSection';
 import { HumanoidModelFields } from './HumanoidModelFields';
 import {
+  ModelActionSelect,
   ModelMorphWeightsFields,
   ModelPlaybackFields,
   ModelVisibilityFields,
@@ -105,45 +116,56 @@ function Selector({
 }
 
 function KeyList({
+  action,
+  empty,
   label,
   values,
   options,
   disabled,
   onChange,
 }: {
+  action: string;
+  empty?: string;
   label: string;
   values: string[];
   options: ModelSelector[];
   disabled: boolean;
   onChange: (keys: string[]) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const selected = new Set(
     options.filter((option) => values.includes(option.key)).map((option) => option.index),
   );
   return (
     <div role="group" aria-label={label} className="space-y-1">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+      {(values.length > 0 || empty) && (
+        <div className="flex justify-between gap-2 text-[11px] text-muted-foreground">
+          <span>{label}</span>
+          {!values.length && <span>{empty}</span>}
+        </div>
+      )}
       {values.map((key) => (
         <div
           className="flex items-center justify-between gap-1 rounded bg-muted/40 px-1.5 py-0.5"
           key={key}
         >
-          <span className="min-w-0 break-all text-xs">{key}</span>
+          <span className="min-w-0 break-all text-xs">
+            {options.find((option) => option.key === key)?.label ?? key}
+          </span>
           <Button
             type="button"
             size="icon-xs"
             variant="ghost"
             disabled={disabled}
-            aria-label={label + ': ' + key + ' ×'}
+            aria-label={t('stageModel.remove') + ' ' + key}
             onClick={() => onChange(values.filter((value) => value !== key))}
           >
             <X className="size-3" aria-hidden="true" />
           </Button>
         </div>
       ))}
-      <Selector
-        label={label + ' +'}
-        value=""
+      <ModelActionSelect
+        label={action}
         options={options.filter((option) => !selected.has(option.index))}
         disabled={disabled}
         onChange={(key) => {
@@ -411,7 +433,16 @@ export function StageModelInspector({
   const expressionAndMorphCount =
     Object.keys(model?.expressionWeights ?? {}).length +
     Object.keys(model?.morphWeights ?? {}).length;
+  const morphOptions = resolved?.morphs ?? options?.morphs ?? [];
+  const hasWeights =
+    !!metadata?.expressions?.length || morphOptions.length > 0 || expressionAndMorphCount > 0;
   const clipCount = model?.clips?.length ?? 0;
+  const hasClips =
+    !!options?.clips.length ||
+    !!model?.excludedClips?.length ||
+    clipCount > 0 ||
+    (!!metadata?.meta && vrmaClips.length > 0) ||
+    auditionLayers !== undefined;
   const humanoidActiveCount = (model?.gaze ? 1 : 0) + (model?.ik?.length ?? 0);
   const overrideCount =
     Object.keys(model?.materialOverrides ?? {}).length +
@@ -537,13 +568,15 @@ export function StageModelInspector({
               <>
                 <KeyList
                   label={t('stageModel.roots')}
+                  action={t('stageModel.addRoot')}
+                  empty={t('stageModel.wholeScene')}
                   values={model.roots ?? []}
                   options={options.nodes}
                   disabled={!writable}
                   onChange={(roots) => edit({ roots: roots.length ? roots : undefined })}
                 />
-                <div className="space-y-1">
-                  <span className="block text-[11px] text-muted-foreground">
+                <div className="grid grid-cols-2 items-center gap-2">
+                  <span className="text-[11px] text-muted-foreground">
                     {t('stageModel.rootMode')}
                   </span>
                   <Select
@@ -564,20 +597,11 @@ export function StageModelInspector({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="model-owned">model-owned</SelectItem>
-                      <SelectItem value="stage-owned">stage-owned</SelectItem>
+                      <SelectItem value="model-owned">{t('stageModel.modelOwned')}</SelectItem>
+                      <SelectItem value="stage-owned">{t('stageModel.stageOwned')}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                <KeyList
-                  label={t('modelInspector.excludeClips')}
-                  values={model.excludedClips ?? []}
-                  options={options.clips}
-                  disabled={!writable}
-                  onChange={(excludedClips) =>
-                    edit({ excludedClips: excludedClips.length ? excludedClips : undefined })
-                  }
-                />
               </>
             )}
           </>
@@ -586,34 +610,66 @@ export function StageModelInspector({
 
       {metadata && model && options && (
         <>
-          <InspectorSection
-            title={t('stageModel.expressionsAndMorphs')}
-            icon={<Smile className="size-3 text-amber-500" aria-hidden="true" />}
-            badge={<CountBadge count={expressionAndMorphCount} />}
-            defaultOpen
-          >
-            {metadata.expressions?.length ? (
+          {hasWeights && (
+            <InspectorSection
+              title={t('stageModel.expressionsAndMorphs')}
+              icon={<Smile className="size-3 text-amber-500" aria-hidden="true" />}
+              badge={<CountBadge count={expressionAndMorphCount} />}
+              defaultOpen
+            >
+              {metadata.expressions?.length || Object.keys(model.expressionWeights ?? {}).length ? (
+                <ModelMorphWeightsFields
+                  expression
+                  min={0}
+                  max={1}
+                  options={(metadata.expressions ?? []).map(({ name }) => ({
+                    key: name,
+                    label: name,
+                    defaultWeight: 0,
+                  }))}
+                  value={model.expressionWeights ?? {}}
+                  disabled={!writable}
+                  onScrub={
+                    transientScrub
+                      ? (expressionWeights) => {
+                          commitSeqRef.current += 1;
+                          transientScrub.previewOps([
+                            {
+                              op: 'add',
+                              path: '/model/expressionWeights',
+                              value: expressionWeights,
+                            },
+                          ]);
+                        }
+                      : undefined
+                  }
+                  onScrubCancel={
+                    transientScrub
+                      ? () => {
+                          commitSeqRef.current += 1;
+                          transientScrub.cancel();
+                        }
+                      : undefined
+                  }
+                  onChange={(expressionWeights) =>
+                    edit({
+                      expressionWeights: Object.keys(expressionWeights).length
+                        ? expressionWeights
+                        : undefined,
+                    })
+                  }
+                />
+              ) : null}
               <ModelMorphWeightsFields
-                expression
-                min={0}
-                max={1}
-                options={metadata.expressions.map(({ name }) => ({
-                  key: name,
-                  label: name,
-                  defaultWeight: 0,
-                }))}
-                value={model.expressionWeights ?? {}}
+                options={morphOptions}
+                value={model.morphWeights ?? {}}
                 disabled={!writable}
                 onScrub={
                   transientScrub
-                    ? (expressionWeights) => {
+                    ? (morphWeights) => {
                         commitSeqRef.current += 1;
                         transientScrub.previewOps([
-                          {
-                            op: 'add',
-                            path: '/model/expressionWeights',
-                            value: expressionWeights,
-                          },
+                          { op: 'add', path: '/model/morphWeights', value: morphWeights },
                         ]);
                       }
                     : undefined
@@ -626,208 +682,191 @@ export function StageModelInspector({
                       }
                     : undefined
                 }
-                onChange={(expressionWeights) =>
+                onChange={(morphWeights) =>
                   edit({
-                    expressionWeights: Object.keys(expressionWeights).length
-                      ? expressionWeights
-                      : undefined,
+                    morphWeights: Object.keys(morphWeights).length ? morphWeights : undefined,
                   })
                 }
               />
-            ) : null}
-            <ModelMorphWeightsFields
-              options={resolved?.morphs ?? options.morphs}
-              value={model.morphWeights ?? {}}
-              disabled={!writable}
-              onScrub={
-                transientScrub
-                  ? (morphWeights) => {
-                      commitSeqRef.current += 1;
-                      transientScrub.previewOps([
-                        { op: 'add', path: '/model/morphWeights', value: morphWeights },
-                      ]);
-                    }
-                  : undefined
-              }
-              onScrubCancel={
-                transientScrub
-                  ? () => {
-                      commitSeqRef.current += 1;
-                      transientScrub.cancel();
-                    }
-                  : undefined
-              }
-              onChange={(morphWeights) =>
-                edit({
-                  morphWeights: Object.keys(morphWeights).length ? morphWeights : undefined,
-                })
-              }
-            />
-          </InspectorSection>
+            </InspectorSection>
+          )}
 
-          <InspectorSection
-            title={t('stageModel.clipsAndAudition')}
-            icon={<Film className="size-3 text-emerald-500" aria-hidden="true" />}
-            badge={<CountBadge count={clipCount} />}
-            defaultOpen
-          >
-            {onAuditionLayers &&
-              metadata &&
-              resolved &&
-              !model.clips?.some((clip) => clip.clipAsset) && (
-                <div className="space-y-2">
-                  {auditionLayers === undefined ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      className="w-full"
-                      disabled={busy || !result?.ok}
-                      onClick={() => {
-                        const layers = (model.clips ?? []).map((clip) => ({
-                          ...clip,
-                          layer: clip.layer ?? 0,
-                        }));
-                        onAuditionLayers(
-                          layers,
-                          asset,
-                          metadata.sourceRevision,
-                          auditionDuration(layers),
-                        );
-                      }}
-                    >
-                      <Layers className="size-3" aria-hidden="true" />
-                      {t('stageModel.auditionLayers')}
-                    </Button>
-                  ) : (
-                    <div
-                      role="group"
-                      aria-label={t('stageModel.auditionControls')}
-                      className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
-                    >
-                      <div className="text-[11px] font-medium text-foreground">
-                        {t('stageModel.auditionControls')}
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">
-                        {t('stageModel.layerAuditionHelp')}
-                      </p>
-                      {auditionLayers.map((clip, index) => (
-                        <ModelPlaybackFields
-                          key={index}
-                          value={clip}
-                          clips={resolved.clips}
-                          nodes={resolved.writable}
-                          disabled={busy || !result?.ok}
-                          audition
-                          auditionClock
-                          onChange={(patch) =>
-                            submitAuditionLayers(
-                              auditionLayers.map((item, i) =>
-                                i === index
-                                  ? { ...item, ...patch, layer: patch.layer ?? item.layer }
-                                  : item,
-                              ),
-                            )
-                          }
-                          onRemove={() =>
-                            submitAuditionLayers(auditionLayers.filter((_, i) => i !== index))
-                          }
-                        />
-                      ))}
-                      <Selector
-                        label={t('stageModel.addAuditionClip')}
-                        value=""
-                        options={resolved.clips}
+          {hasClips && (
+            <InspectorSection
+              title={t('stageModel.clipsAndAudition')}
+              icon={<Film className="size-3 text-emerald-500" aria-hidden="true" />}
+              badge={<CountBadge count={clipCount} />}
+              defaultOpen
+            >
+              {onAuditionLayers &&
+                metadata &&
+                resolved &&
+                !model.clips?.some((clip) => clip.clipAsset) && (
+                  <div className="space-y-2">
+                    {auditionLayers === undefined ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        className="w-full"
                         disabled={busy || !result?.ok}
-                        onChange={(key) => {
-                          const layer = Array.from({ length: 8 }, (_, i) => i).find(
-                            (i) => !auditionLayers.some((item) => item.layer === i),
+                        onClick={() => {
+                          const layers = (model.clips ?? []).map((clip) => ({
+                            ...clip,
+                            layer: clip.layer ?? 0,
+                          }));
+                          onAuditionLayers(
+                            layers,
+                            asset,
+                            metadata.sourceRevision,
+                            auditionDuration(layers),
                           );
-                          if (key && layer !== undefined)
-                            submitAuditionLayers([
-                              ...auditionLayers,
-                              { clip: key, layer, loopMode: 'loop' },
-                            ]);
                         }}
-                      />
-                    </div>
-                  )}
+                      >
+                        <Layers className="size-3" aria-hidden="true" />
+                        {t('stageModel.auditionLayers')}
+                      </Button>
+                    ) : (
+                      <div
+                        role="group"
+                        aria-label={t('stageModel.auditionControls')}
+                        className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
+                      >
+                        <div className="text-[11px] font-medium text-foreground">
+                          {t('stageModel.auditionControls')}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {t('stageModel.layerAuditionHelp')}
+                        </p>
+                        {auditionLayers.map((clip, index) => (
+                          <ModelPlaybackFields
+                            key={index}
+                            value={clip}
+                            clips={resolved.clips}
+                            nodes={resolved.writable}
+                            disabled={busy || !result?.ok}
+                            audition
+                            auditionClock
+                            onChange={(patch) =>
+                              submitAuditionLayers(
+                                auditionLayers.map((item, i) =>
+                                  i === index
+                                    ? { ...item, ...patch, layer: patch.layer ?? item.layer }
+                                    : item,
+                                ),
+                              )
+                            }
+                            onRemove={() =>
+                              submitAuditionLayers(auditionLayers.filter((_, i) => i !== index))
+                            }
+                          />
+                        ))}
+                        <ModelActionSelect
+                          label={t('stageModel.addAuditionClip')}
+                          options={resolved.clips}
+                          disabled={busy || !result?.ok}
+                          onChange={(key) => {
+                            const layer = Array.from({ length: 8 }, (_, i) => i).find(
+                              (i) => !auditionLayers.some((item) => item.layer === i),
+                            );
+                            if (key && layer !== undefined)
+                              submitAuditionLayers([
+                                ...auditionLayers,
+                                { clip: key, layer, loopMode: 'loop' },
+                              ]);
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              {onAudition && (
+                <ModelActionSelect
+                  icon={Play}
+                  label={t('stageModel.audition')}
+                  options={resolved?.clips ?? []}
+                  disabled={busy || !result?.ok}
+                  onChange={(key) => {
+                    const clip = resolved?.clips.find((item) => item.key === key);
+                    if (clip)
+                      onAudition(
+                        key,
+                        asset,
+                        metadata.sourceRevision,
+                        Math.min(
+                          86_400_000,
+                          Math.round(metadata.clips[clip.index]!.durationSeconds * 1000),
+                        ),
+                      );
+                  }}
+                />
+              )}
+              {(model.clips ?? []).map((clip, index) => (
+                <ModelPlaybackFields
+                  key={index}
+                  value={clip}
+                  clips={resolved?.clips ?? []}
+                  externalClips={metadata.meta ? vrmaClips : []}
+                  nodes={resolved?.writable ?? []}
+                  disabled={!writable}
+                  onChange={({ fadeMs: _fade, ...patch }) => setClip(index, { ...clip, ...patch })}
+                  onRemove={() => setClip(index)}
+                />
+              ))}
+              <ModelActionSelect
+                label={t('stageModel.addClip')}
+                disabled={!writable}
+                options={resolved?.clips ?? []}
+                onChange={(key) => {
+                  if (!key) return;
+                  const layer = model.clips?.length
+                    ? Array.from({ length: 7 }, (_, i) => i + 1).find(
+                        (i) => !model.clips?.some((clip) => clip.layer === i),
+                      )
+                    : 0;
+                  if (layer !== undefined)
+                    setClip(model.clips?.length ?? 0, { clip: key, ...(layer ? { layer } : {}) });
+                }}
+              />
+              {!!metadata.meta && vrmaClips.length > 0 && (
+                <ModelActionSelect
+                  label={t('humanoidModel.addVrma')}
+                  disabled={!writable}
+                  options={vrmaClips.map((item, index) => ({
+                    key: vrmaClipOptionKey(item),
+                    index,
+                    label: item.label,
+                  }))}
+                  onChange={(key) => {
+                    const item = vrmaClips.find((option) => vrmaClipOptionKey(option) === key);
+                    const layer = Array.from({ length: 8 }, (_, index) => index).find(
+                      (index) => !model.clips?.some((clip) => (clip.layer ?? 0) === index),
+                    );
+                    if (item && layer !== undefined)
+                      setClip(model.clips?.length ?? 0, {
+                        clip: item.clip,
+                        clipAsset: ref(item.assetId),
+                        ...(layer ? { layer } : {}),
+                      });
+                  }}
+                />
+              )}
+              {(options.clips.length > 0 || !!model.excludedClips?.length) && (
+                <div className="border-t border-border/50 pt-2">
+                  <KeyList
+                    label={t('stageModel.excludedClips')}
+                    action={t('stageModel.excludeClip')}
+                    values={model.excludedClips ?? []}
+                    options={options.clips}
+                    disabled={!writable}
+                    onChange={(excludedClips) =>
+                      edit({ excludedClips: excludedClips.length ? excludedClips : undefined })
+                    }
+                  />
                 </div>
               )}
-            {onAudition && metadata && (
-              <Selector
-                label={t('stageModel.audition')}
-                value=""
-                options={resolved?.clips ?? []}
-                disabled={busy || !result?.ok}
-                onChange={(key) => {
-                  const clip = resolved?.clips.find((item) => item.key === key);
-                  if (clip)
-                    onAudition(
-                      key,
-                      asset,
-                      metadata.sourceRevision,
-                      Math.min(
-                        86_400_000,
-                        Math.round(metadata.clips[clip.index]!.durationSeconds * 1000),
-                      ),
-                    );
-                }}
-              />
-            )}
-            {(model.clips ?? []).map((clip, index) => (
-              <ModelPlaybackFields
-                key={index}
-                value={clip}
-                clips={resolved?.clips ?? []}
-                externalClips={metadata.meta ? vrmaClips : []}
-                nodes={resolved?.writable ?? []}
-                disabled={!writable}
-                onChange={({ fadeMs: _fade, ...patch }) => setClip(index, { ...clip, ...patch })}
-                onRemove={() => setClip(index)}
-              />
-            ))}
-            <Selector
-              label={t('stageModel.addClip')}
-              value=""
-              disabled={!writable}
-              options={resolved?.clips ?? []}
-              onChange={(key) => {
-                if (!key) return;
-                const layer = model.clips?.length
-                  ? Array.from({ length: 7 }, (_, i) => i + 1).find(
-                      (i) => !model.clips?.some((clip) => clip.layer === i),
-                    )
-                  : 0;
-                if (layer !== undefined)
-                  setClip(model.clips?.length ?? 0, { clip: key, ...(layer ? { layer } : {}) });
-              }}
-            />
-            {!!metadata.meta && vrmaClips.length > 0 && (
-              <Selector
-                label={t('humanoidModel.addVrma')}
-                value=""
-                disabled={!writable}
-                options={vrmaClips.map((item, index) => ({
-                  key: vrmaClipOptionKey(item),
-                  index,
-                  label: item.label,
-                }))}
-                onChange={(key) => {
-                  const item = vrmaClips.find((option) => vrmaClipOptionKey(option) === key);
-                  const layer = Array.from({ length: 8 }, (_, index) => index).find(
-                    (index) => !model.clips?.some((clip) => (clip.layer ?? 0) === index),
-                  );
-                  if (item && layer !== undefined)
-                    setClip(model.clips?.length ?? 0, {
-                      clip: item.clip,
-                      clipAsset: ref(item.assetId),
-                      ...(layer ? { layer } : {}),
-                    });
-                }}
-              />
-            )}
-          </InspectorSection>
+            </InspectorSection>
+          )}
 
           <InspectorSection
             title={t('stageModel.humanoidSection')}

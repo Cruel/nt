@@ -127,6 +127,11 @@ Composition declarations and test inputs; select a child for node properties and
 viewport toolbar’s eye button toggles Preview. The toolbar also provides manipulation tools, snap settings, and shortcut help. The Timeline
 dock collapses independently.
 
+In the Stage 3D Model inspector, Asset & Scene controls which roots appear and whether the Model
+or Stage owns the root transform. With no roots selected, the whole scene is included. Use Clips &
+Audition to preview, add, or exclude clips. Expression and morph controls appear when the model
+offers those weights or the node already has values to edit.
+
 ## ComfyUI Workflow Integration
 
 - `docs/editor/comfyui/WORKFLOW_IMPORT.md` — workflow library sources, manager actions, import guidance, node-title conventions, bindings, outputs, repair, verification, and default resolution.

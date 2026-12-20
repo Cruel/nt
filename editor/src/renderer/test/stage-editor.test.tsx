@@ -1209,6 +1209,15 @@ describe('Stage editor viewport command boundary', () => {
         fireEvent.click(scope.getByRole('combobox', { name: label }));
         await user.click(await screen.findByRole('option', { name: option }));
       };
+      expect(await screen.findByRole('button', { name: /^Expressions & Morphs/ })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      expect(screen.getByRole('button', { name: /^Clips & Audition/ })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      expect(screen.getByRole('combobox', { name: 'Exclude clip' })).toBeEnabled();
       await choose('Add morph', 'smile · Smile');
       await waitFor(() => expect(read().morphWeights).toEqual({ smile: 0 }));
       await waitFor(() => expect(screen.getByLabelText('smile')).toBeEnabled());
@@ -1446,11 +1455,11 @@ describe('Stage editor viewport command boundary', () => {
       await waitFor(() => expect(read().model?.asset.$ref.id).toBe('cabinet'));
       const user = userEvent.setup({ delay: null });
       await waitFor(() =>
-        expect(screen.getByRole('combobox', { name: 'Root transform ownership' })).toBeEnabled(),
+        expect(screen.getByRole('combobox', { name: 'Root transform' })).toBeEnabled(),
       );
       const entries = useCommandStore.getState().history.entries.length;
-      fireEvent.click(screen.getByRole('combobox', { name: 'Root transform ownership' }));
-      await user.click(await screen.findByRole('option', { name: 'stage-owned' }));
+      fireEvent.click(screen.getByRole('combobox', { name: 'Root transform' }));
+      await user.click(await screen.findByRole('option', { name: 'Stage' }));
       await waitFor(() => expect(read().model?.rootTransformMode).toBe('stage-owned'));
       expect(read().transform?.position).toEqual([3, 5, 7]);
       expect(useCommandStore.getState().history.entries).toHaveLength(entries + 1);
@@ -3023,8 +3032,10 @@ describe('Stage editor viewport command boundary', () => {
         useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.model!;
 
       const assetSection = await screen.findByRole('button', { name: /^Asset & Scene$/ });
-      const expressionsSection = screen.getByRole('button', { name: /^Expressions & Morphs/ });
-      const clipsSection = screen.getByRole('button', { name: /^Clips & Audition/ });
+      expect(screen.queryByRole('button', { name: /^Expressions & Morphs/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Clips & Audition/ })).toBeNull();
+      expect(screen.getByText('Whole scene')).toBeVisible();
+      expect(screen.getByRole('combobox', { name: 'Add root node' })).toBeEnabled();
       const humanoidSection = screen.getByRole('button', {
         name: /^Humanoid \(Gaze \/ IK \/ Spring\)/,
       });
@@ -3035,8 +3046,6 @@ describe('Stage editor viewport command boundary', () => {
 
       // Everyday sections open by default; heavy override/advanced sections collapsed by default.
       expect(assetSection).toHaveAttribute('aria-expanded', 'true');
-      expect(expressionsSection).toHaveAttribute('aria-expanded', 'true');
-      expect(clipsSection).toHaveAttribute('aria-expanded', 'true');
       expect(humanoidSection).toHaveAttribute('aria-expanded', 'false');
       expect(overridesSection).toHaveAttribute('aria-expanded', 'false');
       expect(shadowsSection).toHaveAttribute('aria-expanded', 'false');
