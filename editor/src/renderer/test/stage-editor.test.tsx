@@ -572,7 +572,6 @@ describe('Stage editor viewport command boundary', () => {
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reactive Drivers' }));
     await waitFor(() =>
@@ -618,7 +617,6 @@ describe('Stage editor viewport command boundary', () => {
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
     fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
     fireEvent.click(await screen.findByRole('button', { name: /Controller script/i }));
@@ -892,7 +890,6 @@ describe('Stage editor viewport command boundary', () => {
       admitNativeRendererCommandFixture(project);
       render(<StageEditor tab={tab} />);
       fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       const config = await editConfiguration();
       const bounds = { x: 0, y: 0, width: 200, height: 75 };
       act(() => {
@@ -996,7 +993,6 @@ describe('Stage editor viewport command boundary', () => {
     try {
       render(<StageEditor tab={tab} />);
       fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       const config = await editConfiguration();
       act(() => {
         emit(config, 'model-drag', {
@@ -1200,7 +1196,6 @@ describe('Stage editor viewport command boundary', () => {
     try {
       render(<StageEditor tab={tab} />);
       fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       const read = () =>
         useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.model!;
       const initial = structuredClone(read());
@@ -1271,7 +1266,7 @@ describe('Stage editor viewport command boundary', () => {
       );
       expect(read()).toEqual(final);
       expect(useCommandStore.getState().history.entries).toHaveLength(historyBeforeAudition);
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
       expect(host.inputs).not.toHaveProperty('modelAudition');
       expect(read()).toEqual(final);
       await choose('Add VRM expression', 'happy');
@@ -1444,7 +1439,6 @@ describe('Stage editor viewport command boundary', () => {
     try {
       render(<StageEditor tab={tab} />);
       fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
       fireEvent.click(screen.getByRole('button', { name: '3D Model' }));
       fireEvent.click(await screen.findByRole('button', { name: /Cabinet/i }));
@@ -1495,7 +1489,6 @@ describe('Stage editor viewport command boundary', () => {
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const node = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
     const original = structuredClone(node());
     const resize = async (
@@ -1759,7 +1752,6 @@ describe('Stage editor viewport command boundary', () => {
     };
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = () => host.configure.mock.calls.at(-1)![0]!;
     const path = ['first', 'composition:', 'handle'];
     const mount = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
@@ -1823,7 +1815,10 @@ describe('Stage editor viewport command boundary', () => {
 
   it('commits a native projected Composition drop in one undoable Stage command', async () => {
     render(<StageEditor tab={tab} />);
-    expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Preview' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
     const config = await editConfiguration();
     const event = {
@@ -1875,7 +1870,7 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
     await waitFor(() => expect(host.configure.mock.lastCall?.[0]).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
     await waitFor(() =>
       expect(host.configure.mock.lastCall?.[0]).toMatchObject({
         selectionPath: ['panel', 'composition:', 'leaf'],
@@ -1937,7 +1932,6 @@ describe('Stage editor viewport command boundary', () => {
   ])('places a $collection record centered at its native projected point', async (entry) => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     await act(async () => {
       dispatchStageViewportEvent(config.routeId, {
@@ -1974,7 +1968,6 @@ describe('Stage editor viewport command boundary', () => {
   it('commits a marquee group and a consecutive bounds resize as separate atomic history entries', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.deferApply = true;
     const patch = vi.mocked(window.noveltea.nativeProjectPatch);
@@ -2083,7 +2076,6 @@ describe('Stage editor viewport command boundary', () => {
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.deferApply = true;
     const patch = vi.mocked(window.noveltea.nativeProjectPatch);
@@ -2155,7 +2147,6 @@ describe('Stage editor viewport command boundary', () => {
   it('rejects a Canvas2D group rotation without a native patch', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     await act(async () => {
       emit(config, 'group', {
@@ -2182,7 +2173,6 @@ describe('Stage editor viewport command boundary', () => {
   it('rejects a group with a missing member without a partial native patch', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     await act(async () => {
       emit(config, 'group', {
@@ -2206,7 +2196,6 @@ describe('Stage editor viewport command boundary', () => {
   it('cancels speculative bounds on Escape/focus cancellation and remount without history', async () => {
     const view = render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     const bounds = { x: -4, y: -2, width: 44, height: 22 };
     const original = { x: 0, y: 0, width: 10, height: 10 };
@@ -2244,7 +2233,6 @@ describe('Stage editor viewport command boundary', () => {
   it('streams Inspector readouts, commits release once and cancels before history Undo', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     act(() => {
       emit(config, 'one', { phase: 'begin' });
@@ -2275,7 +2263,6 @@ describe('Stage editor viewport command boundary', () => {
 
   it('selects and transforms a previously unselected node in one native gesture', async () => {
     render(<StageEditor tab={tab} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.nodePath).toEqual([]));
     const config = host.configure.mock.calls.at(-1)![0]!;
     host.configure.mockClear();
@@ -2296,7 +2283,6 @@ describe('Stage editor viewport command boundary', () => {
   it('rejects a release when the native working revision changes during the gesture', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     act(() => emit(config, 'stale', { phase: 'begin' }));
     // Simulate native reconciliation advancing its working revision before
@@ -2313,7 +2299,6 @@ describe('Stage editor viewport command boundary', () => {
   it('keeps an active gesture through a revision-preserving working-source probe', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     act(() => {
       emit(config, 'probe', { phase: 'begin' });
@@ -2340,7 +2325,6 @@ describe('Stage editor viewport command boundary', () => {
   it('samples consecutive releases before native acknowledgment and drains FIFO before Undo', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.deferApply = true;
     const patch = vi.mocked(window.noveltea.nativeProjectPatch);
@@ -2446,7 +2430,6 @@ describe('Stage editor viewport command boundary', () => {
   it('flushes released gestures for the Stage owner, without committing an active drag', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.deferApply = true;
     const patch = vi.mocked(window.noveltea.nativeProjectPatch);
@@ -2488,7 +2471,6 @@ describe('Stage editor viewport command boundary', () => {
   it('retires the earlier applied overlay without retiring a newer acknowledged gesture', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.deferApply = true;
     await act(async () => {
@@ -2518,7 +2500,6 @@ describe('Stage editor viewport command boundary', () => {
   it('admits the next gesture immediately after the preview retires the last acknowledged overlay', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.deferApply = true;
     await act(async () => {
@@ -2543,7 +2524,6 @@ describe('Stage editor viewport command boundary', () => {
   it('drops dependent releases and cancels active input when the first command fails', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.deferApply = true;
     const patch = vi.mocked(window.noveltea.nativeProjectPatch);
@@ -2606,7 +2586,6 @@ describe('Stage editor viewport command boundary', () => {
   it('keeps the gesture and final sample through delayed focused publication', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.configure.mockClear();
     host.finish.mockClear();
@@ -2637,7 +2616,6 @@ describe('Stage editor viewport command boundary', () => {
   it('retires a released sample when replacement fails and restores editability', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     host.deferApply = true;
     act(() => emit(config, 'failed', { phase: 'begin' }));
@@ -2652,7 +2630,6 @@ describe('Stage editor viewport command boundary', () => {
 
   it('creates root and child nodes, removes only the authored subtree, and undoes removal', async () => {
     render(<StageEditor tab={tab} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const nodes = () =>
       getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes');
     fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
@@ -2690,7 +2667,6 @@ describe('Stage editor viewport command boundary', () => {
   it('forces group Move without forgetting the previous tool and keeps snap controls local', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await editConfiguration();
     fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
     await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('rotate'));
@@ -2742,7 +2718,6 @@ describe('Stage editor viewport command boundary', () => {
       admitNativeRendererCommandFixture(project);
       render(<StageEditor tab={tab} />);
       fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       await editConfiguration();
       for (const tool of ['rotate', 'scale', space === 'canvas-2d' ? 'Pivot Edit' : 'pivot']) {
         fireEvent.click(screen.getByRole('button', { name: tool }));
@@ -2776,7 +2751,6 @@ describe('Stage editor viewport command boundary', () => {
   it('commits rotation and scale as independent undoable local transform changes', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
     await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('rotate'));
     const rotation = await editConfiguration();
@@ -3045,7 +3019,6 @@ describe('Stage editor viewport command boundary', () => {
     try {
       render(<StageEditor tab={tab} />);
       fireEvent.click(screen.getByRole('button', { name: 'avatar' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       const read = () =>
         useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.model!;
 

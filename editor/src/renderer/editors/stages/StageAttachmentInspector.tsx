@@ -168,7 +168,7 @@ export function StageAttachmentInspector({
                 return (
                   <div
                     key={region.id}
-                    className="space-y-2 rounded-md border border-border/60 bg-background/40 p-2"
+                    className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
                   >
                     <div className="flex items-end gap-1">
                       <label className="min-w-0 flex-1 space-y-1">
@@ -464,7 +464,7 @@ export function StageAttachmentInspector({
                     return (
                       <div
                         key={index}
-                        className="space-y-1.5 rounded-md border border-border/60 bg-background/40 p-2"
+                        className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
                       >
                         <div className="flex items-end gap-1">
                           <div className="min-w-0 flex-1 space-y-1">

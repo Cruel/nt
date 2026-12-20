@@ -754,7 +754,6 @@ data:
       target: { value: 'world-3d' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'root' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const read = () =>
       useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]!.model!;
     const initial = structuredClone(read());

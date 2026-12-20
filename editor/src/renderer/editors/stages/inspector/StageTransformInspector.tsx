@@ -155,7 +155,7 @@ export function StageTransformInspector({
     : [];
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1">
       <InspectorSection
         title={t('stageInspector.transform.title')}
         icon={<Move3d className="size-3.5 text-muted-foreground" aria-hidden="true" />}
@@ -462,7 +462,7 @@ export function StageTransformInspector({
           </div>
 
           {node.flatten ? (
-            <div className="space-y-2 rounded border border-border/60 bg-muted/20 p-2">
+            <div className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0">
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-muted-foreground">

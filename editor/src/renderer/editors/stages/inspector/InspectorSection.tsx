@@ -45,11 +45,8 @@ export function InspectorSection({
   };
 
   return (
-    <section
-      data-slot="inspector-section"
-      className={cn('rounded-md border border-border/70 bg-card/40', className)}
-    >
-      <div className="flex items-center gap-1 px-1.5 py-1">
+    <section data-slot="inspector-section" className={cn('border-t border-border/70', className)}>
+      <div className="flex items-center gap-1 py-0.5">
         <button
           type="button"
           aria-expanded={isOpen}
@@ -80,11 +77,7 @@ export function InspectorSection({
         ) : null}
       </div>
       {isOpen ? (
-        <div
-          className={cn('space-y-2 border-t border-border/50 px-2 py-2 text-xs', contentClassName)}
-        >
-          {children}
-        </div>
+        <div className={cn('space-y-1.5 pb-1 text-xs', contentClassName)}>{children}</div>
       ) : null}
     </section>
   );

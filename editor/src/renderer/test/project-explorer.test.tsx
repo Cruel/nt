@@ -238,7 +238,7 @@ describe('ProjectExplorer', () => {
     fireEvent.contextMenu(screen.getByRole('button', { name: /characters/i }));
     await user.click(screen.getByRole('button', { name: /create character/i }));
 
-    expect(screen.getByText('Character setup')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Character', current: 'page' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /create character/i })).toBeInTheDocument();
   });
 
@@ -265,7 +265,8 @@ describe('ProjectExplorer', () => {
       render(<ProjectExplorer />);
       fireEvent.contextMenu(screen.getByRole('button', { name: new RegExp(`^${category}`, 'i') }));
       await user.click(screen.getByRole('button', { name: `Create ${singular}` }));
-      if (kind === 'stage') expect(screen.getByText('Stage setup')).toBeInTheDocument();
+      if (kind === 'stage')
+        expect(screen.getByRole('button', { name: 'Stage', current: 'page' })).toBeInTheDocument();
       const id = `new-${kind}`;
       expect(screen.getByLabelText('Entity ID')).toHaveValue(id);
       await user.click(screen.getByRole('button', { name: `Create ${singular}` }));
@@ -545,7 +546,15 @@ describe('ProjectExplorer', () => {
 
     act(() => dispatchWorkspaceToolbarCommand('new-entity'));
 
-    expect(await screen.findByText('New Entity Wizard')).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'New Record' })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Animation' }));
+    await user.click(screen.getByRole('button', { name: 'Create Animation' }));
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as AuthoringProject).animations['new-animation']?.data,
+      ).toMatchObject({ kind: 'animation' }),
+    );
   });
 
   it('shows graph-only blockers and Force Delete in the delete dialog', async () => {

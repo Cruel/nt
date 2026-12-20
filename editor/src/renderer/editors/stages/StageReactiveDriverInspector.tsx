@@ -132,7 +132,7 @@ export function StageReactiveDriverInspector({
       {drivers.map((driver, index) => (
         <div
           key={index}
-          className="space-y-2 rounded-md border border-border/60 bg-background/40 p-2"
+          className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-foreground">

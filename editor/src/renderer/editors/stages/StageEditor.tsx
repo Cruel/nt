@@ -899,74 +899,6 @@ export function StageEditor({
   const activity = !composition ? stageActivityContracts(stage.data.nodes)[0] : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center justify-between border-b px-3 py-2 text-sm">
-        <span className="font-medium">{stage.label}</span>
-        <div className="flex items-center gap-2">
-          {onCloseInline && (
-            <button type="button" className="rounded px-2 py-1" onClick={onCloseInline}>
-              Back to Room
-            </button>
-          )}
-          {hasShorthand && edit && (
-            <button
-              type="button"
-              className="rounded px-2 py-1"
-              onClick={() => {
-                if (!owner?.inlineData) return;
-                void commitExpandInlineStage(stageId, owner.inlineData)
-                  .then((result) =>
-                    setError(
-                      result.ok ? null : (result.diagnostics[0]?.message ?? 'Expansion rejected.'),
-                    ),
-                  )
-                  .catch((reason) =>
-                    setError(reason instanceof Error ? reason.message : String(reason)),
-                  );
-              }}
-            >
-              Expand shorthand
-            </button>
-          )}
-          {composition ? (
-            <select
-              aria-label="Preview space"
-              value={space}
-              onChange={(event) => composition.setSpace(event.currentTarget.value as typeof space)}
-              className="rounded bg-background px-2 py-1"
-            >
-              <option value="canvas-2d">Canvas 2D</option>
-              <option value="world-3d">World 3D</option>
-            </select>
-          ) : (
-            <span className="text-xs text-muted-foreground">{space}</span>
-          )}
-          <div
-            role="group"
-            aria-label="Stage mode"
-            className="inline-flex items-center rounded-md border bg-muted/40 p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              aria-pressed={edit}
-              onClick={() => {
-                setAudition(null);
-                setEdit(true);
-              }}
-              className="rounded px-2.5 py-0.5 text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              aria-pressed={!edit}
-              onClick={() => setEdit(false)}
-              className="rounded px-2.5 py-0.5 text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-            >
-              Preview
-            </button>
-          </div>
-        </div>
-      </header>
       <Group
         orientation="horizontal"
         className="min-h-0 flex-1"
@@ -1029,6 +961,54 @@ export function StageEditor({
         <Panel id="viewport" minSize="180px">
           <main className="flex h-full min-h-0 min-w-0 flex-col">
             <StageViewportToolbar
+              onTogglePreview={() => {
+                if (!edit) setAudition(null);
+                setEdit(!edit);
+              }}
+              extraControls={
+                <>
+                  {onCloseInline && (
+                    <button type="button" className="rounded px-2 py-1" onClick={onCloseInline}>
+                      Back to Room
+                    </button>
+                  )}
+                  {hasShorthand && edit && (
+                    <button
+                      type="button"
+                      className="rounded px-2 py-1"
+                      onClick={() => {
+                        if (!owner?.inlineData) return;
+                        void commitExpandInlineStage(stageId, owner.inlineData)
+                          .then((result) =>
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ?? 'Expansion rejected.'),
+                            ),
+                          )
+                          .catch((reason) =>
+                            setError(reason instanceof Error ? reason.message : String(reason)),
+                          );
+                      }}
+                    >
+                      Expand shorthand
+                    </button>
+                  )}
+                  {composition ? (
+                    <select
+                      aria-label="Preview space"
+                      value={space}
+                      onChange={(event) =>
+                        composition.setSpace(event.currentTarget.value as typeof space)
+                      }
+                      className="rounded bg-background px-2 py-1"
+                    >
+                      <option value="canvas-2d">Canvas 2D</option>
+                      <option value="world-3d">World 3D</option>
+                    </select>
+                  ) : null}
+                </>
+              }
               edit={edit}
               space={space}
               treeCollapsed={treeCollapsed}
@@ -1223,8 +1203,8 @@ export function StageEditor({
           collapsedSize="0%"
           onResize={(size) => setInspectorCollapsed(size.asPercentage === 0)}
         >
-          <aside className="h-full overflow-auto p-3 text-xs">
-            <h2 className="mb-2 font-medium">Inspector</h2>
+          <aside className="h-full overflow-auto p-2 text-xs">
+            <h2 className="sr-only">Inspector</h2>
             {error && (
               <p role="alert" className="mb-2 text-destructive">
                 {error}
@@ -1371,7 +1351,7 @@ export function StageEditor({
               };
 
               return (
-                <div className="space-y-2.5">
+                <div className="space-y-1.5">
                   <NodeInspectorHeader
                     collection={collection}
                     recordId={stageId}
@@ -1921,7 +1901,7 @@ export function StageEditor({
                     >
                       {mountedComposition && project ? (
                         Object.keys(mountedComposition.data.inputs ?? {}).length > 0 ? (
-                          <div className="space-y-2.5">
+                          <div className="space-y-1.5">
                             <div className="text-[11px] font-medium text-muted-foreground">
                               {t('stageInspector.compositionInstance.inputsHeading')}
                             </div>
@@ -1929,7 +1909,7 @@ export function StageEditor({
                               ([name, declaration]) => (
                                 <div
                                   key={name}
-                                  className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-1.5"
+                                  className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
                                 >
                                   <CompositionInputControl
                                     key={selection.key + name}

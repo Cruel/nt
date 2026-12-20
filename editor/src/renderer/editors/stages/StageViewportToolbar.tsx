@@ -1,6 +1,7 @@
 import {
   ChevronDown,
   Crosshair,
+  Eye,
   Focus,
   Grid3X3,
   HelpCircle,
@@ -60,6 +61,8 @@ function ToolbarDivider() {
 
 export function StageViewportToolbar({
   edit,
+  onTogglePreview,
+  extraControls,
   space,
   treeCollapsed,
   inspectorCollapsed,
@@ -87,6 +90,8 @@ export function StageViewportToolbar({
   onResetView,
 }: {
   edit: boolean;
+  onTogglePreview: () => void;
+  extraControls: React.ReactNode;
   space: 'canvas-2d' | 'world-3d';
   treeCollapsed: boolean;
   inspectorCollapsed: boolean;
@@ -174,6 +179,17 @@ export function StageViewportToolbar({
         <PanelLeft className="size-3.5" />
       </button>
 
+      <button
+        type="button"
+        aria-label={t('stageShell.preview')}
+        title={t('stageShell.preview')}
+        aria-pressed={!edit}
+        className={iconButtonClass}
+        onClick={onTogglePreview}
+      >
+        <Eye className="size-3.5" />
+      </button>
+      {extraControls}
       {edit && (
         <>
           <ToolbarDivider />

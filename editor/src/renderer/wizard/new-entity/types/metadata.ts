@@ -28,6 +28,15 @@ export const metadataWizardDefinitions: NewEntityWizardTypeDefinition[] = [
     }),
   },
   {
+    collection: 'animations',
+    category: 'presentation',
+    supportLevel: 'typed',
+    summary: 'Sprite sequences and video clips.',
+    currentScope: 'Start with an empty sprite sequence.',
+    ...visual('animations'),
+    buildPayload: () => ({}),
+  },
+  {
     collection: 'verbs',
     category: 'logic',
     supportLevel: 'typed',

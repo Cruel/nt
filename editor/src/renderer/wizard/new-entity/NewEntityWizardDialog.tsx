@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Badge } from '@/components/ui/badge';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { CategorizedEditorLayout } from '@/components/CategorizedEditorLayout';
 import {
   Dialog,
   DialogDescription,
@@ -66,11 +66,13 @@ function defaultLabel(collection: AuthoringCollectionKey) {
   return `New ${authoringCollectionMetadata[collection].singularLabel}`;
 }
 
-function supportLabel(level: string) {
-  if (level === 'typed') return 'Typed';
-  if (level === 'external-flow') return 'External flow';
-  return 'Metadata only';
-}
+const categories = newEntityWizardDefinitions.map(({ collection, icon: Icon, iconClassName }) => ({
+  id: collection,
+  label: authoringCollectionMetadata[collection].singularLabel,
+  icon: ({ className }: { className?: string }) => (
+    <Icon className={`${className} ${iconClassName}`} />
+  ),
+}));
 
 function initialDraft(
   project: AuthoringProject,
@@ -110,6 +112,7 @@ export function NewEntityWizardDialog({
   onOpenChange,
   onCreated,
 }: NewEntityWizardDialogProps) {
+  const { t } = useTranslation('workspace');
   const openTab = useWorkbenchStore((store) => store.openTab);
   const [submitting, setSubmitting] = useState(false);
   const [collection, setCollection] = useState<AuthoringCollectionKey>(() => {
@@ -148,6 +151,7 @@ export function NewEntityWizardDialog({
   }
 
   function changeCollection(nextCollection: AuthoringCollectionKey) {
+    if (nextCollection === collection) return;
     setCollection(nextCollection);
     replaceDraft(initialDraft(project!, nextCollection));
     setIdManuallyEdited(false);
@@ -294,154 +298,90 @@ export function NewEntityWizardDialog({
         if (!submitting) onOpenChange(next);
       }}
     >
-      <DialogPopup className="!flex h-[calc(100vh-4rem)] max-h-[52rem] !w-[calc(100vw-3rem)] !max-w-none sm:!max-w-6xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="border-b bg-muted/20 px-6 py-5 pr-12">
-          <DialogTitle className="text-base font-semibold">New Entity Wizard</DialogTitle>
-          <DialogDescription className="max-w-3xl">
-            Choose a project record type, set the base metadata, and apply the current type-specific
-            defaults.
-          </DialogDescription>
+      <DialogPopup className="!flex h-[min(42rem,calc(100vh-3rem))] !w-[calc(100vw-3rem)] !max-w-4xl flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="border-b px-5 py-3 pr-12">
+          <DialogTitle className="text-sm font-semibold">{t('newRecord.title')}</DialogTitle>
+          <DialogDescription className="sr-only">{metadata.singularLabel}</DialogDescription>
         </DialogHeader>
-        <div className="grid min-h-0 flex-1 overflow-hidden md:grid-cols-[20rem_minmax(0,1fr)]">
-          <div className="min-h-0 overflow-y-auto overscroll-contain border-r bg-muted/10 p-3">
-            <div className="mb-2 px-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-              Entity type
-            </div>
-            {newEntityWizardDefinitions.map((item) => {
-              const Icon = item.icon;
-              const selected = item.collection === collection;
-              return (
-                <button
-                  key={item.collection}
-                  type="button"
-                  className={`mb-2 flex w-full gap-3 rounded-lg border p-3 text-left text-xs transition-colors ${selected ? 'border-primary/70 bg-primary/10 text-foreground shadow-sm' : 'border-border/70 bg-card/35 text-foreground hover:bg-accent/70'}`}
-                  onClick={() => changeCollection(item.collection)}
-                >
-                  <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${item.iconClassName}`} />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium leading-none">
-                      {authoringCollectionMetadata[item.collection].singularLabel}
-                    </span>
-                    <span className="mt-2 block line-clamp-3 leading-relaxed text-muted-foreground">
-                      {item.summary}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5">
-            <div className="mx-auto max-w-3xl space-y-4">
-              {error ? (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-                  {error}
-                </div>
-              ) : null}
-              <Card className="border-border/70 bg-card/60 shadow-none">
-                <CardContent className="space-y-4 p-5">
-                  <div className="flex items-start gap-4">
-                    {(() => {
-                      const Icon = definition.icon;
-                      return (
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-background/60">
-                          <Icon className={`h-5 w-5 ${definition.iconClassName}`} />
-                        </div>
-                      );
-                    })()}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="text-base font-semibold leading-none">
-                          {metadata.singularLabel}
-                        </div>
-                        <Badge
-                          variant={definition.supportLevel === 'typed' ? 'default' : 'outline'}
-                        >
-                          {supportLabel(definition.supportLevel)}
-                        </Badge>
-                      </div>
-                      <p className="mt-2 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-                        {definition.currentScope}
-                      </p>
-                    </div>
+        <CategorizedEditorLayout
+          className="min-h-0 flex-1"
+          categories={categories}
+          navigationLabel={t('newRecord.type')}
+          activeCategory={collection}
+          onCategoryChange={changeCollection}
+          header={<h2 className="text-sm font-semibold">{metadata.singularLabel}</h2>}
+        >
+          <div key={collection} className="@container space-y-4">
+            <p className="text-xs text-muted-foreground">
+              {collection === 'animations' ? t('newRecord.animation') : definition.summary}
+            </p>
+            {error ? (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+                {error}
+              </div>
+            ) : null}
+            <div className="grid gap-3 @md:grid-cols-2">
+              <FieldRow>
+                <FieldLabel>Label</FieldLabel>
+                <Input
+                  aria-label="Entity label"
+                  value={draft.basics.label}
+                  onChange={(event) => updateLabel(event.currentTarget.value)}
+                />
+              </FieldRow>
+              <FieldRow>
+                <FieldLabel>ID</FieldLabel>
+                <Input
+                  aria-label="Entity ID"
+                  value={draft.basics.entityId}
+                  onChange={(event) => {
+                    setIdManuallyEdited(true);
+                    updateBasics({ entityId: event.currentTarget.value });
+                  }}
+                  placeholder="lowercase-kebab-id"
+                />
+              </FieldRow>
+              {definition.basicFields !== 'identity-only' ? (
+                <>
+                  <FieldRow>
+                    <FieldLabel>Tags</FieldLabel>
+                    <TagInput
+                      value={draft.basics.tags}
+                      onChange={(tags) => updateBasics({ tags })}
+                      suggestions={tagSuggestions}
+                      placeholder="Add tag"
+                    />
+                  </FieldRow>
+                  <FieldRow>
+                    <FieldLabel>Color</FieldLabel>
+                    <Input
+                      aria-label="Entity color"
+                      value={draft.basics.color}
+                      onChange={(event) => updateBasics({ color: event.currentTarget.value })}
+                      placeholder="#64748b or empty"
+                    />
+                  </FieldRow>
+                  <div className="col-span-full space-y-1.5">
+                    <FieldLabel>Description</FieldLabel>
+                    <Input
+                      aria-label="Entity description"
+                      value={draft.basics.description}
+                      onChange={(event) => updateBasics({ description: event.currentTarget.value })}
+                      placeholder="Optional description"
+                    />
                   </div>
-                  <Separator />
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FieldRow>
-                      <FieldLabel>Label</FieldLabel>
-                      <Input
-                        aria-label="Entity label"
-                        value={draft.basics.label}
-                        onChange={(event) => updateLabel(event.currentTarget.value)}
-                      />
-                    </FieldRow>
-                    <FieldRow>
-                      <FieldLabel>ID</FieldLabel>
-                      <Input
-                        aria-label="Entity ID"
-                        value={draft.basics.entityId}
-                        onChange={(event) => {
-                          setIdManuallyEdited(true);
-                          updateBasics({ entityId: event.currentTarget.value });
-                        }}
-                        placeholder="lowercase-kebab-id"
-                      />
-                    </FieldRow>
-                    {definition.basicFields !== 'identity-only' ? (
-                      <>
-                        <FieldRow>
-                          <FieldLabel>Tags</FieldLabel>
-                          <TagInput
-                            value={draft.basics.tags}
-                            onChange={(tags) => updateBasics({ tags })}
-                            suggestions={tagSuggestions}
-                            placeholder="Add tag"
-                          />
-                        </FieldRow>
-                        <FieldRow>
-                          <FieldLabel>Color</FieldLabel>
-                          <Input
-                            aria-label="Entity color"
-                            value={draft.basics.color}
-                            onChange={(event) => updateBasics({ color: event.currentTarget.value })}
-                            placeholder="#64748b or empty"
-                          />
-                        </FieldRow>
-                        <FieldRow>
-                          <FieldLabel>Parent</FieldLabel>
-                        </FieldRow>
-                        <FieldRow>
-                          <FieldLabel>Description</FieldLabel>
-                          <Input
-                            aria-label="Entity description"
-                            value={draft.basics.description}
-                            onChange={(event) =>
-                              updateBasics({ description: event.currentTarget.value })
-                            }
-                            placeholder="Optional description"
-                          />
-                        </FieldRow>
-                      </>
-                    ) : null}
-                  </div>
-                </CardContent>
-              </Card>
-              {definition.renderOptions ? (
-                <Card className="border-border/70 bg-card/60 shadow-none">
-                  <CardContent className="space-y-4 p-5">
-                    <div>
-                      <div className="text-sm font-semibold">{metadata.singularLabel} setup</div>
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        Bare-bones defaults now; this section is where richer presets will grow.
-                      </p>
-                    </div>
-                    {definition.renderOptions({ project, draft, setOption })}
-                  </CardContent>
-                </Card>
+                </>
               ) : null}
             </div>
+            {definition.renderOptions ? (
+              <>
+                <Separator />
+                {definition.renderOptions({ project, draft, setOption })}
+              </>
+            ) : null}
           </div>
-        </div>
-        <DialogFooter className="border-t bg-muted/20 px-6 py-4">
+        </CategorizedEditorLayout>
+        <DialogFooter className="border-t px-5 py-3">
           <Button variant="ghost" disabled={submitting} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>

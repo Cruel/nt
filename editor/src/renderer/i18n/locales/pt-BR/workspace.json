@@ -348,7 +348,13 @@
     "milliseconds": "ms",
     "scrubAria": "Ajustar posição da reprodução de texto"
   },
+  "newRecord": {
+    "title": "Novo registro",
+    "type": "Tipo de registro",
+    "animation": "Sequências de sprites e clipes de vídeo."
+  },
   "stageShell": {
+    "preview": "Pré-visualização",
     "toggleTree": "Alternar árvore da cena",
     "toggleInspector": "Alternar inspetor",
     "resizeTree": "Redimensionar árvore da cena",

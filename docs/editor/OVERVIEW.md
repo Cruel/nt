@@ -124,7 +124,7 @@ These edits belong to their authored records and participate in ordinary native 
 The Stage, inline Room Stage, and Composition editors share a resizable Scene Tree, viewport, and
 Inspector shell. Panel layouts are stored locally. Select the Root row for record-wide settings or
 Composition declarations and test inputs; select a child for node properties and bindings. The
-viewport toolbar provides manipulation tools, snap settings, and shortcut help, and the Timeline
+viewport toolbar’s eye button toggles Preview. The toolbar also provides manipulation tools, snap settings, and shortcut help. The Timeline
 dock collapses independently.
 
 ## ComfyUI Workflow Integration

@@ -348,7 +348,13 @@
     "milliseconds": "⟦ms⟧",
     "scrubAria": "⟦Scrub text playback⟧"
   },
+  "newRecord": {
+    "title": "⟦New Record⟧",
+    "type": "⟦Record type⟧",
+    "animation": "⟦Sprite sequences and video clips.⟧"
+  },
   "stageShell": {
+    "preview": "⟦Preview⟧",
     "toggleTree": "⟦Toggle scene tree⟧",
     "toggleInspector": "⟦Toggle inspector⟧",
     "resizeTree": "⟦Resize scene tree⟧",

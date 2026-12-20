@@ -703,7 +703,7 @@ export function StageModelInspector({
                     <div
                       role="group"
                       aria-label={t('stageModel.auditionControls')}
-                      className="space-y-2 rounded-md border border-border/60 bg-background/40 p-2"
+                      className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
                     >
                       <div className="text-[11px] font-medium text-foreground">
                         {t('stageModel.auditionControls')}
@@ -869,7 +869,7 @@ export function StageModelInspector({
                 </p>
               )}
               {selectedNode && (
-                <div className="space-y-2 rounded-md border border-border/60 bg-background/40 p-2">
+                <div className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0">
                   {!nodeWritable && (
                     <p className="text-muted-foreground">{t('stageModel.readOnly')}</p>
                   )}
@@ -1053,7 +1053,7 @@ export function StageModelInspector({
                       key={key}
                       role="group"
                       aria-label={label}
-                      className="space-y-2 rounded-md border border-border/60 bg-background/40 p-2"
+                      className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
                     >
                       <div className="text-xs font-medium text-foreground">{label}</div>
                       <Selector

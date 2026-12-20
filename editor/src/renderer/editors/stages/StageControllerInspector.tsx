@@ -152,7 +152,7 @@ function TypeFields({
         <div
           role="group"
           aria-label={t('stageController.assetKinds')}
-          className="space-y-1 rounded-md border border-border/50 bg-background/40 p-1.5"
+          className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
         >
           <div className="text-[11px] text-muted-foreground">{t('stageController.assetKinds')}</div>
           <div className="grid grid-cols-2 gap-1">
@@ -185,7 +185,7 @@ function TypeFields({
         <div
           role="group"
           aria-label={t('stageController.allowedStyles')}
-          className="space-y-1 rounded-md border border-border/50 bg-background/40 p-1.5"
+          className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
         >
           <div className="text-[11px] text-muted-foreground">
             {t('stageController.allowedStyles')}
@@ -334,7 +334,7 @@ function ActivityFields({
   const inputs = value.inputs ?? {};
   const outcomes = value.outcomes;
   return (
-    <div className="space-y-2.5 rounded-md border border-border/60 bg-background/40 p-2">
+    <div className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0">
       <label className="flex items-center justify-between gap-2 text-xs">
         <span>{t('stageController.allowCancel')}</span>
         <Switch
@@ -374,7 +374,10 @@ function ActivityFields({
           </Button>
         </div>
         {Object.entries(inputs).map(([name, type]) => (
-          <div key={name} className="space-y-1.5 rounded-md border border-border/50 bg-card/40 p-2">
+          <div
+            key={name}
+            className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
+          >
             <TypeFields
               scope={{ ...scope, pathParts: [...scope.pathParts, 'inputs', name] }}
               label={name}
@@ -427,7 +430,10 @@ function ActivityFields({
           </Button>
         </div>
         {Object.entries(outcomes).map(([name, outcome]) => (
-          <div key={name} className="space-y-1.5 rounded-md border border-border/50 bg-card/40 p-2">
+          <div
+            key={name}
+            className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
+          >
             <label className="flex items-center justify-between gap-2 text-xs">
               <span>{t('stageController.outcomePayload', { name })}</span>
               <Switch

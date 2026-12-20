@@ -110,7 +110,7 @@ export function StageOutputsPanel({ stageId, data, disabled, onError }: StageOut
             return (
               <div
                 key={`${index}:${cameraKey}:${output.target.kind}`}
-                className="space-y-1.5 rounded border border-border/60 bg-muted/20 p-2"
+                className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0"
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[11px] font-medium text-foreground">

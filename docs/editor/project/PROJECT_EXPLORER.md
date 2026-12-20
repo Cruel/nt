@@ -2,6 +2,10 @@
 
 The Explorer has two peer navigation modes selected from the bottom-level mode control: **Project** and **Files**. Project remains the semantic authoring view described below. Files is a physical-source view for author-managed Project content and is not a raw filesystem browser.
 
+## Creating records
+
+Ctrl+N opens New Record. Choosing Create from a collection opens the same dialog with that type selected. Create Animation starts an empty sprite sequence in the Animation editor. Import Animation remains available for existing media.
+
 ## Files mode
 
 Files exposes the author-facing `scripts/`, `shaders/`, `assets/`, and logical `layouts/` roots. It deliberately omits workspace implementation files such as `records/`, tracked JSON fragments, `.noveltea/`, build/export output, caches, and other internal state. Layout-owned RML, RCSS, and Lua appear as `layouts/<layout-id>/layout.<type>` even though the workspace persists those companions under the Layout record directory; the renderer receives the logical path and a privileged Project-relative read target rather than direct Project-root access.

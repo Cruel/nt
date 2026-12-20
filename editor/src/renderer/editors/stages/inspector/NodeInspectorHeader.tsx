@@ -175,7 +175,7 @@ export function NodeInspectorHeader({
   };
 
   return (
-    <div className="space-y-1.5 border-b pb-2.5">
+    <div className="space-y-1">
       <div className="flex items-center gap-1.5">
         <StageNodeTypeIcon type={primaryType} className="size-4" />
         <Input

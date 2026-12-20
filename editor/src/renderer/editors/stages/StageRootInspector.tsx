@@ -29,7 +29,7 @@ export function StageRootInspector({
   const isStandaloneStage = !isComposition && !inlineStageId;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 border-b pb-2">
         <span className="truncate font-medium text-foreground">{label}</span>
         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
@@ -80,7 +80,7 @@ export function StageRootInspector({
       )}
 
       {isWorldStage && (
-        <fieldset disabled={!edit} className="mb-3">
+        <fieldset disabled={!edit} className="mb-1">
           <SpringWindFields
             value={data.springWind}
             onChange={(wind) => {
