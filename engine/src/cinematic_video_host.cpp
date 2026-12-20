@@ -290,6 +290,8 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .resolved_video = physical_video,
         .resolved_audio_asset = std::move(resolved_audio_id),
         .background_audio_mix = effect->background_audio_mix,
+        .presentation = effect->presentation,
+        .skippable = finite->common.skippable,
         .controller = core::CinematicPlaybackController(std::move(config)),
         .stream = std::move(stream),
         .current_texture = *texture_lease,
@@ -444,6 +446,19 @@ void CinematicVideoPlaybackHost::cancel_operation(core::PresentationOperationId 
     });
 }
 
+bool CinematicVideoPlaybackHost::skip_operation(core::PresentationOperationId operation)
+{
+    const auto found = std::ranges::find_if(
+        m_instances, [&](const Instance& entry) { return entry.operation == operation; });
+    if (found == m_instances.end())
+        return false;
+    if (!found->skippable || !found->presentation.allow_player_controls)
+        return false;
+    stop_instance_media(*found);
+    m_instances.erase(found);
+    return true;
+}
+
 void CinematicVideoPlaybackHost::reset([[maybe_unused]] core::PresentationCancellationReason reason)
 {
     for (auto& instance : m_instances)
@@ -485,6 +500,8 @@ std::optional<CinematicRenderFrame> CinematicVideoPlaybackHost::active_render_fr
         .subtitle_locale = front.subtitle_locale.value_or(std::string{}),
         .subtitle_rich_text = std::move(active_sub.rich_text),
         .subtitle_plain_text = std::move(active_sub.plain_text),
+        .presentation = front.presentation,
+        .skippable = front.skippable,
     };
 }
 
@@ -579,6 +596,16 @@ std::optional<core::AssetId> CinematicVideoPlaybackHost::resolved_audio_asset(
     if (const auto* instance = find_instance(operation))
         return instance->resolved_audio_asset;
     return std::nullopt;
+}
+
+bool CinematicVideoPlaybackHost::set_player_muted(core::PresentationOperationId operation,
+                                                  bool muted)
+{
+    auto* instance = find_instance(operation);
+    if (!instance || !instance->presentation.allow_player_controls)
+        return false;
+    instance->controller.set_muted(muted);
+    return true;
 }
 
 bool CinematicVideoPlaybackHost::set_speed(core::PresentationOperationId operation, double speed)

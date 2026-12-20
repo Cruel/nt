@@ -638,7 +638,29 @@ describe('authoring scenes', () => {
     expect(step.muted).toBe(false);
     expect(step.backgroundAudioMix).toBe('pause');
     expect(step.waitForCompletion).toBe(true);
+    expect(step.fit).toBe('fit');
+    expect(step.targetRect).toBeNull();
+    expect(step.background).toBe('#000000');
+    expect(step.skipPolicy).toBe('always');
+    expect(step.allowPlayerControls).toBe(true);
     expect(sceneStepDataSchema.safeParse(step).success).toBe(true);
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...step,
+        fit: 'fill',
+        targetRect: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+        background: null,
+        skipPolicy: 'after-viewed',
+        allowPlayerControls: false,
+      }).success,
+    ).toBe(true);
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...step,
+        targetRect: { x: 0.6, y: 0.0, width: 0.5, height: 1.0 },
+      }).success,
+    ).toBe(false);
+    expect(sceneStepDataSchema.safeParse({ ...step, background: 'red' }).success).toBe(false);
 
     project.assets['dub-en'] = {
       id: 'dub-en',

@@ -32,6 +32,8 @@ struct CinematicRenderFrame {
     std::string subtitle_locale;
     std::string subtitle_rich_text;
     std::string subtitle_plain_text;
+    core::CinematicPresentationOptions presentation{};
+    bool skippable = true;
 };
 
 // Host realizer for synchronized cinematic video playback.
@@ -66,6 +68,7 @@ public:
     void cancel_inactive_owners(std::span<const core::PresentationOwner> active_owners);
     void cancel_operation(core::PresentationOperationId operation,
                           std::optional<core::Diagnostic> failure = std::nullopt);
+    [[nodiscard]] bool skip_operation(core::PresentationOperationId operation);
     void reset(core::PresentationCancellationReason reason =
                    core::PresentationCancellationReason::OwnerEnded);
 
@@ -80,6 +83,7 @@ public:
     void set_muted(core::PresentationOperationId operation, bool muted);
     void set_active_volume(float volume, std::optional<core::AssetId> video = std::nullopt);
     void set_active_muted(bool muted, std::optional<core::AssetId> video = std::nullopt);
+    [[nodiscard]] bool set_player_muted(core::PresentationOperationId operation, bool muted);
     bool set_speed(core::PresentationOperationId operation, double speed);
     void seek(core::PresentationOperationId operation, double target_ms);
     [[nodiscard]] std::optional<float>
@@ -102,6 +106,8 @@ private:
         std::optional<core::AssetId> resolved_audio_asset;
         core::compiled::CinematicBackgroundAudioMix background_audio_mix =
             core::compiled::CinematicBackgroundAudioMix::Pause;
+        core::CinematicPresentationOptions presentation{};
+        bool skippable = true;
         core::CinematicPlaybackController controller;
         std::shared_ptr<WorldVideoStream> stream;
         std::optional<assets::AssetLease<assets::TextureAsset>> current_texture;

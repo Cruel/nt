@@ -2,6 +2,7 @@
 #include "noveltea/core/stage_playback.hpp"
 
 #include "noveltea/core/audio_loop_range.hpp"
+#include "noveltea/core/cinematic_playback.hpp"
 
 #include "noveltea/core/model_humanoid_intent.hpp"
 #include "noveltea/core/motion_loop.hpp"
@@ -2386,6 +2387,7 @@ struct PlayVideoInstruction {
     bool muted = false;
     CinematicBackgroundAudioMix background_audio_mix = CinematicBackgroundAudioMix::Pause;
     bool wait_for_completion = true;
+    CinematicPresentationOptions presentation{};
     bool operator==(const PlayVideoInstruction&) const = default;
 };
 struct TransitionGroupInstruction {

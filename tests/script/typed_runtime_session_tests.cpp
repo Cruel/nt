@@ -12132,7 +12132,12 @@ TEST_CASE("blocking Scene play-video defers saves until next checkpoint, restore
                       {"volume", 1.0},
                       {"muted", false},
                       {"backgroundAudioMix", "pause"},
-                      {"waitForCompletion", true}}),
+                      {"waitForCompletion", true},
+                      {"fit", "fit"},
+                      {"targetRect", jsoncons::json::null()},
+                      {"background", "#000000"},
+                      {"skipPolicy", "always"},
+                      {"allowPlayerControls", true}}),
                  set_global_property_instruction("after-movie", "count", 9),
                  jsoncons::json::object(
                      {{"id", "wait-after"}, {"kind", "wait-input"}, {"skippable", false}})}));
@@ -12166,11 +12171,16 @@ TEST_CASE("blocking Scene play-video defers saves until next checkpoint, restore
     CHECK(op->video.text() == "intro-video");
     CHECK(op->background_audio_mix == core::compiled::CinematicBackgroundAudioMix::Pause);
     CHECK(op->common.duration == std::chrono::milliseconds{800});
-    CHECK_FALSE(op->common.skippable);
+    CHECK(op->common.skippable);
+    CHECK(op->presentation.fit == core::CinematicFitMode::Fit);
+    CHECK_FALSE(op->presentation.target_rect.has_value());
+    REQUIRE(op->presentation.background.has_value());
+    CHECK(op->presentation.skip_policy == core::CinematicSkipPolicy::Always);
+    CHECK(op->presentation.allow_player_controls);
     CHECK(std::holds_alternative<core::ScenePresentationOwner>(op->owner));
     REQUIRE(op->completion.has_value());
 
-    // Non-skippable by default in #886 and holds CausalBarrier preventing checkpoint capture.
+    // Blocking play-video holds CausalBarrier preventing checkpoint capture.
     CHECK(fixture.session->dispatch(core::FastForwardInput{}).disposition ==
           runtime::RuntimeInputDisposition::Unhandled);
     CHECK_FALSE(fixture.session->checkpoint_service().readiness().can_capture());
@@ -12623,6 +12633,215 @@ TEST_CASE("Cinematic play_video distinguishes skipped, stopped, replaced, cancel
             CHECK(fixture.session->gateway().global_property(count).value() ==
                   core::RuntimeValue{std::int64_t{55}});
         }
+    }
+}
+
+TEST_CASE("cinematic skip policies respect Player Profile viewing history, isolation, and "
+          "distinct skip outcome",
+          "[cinematic][skip][profile]")
+{
+    const auto make_scene_fixture = [](std::string_view skip_policy, bool allow_controls,
+                                       const core::PlayerProfileState& initial_profile) {
+        auto fixture = std::make_unique<Fixture>(
+            "scene-program.json", runtime::RuntimeBudgetConfiguration{},
+            [&](jsoncons::json& document) {
+                document["resources"]["assets"].push_back(
+                    jsoncons::json::object({{"id", "intro-video"},
+                                            {"kind", "video"},
+                                            {"path", "assets/video/intro.mp4"},
+                                            {"aliases", jsoncons::json::array()},
+                                            {"cinematic", true}}));
+                auto& opening = document["definitions"]["scenes"][1];
+                REQUIRE(opening["id"] == "opening");
+                opening["program"]["events"] = scene_events(jsoncons::json::array(
+                    {jsoncons::json::object(
+                         {{"id", "play-intro"},
+                          {"kind", "play-video"},
+                          {"owner", "invocation"},
+                          {"video",
+                           jsoncons::json::object({{"kind", "asset"}, {"id", "intro-video"}})},
+                          {"audioSource", "embedded"},
+                          {"volume", 1.0},
+                          {"muted", false},
+                          {"backgroundAudioMix", "pause"},
+                          {"waitForCompletion", true},
+                          {"fit", "fill"},
+                          {"targetRect",
+                           jsoncons::json::object(
+                               {{"x", 0.1}, {"y", 0.1}, {"width", 0.8}, {"height", 0.8}})},
+                          {"background", jsoncons::json::null()},
+                          {"skipPolicy", std::string(skip_policy)},
+                          {"allowPlayerControls", allow_controls}}),
+                     set_global_property_instruction("after-movie", "count", 42),
+                     jsoncons::json::object(
+                         {{"id", "wait-end"}, {"kind", "wait-input"}, {"skippable", false}})}));
+                document["flowPrediction"] = nullptr;
+            },
+            TypedRuntimeSession::MotionDurationLookup{},
+            [](const core::AssetId& id, std::string_view) -> std::optional<std::uint64_t> {
+                return id.text() == "intro-video" ? std::optional<std::uint64_t>{800}
+                                                  : std::nullopt;
+            });
+        // Re-seed profile state via public seed API if video was already seen.
+        if (!initial_profile.seen().empty()) {
+            core::ProfileStateSeed seed;
+            seed.seen.assign(initial_profile.seen().begin(), initial_profile.seen().end());
+            REQUIRE(fixture->session->seed_profile_state(seed).empty());
+        }
+        return fixture;
+    };
+
+    const auto seen_intro =
+        core::SeenContentId{core::SeenVideoAsset{core::AssetId::create("intro-video").value()}};
+    const auto count = make_id<core::PropertyIdTag>("count");
+
+    // 1. after-viewed first viewing: NOT skippable; natural completion credits Player Profile.
+    auto profile_a = core::PlayerProfileState::defaults({});
+    {
+        auto fixture = make_scene_fixture("after-viewed", true, profile_a);
+        REQUIRE(fixture->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
+                    .diagnostics.empty());
+        const auto* op = std::get_if<core::PlayVideoOperation>(
+            &fixture->presentation.presentation_operations.back());
+        REQUIRE(op != nullptr);
+        CHECK_FALSE(op->common.skippable);
+        CHECK(op->presentation.fit == core::CinematicFitMode::Fill);
+        REQUIRE(op->presentation.target_rect.has_value());
+        CHECK_FALSE(op->presentation.background.has_value());
+
+        auto done = fixture->session->dispatch(core::RuntimeInputMessage{
+            core::CompletePresentationInput{op->common.id, op->completion->owner,
+                                            op->completion->blocker,
+                                            PlaybackWaitOutcomeKind::Completed}});
+        REQUIRE(done.diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{42}});
+        CHECK(fixture->session->profile_state().seen().contains(seen_intro));
+        profile_a = fixture->session->profile_state();
+    }
+
+    // 2. after-viewed replay in profile A: skippable; skip completes Event normally and preserves
+    // distinct Skipped outcome.
+    {
+        auto fixture = make_scene_fixture("after-viewed", true, profile_a);
+        REQUIRE(fixture->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
+                    .diagnostics.empty());
+        const auto* op = std::get_if<core::PlayVideoOperation>(
+            &fixture->presentation.presentation_operations.back());
+        REQUIRE(op != nullptr);
+        CHECK(op->common.skippable);
+
+        auto skipped = fixture->session->dispatch(core::RuntimeInputMessage{
+            core::CompletePresentationInput{op->common.id, op->completion->owner,
+                                            op->completion->blocker,
+                                            PlaybackWaitOutcomeKind::Skipped}});
+        REQUIRE(skipped.diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{42}});
+        const auto outcome = fixture->session->gateway().take_last_play_video_outcome();
+        REQUIRE(outcome.has_value());
+        CHECK(outcome->kind == runtime::PlayVideoOutcomeKind::Skipped);
+    }
+
+    // 3. Profile isolation: fresh profile B does NOT inherit viewing history from profile A.
+    {
+        const auto profile_b = core::PlayerProfileState::defaults({});
+        auto fixture = make_scene_fixture("after-viewed", true, profile_b);
+        REQUIRE(fixture->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
+                    .diagnostics.empty());
+        const auto* op = std::get_if<core::PlayVideoOperation>(
+            &fixture->presentation.presentation_operations.back());
+        REQUIRE(op != nullptr);
+        CHECK_FALSE(op->common.skippable);
+    }
+
+    // 4. Skipping an 'always' cinematic must NOT credit viewing history as watched.
+    {
+        auto fixture = make_scene_fixture("always", true, core::PlayerProfileState::defaults({}));
+        REQUIRE(fixture->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
+                    .diagnostics.empty());
+        const auto* op = std::get_if<core::PlayVideoOperation>(
+            &fixture->presentation.presentation_operations.back());
+        REQUIRE(op != nullptr);
+        CHECK(op->common.skippable);
+
+        auto skipped = fixture->session->dispatch(core::RuntimeInputMessage{
+            core::CompletePresentationInput{op->common.id, op->completion->owner,
+                                            op->completion->blocker,
+                                            PlaybackWaitOutcomeKind::Skipped}});
+        REQUIRE(skipped.diagnostics.empty());
+        CHECK_FALSE(fixture->session->profile_state().seen().contains(seen_intro));
+    }
+
+    // 5. never and allowPlayerControls=false are unskippable even when previously viewed.
+    {
+        auto never_fix = make_scene_fixture("never", true, profile_a);
+        REQUIRE(never_fix->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
+                    .diagnostics.empty());
+        const auto* never_op = std::get_if<core::PlayVideoOperation>(
+            &never_fix->presentation.presentation_operations.back());
+        REQUIRE(never_op != nullptr);
+        CHECK_FALSE(never_op->common.skippable);
+
+        auto locked_fix = make_scene_fixture("always", false, profile_a);
+        REQUIRE(locked_fix->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
+                    .diagnostics.empty());
+        const auto* locked_op = std::get_if<core::PlayVideoOperation>(
+            &locked_fix->presentation.presentation_operations.back());
+        REQUIRE(locked_op != nullptr);
+        CHECK_FALSE(locked_op->common.skippable);
+    }
+
+    // 6. Lua play_video exposes presentation/skip options and returns 'skipped' distinctly.
+    {
+        Fixture fixture(
+            "scene-program.json", {},
+            [](jsoncons::json& document) {
+                document["resources"]["assets"].push_back(
+                    jsoncons::json::object({{"id", "intro-video"},
+                                            {"kind", "video"},
+                                            {"path", "assets/video/intro.mp4"},
+                                            {"aliases", jsoncons::json::array()},
+                                            {"cinematic", true}}));
+                auto& opening = document["definitions"]["scenes"][1];
+                opening["program"]["events"] = scene_events(jsoncons::json::array(
+                    {jsoncons::json::object(
+                         {{"id", "lua-play"},
+                          {"kind", "run-lua"},
+                          {"autosaveSafePoint", false},
+                          {"mayYield", true},
+                          {"source", "local ok, err, outcome = noveltea.presentation.play_video("
+                                     "'intro-video', { fit = 'stretch', background = false, "
+                                     "target_rect = { x = 0.2, y = 0.2, width = 0.6, height = 0.6 "
+                                     "}, skip_policy = 'always', allow_player_controls = true })\n"
+                                     "assert(ok and err == nil and outcome == 'skipped')\n"
+                                     "assert(Game.set_prop('count', 77))\n"}}),
+                     jsoncons::json::object(
+                         {{"id", "wait-end"}, {"kind", "wait-input"}, {"skippable", false}})}));
+                document["flowPrediction"] = nullptr;
+            },
+            {},
+            [](const core::AssetId& id, std::string_view) -> std::optional<std::uint64_t> {
+                return id.text() == "intro-video" ? std::optional<std::uint64_t>{600}
+                                                  : std::nullopt;
+            });
+        REQUIRE(fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
+                    .diagnostics.empty());
+        const auto* op = std::get_if<core::PlayVideoOperation>(
+            &fixture.presentation.presentation_operations.back());
+        REQUIRE(op != nullptr);
+        CHECK(op->presentation.fit == core::CinematicFitMode::Stretch);
+        CHECK_FALSE(op->presentation.background.has_value());
+        REQUIRE(op->presentation.target_rect.has_value());
+        CHECK(op->common.skippable);
+        auto skipped = fixture.session->dispatch(core::RuntimeInputMessage{
+            core::CompletePresentationInput{op->common.id, op->completion->owner,
+                                            op->completion->blocker,
+                                            PlaybackWaitOutcomeKind::Skipped}});
+        REQUIRE(skipped.diagnostics.empty());
+        CHECK(fixture.session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{77}});
+        CHECK_FALSE(fixture.session->profile_state().seen().contains(seen_intro));
     }
 }
 

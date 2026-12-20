@@ -82,10 +82,44 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
 ## Authoring, Runtime, and Checkpoint Behavior
 
 - **Scene Event (`play-video`):** Defaults to `owner: "invocation"`, `waitForCompletion: true`,
-  `audioSource: "embedded"`, `audioAsset: null`, `volume: 1`, `muted: false`, and
-  `backgroundAudioMix: "pause"`. Plays once, fullscreen `Fit` over the Stage (black letterbox bars,
-  below Shell/Pause UI). When `audioSource: "external"`, `audioAsset` is required and must reference
-  an `audio` Asset; when `audioSource: "embedded"`, `audioAsset` must be omitted/null.
+  `audioSource: "embedded"`, `audioAsset: null`, `volume: 1`, `muted: false`,
+  `backgroundAudioMix: "pause"`, `fit: "fit"`, `targetRect: null`, `background: "#000000"`
+  (opaque black letterbox bars), `skipPolicy: "always"`, and `allowPlayerControls: true`. Plays
+  once over the Stage (below Shell/Pause UI). When `audioSource: "external"`, `audioAsset` is
+  required and must reference an `audio` Asset; when `audioSource: "embedded"`, `audioAsset` must
+  be omitted/null.
+- **Framing & background (`#887`):**
+  - `fit`: `"fit"` (default aspect-preserving contain with letterboxing/pillarboxing), `"fill"`
+    (aspect-preserving cover with centered UV crop), or `"stretch"` (fill target rectangle ignoring
+    source aspect ratio).
+  - `targetRect`: optional normalized screen rectangle `{ x, y, width, height }` inside `[0, 1]²`
+    with positive `width`/`height` and `x + width <= 1`, `y + height <= 1` (`null` means fullscreen
+    `{ 0, 0, 1, 1 }`).
+  - `background`: `#RRGGBB` or `#RRGGBBAA` hex color drawn behind the cinematic frame, or `null`
+    (transparent over existing Stage content).
+- **Skipping, viewing history, and player controls (`#887`):**
+  - `skipPolicy`: `"always"` (default), `"after-viewed"` (permitted only when the active
+    `Player Profile` has completed the logical Video Asset naturally), or `"never"`.
+  - **Viewing-history key (`player-profile-state` v1):** Recorded as
+    `SeenVideoAsset { asset_id }` (`{ "kind": "video-asset", "assetId": "<logical-id>" }`) on the
+    logical Video Asset ID so locale variants share viewing history within the active
+    `Player Profile` while keeping distinct profiles isolated.
+  - **Recording trigger:** Credited strictly on natural completion of a blocking cinematic
+    playback (`PlaybackWaitOutcomeKind::Completed`). Skipped, failed, or owner-cancelled playbacks
+    do **not** mark the clip as viewed.
+  - **Deliberate skip input:** Fresh, non-repeat `Space`, `Enter`, or `Keypad Enter` while a
+    cinematic is active, or a fresh primary left mouse button / touch press routed through
+    `HostInputRouter` (`FastForwardPresentationToolingAction`). Key repeats, passive mouse motion,
+    wheel events, and releases never skip. `Escape` / `SystemBack` continues to route to the shell
+    pause menu.
+  - **Exclusion from player controls (`allowPlayerControls: false`):** Excludes player-initiated
+    cinematic controls — skip, transport pause/resume, mute toggle, and subtitle toggle — while
+    preserving global shell/escape pause and authoritative runtime/Lua controls.
+  - **Skip completion & distinct outcome:** A permitted skip completes the Event normally, stops
+    synchronized video/audio immediately, restores underlying Stage presentation and prior
+    Music/Ambience playback and levels, and preserves distinct skip information
+    (`PlaybackWaitOutcomeKind::Skipped` / `PlayVideoOutcomeKind::Skipped`, and Lua outcome
+    `"skipped"`).
 - **Background Audio Mixing (`Pause` / `Duck` / `Continue`):**
   - Managed per `PresentationOperationId` in `RuntimeAudioAdapter`, composing across concurrent
     cinematics with precedence **`Pause > Duck > Continue`**.
@@ -101,9 +135,12 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
     immediately back to `1.0`.
 - **Lua API:** `noveltea.presentation.play_video(asset, options)` (defaults `wait = true`,
   `owner = "scene"`, `audio_source = "embedded"`, `volume = 1.0`, `muted = false`,
-  `background_audio_mix = "pause"`) and `noveltea.presentation.play_video_and_wait(asset, options)`
-  return `(ok, err, outcome)` where `outcome` is `"completed"`, `"skipped"`, `"stopped"`,
-  `"replaced"`, `"cancelled"`, `"failed"`, or `"started"` (when `wait = false`). Runtime
+  `background_audio_mix = "pause"`, `fit = "fit"`, `target_rect = nil`, `background = "#000000"`,
+  `skip_policy = "always"`, `allow_player_controls = true`) and
+  `noveltea.presentation.play_video_and_wait(asset, options)` return `(ok, err, outcome)` where
+  `outcome` is `"completed"`, `"skipped"`, `"stopped"`, `"replaced"`, `"cancelled"`, `"failed"`, or
+  `"started"` (when `wait = false`). In Lua, pass `background = false` or
+  `background = "transparent"` for transparent compositing over existing Stage content. Runtime
   adjustments use `noveltea.presentation.set_video_volume(volume, video?)` and
   `noveltea.presentation.set_video_muted(muted, video?)`.
 - **Owner lifetime & audio restoration:** Ending the owning Scene Invocation cancels active

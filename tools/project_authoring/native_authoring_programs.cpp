@@ -600,6 +600,13 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             step.contains("backgroundAudioMix") ? step.at("backgroundAudioMix") : Json("pause");
         result["waitForCompletion"] =
             step.contains("waitForCompletion") ? step.at("waitForCompletion") : Json(true);
+        result["fit"] = step.contains("fit") ? step.at("fit") : Json("fit");
+        result["targetRect"] = step.contains("targetRect") ? step.at("targetRect") : Json::null();
+        result["background"] =
+            step.contains("background") ? step.at("background") : Json("#000000");
+        result["skipPolicy"] = step.contains("skipPolicy") ? step.at("skipPolicy") : Json("always");
+        result["allowPlayerControls"] =
+            step.contains("allowPlayerControls") ? step.at("allowPlayerControls") : Json(true);
     } else if (type == "transition-group") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "durationMs", "color", "waitForCompletion", "skippable"})));

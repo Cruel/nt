@@ -5,9 +5,69 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace noveltea::core {
+
+enum class CinematicFitMode : std::uint8_t {
+    Fit,
+    Fill,
+    Stretch,
+};
+
+enum class CinematicSkipPolicy : std::uint8_t {
+    Always,
+    AfterViewed,
+    Never,
+};
+
+struct CinematicNormalizedRect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 1.0f;
+    float height = 1.0f;
+    bool operator==(const CinematicNormalizedRect&) const = default;
+};
+
+struct CinematicRgbaColor {
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    float a = 1.0f;
+    bool operator==(const CinematicRgbaColor&) const = default;
+};
+
+struct CinematicPresentationOptions {
+    CinematicFitMode fit = CinematicFitMode::Fit;
+    // nullopt means full reference viewport {0, 0, 1, 1}.
+    std::optional<CinematicNormalizedRect> target_rect = std::nullopt;
+    // nullopt means transparent over existing Stage content.
+    std::optional<CinematicRgbaColor> background = CinematicRgbaColor{0.0f, 0.0f, 0.0f, 1.0f};
+    CinematicSkipPolicy skip_policy = CinematicSkipPolicy::Always;
+    // When false, excludes player-initiated cinematic controls (skip, pause, mute, subtitle
+    // toggles) while keeping global shell/escape pause and authoritative runtime control intact.
+    bool allow_player_controls = true;
+    bool operator==(const CinematicPresentationOptions&) const = default;
+};
+
+struct CinematicQuadGeometry {
+    // Destination rectangle in reference canvas pixels [x, y, width, height].
+    CinematicNormalizedRect rect;
+    // Source UV sub-rectangle in [0, 1]^2.
+    CinematicNormalizedRect uv;
+    bool operator==(const CinematicQuadGeometry&) const = default;
+};
+
+[[nodiscard]] bool valid_cinematic_target_rect(const CinematicNormalizedRect& rect) noexcept;
+[[nodiscard]] std::optional<CinematicRgbaColor>
+parse_cinematic_color(std::string_view text) noexcept;
+[[nodiscard]] bool cinematic_skip_permitted(CinematicSkipPolicy policy, bool allow_player_controls,
+                                            bool previously_viewed) noexcept;
+[[nodiscard]] CinematicQuadGeometry compute_cinematic_quad(
+    float canvas_width, float canvas_height, std::uint16_t video_width, std::uint16_t video_height,
+    CinematicFitMode fit,
+    const std::optional<CinematicNormalizedRect>& target_rect = std::nullopt) noexcept;
 
 enum class CinematicMasterClock : std::uint8_t {
     Gameplay,

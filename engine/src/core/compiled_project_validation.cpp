@@ -6102,6 +6102,12 @@ private:
                                       "Audio Asset.",
                                       instruction_path + "/audioAsset");
                             }
+                            if (instruction.presentation.target_rect &&
+                                !valid_cinematic_target_rect(*instruction.presentation.target_rect))
+                                error("compiled_project.invalid_cinematic_target_rect",
+                                      "Play Video targetRect must lie within normalized [0, 1] "
+                                      "bounds.",
+                                      instruction_path + "/targetRect");
                         } else if constexpr (std::is_same_v<T, SetStageLightInstruction>) {
                             if (!m_input.spatial ||
                                 !valid_stage_node_address(instruction.target.address) ||

@@ -177,6 +177,7 @@ struct PlayVideoRequest {
     bool muted = false;
     core::compiled::CinematicBackgroundAudioMix background_audio_mix =
         core::compiled::CinematicBackgroundAudioMix::Pause;
+    core::CinematicPresentationOptions presentation{};
 };
 
 enum class CinematicControlKind : std::uint8_t {

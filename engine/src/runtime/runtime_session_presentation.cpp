@@ -290,13 +290,18 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_play_video(PlayVid
     if (m_kernel->room_presentation())
         source_room = *m_kernel->room_presentation();
     m_last_play_video_outcome.reset();
+    const bool previously_viewed =
+        m_profile.state().seen().contains(core::SeenVideoAsset{request.video});
+    const bool skippable = core::cinematic_skip_permitted(
+        request.presentation.skip_policy, request.presentation.allow_player_controls,
+        previously_viewed);
     m_kernel->stage_pending_presentation(
         PendingPlayVideoOperation{
             std::move(request.owner), std::move(request.video),
             std::chrono::milliseconds{static_cast<std::int64_t>(*duration_ms)},
             request.audio_source, std::move(request.audio_asset), request.volume, request.muted,
-            request.background_audio_mix, completion,
-            script ? std::optional{script->handle} : std::nullopt},
+            request.background_audio_mix, request.presentation, completion,
+            script ? std::optional{script->handle} : std::nullopt, skippable},
         source, std::move(source_room));
     record_structural_mutation();
     return Result::success();
@@ -797,10 +802,16 @@ core::Diagnostics RuntimeSession::complete_presentation(
         m_pending_presentation->owner != owner || m_pending_presentation->completion != completion)
         return {diagnostic("runtime.stale_presentation_completion",
                            "Presentation completion does not match the pending operation")};
-    const bool cinematic = m_pending_presentation->cinematic;
+    const auto cinematic_video = m_pending_presentation->cinematic_video;
+    const bool cinematic = cinematic_video.has_value();
     const auto resolved_outcome = outcome.value_or(
         cancel ? (failure ? PlaybackWaitOutcomeKind::Failed : PlaybackWaitOutcomeKind::Cancelled)
                : PlaybackWaitOutcomeKind::Completed);
+    if (cinematic && !cancel && resolved_outcome == PlaybackWaitOutcomeKind::Completed) {
+        // Credit viewing history strictly on natural completion so skipped or
+        // failed viewings never unlock after-viewed skipping on replay.
+        m_profile.credit_seen(core::SeenVideoAsset{*cinematic_video});
+    }
     if (m_pending_presentation->script) {
         const auto script = *m_pending_presentation->script;
         m_pending_presentation.reset();
@@ -866,9 +877,14 @@ core::Diagnostics RuntimeSession::complete_presentation(
                                             : diagnostic("presentation.cinematic_playback_failed",
                                                          "Cinematic video playback failed");
             surfaced.severity = core::ErrorSeverity::Warning;
+            m_last_play_video_outcome =
+                PlayVideoOutcome{PlaybackWaitOutcomeKind::Failed, surfaced};
             return {std::move(surfaced)};
         }
         return {};
+    }
+    if (cinematic) {
+        m_last_play_video_outcome = PlayVideoOutcome{resolved_outcome, std::nullopt};
     }
     auto result = cancel ? m_kernel->cancel(owner, core::AnyFlowBlockerHandle{completion})
                          : m_kernel->complete(owner, core::AnyFlowBlockerHandle{completion});

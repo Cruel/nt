@@ -141,6 +141,7 @@ struct HostInputRoutingContext {
     bool devtools_touch_gestures = false;
     HostActionRoutingContext actions{};
     core::RuntimeShellScreen shell_screen = core::RuntimeShellScreen::None;
+    bool cinematic_active = false;
 };
 
 struct RequestQuitHostAction {};

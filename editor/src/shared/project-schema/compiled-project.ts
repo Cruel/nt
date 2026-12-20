@@ -2333,6 +2333,36 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     muted: z.boolean(),
     backgroundAudioMix: z.enum(['pause', 'duck', 'continue']),
     waitForCompletion: z.boolean(),
+    fit: z.enum(['fit', 'fill', 'stretch']),
+    targetRect: strict({
+      x: finiteNumber.min(0).max(1),
+      y: finiteNumber.min(0).max(1),
+      width: finiteNumber.positive().max(1),
+      height: finiteNumber.positive().max(1),
+    })
+      .superRefine((rect, context) => {
+        if (rect.x + rect.width > 1) {
+          context.addIssue({
+            code: 'custom',
+            path: ['width'],
+            message: 'Target rectangle exceeds horizontal screen bounds.',
+          });
+        }
+        if (rect.y + rect.height > 1) {
+          context.addIssue({
+            code: 'custom',
+            path: ['height'],
+            message: 'Target rectangle exceeds vertical screen bounds.',
+          });
+        }
+      })
+      .nullable(),
+    background: z
+      .string()
+      .regex(/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/)
+      .nullable(),
+    skipPolicy: z.enum(['always', 'after-viewed', 'never']),
+    allowPlayerControls: z.boolean(),
   }),
   strict({
     ...sceneInstructionCommon,

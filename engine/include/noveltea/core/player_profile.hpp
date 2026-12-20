@@ -68,8 +68,14 @@ struct SeenExplicitKey {
     std::string key;
     auto operator<=>(const SeenExplicitKey&) const = default;
 };
+// Tracks completed cinematic viewing per logical Video Asset so locale variants
+// share viewing history across the active Player Profile.
+struct SeenVideoAsset {
+    AssetId asset_id;
+    auto operator<=>(const SeenVideoAsset&) const = default;
+};
 using SeenContentId = std::variant<SeenDialogueLine, SeenDialogueChoice, SeenSceneText,
-                                   SeenSceneChoice, SeenExplicitKey>;
+                                   SeenSceneChoice, SeenExplicitKey, SeenVideoAsset>;
 
 struct ProfileStateSeed {
     std::vector<UnlockId> unlocks;

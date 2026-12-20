@@ -5,6 +5,7 @@ import { narrativeRefsField } from './authoring-narrative-references';
 import { nativeOperation } from './native-schema-operations';
 import { parseAssetData } from './authoring-assets';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
+import { imageNormalizedRectSchema } from './authoring-hotspots';
 import {
   audioCausalityValues,
   audioFilterMutationSchemaFor,
@@ -722,6 +723,9 @@ const stageMotionStepSchema = z.discriminatedUnion('mode', [
     playbackRate: z.number().finite().positive().max(64).default(1),
   }),
 ]);
+export const cinematicFitModeValues = ['fit', 'fill', 'stretch'] as const;
+export const cinematicSkipPolicyValues = ['always', 'after-viewed', 'never'] as const;
+const cinematicColorRegex = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const playVideoStepSchema = strict({
   ...commonRuntimeStep,
   type: z.literal('play-video'),
@@ -733,6 +737,11 @@ const playVideoStepSchema = strict({
   muted: z.boolean().default(false),
   backgroundAudioMix: z.enum(cinematicBackgroundAudioMixValues).default('pause'),
   waitForCompletion: z.boolean().default(true),
+  fit: z.enum(cinematicFitModeValues).default('fit'),
+  targetRect: imageNormalizedRectSchema.nullable().default(null),
+  background: z.string().regex(cinematicColorRegex).nullable().default('#000000'),
+  skipPolicy: z.enum(cinematicSkipPolicyValues).default('always'),
+  allowPlayerControls: z.boolean().default(true),
 });
 const transitionGroupChildSchema = z.discriminatedUnion('type', [
   strict({
@@ -1181,6 +1190,11 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         muted: false,
         backgroundAudioMix: 'pause',
         waitForCompletion: true,
+        fit: 'fit',
+        targetRect: null,
+        background: '#000000',
+        skipPolicy: 'always',
+        allowPlayerControls: true,
       };
     case 'stage-motion':
       return {

@@ -173,7 +173,10 @@ Key implementation boundaries:
   `play_video*` returns `(ok, error, outcome)`; `Game.ui.*` and `Game.shell.*` return plain booleans
   (or a state table for `Game.shell.state()`).
 - Cinematic video playback (`play_video`, `play_video_and_wait`, `set_video_volume`,
-  `set_video_muted`) defaults to `wait=true`, Scene ownership, and embedded audio; see
+  `set_video_muted`) defaults to `wait=true`, Scene ownership, embedded audio, `fit='fit'`,
+  `target_rect=nil`, `background='#000000'`, `skip_policy='always'`, and
+  `allow_player_controls=true` (pass `background=false` or `'transparent'` for transparent
+  compositing over Stage content); see
   `docs/runtime/CINEMATIC_PLAYBACK.md`.
 - Stage playback handles (`noveltea.presentation.stage_playback`) resolve live direct video or
   raster Animation occurrences; see

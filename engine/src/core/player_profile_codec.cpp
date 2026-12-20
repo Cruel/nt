@@ -85,6 +85,8 @@ Json encode_seen(const SeenContentId& seen)
                                      {"recordId", id.record_id.text()},
                                      {"stepId", id.step_id.text()},
                                      {"optionId", id.option_id.text()}});
+            else if constexpr (std::is_same_v<T, SeenVideoAsset>)
+                return Json::object({{"kind", "video-asset"}, {"assetId", id.asset_id.text()}});
             else
                 return std::visit(
                     [&](const auto& record) -> Json {
@@ -128,6 +130,9 @@ std::optional<SeenContentId> decode_seen(const Json& value)
         auto option = parse_id<SceneChoiceOptionId>(*json_access::member(value, "optionId"));
         if (record && step && option)
             return SeenSceneChoice{*record, *step, *option};
+    } else if (kind == "video-asset" && exact_fields(value, {"kind", "assetId"})) {
+        if (auto asset = parse_id<AssetId>(*json_access::member(value, "assetId")))
+            return SeenVideoAsset{std::move(*asset)};
     } else if (kind == "explicit-key" &&
                exact_fields(value, {"kind", "recordKind", "recordId", "seenKey"})) {
         auto record_kind =

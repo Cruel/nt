@@ -711,9 +711,14 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         } else if ((event.kind == NormalizedHostEventKind::MouseButtonDown &&
                     event.mouse_button == SDL_BUTTON_LEFT) ||
                    (event.kind == NormalizedHostEventKind::TouchDown &&
-                    actions.mode != HostActionMode::VN)) {
-            // A primary gameplay press first gets a chance to complete the current skippable
-            // presentation. The engine only consumes it when an operation is actually active.
+                    actions.mode != HostActionMode::VN) ||
+                   (context.cinematic_active && event.kind == NormalizedHostEventKind::KeyDown &&
+                    !event.repeat &&
+                    (event.controller_key == core::StageControllerKey::Space ||
+                     event.controller_key == core::StageControllerKey::Enter))) {
+            // A primary gameplay press (or fresh Space/Enter during a cinematic) first gets a
+            // chance to complete the current skippable presentation. The engine only consumes it
+            // when an operation is actually active.
             result.tooling_actions.emplace_back(FastForwardPresentationToolingAction{});
         }
     }

@@ -4395,6 +4395,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             double volume = 1.0;
             bool muted = false;
             auto background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause;
+            core::CinematicPresentationOptions presentation_options;
             if (options) {
                 if (const sol::object raw_source = (*options)["audio_source"];
                     !filter_nil(raw_source)) {
@@ -4470,6 +4471,86 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                               "background_audio_mix must be 'pause', 'duck', or "
                                               "'continue'")));
                 }
+                if (const auto fit = table_option<std::string>(*options, "fit")) {
+                    if (*fit == "fit")
+                        presentation_options.fit = core::CinematicFitMode::Fit;
+                    else if (*fit == "fill")
+                        presentation_options.fit = core::CinematicFitMode::Fill;
+                    else if (*fit == "stretch")
+                        presentation_options.fit = core::CinematicFitMode::Stretch;
+                    else
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  invalid("runtime.invalid_play_video_options",
+                                                          "fit must be 'fit', 'fill', or "
+                                                          "'stretch'")));
+                }
+                if (const sol::object raw_rect = options->raw_get<sol::object>("target_rect");
+                    raw_rect.valid() && !raw_rect.is<sol::nil_t>()) {
+                    if (!raw_rect.is<sol::table>())
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  invalid("runtime.invalid_play_video_options",
+                                                          "target_rect must be a table")));
+                    const sol::table rect_table = raw_rect.as<sol::table>();
+                    const auto x = table_option<double>(rect_table, "x");
+                    const auto y = table_option<double>(rect_table, "y");
+                    const auto width = table_option<double>(rect_table, "width");
+                    const auto height = table_option<double>(rect_table, "height");
+                    if (!x || !y || !width || !height)
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  invalid("runtime.invalid_play_video_options",
+                                                          "target_rect requires x, y, width, and "
+                                                          "height")));
+                    core::CinematicNormalizedRect rect{
+                        static_cast<float>(*x), static_cast<float>(*y), static_cast<float>(*width),
+                        static_cast<float>(*height)};
+                    if (!core::valid_cinematic_target_rect(rect))
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  invalid("runtime.invalid_play_video_options",
+                                                          "target_rect must lie within normalized "
+                                                          "[0, 1] screen bounds")));
+                    presentation_options.target_rect = rect;
+                }
+                if (const sol::object raw_bg = options->raw_get<sol::object>("background");
+                    raw_bg.valid() && !raw_bg.is<sol::nil_t>()) {
+                    if (raw_bg.is<bool>() && !raw_bg.as<bool>()) {
+                        presentation_options.background = std::nullopt;
+                    } else if (raw_bg.is<std::string>()) {
+                        const auto bg_str = raw_bg.as<std::string>();
+                        if (bg_str == "transparent") {
+                            presentation_options.background = std::nullopt;
+                        } else if (auto parsed = core::parse_cinematic_color(bg_str)) {
+                            presentation_options.background = *parsed;
+                        } else {
+                            return mutation(
+                                view, core::Result<void, core::Diagnostics>::failure(
+                                          invalid("runtime.invalid_play_video_options",
+                                                  "background must be '#RRGGBB', '#RRGGBBAA', "
+                                                  "'transparent', or false")));
+                        }
+                    } else {
+                        return mutation(
+                            view, core::Result<void, core::Diagnostics>::failure(invalid(
+                                      "runtime.invalid_play_video_options",
+                                      "background must be '#RRGGBB', '#RRGGBBAA', 'transparent', "
+                                      "or false")));
+                    }
+                }
+                if (const auto skip = table_option<std::string>(*options, "skip_policy")) {
+                    if (*skip == "always")
+                        presentation_options.skip_policy = core::CinematicSkipPolicy::Always;
+                    else if (*skip == "after-viewed")
+                        presentation_options.skip_policy = core::CinematicSkipPolicy::AfterViewed;
+                    else if (*skip == "never")
+                        presentation_options.skip_policy = core::CinematicSkipPolicy::Never;
+                    else
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  invalid("runtime.invalid_play_video_options",
+                                                          "skip_policy must be 'always', "
+                                                          "'after-viewed', or 'never'")));
+                }
+                if (const auto controls = table_option<bool>(*options, "allow_player_controls")) {
+                    presentation_options.allow_player_controls = *controls;
+                }
             }
             return mutation(view,
                             with_presentation_command(
@@ -4480,7 +4561,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                     return caps.request_play_video(runtime::PlayVideoRequest{
                                         std::move(*video.value_if()), std::move(resolved_owner),
                                         await_completion, audio_source, std::move(audio_asset),
-                                        volume, muted, background_audio_mix});
+                                        volume, muted, background_audio_mix, presentation_options});
                                 }));
         });
     presentation.set_function(

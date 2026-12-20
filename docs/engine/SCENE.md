@@ -263,15 +263,18 @@ the longer-lived owner when it is authored. Invocation cancellation removes invo
 state and realization while owner-qualified Room/Session intent remains governed by those subsystem
 lifetimes.
 
-`PlayVideo` (`play-video`) plays a synchronized fullscreen Fit cinematic Video Asset once with
+`PlayVideo` (`play-video`) plays a synchronized cinematic Video Asset once with
 `owner: "invocation"`, `audioSource: "embedded"`, `volume: 1`, `muted: false`,
-`backgroundAudioMix: "pause"`, and `waitForCompletion: true` by default. Setting
-`audioSource: "external"` requires an `audioAsset` reference resolved independently via locale
-fallback so dubbed audio tracks share one prepared picture. Background audio mixing supports
+`backgroundAudioMix: "pause"`, `waitForCompletion: true`, `fit: "fit"`, `targetRect: null`,
+`background: "#000000"`, `skipPolicy: "always"`, and `allowPlayerControls: true` by default.
+Setting `audioSource: "external"` requires an `audioAsset` reference resolved independently via
+locale fallback so dubbed audio tracks share one prepared picture. Background audio mixing supports
 `pause`, `duck`, and `continue` (composed as `Pause > Duck > Continue` across concurrent
-cinematics) and restores prior playback and levels on completion, failure, or owner teardown.
-Blocking playback defers save requests until the next Checkpoint Boundary. See
-`docs/runtime/CINEMATIC_PLAYBACK.md`.
+cinematics) and restores prior playback and levels on completion, skip, failure, or owner teardown.
+Supports `fit`/`fill`/`stretch`, optional normalized `targetRect`, hex color or `null` transparent
+`background`, `skipPolicy` (`"always"` / `"after-viewed"` / `"never"` backed by `Player Profile`
+viewing history), and `allowPlayerControls` exclusion. Blocking playback defers save requests
+until the next Checkpoint Boundary. See `docs/runtime/CINEMATIC_PLAYBACK.md`.
 
 Scene `Wait` Events use typed, reconstructible semantic targets. Besides duration and semantic input,
 a Scene may wait on a pure condition, the exact finite presentation operation started by an earlier

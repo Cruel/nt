@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/core/cinematic_playback.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/stage_node_key.hpp"
@@ -303,6 +304,7 @@ struct PlayVideoOperation {
     bool muted = false;
     compiled::CinematicBackgroundAudioMix background_audio_mix =
         compiled::CinematicBackgroundAudioMix::Pause;
+    CinematicPresentationOptions presentation{};
     std::optional<PresentationFlowCompletion> completion;
     bool operator==(const PlayVideoOperation&) const = default;
 };
@@ -415,6 +417,7 @@ struct CinematicVideoFiniteEffect {
     bool muted = false;
     compiled::CinematicBackgroundAudioMix background_audio_mix =
         compiled::CinematicBackgroundAudioMix::Pause;
+    CinematicPresentationOptions presentation{};
     bool operator==(const CinematicVideoFiniteEffect&) const = default;
 };
 

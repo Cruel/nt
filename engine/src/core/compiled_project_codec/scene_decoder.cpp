@@ -2929,8 +2929,9 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                    : std::nullopt;
     }
     if (*kind == "play-video") {
-        SCENE_FIELDS("audioAsset", "audioSource", "backgroundAudioMix", "muted", "owner", "video",
-                     "volume", "waitForCompletion");
+        SCENE_FIELDS("allowPlayerControls", "audioAsset", "audioSource", "background",
+                     "backgroundAudioMix", "fit", "muted", "owner", "skipPolicy", "targetRect",
+                     "video", "volume", "waitForCompletion");
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* video_value = decoder.member(value, "video", pointer);
         const auto* audio_source_value = decoder.member(value, "audioSource", pointer);
@@ -2939,6 +2940,11 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         const auto* muted_value = decoder.member(value, "muted", pointer);
         const auto* mix_value = decoder.member(value, "backgroundAudioMix", pointer);
         const auto* wait_value = decoder.member(value, "waitForCompletion", pointer);
+        const auto* fit_value = decoder.member(value, "fit", pointer);
+        const auto* rect_value = decoder.member(value, "targetRect", pointer);
+        const auto* bg_value = decoder.member(value, "background", pointer);
+        const auto* skip_value = decoder.member(value, "skipPolicy", pointer);
+        const auto* controls_value = decoder.member(value, "allowPlayerControls", pointer);
         auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
                                                                    pointer_child(pointer, "owner"))
                                  : std::nullopt;
@@ -2990,12 +2996,85 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                 audio_asset_ok = false;
             }
         }
+        auto fit =
+            fit_value
+                ? decoder.enumeration<CinematicFitMode>(*fit_value, pointer_child(pointer, "fit"),
+                                                        {{"fit", CinematicFitMode::Fit},
+                                                         {"fill", CinematicFitMode::Fill},
+                                                         {"stretch", CinematicFitMode::Stretch}})
+                : std::nullopt;
+        std::optional<CinematicNormalizedRect> target_rect;
+        bool target_rect_valid = rect_value != nullptr;
+        if (rect_value && !rect_value->is_null()) {
+            const auto rect_pointer = pointer_child(pointer, "targetRect");
+            if (!decoder.object(*rect_value, rect_pointer, {"height", "width", "x", "y"})) {
+                target_rect_valid = false;
+            } else {
+                const auto* x_v = decoder.member(*rect_value, "x", rect_pointer);
+                const auto* y_v = decoder.member(*rect_value, "y", rect_pointer);
+                const auto* w_v = decoder.member(*rect_value, "width", rect_pointer);
+                const auto* h_v = decoder.member(*rect_value, "height", rect_pointer);
+                auto x = x_v ? decoder.finite_number(*x_v, pointer_child(rect_pointer, "x"))
+                             : std::nullopt;
+                auto y = y_v ? decoder.finite_number(*y_v, pointer_child(rect_pointer, "y"))
+                             : std::nullopt;
+                auto w = w_v ? decoder.finite_number(*w_v, pointer_child(rect_pointer, "width"))
+                             : std::nullopt;
+                auto h = h_v ? decoder.finite_number(*h_v, pointer_child(rect_pointer, "height"))
+                             : std::nullopt;
+                if (x && y && w && h) {
+                    CinematicNormalizedRect rect{static_cast<float>(*x), static_cast<float>(*y),
+                                                 static_cast<float>(*w), static_cast<float>(*h)};
+                    if (valid_cinematic_target_rect(rect)) {
+                        target_rect = rect;
+                    } else {
+                        decoder.error(k_code_number,
+                                      "Play Video targetRect must lie within normalized [0, 1] "
+                                      "screen bounds with positive width and height.",
+                                      rect_pointer);
+                        target_rect_valid = false;
+                    }
+                } else {
+                    target_rect_valid = false;
+                }
+            }
+        }
+        std::optional<CinematicRgbaColor> background;
+        bool background_valid = bg_value != nullptr;
+        if (bg_value && !bg_value->is_null()) {
+            const auto bg_pointer = pointer_child(pointer, "background");
+            auto text = decoder.string(*bg_value, bg_pointer);
+            if (!text) {
+                background_valid = false;
+            } else if (auto parsed = parse_cinematic_color(*text)) {
+                background = *parsed;
+            } else {
+                decoder.error(k_code_type,
+                              "Play Video background must be a #RRGGBB or #RRGGBBAA hex color or "
+                              "null.",
+                              bg_pointer);
+                background_valid = false;
+            }
+        }
+        auto skip_policy = skip_value ? decoder.enumeration<CinematicSkipPolicy>(
+                                            *skip_value, pointer_child(pointer, "skipPolicy"),
+                                            {{"always", CinematicSkipPolicy::Always},
+                                             {"after-viewed", CinematicSkipPolicy::AfterViewed},
+                                             {"never", CinematicSkipPolicy::Never}})
+                                      : std::nullopt;
+        auto allow_player_controls =
+            controls_value
+                ? decoder.boolean(*controls_value, pointer_child(pointer, "allowPlayerControls"))
+                : std::nullopt;
         return owner && video && audio_source && audio_asset_ok && volume && muted && mix &&
-                       wait_for_completion
+                       wait_for_completion && fit && target_rect_valid && background_valid &&
+                       skip_policy && allow_player_controls
                    ? std::optional<SceneInstruction>(PlayVideoInstruction{
                          std::move(*id), std::move(condition), *owner, std::move(*video),
                          *audio_source, std::move(audio_asset), *volume, *muted, *mix,
-                         *wait_for_completion})
+                         *wait_for_completion,
+                         CinematicPresentationOptions{*fit, target_rect, background, *skip_policy,
+                                                      *allow_player_controls}})
                    : std::nullopt;
     }
     if (*kind == "transition-group") {

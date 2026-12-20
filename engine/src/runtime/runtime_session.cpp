@@ -333,10 +333,17 @@ std::optional<core::PresentationOperation> materialize_operation(
                                                       value.persistence, value.completion};
                 } else if constexpr (std::is_same_v<T, PendingPlayVideoOperation>) {
                     auto video_common = common;
-                    video_common.skippable = false;
+                    video_common.skippable = value.skippable;
                     return core::PlayVideoOperation{
-                        video_common,      value.owner,  value.video, value.audio_source,
-                        value.audio_asset, value.volume, value.muted, value.background_audio_mix,
+                        video_common,
+                        value.owner,
+                        value.video,
+                        value.audio_source,
+                        value.audio_asset,
+                        value.volume,
+                        value.muted,
+                        value.background_audio_mix,
+                        value.presentation,
                         value.completion};
                 } else {
                     auto material_common = common;
@@ -2134,7 +2141,10 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             m_pending_presentation = PendingPresentationCompletion{
                 operation_id, completion->owner, completion->blocker,
                 pending_is_room_navigation(*pending),
-                std::holds_alternative<PendingPlayVideoOperation>(*pending)};
+                std::holds_alternative<PendingPlayVideoOperation>(*pending)
+                    ? std::optional<core::AssetId>{std::get<PendingPlayVideoOperation>(*pending)
+                                                       .video}
+                    : std::nullopt};
             if (const auto* motion = std::get_if<PendingMotionOperation>(&*pending))
                 m_pending_presentation->script = motion->script;
             else if (const auto* video = std::get_if<PendingPlayVideoOperation>(&*pending))

@@ -53,8 +53,13 @@ std::optional<SeenContentId> resolve_seen_content_id(SeenContentId authored, boo
     if (explicit_key->empty() || !valid_utf8(*explicit_key))
         return std::nullopt;
     return std::visit(
-        [&](const auto& id) -> SeenContentId {
-            return SeenExplicitKey{.record_id = id.record_id, .key = std::string(*explicit_key)};
+        [&](const auto& id) -> std::optional<SeenContentId> {
+            using T = std::decay_t<decltype(id)>;
+            if constexpr (std::is_same_v<T, SeenVideoAsset>)
+                return std::nullopt;
+            else
+                return SeenExplicitKey{.record_id = id.record_id,
+                                       .key = std::string(*explicit_key)};
         },
         authored);
 }

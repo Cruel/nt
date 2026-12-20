@@ -241,7 +241,7 @@ private:
         core::FlowFrameId owner;
         core::PresentationFlowBlockerHandle completion;
         bool room_navigation = false;
-        bool cinematic = false;
+        std::optional<core::AssetId> cinematic_video = std::nullopt;
         std::optional<core::ScriptInvocationHandle> script = std::nullopt;
     };
 

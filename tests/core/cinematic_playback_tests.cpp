@@ -241,4 +241,107 @@ TEST_CASE("cinematic controller handles silent sources, shorter audio tails, and
     }
 }
 
+TEST_CASE("cinematic framing computes Fit, Fill, Stretch, and custom screen rectangles across "
+          "aspect ratios",
+          "[cinematic][framing]")
+{
+    // 16:9 video (1920x1080) inside 4:3 canvas (1200x900) -> letterboxed top/bottom.
+    const auto fit_letterbox =
+        compute_cinematic_quad(1200.0f, 900.0f, 1920, 1080, CinematicFitMode::Fit);
+    CHECK(fit_letterbox.rect.x == Catch::Approx(0.0f));
+    CHECK(fit_letterbox.rect.width == Catch::Approx(1200.0f));
+    CHECK(fit_letterbox.rect.height == Catch::Approx(675.0f));
+    CHECK(fit_letterbox.rect.y == Catch::Approx(112.5f));
+    CHECK(fit_letterbox.uv.x == Catch::Approx(0.0f));
+    CHECK(fit_letterbox.uv.y == Catch::Approx(0.0f));
+    CHECK(fit_letterbox.uv.width == Catch::Approx(1.0f));
+    CHECK(fit_letterbox.uv.height == Catch::Approx(1.0f));
+
+    // 4:3 video (1200x900) inside 16:9 canvas (1920x1080) -> pillarboxed left/right.
+    const auto fit_pillarbox =
+        compute_cinematic_quad(1920.0f, 1080.0f, 1200, 900, CinematicFitMode::Fit);
+    CHECK(fit_pillarbox.rect.y == Catch::Approx(0.0f));
+    CHECK(fit_pillarbox.rect.height == Catch::Approx(1080.0f));
+    CHECK(fit_pillarbox.rect.width == Catch::Approx(1440.0f));
+    CHECK(fit_pillarbox.rect.x == Catch::Approx(240.0f));
+
+    // Fill (cover): 16:9 video in 4:3 canvas crops left/right UVs symmetrically.
+    const auto fill_wide =
+        compute_cinematic_quad(1200.0f, 900.0f, 1920, 1080, CinematicFitMode::Fill);
+    CHECK(fill_wide.rect.x == Catch::Approx(0.0f));
+    CHECK(fill_wide.rect.y == Catch::Approx(0.0f));
+    CHECK(fill_wide.rect.width == Catch::Approx(1200.0f));
+    CHECK(fill_wide.rect.height == Catch::Approx(900.0f));
+    CHECK(fill_wide.uv.width == Catch::Approx(0.75f));
+    CHECK(fill_wide.uv.x == Catch::Approx(0.125f));
+    CHECK(fill_wide.uv.y == Catch::Approx(0.0f));
+    CHECK(fill_wide.uv.height == Catch::Approx(1.0f));
+
+    // Fill (cover): 9:16 portrait video in 16:9 canvas crops top/bottom UVs symmetrically.
+    const auto fill_tall =
+        compute_cinematic_quad(1920.0f, 1080.0f, 1080, 1920, CinematicFitMode::Fill);
+    CHECK(fill_tall.rect.width == Catch::Approx(1920.0f));
+    CHECK(fill_tall.rect.height == Catch::Approx(1080.0f));
+    CHECK(fill_tall.uv.x == Catch::Approx(0.0f));
+    CHECK(fill_tall.uv.width == Catch::Approx(1.0f));
+    const double expected_v = (9.0 / 16.0) / (16.0 / 9.0);
+    CHECK(fill_tall.uv.height == Catch::Approx(expected_v));
+    CHECK(fill_tall.uv.y == Catch::Approx((1.0 - expected_v) * 0.5));
+
+    // Stretch fills destination ignoring aspect ratio.
+    const auto stretch =
+        compute_cinematic_quad(1200.0f, 900.0f, 1920, 1080, CinematicFitMode::Stretch);
+    CHECK(stretch.rect.x == Catch::Approx(0.0f));
+    CHECK(stretch.rect.y == Catch::Approx(0.0f));
+    CHECK(stretch.rect.width == Catch::Approx(1200.0f));
+    CHECK(stretch.rect.height == Catch::Approx(900.0f));
+    CHECK(stretch.uv.width == Catch::Approx(1.0f));
+    CHECK(stretch.uv.height == Catch::Approx(1.0f));
+
+    // Custom screen rectangle: 16:9 video Fit inside {0.25, 0.25, 0.5, 0.5} of 1000x1000 canvas.
+    const std::optional<CinematicNormalizedRect> custom{
+        CinematicNormalizedRect{0.25f, 0.25f, 0.5f, 0.5f}};
+    const auto fit_custom =
+        compute_cinematic_quad(1000.0f, 1000.0f, 1920, 1080, CinematicFitMode::Fit, custom);
+    CHECK(fit_custom.rect.x == Catch::Approx(250.0f));
+    CHECK(fit_custom.rect.width == Catch::Approx(500.0f));
+    CHECK(fit_custom.rect.height == Catch::Approx(500.0f * 9.0f / 16.0f));
+    CHECK(fit_custom.rect.y == Catch::Approx(250.0f + (500.0f - fit_custom.rect.height) * 0.5f));
+}
+
+TEST_CASE("cinematic options validate colors, target rects, and skip policy matrix",
+          "[cinematic][skip]")
+{
+    CHECK(valid_cinematic_target_rect({0.0f, 0.0f, 1.0f, 1.0f}));
+    CHECK(valid_cinematic_target_rect({0.1f, 0.2f, 0.5f, 0.6f}));
+    CHECK_FALSE(valid_cinematic_target_rect({0.6f, 0.0f, 0.5f, 1.0f}));
+    CHECK_FALSE(valid_cinematic_target_rect({-0.1f, 0.0f, 0.5f, 0.5f}));
+    CHECK_FALSE(valid_cinematic_target_rect({0.0f, 0.0f, 0.0f, 0.5f}));
+
+    const auto rgb = parse_cinematic_color("#ff8000");
+    REQUIRE(rgb.has_value());
+    CHECK(rgb->r == Catch::Approx(1.0f));
+    CHECK(rgb->g == Catch::Approx(128.0f / 255.0f));
+    CHECK(rgb->b == Catch::Approx(0.0f));
+    CHECK(rgb->a == Catch::Approx(1.0f));
+    const auto rgba = parse_cinematic_color("#00000080");
+    REQUIRE(rgba.has_value());
+    CHECK(rgba->a == Catch::Approx(128.0f / 255.0f));
+    CHECK_FALSE(parse_cinematic_color("black").has_value());
+    CHECK_FALSE(parse_cinematic_color("#1234").has_value());
+
+    // Skip policy matrix with player controls allowed.
+    CHECK(cinematic_skip_permitted(CinematicSkipPolicy::Always, true, false));
+    CHECK(cinematic_skip_permitted(CinematicSkipPolicy::Always, true, true));
+    CHECK_FALSE(cinematic_skip_permitted(CinematicSkipPolicy::AfterViewed, true, false));
+    CHECK(cinematic_skip_permitted(CinematicSkipPolicy::AfterViewed, true, true));
+    CHECK_FALSE(cinematic_skip_permitted(CinematicSkipPolicy::Never, true, false));
+    CHECK_FALSE(cinematic_skip_permitted(CinematicSkipPolicy::Never, true, true));
+
+    // Disabling player controls suppresses skipping under every policy.
+    CHECK_FALSE(cinematic_skip_permitted(CinematicSkipPolicy::Always, false, true));
+    CHECK_FALSE(cinematic_skip_permitted(CinematicSkipPolicy::AfterViewed, false, true));
+    CHECK_FALSE(cinematic_skip_permitted(CinematicSkipPolicy::Never, false, true));
+}
+
 } // namespace noveltea::core::test

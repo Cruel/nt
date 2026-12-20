@@ -2148,35 +2148,39 @@ describe('compiled project wire', () => {
       path: 'assets/video/intro.mp4',
       cinematic: true,
     });
+    const playVideoInstruction = {
+      id: 'play-intro',
+      kind: 'play-video' as const,
+      owner: 'invocation' as const,
+      video: { kind: 'asset' as const, id: 'intro-video' },
+      waitForCompletion: true,
+      fit: 'fit' as const,
+      targetRect: null,
+      background: '#000000',
+      skipPolicy: 'always' as const,
+      allowPlayerControls: true,
+    };
     fixture.definitions.scenes[0].program.events.unshift({
       id: 'play-intro',
       timeline: { trackId: 'main', startMs: 0, durationMs: 0 },
       completionDependencies: [],
       instruction: {
-        id: 'play-intro',
-        kind: 'play-video',
-        owner: 'invocation',
-        video: { kind: 'asset', id: 'intro-video' },
+        ...playVideoInstruction,
         audioSource: 'embedded',
         volume: 1,
         muted: false,
         backgroundAudioMix: 'pause',
-        waitForCompletion: true,
       },
     });
     expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
 
     const invalidExternal = structuredClone(fixture);
     invalidExternal.definitions.scenes[0].program.events[0].instruction = {
-      id: 'play-intro',
-      kind: 'play-video',
-      owner: 'invocation',
-      video: { kind: 'asset', id: 'intro-video' },
+      ...playVideoInstruction,
       audioSource: 'external',
       volume: 0.8,
       muted: false,
       backgroundAudioMix: 'duck',
-      waitForCompletion: true,
     };
     expect(compiledProjectWireSchema.safeParse(invalidExternal).success).toBe(false);
 
@@ -2188,18 +2192,37 @@ describe('compiled project wire', () => {
       path: 'assets/audio/intro-dub.flac',
     });
     validExternal.definitions.scenes[0].program.events[0].instruction = {
-      id: 'play-intro',
-      kind: 'play-video',
-      owner: 'invocation',
-      video: { kind: 'asset', id: 'intro-video' },
+      ...playVideoInstruction,
       audioSource: 'external',
       audioAsset: { kind: 'asset', id: 'intro-dub' },
       volume: 0.8,
       muted: false,
       backgroundAudioMix: 'duck',
-      waitForCompletion: true,
     };
     expect(compiledProjectWireSchema.safeParse(validExternal).success).toBe(true);
+
+    // Reject out-of-bounds targetRect and invalid hex background color.
+    const invalidRect = structuredClone(fixture);
+    invalidRect.definitions.scenes[0].program.events[0].instruction = {
+      ...playVideoInstruction,
+      audioSource: 'embedded',
+      volume: 1,
+      muted: false,
+      backgroundAudioMix: 'pause',
+      targetRect: { x: 0.5, y: 0.0, width: 0.8, height: 1.0 },
+    };
+    expect(compiledProjectWireSchema.safeParse(invalidRect).success).toBe(false);
+
+    const invalidBg = structuredClone(fixture);
+    invalidBg.definitions.scenes[0].program.events[0].instruction = {
+      ...playVideoInstruction,
+      audioSource: 'embedded',
+      volume: 1,
+      muted: false,
+      backgroundAudioMix: 'pause',
+      background: 'transparent',
+    };
+    expect(compiledProjectWireSchema.safeParse(invalidBg).success).toBe(false);
 
     const videoHash = 'a'.repeat(64);
     const audioHash = 'b'.repeat(64);

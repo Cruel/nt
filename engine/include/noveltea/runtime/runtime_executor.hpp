@@ -137,9 +137,10 @@ struct PendingPlayVideoOperation {
     bool muted = false;
     core::compiled::CinematicBackgroundAudioMix background_audio_mix =
         core::compiled::CinematicBackgroundAudioMix::Pause;
+    core::CinematicPresentationOptions presentation{};
     std::optional<core::PresentationFlowCompletion> completion = std::nullopt;
     std::optional<core::ScriptInvocationHandle> script = std::nullopt;
-    bool skippable = false;
+    bool skippable = true;
 };
 
 // A cut has no finite visual operation. It still needs the same admission

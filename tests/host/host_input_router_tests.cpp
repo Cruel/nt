@@ -374,6 +374,38 @@ TEST_CASE("HostInputRouter offers admitted primary presses to skippable presenta
         router.route(gameplay_key(), {.presentation = &presentation},
                      {.runtime_ui = [] { return RuntimeUiInputResult{.wants_keyboard = true}; }});
     CHECK_FALSE(keyboard_capture.route_diagnostics.controller_input_admitted);
+
+    // During active cinematic playback, fresh Space/Enter presses count as deliberate skip input;
+    // key repeats and passive mouse motion do not.
+    const NormalizedHostEvent space_down{.kind = NormalizedHostEventKind::KeyDown,
+                                         .controller_key = core::StageControllerKey::Space,
+                                         .repeat = false};
+    const NormalizedHostEvent space_repeat{.kind = NormalizedHostEventKind::KeyDown,
+                                           .controller_key = core::StageControllerKey::Space,
+                                           .repeat = true};
+    const NormalizedHostEvent motion{.kind = NormalizedHostEventKind::MouseMotion,
+                                     .host_position = {500.0f, 500.0f},
+                                     .has_host_position = true};
+
+    const auto without_cinematic =
+        router.route(space_down, {.presentation = &presentation, .cinematic_active = false},
+                     passive_consumers());
+    CHECK(without_cinematic.tooling_actions.empty());
+
+    const auto with_cinematic = router.route(
+        space_down, {.presentation = &presentation, .cinematic_active = true}, passive_consumers());
+    REQUIRE(with_cinematic.tooling_actions.size() == 1);
+    CHECK(std::holds_alternative<FastForwardPresentationToolingAction>(
+        with_cinematic.tooling_actions.front()));
+
+    const auto repeat_press =
+        router.route(space_repeat, {.presentation = &presentation, .cinematic_active = true},
+                     passive_consumers());
+    CHECK(repeat_press.tooling_actions.empty());
+
+    const auto passive_motion = router.route(
+        motion, {.presentation = &presentation, .cinematic_active = true}, passive_consumers());
+    CHECK(passive_motion.tooling_actions.empty());
 }
 
 TEST_CASE("HostInputRouter emits captured RuntimeUI inputs after routing")

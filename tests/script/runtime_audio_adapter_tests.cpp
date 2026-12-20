@@ -2838,16 +2838,88 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     REQUIRE(silent_done.inputs.size() == 1);
     CHECK(std::holds_alternative<core::CompletePresentationInput>(silent_done.inputs.front()));
 
-    // 3. Scene Invocation owner teardown cancels playback and restores prior audio immediately.
+    // 4. Permitted skip stops media immediately, restores Music & Ambience, and marks skipped.
+    const auto op_skip = core::PresentationOperationId::from_number(14);
+    auto snap5 = snap3;
+    snap5.revision = core::PresentationSnapshotRevision::from_number(4);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap5, op_skip));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op_skip,
+                   .duration = std::chrono::milliseconds{500},
+                   .skippable = true,
+                   .revisions = {snap3.revision, snap5.revision}},
+        .owner = scene_owner,
+        .video = core::AssetId::create("movie-av").value(),
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause,
+        .presentation = {.fit = core::CinematicFitMode::Fill,
+                         .background = std::nullopt,
+                         .skip_policy = core::CinematicSkipPolicy::Always,
+                         .allow_player_controls = true},
+        .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
+    REQUIRE(executor.run_until_idle(32));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    CHECK(cinematic_host.active());
+    CHECK(fake->paused_voices[music_voice]);
+    CHECK(fake->paused_voices[ambience_voice]);
+    REQUIRE(cinematic_host.active_render_frame().has_value());
+    CHECK(cinematic_host.active_render_frame()->presentation.fit == core::CinematicFitMode::Fill);
+    CHECK_FALSE(cinematic_host.active_render_frame()->presentation.background.has_value());
+    const std::uint32_t skipped_voice = fake->next_voice - 1;
+    CHECK(fake->active[skipped_voice]);
+
+    auto skipped = bridge.fast_forward_one();
+    CHECK(skipped.disposition ==
+          core::PresentationFastForwardDisposition::CompletedSkippableOperation);
+    CHECK_FALSE(cinematic_host.active());
+    CHECK_FALSE(fake->active[skipped_voice]);
+    CHECK_FALSE(fake->paused_voices[music_voice]);
+    CHECK_FALSE(fake->paused_voices[ambience_voice]);
+    REQUIRE(skipped.inputs.size() == 1);
+    const auto* skip_complete =
+        std::get_if<core::CompletePresentationInput>(&skipped.inputs.front());
+    REQUIRE(skip_complete != nullptr);
+    CHECK(skip_complete->outcome == PlaybackWaitOutcomeKind::Skipped);
+
+    // 5. allow_player_controls=false rejects player skip and player mute while keeping media live.
+    const auto op_locked = core::PresentationOperationId::from_number(15);
+    auto snap6_locked = snap5;
+    snap6_locked.revision = core::PresentationSnapshotRevision::from_number(6);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap6_locked, op_locked));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op_locked,
+                   .duration = std::chrono::milliseconds{500},
+                   .skippable = false,
+                   .revisions = {snap5.revision, snap6_locked.revision}},
+        .owner = scene_owner,
+        .video = core::AssetId::create("movie-av").value(),
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause,
+        .presentation = {.allow_player_controls = false},
+        .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
+    REQUIRE(executor.run_until_idle(32));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    CHECK(cinematic_host.active());
+    CHECK_FALSE(cinematic_host.skip_operation(op_locked));
+    CHECK_FALSE(cinematic_host.set_player_muted(op_locked, true));
+    auto blocked_skip = bridge.fast_forward_one();
+    CHECK(blocked_skip.disposition ==
+          core::PresentationFastForwardDisposition::StoppedAtNonSkippableOperation);
+    CHECK(cinematic_host.active());
+    cinematic_host.set_muted(op_locked, true);
+    cinematic_host.cancel_operation(op_locked);
+    REQUIRE(bridge.flush().inputs.size() == 1);
+    CHECK_FALSE(fake->paused_voices[music_voice]);
+    CHECK_FALSE(fake->paused_voices[ambience_voice]);
+
+    // 6. Scene Invocation owner teardown cancels playback and restores prior audio immediately.
     const auto op3 = core::PresentationOperationId::from_number(12);
-    auto snap4 = snap3;
-    snap4.revision = core::PresentationSnapshotRevision::from_number(4);
-    REQUIRE(bridge.reconcile_operation_snapshot(snap4, op3));
+    auto snap4_td = snap6_locked;
+    snap4_td.revision = core::PresentationSnapshotRevision::from_number(7);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap4_td, op3));
     REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
         .common = {.id = op3,
                    .duration = std::chrono::milliseconds{500},
                    .skippable = false,
-                   .revisions = {snap3.revision, snap4.revision}},
+                   .revisions = {snap6_locked.revision, snap4_td.revision}},
         .owner = scene_owner,
         .video = core::AssetId::create("movie-av").value(),
         .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause,
@@ -2858,8 +2930,8 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     CHECK(fake->paused_voices[music_voice]);
     CHECK(fake->paused_voices[ambience_voice]);
 
-    auto after_owner_end = snap4;
-    after_owner_end.revision = core::PresentationSnapshotRevision::from_number(5);
+    auto after_owner_end = snap4_td;
+    after_owner_end.revision = core::PresentationSnapshotRevision::from_number(8);
     after_owner_end.active_audio_owners = {session_audio_owner()};
     REQUIRE(bridge.reconcile_snapshot(after_owner_end));
     REQUIRE(executor.run_until_idle(32));
@@ -2871,11 +2943,11 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
         return std::holds_alternative<core::CancelPresentationInput>(input);
     }));
 
-    // 4. Mandatory asset load failure on cinematic operation fails cleanly without hanging.
+    // 7. Mandatory asset load failure on cinematic operation fails cleanly without hanging.
     texture_loader.fail_load = true;
     const auto op4 = core::PresentationOperationId::from_number(13);
     auto snap6 = after_owner_end;
-    snap6.revision = core::PresentationSnapshotRevision::from_number(6);
+    snap6.revision = core::PresentationSnapshotRevision::from_number(9);
     REQUIRE(bridge.reconcile_operation_snapshot(snap6, op4));
     REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
         .common = {.id = op4,

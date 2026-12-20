@@ -320,7 +320,14 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     }),
     [`${eventDefaults}.materialApplication`]: null,
     [`${eventDefaults}.color`]: null,
-    [`${eventDefaults}.fit`]: 'cover',
+    [`${eventDefaults}.fit`]: byVariant('type', {
+      'set-background': 'cover',
+      'play-video': 'fit',
+    }),
+    [`${eventDefaults}.targetRect`]: byVariant('type', { 'play-video': null }),
+    [`${eventDefaults}.background`]: byVariant('type', { 'play-video': '#000000' }),
+    [`${eventDefaults}.skipPolicy`]: byVariant('type', { 'play-video': 'always' }),
+    [`${eventDefaults}.allowPlayerControls`]: byVariant('type', { 'play-video': true }),
     [`${eventDefaults}.transition`]: 'none',
     [`${eventDefaults}.durationMs`]: byVariant('type', {
       'set-background': 0,

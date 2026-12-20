@@ -700,7 +700,10 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
     const auto operation = *advanced_value->operation;
     if (const auto* audio = std::get_if<core::AudioOperationId>(&operation))
         m_audio.retire_operation(*audio);
+    bool cinematic_skipped = false;
     if (m_cinematic_host) {
+        if (const auto* op_id = std::get_if<core::PresentationOperationId>(&operation))
+            cinematic_skipped = m_cinematic_host->skip_operation(*op_id);
         auto facts = m_cinematic_host->take_acknowledgements();
         m_backend_facts.insert(m_backend_facts.end(), std::make_move_iterator(facts.begin()),
                                std::make_move_iterator(facts.end()));
@@ -757,8 +760,10 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
         m_held_audio_replay_facts.push_back({operation, lifecycle->metadata.sequence,
                                              lifecycle->metadata.owner,
                                              core::BackendOperationCompleted{}});
-    } else if (auto input = terminal_input(*lifecycle, true, std::nullopt,
-                                           PlaybackWaitOutcomeKind::Skipped)) {
+    } else if (auto input = terminal_input(
+                   *lifecycle, true, std::nullopt,
+                   cinematic_skipped ? PlaybackWaitOutcomeKind::Skipped
+                                     : PlaybackWaitOutcomeKind::Completed)) {
         result.inputs.push_back(std::move(*input));
     }
     return result;

@@ -692,6 +692,43 @@ ValidationResult validate_dialogue_scene_dependencies(
                                       "Background audio mix must be 'pause', 'duck', or "
                                       "'continue'.");
                         }
+                        if (const auto* bg = field(&event, "background"); bg && !bg->is_null()) {
+                            bool valid_hex = false;
+                            if (bg->is_string()) {
+                                const std::string text = bg->as<std::string>();
+                                valid_hex =
+                                    (text.size() == 7 || text.size() == 9) && text.front() == '#' &&
+                                    std::all_of(text.begin() + 1, text.end(), [](unsigned char ch) {
+                                        return (ch >= '0' && ch <= '9') ||
+                                               (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+                                    });
+                            }
+                            if (!valid_hex)
+                                issue(result, event_path + "/background",
+                                      "scene.play-video.invalid-background",
+                                      "Play Video background must be #RRGGBB, #RRGGBBAA, or null.");
+                        }
+                        if (const auto* rect = field(&event, "targetRect");
+                            rect && !rect->is_null()) {
+                            const auto num = [&](const char* key) -> std::optional<double> {
+                                const auto* item = field(rect, key);
+                                if (!item || !item->is_number())
+                                    return std::nullopt;
+                                const double value = item->as<double>();
+                                return std::isfinite(value) ? std::optional<double>{value}
+                                                            : std::nullopt;
+                            };
+                            const auto x = num("x");
+                            const auto y = num("y");
+                            const auto w = num("width");
+                            const auto h = num("height");
+                            if (!x || !y || !w || !h || *x < 0.0 || *y < 0.0 || *w <= 0.0 ||
+                                *h <= 0.0 || *x + *w > 1.0 || *y + *h > 1.0)
+                                issue(result, event_path + "/targetRect",
+                                      "scene.play-video.invalid-target-rect",
+                                      "Play Video targetRect must fit within normalized [0, 1] "
+                                      "screen bounds.");
+                        }
                     }
                     if (str(&event, "type") == "call-scene" ||
                         str(&event, "type") == "start-detached-scene")

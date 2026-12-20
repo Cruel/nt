@@ -39,6 +39,10 @@ std::optional<core::SeenContentId> resolve_profile_seen_target(const core::Compi
                     for (const auto& option : step->options)
                         if (option.id == choice->option_id)
                             return canonical(target, option);
+    } else if (const auto* video = std::get_if<SeenVideoAsset>(&target)) {
+        if (const auto* asset = project.find_asset(video->asset_id);
+            asset && asset->kind == compiled::AssetKind::Video)
+            return target;
     } else if (const auto* key = std::get_if<SeenExplicitKey>(&target)) {
         if (const auto* id = std::get_if<DialogueId>(&key->record_id)) {
             if (const auto* dialogue = project.find_dialogue(*id)) {

@@ -1,10 +1,106 @@
 #include "noveltea/core/cinematic_playback.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <utility>
 
 namespace noveltea::core {
+
+bool valid_cinematic_target_rect(const CinematicNormalizedRect& rect) noexcept
+{
+    if (!std::isfinite(rect.x) || !std::isfinite(rect.y) || !std::isfinite(rect.width) ||
+        !std::isfinite(rect.height))
+        return false;
+    if (rect.width <= 0.0f || rect.height <= 0.0f)
+        return false;
+    if (rect.x < 0.0f || rect.y < 0.0f)
+        return false;
+    constexpr double kEps = 1e-5;
+    return static_cast<double>(rect.x) + static_cast<double>(rect.width) <= 1.0 + kEps &&
+           static_cast<double>(rect.y) + static_cast<double>(rect.height) <= 1.0 + kEps;
+}
+
+std::optional<CinematicRgbaColor> parse_cinematic_color(std::string_view text) noexcept
+{
+    if ((text.size() != 7 && text.size() != 9) || text.front() != '#')
+        return std::nullopt;
+    std::uint32_t rgba = 0;
+    const auto result = std::from_chars(text.data() + 1, text.data() + text.size(), rgba, 16);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
+        return std::nullopt;
+    if (text.size() == 7)
+        rgba = (rgba << 8u) | 0xffu;
+    return CinematicRgbaColor{
+        .r = static_cast<float>((rgba >> 24u) & 0xffu) / 255.0f,
+        .g = static_cast<float>((rgba >> 16u) & 0xffu) / 255.0f,
+        .b = static_cast<float>((rgba >> 8u) & 0xffu) / 255.0f,
+        .a = static_cast<float>(rgba & 0xffu) / 255.0f,
+    };
+}
+
+bool cinematic_skip_permitted(CinematicSkipPolicy policy, bool allow_player_controls,
+                              bool previously_viewed) noexcept
+{
+    if (!allow_player_controls)
+        return false;
+    switch (policy) {
+    case CinematicSkipPolicy::Always:
+        return true;
+    case CinematicSkipPolicy::AfterViewed:
+        return previously_viewed;
+    case CinematicSkipPolicy::Never:
+        return false;
+    }
+    return false;
+}
+
+CinematicQuadGeometry
+compute_cinematic_quad(float canvas_width, float canvas_height, std::uint16_t video_width,
+                       std::uint16_t video_height, CinematicFitMode fit,
+                       const std::optional<CinematicNormalizedRect>& target_rect) noexcept
+{
+    const float cw = std::isfinite(canvas_width) && canvas_width > 0.0f ? canvas_width : 0.0f;
+    const float ch = std::isfinite(canvas_height) && canvas_height > 0.0f ? canvas_height : 0.0f;
+    const CinematicNormalizedRect norm = target_rect && valid_cinematic_target_rect(*target_rect)
+                                             ? *target_rect
+                                             : CinematicNormalizedRect{0.0f, 0.0f, 1.0f, 1.0f};
+    const float tx = norm.x * cw;
+    const float ty = norm.y * ch;
+    const float tw = norm.width * cw;
+    const float th = norm.height * ch;
+    const CinematicNormalizedRect full_uv{0.0f, 0.0f, 1.0f, 1.0f};
+
+    if (tw <= 0.0f || th <= 0.0f || video_width == 0 || video_height == 0 ||
+        fit == CinematicFitMode::Stretch) {
+        return {.rect = {tx, ty, tw, th}, .uv = full_uv};
+    }
+
+    const double container_aspect = static_cast<double>(tw) / static_cast<double>(th);
+    const double media_aspect =
+        static_cast<double>(video_width) / static_cast<double>(video_height);
+    if (std::abs(media_aspect - container_aspect) <=
+        1e-4 * std::max(container_aspect, media_aspect)) {
+        return {.rect = {tx, ty, tw, th}, .uv = full_uv};
+    }
+
+    if (fit == CinematicFitMode::Fit) {
+        if (media_aspect > container_aspect) {
+            const float h = static_cast<float>(static_cast<double>(tw) / media_aspect);
+            return {.rect = {tx, ty + (th - h) * 0.5f, tw, h}, .uv = full_uv};
+        }
+        const float w = static_cast<float>(static_cast<double>(th) * media_aspect);
+        return {.rect = {tx + (tw - w) * 0.5f, ty, w, th}, .uv = full_uv};
+    }
+
+    // Fill (aspect-preserving cover via centered UV crop).
+    if (media_aspect > container_aspect) {
+        const float u_width = static_cast<float>(container_aspect / media_aspect);
+        return {.rect = {tx, ty, tw, th}, .uv = {(1.0f - u_width) * 0.5f, 0.0f, u_width, 1.0f}};
+    }
+    const float v_height = static_cast<float>(media_aspect / container_aspect);
+    return {.rect = {tx, ty, tw, th}, .uv = {0.0f, (1.0f - v_height) * 0.5f, 1.0f, v_height}};
+}
 
 CinematicPlaybackController::CinematicPlaybackController(CinematicPlaybackConfig config)
     : m_duration_ms(config.duration_ms), m_audio_duration_ms(config.audio_duration_ms),

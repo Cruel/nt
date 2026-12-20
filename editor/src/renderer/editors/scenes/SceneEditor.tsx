@@ -1636,6 +1636,107 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     }
                   />
                 </Label>
+                <Label>
+                  Framing
+                  <Select
+                    value={selected.fit}
+                    onValueChange={(fit) => {
+                      if (fit === 'fit' || fit === 'fill' || fit === 'stretch')
+                        replaceStep({ ...selected, fit });
+                    }}
+                  >
+                    <SelectItem value="fit">Fit (letterbox)</SelectItem>
+                    <SelectItem value="fill">Fill (crop)</SelectItem>
+                    <SelectItem value="stretch">Stretch</SelectItem>
+                  </Select>
+                </Label>
+                <Label className="flex items-center gap-2">
+                  Custom rectangle
+                  <Switch
+                    checked={selected.targetRect !== null}
+                    onCheckedChange={(enabled) =>
+                      replaceStep({
+                        ...selected,
+                        targetRect: enabled ? { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } : null,
+                      })
+                    }
+                  />
+                </Label>
+                {selected.targetRect && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['x', 'y', 'width', 'height'] as const).map((axis) => (
+                      <Label key={axis}>
+                        {axis.toUpperCase()}
+                        <Input
+                          type="number"
+                          min={axis === 'width' || axis === 'height' ? 0.01 : 0}
+                          max={1}
+                          step={0.05}
+                          value={selected.targetRect?.[axis] ?? 0}
+                          onChange={(event) => {
+                            const next = Number(event.target.value);
+                            if (!Number.isFinite(next) || !selected.targetRect) return;
+                            replaceStep({
+                              ...selected,
+                              targetRect: { ...selected.targetRect, [axis]: next },
+                            });
+                          }}
+                        />
+                      </Label>
+                    ))}
+                  </div>
+                )}
+                <Label className="flex items-center gap-2">
+                  Transparent background
+                  <Switch
+                    checked={selected.background === null}
+                    onCheckedChange={(transparent) =>
+                      replaceStep({
+                        ...selected,
+                        background: transparent ? null : '#000000',
+                      })
+                    }
+                  />
+                </Label>
+                {selected.background !== null && (
+                  <Label>
+                    Background color
+                    <Input
+                      type="text"
+                      value={selected.background}
+                      onChange={(event) =>
+                        replaceStep({ ...selected, background: event.target.value })
+                      }
+                    />
+                  </Label>
+                )}
+                <Label>
+                  Skip policy
+                  <Select
+                    value={selected.skipPolicy}
+                    onValueChange={(skipPolicy) => {
+                      if (
+                        skipPolicy === 'always' ||
+                        skipPolicy === 'after-viewed' ||
+                        skipPolicy === 'never'
+                      )
+                        replaceStep({ ...selected, skipPolicy });
+                    }}
+                  >
+                    <SelectItem value="always">Always skippable</SelectItem>
+                    <SelectItem value="after-viewed">Previously watched only</SelectItem>
+                    <SelectItem value="never">Never skippable</SelectItem>
+                  </Select>
+                </Label>
+                <Label className="flex items-center gap-2">
+                  Allow player controls
+                  <Switch
+                    checked={selected.allowPlayerControls}
+                    onCheckedChange={(allowPlayerControls) =>
+                      replaceStep({ ...selected, allowPlayerControls })
+                    }
+                  />
+                </Label>
               </>
             )}
             {selected.type === 'set-background' && (

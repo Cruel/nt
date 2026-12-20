@@ -3593,6 +3593,7 @@ void Engine::Impl::handle_events()
 #endif
                 .actions = input_action_context(),
                 .shell_screen = m_game_host.system_layouts().current_screen(),
+                .cinematic_active = m_game_host.active_cinematic_frame().has_value(),
             },
             {.debug =
                  [this, &event] {
@@ -5552,17 +5553,19 @@ void Engine::Impl::render()
         }
     }
     if (const auto cinematic = m_game_host.active_cinematic_frame()) {
-        m_renderer.draw_fullscreen_color(Color{0.0f, 0.0f, 0.0f, 1.0f});
-        const auto ref_w_u = static_cast<std::uint32_t>(std::max(1, m_renderer.reference_width()));
-        const auto ref_h_u = static_cast<std::uint32_t>(std::max(1, m_renderer.reference_height()));
-        const float ref_w = static_cast<float>(ref_w_u);
-        const float ref_h = static_cast<float>(ref_h_u);
-        const auto fit = core::prepared_video_content_rect(ref_w_u, ref_h_u, cinematic->video_width,
-                                                           cinematic->video_height);
+        if (cinematic->presentation.background) {
+            const auto& bg = *cinematic->presentation.background;
+            m_renderer.draw_fullscreen_color(Color{bg.r, bg.g, bg.b, bg.a});
+        }
+        const float ref_w = static_cast<float>(std::max(1, m_renderer.reference_width()));
+        const float ref_h = static_cast<float>(std::max(1, m_renderer.reference_height()));
+        const auto geom = core::compute_cinematic_quad(
+            ref_w, ref_h, cinematic->video_width, cinematic->video_height,
+            cinematic->presentation.fit, cinematic->presentation.target_rect);
         QuadBatch batch;
         QuadCommand quad{};
-        quad.rect = {fit[0] * ref_w, fit[1] * ref_h, fit[2] * ref_w, fit[3] * ref_h};
-        quad.uv = {0.0f, 0.0f, 1.0f, 1.0f};
+        quad.rect = {geom.rect.x, geom.rect.y, geom.rect.width, geom.rect.height};
+        quad.uv = {geom.uv.x, geom.uv.y, geom.uv.width, geom.uv.height};
         quad.color = Color{1.0f, 1.0f, 1.0f, 1.0f};
         quad.texture = cinematic->texture;
         quad.video_alpha_mask = cinematic->alpha_mask;

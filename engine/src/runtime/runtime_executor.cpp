@@ -3161,12 +3161,19 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         m_state = source_state;
                         return fault(completion.error());
                     }
+                    const bool previously_viewed =
+                        m_profile &&
+                        m_profile->state().seen().contains(core::SeenVideoAsset{value.video});
+                    const bool skippable = core::cinematic_skip_permitted(
+                        value.presentation.skip_policy, value.presentation.allow_player_controls,
+                        previously_viewed);
                     stage_pending_presentation(
                         PendingPlayVideoOperation{
                             *resolved_owner.value_if(), value.video,
                             std::chrono::milliseconds{static_cast<std::int64_t>(*duration_ms)},
                             value.audio_source, value.audio_asset, value.volume, value.muted,
-                            value.background_audio_mix, *completion.value_if(), std::nullopt},
+                            value.background_audio_mix, value.presentation, *completion.value_if(),
+                            std::nullopt, skippable},
                         source_state, source_room);
                     return completion.value_if()->has_value()
                                ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{

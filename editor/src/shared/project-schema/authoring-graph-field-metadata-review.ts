@@ -396,8 +396,12 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     OWNER,
   ],
   // #886 adds the canonical `play-video` Scene step referencing a Video Asset;
+  // #887 adds framing, background, skipPolicy, and allowPlayerControls leaves;
   // #888 adds cinematic audio source, external dub, volume, mute, and background mix policy.
-  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/video(?:\/|$)/, OWNER],
+  [
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:video|targetRect|background|skipPolicy|allowPlayerControls)(?:\/|$)/,
+    OWNER,
+  ],
   [
     /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:audioAsset(?:\/|$)|audioSource$|muted$|backgroundAudioMix$)|^\/scenes\/\*\/data\/events\/\*\/volume$/,
     OWNER,
@@ -1935,7 +1939,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '7f7bef8e',
     bootstrapModule: 'd01eb484',
     characters: 'f9d27ba7',
-    compositions: 'ff633c89',
+    compositions: '7c854904',
     dialogues: '74a49b01',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
@@ -1953,13 +1957,13 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profileProperties: '7610ba84',
     profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: 'dfa9122a',
-    scenes: '03b4432a',
+    rooms: '0a75d240',
+    scenes: '13a31f21',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',
     settings: '9abfe215',
-    stages: 'a01bce14',
+    stages: '8318697b',
     tests: 'e24b04c2',
     traits: '371bbceb',
     typography: '7fd73b83',
