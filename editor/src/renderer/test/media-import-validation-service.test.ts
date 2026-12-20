@@ -1,3 +1,11 @@
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { videoPreviewFor } from '../../main/services/media-import-validation-service';
+import { importUntrackedProjectAssets } from '../../main/services/project-asset-audit-service';
+import { probeOpaqueVideoTimeline } from '../../main/services/video-source-timing-service';
+
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { validateImportedAudioVideo } from '../../main/services/media-import-validation-service';
 
@@ -12,8 +20,10 @@ describe('media import validation', () => {
     async (kind, frameLimit, stream) => {
       const run = vi.fn(async (_executable: string, _args: readonly string[]) => ({
         stdout:
-          '#format: frame checksums\n#stream: 0\n0,          0,          0,     1024, 1024, abcdef\n',
-        stderr: '',
+          kind === 'video'
+            ? 'x'.repeat(160 * 90 * 3)
+            : '#format: frame checksums\n#stream: 0\n0,          0,          0,     1024, 1024, abcdef\n',
+        stderr: '[Parsed_showinfo_0] s:640x480',
       }));
       await validateImportedAudioVideo('/Project/clip with spaces.mkv', kind, { tool, run });
       expect(run).toHaveBeenCalledOnce();
@@ -46,3 +56,45 @@ describe('media import validation', () => {
     ).rejects.toThrow(/Cannot import audio: FFmpeg could not decode.*Invalid data/);
   });
 });
+
+const binary =
+  process.env.NOVELTEA_FFMPEG ?? path.resolve('../build/cli/linux/tools/ffmpeg/bin/ffmpeg');
+it.skipIf(!existsSync(binary))(
+  'admits a real clip independently of browser support and asynchronously reads presentation times',
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'nt-clip-'));
+    const relative = 'assets/video/colors.mp4';
+    const source = path.resolve('../tests/projects/feature-lab/assets/video/opaque-colors.mp4');
+    const target = path.join(root, relative);
+    try {
+      vi.stubEnv('NOVELTEA_FFMPEG', binary);
+      await mkdir(path.dirname(target), { recursive: true });
+      await copyFile(source, target);
+      const result = await importUntrackedProjectAssets(path.join(root, 'project.yaml'), [
+        relative,
+      ]);
+      expect(result.diagnostics).toEqual([]);
+      const asset = result.assets![0]!;
+      expect(asset.kind).toBe('video');
+      const preview = videoPreviewFor(asset.contentHash);
+      expect(preview).toMatchObject({
+        width: 96,
+        height: 64,
+        thumbnail: expect.stringMatching(/^data:image\/jpeg;base64,/u),
+      });
+      expect(preview!.thumbnail.length).toBeLessThan(64000);
+      const timeline = probeOpaqueVideoTimeline(
+        root,
+        { assetId: 'colors', sourcePath: relative },
+        { executable: binary, bundled: false },
+      );
+      const times = await timeline;
+      expect(times.sampleTimesMs[0]).toBe(0);
+      expect(times.endpointMs).toBeGreaterThan(0);
+      expect(await readFile(target)).toEqual(await readFile(source));
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

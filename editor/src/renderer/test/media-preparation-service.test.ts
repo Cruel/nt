@@ -12,8 +12,8 @@ import {
 import {
   prepareOpaqueVideoMotion,
   probeOpaqueVideoTimeline,
-  runVideoMediaToolProcess,
 } from '../../test-support/media-qualification/opaque-video-preparation-service';
+import { runVideoMediaToolProcess } from '../../main/services/video-source-timing-service';
 import {
   opaqueVideoPreparationResultSchema,
   preparedMediaManifestSchema,
@@ -94,8 +94,8 @@ it('rejects native-incompatible video canvases before invoking the encoder', asy
   ).rejects.toThrow('Native video canvas cannot exceed 8192 pixels per axis.');
 });
 
-it('captures multi-megabyte video timeline output without the Node spawnSync default limit', () => {
-  const output = runVideoMediaToolProcess(process.execPath, [
+it('captures multi-megabyte video timeline output asynchronously', async () => {
+  const output = await runVideoMediaToolProcess(process.execPath, [
     '-e',
     'process.stdout.write("x".repeat(2 * 1024 * 1024))',
   ]);
@@ -1036,20 +1036,37 @@ describe('private media preparation tool', () => {
 
   it('normalizes video cache budget in user-config and validates cache operation stats', () => {
     expect(normalizeVideoCachePreferences(undefined)).toEqual({
+      workingHeight: 720,
       maxBytes: DEFAULT_VIDEO_CACHE_MAX_BYTES,
     });
-    expect(normalizeVideoCachePreferences({ maxBytes: 1 })).toEqual({
+    expect(normalizeVideoCachePreferences({ workingHeight: 720, maxBytes: 1 })).toEqual({
+      workingHeight: 720,
       maxBytes: MIN_VIDEO_CACHE_MAX_BYTES,
     });
-    expect(normalizeVideoCachePreferences({ maxBytes: MAX_VIDEO_CACHE_MAX_BYTES * 2 })).toEqual({
+    expect(
+      normalizeVideoCachePreferences({
+        workingHeight: 720,
+        maxBytes: MAX_VIDEO_CACHE_MAX_BYTES * 2,
+      }),
+    ).toEqual({
+      workingHeight: 720,
       maxBytes: MAX_VIDEO_CACHE_MAX_BYTES,
     });
 
+    expect(
+      novelTeaUserConfigSchema.safeParse({
+        ...defaultNovelTeaUserConfig(),
+        preferences: { videoCache: { maxBytes: 1234 } },
+      }).success,
+    ).toBe(false);
     const parsedConfig = novelTeaUserConfigSchema.parse({
       ...defaultNovelTeaUserConfig(),
-      preferences: { videoCache: { maxBytes: 128 * 1024 * 1024 } },
+      preferences: { videoCache: { workingHeight: 720, maxBytes: 128 * 1024 * 1024 } },
     });
-    expect(parsedConfig.preferences.videoCache).toEqual({ maxBytes: 128 * 1024 * 1024 });
+    expect(parsedConfig.preferences.videoCache).toEqual({
+      workingHeight: 720,
+      maxBytes: 128 * 1024 * 1024,
+    });
 
     expect(
       videoCacheOperationResultSchema.parse({

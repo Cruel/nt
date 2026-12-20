@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
@@ -23,7 +24,6 @@ import {
   frameDurations,
   readContainedVideoSource,
   readSampleTimes,
-  runVideoMediaToolProcess,
   sourceTimeline,
   seconds,
 } from '../../main/services/video-source-timing-service';
@@ -31,10 +31,27 @@ export {
   frameDurations,
   readContainedVideoSource,
   readSampleTimes,
-  runVideoMediaToolProcess,
   sourceTimeline,
   probeOpaqueVideoTimeline,
 } from '../../main/services/video-source-timing-service';
+
+// showinfo output grows with source frame count. Keep the enlarged capture
+// in the Node-only video service; ScriptC cannot lower spawnSync.maxBuffer.
+export const runVideoMediaToolProcess: MediaToolRunner = (executable, args) => {
+  const result = spawnSync(executable, [...args], {
+    encoding: 'utf8',
+    stdio: 'pipe',
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (result.error)
+    throw new Error(`Cannot execute media tool '${executable}': ${result.error.message}`);
+  if (result.status !== 0)
+    throw new Error(
+      `Media tool '${executable}' failed (${String(result.status)}): ${result.stderr || result.stdout || 'no diagnostics'}`,
+    );
+  return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
+};
 
 function encodedFrameCount(progress: string): number {
   const reports = [...progress.matchAll(/^frame=(\d+)\r?$/gmu)];

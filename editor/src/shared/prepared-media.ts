@@ -30,8 +30,8 @@ export const opaqueVideoPreparationRequestSchema = strict({
         value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
     ),
   canvas: strict({
-    width: z.number().int().positive().max(10_000),
-    height: z.number().int().positive().max(10_000),
+    width: z.number().int().positive().max(8192),
+    height: z.number().int().positive().max(8192),
   }),
   sourceRange: strict({
     startMs: z.number().int().nonnegative().safe(),
@@ -62,8 +62,8 @@ export const opaqueVideoPreparationResultSchema = strict({
     projectRelativePath: z.string().min(1),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
     byteSize: z.number().int().positive(),
-    width: z.number().int().positive().max(10_000),
-    height: z.number().int().positive().max(10_000),
+    width: z.number().int().positive().max(8192),
+    height: z.number().int().positive().max(8192),
   }),
   frameDurationsMs: z.array(z.number().int().positive()).min(1),
   alphaWebp: strict({
@@ -71,8 +71,8 @@ export const opaqueVideoPreparationResultSchema = strict({
     projectRelativePath: z.string().min(1),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
     byteSize: z.number().int().positive(),
-    width: z.number().int().positive().max(10_000),
-    height: z.number().int().positive().max(10_000),
+    width: z.number().int().positive().max(8192),
+    height: z.number().int().positive().max(8192),
   }).optional(),
 });
 

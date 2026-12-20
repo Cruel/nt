@@ -1,4 +1,5 @@
 #include "native_cli_comfyui.hpp"
+#include "native_runtime_media_cache.hpp"
 #include "native_cli_paths.hpp"
 #include "native_cli_comfyui_http.hpp"
 #include "native_comfyui_workflows_generated.hpp"
@@ -266,6 +267,9 @@ bool valid_user_config(const Json& source)
         !source.at("formatVersion").is_int64() || source.at("formatVersion") != 1 ||
         (source.contains("preferences") && !source.at("preferences").is_object()) ||
         (source.contains("export") && !valid_user_export_config(source.at("export"))))
+        return false;
+    if (source.contains("preferences") && source.at("preferences").contains("videoCache") &&
+        !noveltea::cli::valid_video_preferences(source.at("preferences").at("videoCache")))
         return false;
     if (!source.contains("comfyui"))
         return true;

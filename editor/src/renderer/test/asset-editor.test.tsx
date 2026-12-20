@@ -70,6 +70,22 @@ beforeEach(() => {
 });
 
 describe('AssetEditor', () => {
+  it('requests video priority and preserves the source after preparation failure', async () => {
+    const document = project();
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'video',
+      source: { type: 'project-file', path: 'assets/video/shot.mov' },
+      imageMetadata: null,
+    };
+    const status = vi.mocked(window.noveltea.videoPreparationStatus);
+    status.mockResolvedValueOnce({ state: 'failed', message: 'Encoded output exceeds 128 MiB.' });
+    admitNativeRendererCommandFixture(document);
+    render(<AssetEditor tab={tab} />);
+    expect(await screen.findByText(/Encoded output exceeds 128 MiB/)).toBeVisible();
+    expect(status).toHaveBeenCalledWith(expect.any(String), 'logo', true);
+    expect(screen.getByText('assets/video/shot.mov', { selector: 'p' })).toBeVisible();
+  });
   it('keeps numeric loop edits undoable when waveform admission is refused', async () => {
     const document = project();
     document.assets.logo!.data = {

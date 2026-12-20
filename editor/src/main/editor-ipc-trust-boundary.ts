@@ -1030,6 +1030,11 @@ export const compileShadersArgumentsSchema = z.tuple([
     .strict(),
 ]);
 
+export const videoPreparationStatusArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.string().min(1).max(512),
+  z.boolean(),
+]);
 export const probeVideoTimelineArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   videoSourceTimingRequestSchema.refine((request) => isSafeProjectAssetPath(request.sourcePath), {

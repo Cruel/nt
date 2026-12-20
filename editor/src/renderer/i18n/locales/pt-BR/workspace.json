@@ -3293,5 +3293,12 @@
       "setIncludeChoices": "Definir inclusão de escolhas na janela do Diálogo",
       "setWindowLimit": "Definir limite da janela do Diálogo"
     }
+  },
+  "videoPreparation": {
+    "idle": "Ocioso",
+    "queued": "Na fila",
+    "preparing": "Preparando",
+    "ready": "Pronto",
+    "failed": "Falhou"
   }
 }

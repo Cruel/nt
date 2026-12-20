@@ -301,6 +301,11 @@ interface NovelTeaElectronApiContract {
     shaderProject: unknown,
     options?: Pick<ShaderCompileOptions, 'forceRebuild' | 'shaderVariants' | 'sourceOverlays'>,
   ): Promise<ShaderCompileResponse>;
+  videoPreparationStatus(
+    projectSessionId: string,
+    assetId: string,
+    demand: boolean,
+  ): Promise<import('./prepared-media-contracts').VideoPreparationStatus>;
   probeVideoTimeline(
     projectSessionId: string,
     request: import('./prepared-media').VideoSourceTimingRequest,

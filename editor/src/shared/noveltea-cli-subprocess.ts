@@ -142,6 +142,13 @@ export async function invokeNovelTeaNativeOperation(
         stdio: [inputFile!.fd, 'pipe', 'pipe'],
         windowsHide: true,
       });
+      if (command === 'prepare-import-video' && child.pid) {
+        try {
+          os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+        } catch {
+          /* Some hosts disallow changing the scheduling priority. */
+        }
+      }
       if (!child.stdout || !child.stderr) {
         child.kill();
         reject(new Error('NovelTea native operation did not expose output pipes.'));
@@ -156,7 +163,11 @@ export async function invokeNovelTeaNativeOperation(
           child.kill();
           reject(new Error('NovelTea native operation timed out.'));
         },
-        command === 'alpha-encode' ? 15 * 60_000 : 30_000,
+        command === 'alpha-encode' ||
+          command === 'prepare-import-video' ||
+          command === 'prepare-focused-working'
+          ? 15 * 60_000
+          : 30_000,
       );
 
       childStdout.setEncoding('utf8');

@@ -784,6 +784,38 @@ std::filesystem::path prepared_media_cache_dir(const std::filesystem::path& cach
     return cache_root / ".noveltea/build/prepared-media";
 }
 
+static Json video_preferences()
+{
+    try {
+        const auto config_text =
+            read_bounded_text(user_config_root() / "config.json", kMaxUserConfigBytes);
+        if (!config_text)
+            return Json::object();
+        const auto parsed = json_access::parse(*config_text);
+        if (!parsed || !parsed->is_object())
+            return Json::object();
+        if (!parsed->contains("format") || !parsed->contains("formatVersion") ||
+            parsed->at("format") != "noveltea.user-config" || parsed->at("formatVersion") != 1)
+            return Json::object();
+        const auto* preferences = json_access::member(*parsed, "preferences");
+        if (!preferences || !preferences->is_object())
+            return Json::object();
+        const auto* video_cache = json_access::member(*preferences, "videoCache");
+        if (!video_cache || !valid_video_preferences(*video_cache))
+            return Json::object();
+        return *video_cache;
+    } catch (...) {
+        return Json::object();
+    }
+}
+
+unsigned resolve_working_video_height()
+{
+    const auto preferences = video_preferences();
+    const auto* height = json_access::member(preferences, "workingHeight");
+    return height ? height->as<unsigned>() : 720;
+}
+
 std::uint64_t resolve_prepared_media_cache_budget_bytes()
 {
     if (const char* env_override = std::getenv("NOVELTEA_PREPARED_MEDIA_CACHE_MAX_BYTES");
@@ -794,28 +826,10 @@ std::uint64_t resolve_prepared_media_cache_budget_bytes()
         if (errno == 0 && end && *end == '\0' && parsed > 0)
             return static_cast<std::uint64_t>(parsed);
     }
-    try {
-        const auto config_text =
-            read_bounded_text(user_config_root() / "config.json", kMaxUserConfigBytes);
-        if (!config_text)
-            return kDefaultPreparedMediaCacheBudgetBytes;
-        const auto parsed = json_access::parse(*config_text);
-        if (!parsed || !parsed->is_object())
-            return kDefaultPreparedMediaCacheBudgetBytes;
-        if (!parsed->contains("format") || !parsed->contains("formatVersion") ||
-            parsed->at("format") != "noveltea.user-config" || parsed->at("formatVersion") != 1)
-            return kDefaultPreparedMediaCacheBudgetBytes;
-        const auto* preferences = json_access::member(*parsed, "preferences");
-        if (!preferences || !preferences->is_object())
-            return kDefaultPreparedMediaCacheBudgetBytes;
-        const auto* video_cache = json_access::member(*preferences, "videoCache");
-        if (!video_cache || !video_cache->is_object())
-            return kDefaultPreparedMediaCacheBudgetBytes;
-        const auto* max_bytes = json_access::member(*video_cache, "maxBytes");
-        if (max_bytes && max_bytes->is_uint64())
-            return clamp_user_budget_bytes(max_bytes->as<std::uint64_t>());
-    } catch (...) {
-    }
+    const auto preferences = video_preferences();
+    const auto* max_bytes = json_access::member(preferences, "maxBytes");
+    if (max_bytes && max_bytes->is_uint64())
+        return clamp_user_budget_bytes(max_bytes->as<std::uint64_t>());
     return kDefaultPreparedMediaCacheBudgetBytes;
 }
 

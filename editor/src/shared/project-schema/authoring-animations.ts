@@ -11,8 +11,8 @@ const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
 export const animationCanvasSchema = withSchemaDocumentation(
   strict({
-    width: z.number().int().positive().max(10_000),
-    height: z.number().int().positive().max(10_000),
+    width: z.number().int().positive().max(8192),
+    height: z.number().int().positive().max(8192),
   }),
   {
     name: 'AnimationCanvas',

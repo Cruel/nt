@@ -1109,7 +1109,7 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         std::vector<PreparedMediaLease> media_leases;
         prepare_native_runtime_media(artifact, admitted.at("project"), revisions, root, cancelled,
                                      media_cache_root, media_read_cache_root, {}, std::nullopt,
-                                     &media_leases);
+                                     &media_leases, working ? resolve_working_video_height() : 0);
         if (stopped())
             return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalFileProofMicros);

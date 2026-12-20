@@ -1,4 +1,5 @@
 #include "native_runtime_media.hpp"
+#include "../../engine/src/media/webm_packets.hpp"
 #include "noveltea/core/json_access.hpp"
 #include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
@@ -266,13 +267,34 @@ std::wstring quote(std::wstring_view input)
 // and filter expressions never become executable shell input. Both outputs are
 // bounded after completion, and cancellation kills a running encoder.
 [[nodiscard]] Output run_ffmpeg(const std::vector<std::string>& args, const fs::path& dir,
-                                const std::function<bool()>& cancelled, bool source_probe = false)
+                                const std::function<bool()>& cancelled, bool source_probe = false,
+                                const fs::path& encoded_output = {})
 {
     RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeMediaFfmpegMicros);
     runtime_preparation_count(RuntimePreparationMetric::runtimeMediaFfmpegCalls);
     const auto out_path = dir / "ffmpeg.stdout";
     const auto err_path = dir / "ffmpeg.stderr";
     const auto binary = ffmpeg_binary();
+    const auto encoded_limit_exceeded = [&] {
+        if (encoded_output.empty())
+            return false;
+        std::error_code error;
+        const auto size = fs::file_size(encoded_output, error);
+        return !error && size > 128ull * 1024 * 1024;
+    };
+    const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(3);
+    const auto stop_reason = [&]() -> const char* {
+        if (cancelled && cancelled())
+            return "Video preparation was cancelled.";
+        if (std::chrono::steady_clock::now() > until)
+            return "Video preparation timed out.";
+        if (ffmpeg_output_limit_exceeded(out_path, err_path))
+            return "Video preparation exceeded its diagnostic output limit.";
+        if (encoded_limit_exceeded())
+            return "Video exceeds the 128 MiB encoded output limit.";
+        return nullptr;
+    };
+    const char* aborted = nullptr;
 #if defined(_WIN32)
     HANDLE out = CreateFileW(out_path.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -298,13 +320,11 @@ std::wstring quote(std::wstring_view input)
     CloseHandle(err);
     if (!started)
         throw VideoError("Cannot launch FFmpeg native media tool.");
-    bool aborted = false;
-    const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(3);
+
     while (WaitForSingleObject(process.hProcess, 100) == WAIT_TIMEOUT) {
-        if ((cancelled && cancelled()) || std::chrono::steady_clock::now() > until ||
-            ffmpeg_output_limit_exceeded(out_path, err_path)) {
+        aborted = stop_reason();
+        if (aborted) {
             TerminateProcess(process.hProcess, 1);
-            aborted = true;
             break;
         }
     }
@@ -314,7 +334,7 @@ std::wstring quote(std::wstring_view input)
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     if (aborted)
-        throw VideoError("Video preparation cancelled or exceeded its time limit.");
+        throw VideoError(aborted);
     if (status != 0)
         throw VideoError("FFmpeg video preparation failed: " +
                              read(err_path, 64 * 1024 * 1024).substr(0, 2048),
@@ -342,8 +362,7 @@ std::wstring quote(std::wstring_view input)
         _exit(127);
     }
     int status = 0;
-    bool aborted = false;
-    const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(3);
+
     for (;;) {
         const auto result = ::waitpid(child, &status, WNOHANG);
         if (result == child)
@@ -355,23 +374,24 @@ std::wstring quote(std::wstring_view input)
             (void)::waitpid(child, &status, 0);
             throw VideoError("FFmpeg process could not be reaped.");
         }
-        if ((cancelled && cancelled()) || std::chrono::steady_clock::now() > until ||
-            ffmpeg_output_limit_exceeded(out_path, err_path)) {
+        aborted = stop_reason();
+        if (aborted) {
             ::kill(child, SIGKILL);
-            aborted = true;
             ::waitpid(child, &status, 0);
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     if (aborted)
-        throw VideoError("Video preparation cancelled or exceeded its time limit.");
+        throw VideoError(aborted);
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw VideoError("FFmpeg video preparation failed: " +
                              read(err_path, 64 * 1024 * 1024).substr(0, 2048),
                          WIFEXITED(status) ? ffmpeg_failure_kind(source_probe, WEXITSTATUS(status))
                                            : MediaFailureKind::Infrastructure);
 #endif
+    if (const auto* reason = stop_reason())
+        throw VideoError(reason);
     return {read(out_path, 64 * 1024 * 1024), read(err_path, 64 * 1024 * 1024)};
 }
 
@@ -848,12 +868,12 @@ struct WorkDirectoryGuard {
 
 struct EncodeInputs {
     std::string source;
-    std::string relative;
     std::string key;
     fs::path cache_root;
     fs::path parent;
     fs::path destination;
     std::shared_ptr<WorkDirectoryGuard> work_guard;
+    unsigned working_height = 0;
 };
 
 [[nodiscard]] std::pair<Json, bool>
@@ -919,66 +939,116 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
     for (const auto& color_filter : color.filters)
         filter += "," + color_filter;
     // A private prepared video always has an opaque BT.709 YUV420P color stream at
-    // display-oriented source dimensions; motion timing and canvas fit are applied at runtime.
-    filter += ",scale=out_color_matrix=bt709,format=yuv420p,showinfo";
+    // display orientation. The editor bounds the picture independently of the logical canvas.
+    auto fitted = probed_dims;
+    if (inputs.working_height > 0) {
+        const auto ratio =
+            std::min({1.0, static_cast<double>(inputs.working_height) / probed_dims.height,
+                      static_cast<double>(inputs.working_height * 16 / 9) / probed_dims.width});
+        fitted.width = std::max(1, static_cast<int>(std::round(probed_dims.width * ratio)));
+        fitted.height = std::max(1, static_cast<int>(std::round(probed_dims.height * ratio)));
+        filter += ",scale=" + std::to_string(fitted.width) + ":" + std::to_string(fitted.height);
+    }
+    filter += ",scale=out_color_matrix=bt709,format=yuv420p";
+    if (inputs.working_height > 0)
+        filter += ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
+    filter += ",showinfo";
     const auto stage_video = stage / "opaque.webm";
-    (void)run_ffmpeg({"-hide_banner",
-                      "-y",
-                      "-i",
-                      runtime_path_to_utf8(snapshot),
-                      "-map",
-                      "0:v:0",
-                      "-an",
-                      "-sn",
-                      "-dn",
-                      "-vf",
-                      filter,
-                      "-map_metadata",
-                      "-1",
-                      "-c:v",
-                      "libvpx-vp9",
-                      "-pix_fmt",
-                      "yuv420p",
-                      "-color_primaries",
-                      "bt709",
-                      "-color_trc",
-                      "bt709",
-                      "-colorspace",
-                      "bt709",
-                      "-color_range",
-                      "tv",
-                      "-lossless",
-                      "1",
-                      "-threads",
-                      "1",
-                      "-row-mt",
-                      "0",
-                      "-lag-in-frames",
-                      "0",
-                      "-auto-alt-ref",
-                      "0",
-                      "-g",
-                      "30",
-                      "-fps_mode",
-                      "vfr",
-                      "-enc_time_base",
-                      "filter",
-                      "-flags:v",
-                      "+bitexact",
-                      "-fflags",
-                      "+bitexact",
-                      runtime_path_to_utf8(stage_video)},
-                     stage, cancelled);
+    const auto reuse_original = [&] {
+        if (!inputs.working_height ||
+            probed_dims.height > static_cast<int>(inputs.working_height) ||
+            probed_dims.width > static_cast<int>(inputs.working_height * 16 / 9))
+            return false;
+        const auto& log = probe.stderr_text;
+        if (log.find("yuv420p(tv, bt709") == std::string::npos ||
+            log.find("color_space:bt709 color_primaries:bt709 color_trc:bt709") ==
+                std::string::npos ||
+            log.find("SAR 1:1") == std::string::npos ||
+            std::regex_search(log.substr(0, log.find("Stream mapping:")),
+                              std::regex("alpha_mode|rotate|displaymatrix", std::regex::icase)))
+            return false;
+        const auto packets = media::webm_packets(
+            {reinterpret_cast<const std::uint8_t*>(inputs.source.data()), inputs.source.size()},
+            static_cast<std::uint16_t>(probed_dims.width),
+            static_cast<std::uint16_t>(probed_dims.height));
+        if (!packets || packets.value().size() != source_samples.size())
+            return false;
+        std::size_t last_key = 0;
+        for (std::size_t i = 0; i < packets.value().size(); ++i) {
+            const auto& packet = packets.value()[i];
+            if (packet.keyframe)
+                last_key = i;
+            if (i - last_key >= 30 || std::round(source_samples[i].time_ms) !=
+                                          std::round(static_cast<double>(packet.time_ns) / 1e6))
+                return false;
+        }
+        return true;
+    }();
+    if (reuse_original)
+        write(stage_video, inputs.source);
+    std::vector<std::string> encode_arguments{"-hide_banner",
+                                              "-y",
+                                              "-i",
+                                              runtime_path_to_utf8(snapshot),
+                                              "-map",
+                                              "0:v:0",
+                                              "-an",
+                                              "-sn",
+                                              "-dn",
+                                              "-vf",
+                                              filter,
+                                              "-map_metadata",
+                                              "-1",
+                                              "-c:v",
+                                              "libvpx-vp9",
+                                              "-pix_fmt",
+                                              "yuv420p",
+                                              "-color_primaries",
+                                              "bt709",
+                                              "-color_trc",
+                                              "bt709",
+                                              "-colorspace",
+                                              "bt709",
+                                              "-color_range",
+                                              "tv",
+                                              "-lossless",
+                                              inputs.working_height > 0 ? "0" : "1",
+                                              "-threads",
+                                              "1",
+                                              "-row-mt",
+                                              "0",
+                                              "-lag-in-frames",
+                                              "0",
+                                              "-auto-alt-ref",
+                                              "0",
+                                              "-g",
+                                              "30",
+                                              "-fps_mode",
+                                              "vfr",
+                                              "-enc_time_base",
+                                              "filter",
+                                              "-flags:v",
+                                              "+bitexact",
+                                              "-fflags",
+                                              "+bitexact",
+                                              runtime_path_to_utf8(stage_video)};
+    if (inputs.working_height > 0)
+        encode_arguments.insert(encode_arguments.end() - 1, {"-crf", "32", "-b:v", "0", "-deadline",
+                                                             "realtime", "-cpu-used", "5"});
+    if (!reuse_original)
+        (void)run_ffmpeg(encode_arguments, stage, cancelled, false, stage_video);
     const auto verification =
-        run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(stage_video), "-map", "0:v:0", "-an",
-                    "-sn", "-dn", "-vf", "showinfo", "-fps_mode", "passthrough", "-f", "null", "-"},
-                   stage, cancelled);
+        reuse_original ? probe
+                       : run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(stage_video),
+                                     "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "showinfo",
+                                     "-fps_mode", "passthrough", "-f", "null", "-"},
+                                    stage, cancelled);
     const auto verified =
         samples_from_ffmpeg(verification.stderr_text, MediaFailureKind::Infrastructure);
     const auto encoded_dims =
         dimensions_from_ffmpeg(verification.stderr_text, MediaFailureKind::Infrastructure);
-    if (encoded_dims.width != probed_dims.width || encoded_dims.height != probed_dims.height)
-        throw VideoError("Packaged VP9 dimensions disagree with decoded source dimensions.");
+    if (encoded_dims.width != fitted.width || encoded_dims.height != fitted.height)
+        throw VideoError("Packaged VP9 dimensions disagree with the fitted picture.");
     if (std::round(verified.front().time_ms) != 0 || verified.size() > 65536 ||
         verified.size() != source_samples.size())
         throw VideoError("Packaged VP9 samples disagree with source timing.");
@@ -989,8 +1059,9 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
         const auto to = index + 1 < verified.size()
                             ? static_cast<std::int64_t>(std::round(verified[index + 1].time_ms))
                             : static_cast<std::int64_t>(std::round(endpoint));
-        if (to <= from)
-            throw VideoError("Prepared VP9 sample duration is invalid.");
+        if (to <= from ||
+            from != static_cast<std::int64_t>(std::round(source_samples[index].time_ms)))
+            throw VideoError("Prepared VP9 sample timing disagrees with the source.");
         samples.push_back(Json::object({{"durationMs", to - from}}));
         durations.push_back(static_cast<std::uint64_t>(to - from));
     }
@@ -998,11 +1069,10 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
     if (browser_bytes.empty())
         throw VideoError("Prepared VP9 output is empty.");
     std::vector<std::string> decoder;
-    if (runtime_path_from_utf8(inputs.relative).extension() == ".webm") {
-        const auto header = run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(snapshot),
-                                        "-map", "0:v:0", "-frames:v", "0", "-f", "null", "-"},
-                                       stage, cancelled)
-                                .stderr_text;
+    if (!reuse_original && probe.stderr_text.find("Video: vp") != std::string::npos &&
+        std::regex_search(probe.stderr_text,
+                          std::regex(R"(alpha_mode\s*:\s*1\b)", std::regex::icase))) {
+        const auto& header = probe.stderr_text;
         const std::regex codec_pattern(R"(Video: (vp8|vp9)\b)");
         std::smatch match;
         if (!std::regex_search(header, match, codec_pattern))
@@ -1016,7 +1086,8 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                        {"-i", runtime_path_to_utf8(snapshot), "-map", "0:v:0", "-an", "-sn", "-dn",
                         "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode", "passthrough", "-f",
                         "null", "-"});
-    const auto alpha_diagnostics = run_ffmpeg(alpha_probe, stage, cancelled).stderr_text;
+    const auto alpha_diagnostics =
+        decoder.empty() ? probe.stderr_text : run_ffmpeg(alpha_probe, stage, cancelled).stderr_text;
     const auto has_alpha = source_has_alpha(alpha_diagnostics);
     if (!has_alpha && std::regex_search(alpha_diagnostics, std::regex(R"(alpha_mode\s*:\s*1\b)")))
         throw VideoError("FFmpeg decoder discarded the declared source alpha channel.");
@@ -1024,7 +1095,9 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
     const auto stage_alpha = stage / "alpha.webp";
     if (has_alpha) {
         const auto alpha_filter =
-            "setpts=PTS-STARTPTS,format=rgba,alphaextract,format=gray,format=rgba,"
+            "setpts=PTS-STARTPTS,scale=" + std::to_string(encoded_dims.width) + ":" +
+            std::to_string(encoded_dims.height) +
+            ",format=rgba,alphaextract,format=gray,format=rgba,"
             "geq=r=255:g=255:b=255:a=r(X\\,Y),showinfo";
         std::vector<std::string> arguments{"-nostdin", "-hide_banner", "-y"};
         arguments.insert(arguments.end(), decoder.begin(), decoder.end());
@@ -1191,7 +1264,8 @@ InFlightRegistry& in_flight_registry()
     const fs::path& cache_root, const fs::path& read_cache_root,
     const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
     std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
-    std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases)
+    std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases,
+    unsigned working_height, bool allow_sha256 = false)
 {
     if (cancelled && cancelled())
         throw VideoError("Video preparation was cancelled.");
@@ -1201,15 +1275,30 @@ InFlightRegistry& in_flight_registry()
     const auto input = source_path(root, relative);
     const auto source = read(input, 512ull * 1024 * 1024);
     if (!revisions.at(relative).is_string() ||
-        !authoring::source_revision_matches(source, revisions.at(relative).as<std::string>()))
+        !(authoring::source_revision_matches(source, revisions.at(relative).as<std::string>()) ||
+          (allow_sha256 && revisions.at(relative).as<std::string>() == "sha256:" + digest(source))))
         throw VideoError("Video source changed after Project admission.",
                          MediaFailureKind::SourceDrift);
+    const auto verify_revision = [&] {
+        const auto current = read(input, 512ull * 1024 * 1024);
+        const auto revision = revisions.at(relative).as<std::string>();
+        if (!(authoring::source_revision_matches(current, revision) ||
+              (allow_sha256 && revision == "sha256:" + digest(current))))
+            throw VideoError("Video source changed while preparing media.",
+                             MediaFailureKind::SourceDrift);
+    };
     // Physical cache identity depends only on verified source bytes and the
     // picture-preparation recipe; motion trims, sampling policies, and logical
     // canvases are mapped at runtime without re-encoding.
     OrderedJson key_data =
         OrderedJson::object({{"representationVersion", kCurrentPreparedMediaRepresentationVersion},
                              {"toolRelease", kCurrentPreparedMediaToolRelease}});
+    if (working_height > 0) {
+        if (working_height < 2 || working_height > 8192)
+            throw VideoError("Invalid working video height.");
+        key_data["workingHeight"] = working_height;
+        key_data["workingRecipe"] = "libvpx-vp9:bt709-yuv420p:crf32:realtime5:gop30:fit16x9";
+    }
     const auto key = digest(source + std::string(1, '\0') + json_access::dump(key_data));
     const auto& cache = cache_root.empty() ? root : cache_root;
     const auto parent = cache / ".noveltea/build/prepared-media";
@@ -1269,13 +1358,10 @@ InFlightRegistry& in_flight_registry()
             is_initiator = true;
             job = std::make_shared<InFlightEncode>();
             job->active_consumers.store(1);
-            EncodeInputs inputs{source,
-                                relative,
-                                key,
-                                cache,
-                                parent,
-                                destination,
-                                ensure_work_guard ? ensure_work_guard() : nullptr};
+            EncodeInputs inputs{source,        key,
+                                cache,         parent,
+                                destination,   ensure_work_guard ? ensure_work_guard() : nullptr,
+                                working_height};
             registry.jobs[map_key] = job;
             try {
                 job->worker = std::thread([job, inputs = std::move(inputs), map_key]() {
@@ -1369,10 +1455,7 @@ InFlightRegistry& in_flight_registry()
         throw VideoError(job->error_message, *job->error_kind);
     if (cancelled && cancelled())
         throw VideoError("Video preparation was cancelled.");
-    if (!authoring::source_revision_matches(read(input, 512ull * 1024 * 1024),
-                                            revisions.at(relative).as<std::string>()))
-        throw VideoError("Video source changed while preparing media.",
-                         MediaFailureKind::SourceDrift);
+    verify_revision();
     // Acquire the consumer lease before releasing the in-flight guard so there
     // is no window where concurrent eviction or manual clear can delete the
     // newly published entry before the active consumer finishes using it.
@@ -1390,6 +1473,31 @@ InFlightRegistry& in_flight_registry()
 
 } // namespace
 
+Json prepare_import_video(const fs::path& root, const std::string& relative,
+                          const std::string& revision, std::uint64_t budget,
+                          const fs::path& cache_root, unsigned height)
+{
+    Json artifact =
+        Json::object({{"packageOptions", Json::object({{"fileEntries", Json::array()}})},
+                      {"fileEntries", Json::array()},
+                      {"diagnostics", Json::array()}});
+    Json revisions = Json::object();
+    revisions[relative] = revision;
+    std::set<std::string> paths, keys;
+    std::vector<PreparedMediaLease> leases;
+    auto result = prepare_video("import", relative, {}, revisions, root, artifact, {}, cache_root,
+                                {}, {}, paths, budget, keys, leases, height, true);
+    Json times = Json::array();
+    std::uint64_t endpoint = 0;
+    for (const auto& sample : result.at("samples").array_range()) {
+        times.push_back(endpoint);
+        endpoint += sample.at("durationMs").as<std::uint64_t>();
+    }
+    result["sampleTimesMs"] = std::move(times);
+    result["endpointMs"] = endpoint;
+    return result;
+}
+
 fs::path focused_media_work_directory(const fs::path& cache_root, const fs::path& private_root)
 {
     return cache_root / ".noveltea/build/prepared-media" /
@@ -1401,7 +1509,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                                   const fs::path& cache_root, const fs::path& read_cache_root,
                                   const fs::path& focused_private_root,
                                   std::optional<std::uint64_t> cache_budget_bytes,
-                                  std::vector<PreparedMediaLease>* out_leases)
+                                  std::vector<PreparedMediaLease>* out_leases,
+                                  unsigned working_height)
 {
     Json manifest = Json::object(
         {{"schema", "noveltea.private.prepared-media"}, {"version", 1}, {"videos", Json::array()}});
@@ -1507,7 +1616,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             manifest["videos"].push_back(prepare_video(
                 asset_id, demand.source_path, demand.references, revisions, root, artifact,
                 cancelled, cache_root, read_cache_root, ensure_work_guard, added_package_paths,
-                cache_budget_bytes, referenced_keys, active_leases));
+                cache_budget_bytes, referenced_keys, active_leases, working_height));
         } catch (const MediaPreparationError& error) {
             throw VideoError("Cannot prepare Video Asset '" + asset_id + "': " + error.what(),
                              error.kind);

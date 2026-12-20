@@ -186,6 +186,10 @@ export class ActiveProjectSessionService {
     );
   }
 
+  hasActiveAsset(session: string, id: string): boolean {
+    return this.active?.id === session && this.active.assets.has(id);
+  }
+
   requireActiveAsset(
     projectSessionId: string,
     assetId: string,

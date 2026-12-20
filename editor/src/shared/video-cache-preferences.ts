@@ -10,10 +10,12 @@ export const MIN_VIDEO_CACHE_MAX_BYTES = MIN_VIDEO_CACHE_MAX_MB * BYTES_PER_MIB;
 export const MAX_VIDEO_CACHE_MAX_BYTES = MAX_VIDEO_CACHE_MAX_MB * BYTES_PER_MIB;
 
 export interface VideoCachePreferences {
+  workingHeight: number;
   maxBytes: number;
 }
 
 export const DEFAULT_VIDEO_CACHE_PREFERENCES: VideoCachePreferences = {
+  workingHeight: 720,
   maxBytes: DEFAULT_VIDEO_CACHE_MAX_BYTES,
 };
 
@@ -27,6 +29,9 @@ export function normalizeVideoCachePreferences(value: unknown): VideoCachePrefer
   const candidate =
     value && typeof value === 'object' ? (value as Partial<VideoCachePreferences>) : {};
   return {
+    workingHeight: [480, 720, 1080, 1440, 2160].includes(candidate.workingHeight ?? 0)
+      ? candidate.workingHeight!
+      : 720,
     maxBytes:
       typeof candidate.maxBytes === 'number'
         ? clampVideoCacheMaxBytes(candidate.maxBytes)

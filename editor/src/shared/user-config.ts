@@ -19,6 +19,18 @@ export const NOVELTEA_USER_CONFIG_FORMAT_VERSION = 1 as const;
 
 export const novelTeaUserPreferencesSchema = z
   .record(z.string(), z.unknown())
+  .refine(
+    (value) =>
+      !('videoCache' in value) ||
+      z
+        .object({
+          workingHeight: z.literal([480, 720, 1080, 1440, 2160]),
+          maxBytes: z.number().int().nonnegative(),
+        })
+        .strict()
+        .safeParse(value.videoCache).success,
+    { message: 'Invalid video preferences.' },
+  )
   .transform((value) => {
     const next = { ...value };
     if ('worldViewportStyle' in next || 'canvasViewportStyle' in next) {

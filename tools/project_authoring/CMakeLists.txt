@@ -190,7 +190,7 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
         "${CMAKE_CURRENT_BINARY_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/../editor_tool")
     target_link_libraries(noveltea_native_project_compiler
-        PRIVATE noveltea_jsoncons noveltea_tooling_native noveltea_project_authoring_session
+        PRIVATE noveltea_webm_parser noveltea_jsoncons noveltea_tooling_native noveltea_project_authoring_session
                 noveltea_content noveltea_runtime noveltea_script_lua noveltea_presentation)
     noveltea_apply_policy_warnings(noveltea_native_project_compiler)
     add_library(noveltea_focused_preview_preparation STATIC

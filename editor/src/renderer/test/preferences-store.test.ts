@@ -457,7 +457,7 @@ describe('preferences-store', () => {
 
   it('normalizes and persists videoCache disk budget preferences', async () => {
     vi.mocked(window.noveltea.loadUserPreferences).mockResolvedValueOnce({
-      videoCache: { maxBytes: 1024 },
+      videoCache: { workingHeight: 720, maxBytes: 1024 },
     });
     const dispose = await initializeSharedPreferencesPersistence();
     const save = vi.mocked(window.noveltea.saveUserPreferences);
@@ -465,28 +465,32 @@ describe('preferences-store', () => {
 
     // Below-minimum persisted value clamps to 64 MiB.
     expect(usePreferencesStore.getState().videoCache).toEqual({
+      workingHeight: 720,
       maxBytes: 64 * 1024 * 1024,
     });
     expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(false);
 
     usePreferencesStore.getState().setVideoCachePreferences({ maxBytes: 512 * 1024 * 1024 });
     expect(usePreferencesStore.getState().videoCache).toEqual({
+      workingHeight: 720,
       maxBytes: 512 * 1024 * 1024,
     });
     expect(save).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        videoCache: { maxBytes: 512 * 1024 * 1024 },
+        videoCache: { workingHeight: 720, maxBytes: 512 * 1024 * 1024 },
       }),
     );
 
     // Above-maximum value clamps to 64 GiB.
     usePreferencesStore.getState().setVideoCachePreferences({ maxBytes: 999 * 1024 * 1024 * 1024 });
     expect(usePreferencesStore.getState().videoCache).toEqual({
+      workingHeight: 720,
       maxBytes: 65_536 * 1024 * 1024,
     });
 
     usePreferencesStore.getState().resetToDefaults();
     expect(usePreferencesStore.getState().videoCache).toEqual({
+      workingHeight: 720,
       maxBytes: 2048 * 1024 * 1024,
     });
     expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);

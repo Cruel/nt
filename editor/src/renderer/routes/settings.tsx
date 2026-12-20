@@ -1573,6 +1573,35 @@ export function SettingsPage({
                     }}
                   />
                 </div>
+                <div className="flex items-center justify-between gap-6">
+                  <div>
+                    <Label htmlFor="video-working-height">
+                      {t('settings:workspace.videoCache.workingHeightLabel')}
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t('settings:workspace.videoCache.workingHeightDescription')}
+                    </p>
+                  </div>
+                  <Select
+                    value={String(videoCachePreferences.workingHeight)}
+                    onValueChange={(value) =>
+                      setVideoCachePreferences({
+                        workingHeight: Number(value),
+                      })
+                    }
+                  >
+                    <SelectTrigger id="video-working-height" className="w-28">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[480, 720, 1080, 1440, 2160].map((height) => (
+                        <SelectItem key={height} value={String(height)}>
+                          {height}p
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 {clearVideoCacheFeedback ? (
                   <p
                     className={

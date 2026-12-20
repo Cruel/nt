@@ -245,6 +245,12 @@ it('shows short video capability notices with details in a tooltip, not on sprit
   );
   await user.hover(screen.getByRole('button', { name: 'Video playback details' }));
   expect(await screen.findByText(/at most 8192 pixels per side/u)).toBeVisible();
+  expect(screen.getByLabelText('Canvas width')).toHaveAttribute('aria-invalid', 'true');
+  expect(
+    (useProjectStore.getState().document as typeof project).animations.pulse!.data.canvas.width,
+  ).toBe(129);
+  fireEvent.change(screen.getByLabelText('Canvas width'), { target: { value: '129' } });
+  fireEvent.blur(screen.getByLabelText('Canvas width'));
 });
 
 it('uses motion-relative video scrub, restart, and playback rather than independent source controls', async () => {

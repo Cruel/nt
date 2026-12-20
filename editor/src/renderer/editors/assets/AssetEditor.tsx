@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next';
+import { useVideoPreparation } from '@/video/useVideoPreparation';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,6 +48,7 @@ function lookupAsset(project: unknown, assetId: string | undefined) {
 }
 
 export function AssetEditor({ tab }: WorkbenchEditorProps) {
+  const { t } = useTranslation('workspace');
   const project = useProjectStore((state) => state.document);
   const projectFilePath = useProjectStore((state) => state.projectFilePath);
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
@@ -55,6 +58,13 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
   const assetId = tab.resource?.entityId;
   const record = lookupAsset(project, assetId);
   const data = parseAssetData(record?.data);
+  const preparation = useVideoPreparation(
+    projectSessionId,
+    assetId,
+    data?.kind === 'video',
+    true,
+    data?.contentHash,
+  );
   const [aliasDraft, setAliasDraft] = useState('');
   const [renameFrom, setRenameFrom] = useState('');
   const [renameTo, setRenameTo] = useState('');
@@ -267,6 +277,18 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
             <Badge variant="secondary">{data.kind}</Badge>
           </div>
           <p className="mt-1 font-mono text-xs text-muted-foreground">{data.source.path}</p>
+          {data.kind === 'video' && preparation.status ? (
+            <p className="mt-1 text-xs" role="status">
+              {preparation.status.thumbnail ? (
+                <img src={preparation.status.thumbnail} alt="" width={160} height={90} />
+              ) : null}
+              {preparation.status.width
+                ? `${preparation.status.width} × ${preparation.status.height} · `
+                : ''}
+              {t(`videoPreparation.${preparation.status.state}`)}
+              {preparation.status.message ? ` — ${preparation.status.message}` : ''}
+            </p>
+          ) : null}
         </div>
         <Button size="sm" variant="outline" onClick={() => openTab(buildImageGenerationTab())}>
           Generate Image

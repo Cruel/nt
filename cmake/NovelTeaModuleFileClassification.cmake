@@ -533,6 +533,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/media/video_alpha_session.hpp
     engine/src/media/native_video_decoder.cpp
     engine/src/media/native_video_decoder.hpp
+    engine/src/media/webm_packets.hpp
     engine/src/media/native_video_hardware.cpp
     engine/src/media/native_video_nvdec.cpp
     engine/src/media/native_video_hardware.hpp

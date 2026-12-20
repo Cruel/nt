@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { ActiveProjectSessionService } from '../../main/services/active-project-session-service';
 import { admitNativeTestProject } from './native-admitted-project-fixture';
 import {
@@ -351,6 +351,63 @@ describe('session-scoped original Asset streaming', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  });
+
+  it('hashes an unchanged source once across URL admission and streaming, then detects replacement', async () => {
+    const { root, projectFilePath } = tempProject('hash');
+    const source = 'assets/images/clip.webm';
+    const bytes = Buffer.from('original');
+    const file = path.join(root, source);
+    fs.writeFileSync(file, bytes);
+    const { sessions, sessionId } = await activate(
+      projectFilePath,
+      projectWithAsset('clip', source, bytes, { kind: 'video', imageMetadata: null }),
+    );
+    const sample = await fs.promises.open(file, 'r');
+    const proto = Object.getPrototypeOf(sample) as typeof sample;
+    await sample.close();
+    const streams = vi.spyOn(proto, 'createReadStream');
+    try {
+      const admitted = await resolveProjectOriginalAssetUrl(sessions, sessionId, 'clip');
+      if (!admitted.ok) throw Error(admitted.code);
+      const handler = createProjectOriginalAssetProtocolHandler(sessions);
+      for (const range of ['bytes=0-2', 'bytes=4-']) {
+        const response = await handler(new Request(admitted.url, { headers: { range } }));
+        await response.arrayBuffer();
+      }
+      expect(streams.mock.calls.filter(([options]) => options?.autoClose === false)).toHaveLength(
+        1,
+      );
+      const replacement = Buffer.from('replaced');
+      fs.writeFileSync(file + '.tmp', replacement);
+      fs.renameSync(file + '.tmp', file);
+      expect(await resolveProjectOriginalAssetUrl(sessions, sessionId, 'clip')).toMatchObject({
+        contentHash: digest(replacement),
+      });
+    } finally {
+      streams.mockRestore();
+    }
+  });
+
+  it('serves bounded byte ranges and rejects unsatisfiable ranges', async () => {
+    const { root, projectFilePath } = tempProject('ranges');
+    const bytes = Buffer.from('0123456789');
+    fs.writeFileSync(path.join(root, 'assets', 'images', 'logo.png'), bytes);
+    const { sessions, sessionId } = await activate(
+      projectFilePath,
+      projectWithAsset('logo', 'assets/images/logo.png', bytes),
+    );
+    const handler = createProjectOriginalAssetProtocolHandler(sessions);
+    const url = `noveltea-asset://source/${sessionId}/logo`;
+    const response = await handler(new Request(url, { headers: { Range: 'bytes=2-5' } }));
+    expect(response.status).toBe(206);
+    expect(response.headers.get('content-range')).toBe('bytes 2-5/10');
+    expect(await response.text()).toBe('2345');
+    const suffix = await handler(new Request(url, { headers: { Range: 'bytes=-3' } }));
+    expect(await suffix.text()).toBe('789');
+    const invalid = await handler(new Request(url, { headers: { Range: 'bytes=10-' } }));
+    expect(invalid.status).toBe(416);
+    expect(invalid.headers.get('content-range')).toBe('bytes */10');
   });
 
   it('never streams bytes beyond the admitted length if the file grows after protocol admission', async () => {

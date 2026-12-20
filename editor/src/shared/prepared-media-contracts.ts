@@ -46,3 +46,12 @@ export interface OpaqueVideoPreparationResult {
     height: number;
   };
 }
+
+export interface VideoPreparationStatus {
+  state: 'idle' | 'queued' | 'preparing' | 'ready' | 'failed';
+  message?: string;
+  thumbnail?: string;
+  width?: number;
+  height?: number;
+  endpointMs?: number;
+}

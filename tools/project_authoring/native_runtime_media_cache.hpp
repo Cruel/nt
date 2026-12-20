@@ -94,6 +94,18 @@ private:
                                       const std::filesystem::path& staging_dir);
 };
 
+template<class Json> [[nodiscard]] bool valid_video_preferences(const Json& preferences)
+{
+    if (!preferences.is_object() || preferences.size() != 2 || !preferences.contains("maxBytes") ||
+        !preferences.at("maxBytes").is_uint64() || !preferences.contains("workingHeight") ||
+        !preferences.at("workingHeight").is_uint64())
+        return false;
+    const auto height = preferences.at("workingHeight").template as<std::uint64_t>();
+    return height == 480 || height == 720 || height == 1080 || height == 1440 || height == 2160;
+}
+
+[[nodiscard]] unsigned resolve_working_video_height();
+
 // Resolve the configured local disk budget from:
 // 1. NOVELTEA_PREPARED_MEDIA_CACHE_MAX_BYTES environment override (when valid)
 // 2. User config (<NOVELTEA_USER_CONFIG_ROOT or ~/.noveltea>/config.json ->

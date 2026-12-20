@@ -2584,7 +2584,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         try {
             prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
                                          cancelled, root, {}, private_dir, std::nullopt,
-                                         &media_leases);
+                                         &media_leases, resolve_working_video_height());
         } catch (const MediaPreparationError& error) {
             const auto code = error.kind == MediaFailureKind::InvalidContent ? 4
                               : error.kind == MediaFailureKind::SourceDrift  ? 5

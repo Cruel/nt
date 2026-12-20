@@ -20,6 +20,11 @@ import {
 
 export const PROJECT_ORIGINAL_ASSET_SCHEME = 'noveltea-asset';
 
+const verifiedRevisions = new WeakMap<
+  ActiveProjectSessionService,
+  Map<string, { fingerprint: string; hash: string }>
+>();
+
 const readOnlyNoFollowFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
 
 export interface ResolvedOriginalAsset {
@@ -116,7 +121,8 @@ export async function resolveContainedOriginalAsset(
   }
   const { kind, sourcePath, byteSize, contentHash } = authorized.asset;
   if (options.requireKind && kind !== options.requireKind) return 'unsupported-kind';
-  const maxBytes = options.maxBytes ?? PROJECT_ORIGINAL_ASSET_MAX_BYTES;
+  const maxBytes =
+    options.maxBytes ?? (kind === 'video' ? 512 * 1024 * 1024 : PROJECT_ORIGINAL_ASSET_MAX_BYTES);
   if (!isSafeProjectAssetPath(sourcePath) || !sourcePath.startsWith('assets/')) {
     return 'invalid-source';
   }
@@ -147,9 +153,25 @@ export async function resolveContainedOriginalAsset(
     if (!stat.isFile()) return 'not-regular-file';
     if (stat.size > maxBytes) return 'too-large';
     if (!options.allowDerivedMetadata && stat.size !== byteSize) return 'size-mismatch';
-    const revision = await hashHandle(handle, stat.size);
+    const fingerprint = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    let revisions = verifiedRevisions.get(sessions);
+    if (!revisions) {
+      revisions = new Map();
+      verifiedRevisions.set(sessions, revisions);
+    }
+    const key = JSON.stringify([projectSessionId, assetId, sourcePath]);
+    const cached = revisions.get(key);
+    const revision =
+      cached?.fingerprint === fingerprint ? cached.hash : await hashHandle(handle, stat.size);
     if (!revision) return 'size-mismatch';
+    const after = await handle.stat();
+    if ([after.dev, after.ino, after.size, after.mtimeMs, after.ctimeMs].join(':') !== fingerprint)
+      return 'revision-mismatch';
+    revisions.set(key, { fingerprint, hash: revision });
+    if (revisions.size > 1024) revisions.delete(revisions.keys().next().value!);
     if (!sessions.isCurrent(projectSessionId)) return 'stale-or-unknown';
+    if (sessions.requireActiveAsset(projectSessionId, assetId).asset.sourcePath !== sourcePath)
+      return 'revision-mismatch';
     if (!options.allowDerivedMetadata && revision !== contentHash) return 'revision-mismatch';
     keepHandle = true;
     return { handle, size: stat.size, mimeType, contentHash: revision };
@@ -279,14 +301,45 @@ export function createProjectOriginalAssetProtocolHandler(sessions: ActiveProjec
       const status = resolved === 'stale-or-unknown' ? 410 : resolved === 'too-large' ? 413 : 404;
       return errorResponse(status, resolved);
     }
-    const headers = {
+    let start = 0;
+    let end = resolved.size - 1;
+    let status = 200;
+    const range = request.headers.get('range');
+    if (range !== null && request.method === 'GET') {
+      const match = range.length <= 64 && /^bytes=(\d*)-(\d*)$/iu.exec(range);
+      if (!match || (!match[1] && !match[2]) || resolved.size === 0) {
+        await resolved.handle.close();
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${resolved.size}` },
+        });
+      }
+      if (!match[1]) {
+        const suffix = Number(match[2]);
+        start = Math.max(0, resolved.size - suffix);
+      } else {
+        start = Number(match[1]);
+        if (match[2]) end = Math.min(Number(match[2]), end);
+      }
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end) {
+        await resolved.handle.close();
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${resolved.size}` },
+        });
+      }
+      status = 206;
+    }
+    const headers: Record<string, string> = {
+      'Accept-Ranges': 'bytes',
       'Content-Type': resolved.mimeType,
-      'Content-Length': String(resolved.size),
+      'Content-Length': String(status === 206 ? end - start + 1 : resolved.size),
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Cross-Origin-Resource-Policy': 'cross-origin',
       'Access-Control-Allow-Origin': '*',
     };
+    if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${resolved.size}`;
     if (request.method === 'HEAD') {
       await resolved.handle.close();
       return new Response(null, { status: 200, headers });
@@ -297,11 +350,11 @@ export function createProjectOriginalAssetProtocolHandler(sessions: ActiveProjec
     }
     const nodeStream = resolved.handle.createReadStream({
       autoClose: true,
-      start: 0,
-      end: resolved.size - 1,
+      start,
+      end,
     });
     const body = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
     request.signal.addEventListener('abort', () => nodeStream.destroy(), { once: true });
-    return new Response(body, { status: 200, headers });
+    return new Response(body, { status, headers });
   };
 }

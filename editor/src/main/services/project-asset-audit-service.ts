@@ -14,7 +14,10 @@ import {
 } from '../../shared/project-schema/authoring-assets';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import { validateImportedFont } from './font-import-validation-service';
-import { validateImportedAudioVideo } from './media-import-validation-service';
+import {
+  rememberVideoPreview,
+  validateImportedAudioVideo,
+} from './media-import-validation-service';
 
 function projectRootFromFile(projectFilePath: string): string {
   return path.dirname(path.resolve(projectFilePath));
@@ -309,9 +312,11 @@ async function metadataForExistingAsset(
 ): Promise<ImportedAssetMetadata> {
   const safe = safeAssetRelativePath(projectFilePath, projectRelativePath);
   if (!safe) throw new Error('Asset path is not inside the project assets directory.');
-  const bytes = await fs.readFile(safe.absolute);
   const extension = path.extname(safe.absolute).toLowerCase();
   const kind = inferAssetKindFromExtension(extension);
+  if (kind === 'video' && (await fs.stat(safe.absolute)).size > 512 * 1024 * 1024)
+    throw new Error('Video source exceeds the 512 MiB admission limit.');
+  const bytes = await fs.readFile(safe.absolute);
   if (kind === 'model')
     throw new Error('Model Assets require native dependency admission. Use noveltea asset import.');
   // Discovery uses cheap header heuristics; explicit audio/video registration trusts
@@ -322,7 +327,10 @@ async function metadataForExistingAsset(
   )
     throw new Error(`File does not contain a recognized ${kind} format (${extension}).`);
   if (kind === 'font') await validateImportedFont(safe.absolute, extension);
-  if (kind === 'audio' || kind === 'video') await validateImportedAudioVideo(safe.absolute, kind);
+  const preview =
+    kind === 'audio' || kind === 'video'
+      ? await validateImportedAudioVideo(safe.absolute, kind)
+      : undefined;
   const common = {
     originalPath: safe.absolute,
     originalName: path.basename(safe.absolute),
@@ -333,6 +341,7 @@ async function metadataForExistingAsset(
     contentHash: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
     importedAt: new Date().toISOString(),
   };
+  if (preview) rememberVideoPreview(common.contentHash, preview);
   if (kind !== 'image') return { ...common, kind, imageMetadata: null };
   const imageMetadata = await sharp(bytes, { failOn: 'error' })
     .metadata()

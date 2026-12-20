@@ -84,6 +84,7 @@ import {
   previewSessionArgumentsSchema,
   builtinPreviewSessionArgumentsSchema,
   probeVideoTimelineArgumentsSchema,
+  videoPreparationStatusArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
   projectAudioWaveformBytesArgumentsSchema,
   projectAssetPathsArgumentsSchema,
@@ -205,6 +206,8 @@ import {
   readProjectAudioWaveformBytes,
 } from './main/services/project-audio-waveform-service';
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
+import { VideoImportQueue } from './main/services/video-import-queue';
+import { videoPreviewFor } from './main/services/media-import-validation-service';
 import { probeProjectVideoTimeline } from './main/services/project-video-preparation-service';
 import { downloadPlayerTemplateForRelease } from './main/services/template-download-service';
 import {
@@ -502,6 +505,16 @@ const workingSourceExit = createNativeWorkingSourceExitGuard(
     return choice.response === 1;
   },
 );
+const videoQueue = new VideoImportQueue(undefined, (session) =>
+  activeProjectSessions.isCurrent(session),
+);
+let workingHeight: number | undefined;
+function videoJob(session: string, assetId: string) {
+  const { root, asset } = activeProjectSessions.requireActiveAsset(session, assetId);
+  if (asset.kind !== 'video' || !asset.contentHash) return null;
+  return { session, projectRoot: root, sourcePath: asset.sourcePath, revision: asset.contentHash };
+}
+
 async function refreshNativeCandidateCapabilities(projectSessionId: string): Promise<void> {
   const controller = nativeEditorHandoff.current();
   if (!controller?.isAdmitted(projectSessionId))
@@ -1094,6 +1107,7 @@ void app.whenReady().then(async () => {
     (arguments_) => noArgumentsSchema.parse(arguments_),
     async () => {
       const loaded = await loadNovelTeaUserPreferences();
+      workingHeight = normalizeVideoCachePreferences(loaded.videoCache).workingHeight;
       mainHotkeyOverrides = normalizeEditorHotkeyOverrides(loaded.hotkeys);
       return loaded;
     },
@@ -1107,7 +1121,11 @@ void app.whenReady().then(async () => {
       mainHotkeyOverrides = normalizeEditorHotkeyOverrides(saved.hotkeys);
       const projectRoot = activeProjectSessions.currentProjectRoot();
       if (projectRoot && 'videoCache' in saved) {
-        const budgetBytes = normalizeVideoCachePreferences(saved.videoCache).maxBytes;
+        const { maxBytes: budgetBytes, workingHeight: height } = normalizeVideoCachePreferences(
+          saved.videoCache,
+        );
+        if (workingHeight !== undefined && height !== workingHeight) videoQueue.invalidate();
+        workingHeight = height;
         void prunePreparedMediaCache({
           projectRoot,
           budgetBytes,
@@ -1631,15 +1649,33 @@ void app.whenReady().then(async () => {
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_SAVE_UNIT,
     (arguments_) => nativeProjectSaveUnitArgumentsSchema.parse(arguments_),
-    (projectSessionId, expectedRevision, saveUnitIds, options) => {
+    async (projectSessionId, expectedRevision, saveUnitIds, options) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project Save is not enabled for this editor.');
-      return nativeEditorAdmission.saveUnit(
+      const result = await nativeEditorAdmission.saveUnit(
         projectSessionId,
         expectedRevision,
         saveUnitIds,
         options,
       );
+      const assets = Object.keys(options?.structuralPathsByOwner ?? {}).filter((owner) =>
+        owner.startsWith('assets/'),
+      );
+      if (result.accepted && assets.length) {
+        // Publication is committed. A preparation failure must never roll it back.
+        try {
+          await refreshNativeCandidateCapabilities(projectSessionId);
+          for (const owner of assets) {
+            const id = owner.slice('assets/'.length);
+            if (!activeProjectSessions.hasActiveAsset(projectSessionId, id)) continue;
+            const job = videoJob(projectSessionId, id);
+            if (job) videoQueue.request(job, false, videoPreviewFor(job.revision));
+          }
+        } catch (error) {
+          console.warn('Video preparation unavailable', error);
+        }
+      }
+      return result;
     },
   );
 
@@ -2012,10 +2048,31 @@ void app.whenReady().then(async () => {
   );
 
   guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_PREPARATION_STATUS,
+    (args) => videoPreparationStatusArgumentsSchema.parse(args),
+    (session, assetId, demand) => {
+      const job = videoJob(session, assetId);
+      if (!job) return { state: 'idle' };
+      return demand
+        ? videoQueue.request(job, true, videoPreviewFor(job.revision))
+        : videoQueue.status(job);
+    },
+  );
+  guardedIpc.handle(
     IPC_CHANNELS.PROBE_VIDEO_TIMELINE,
     (arguments_) => probeVideoTimelineArgumentsSchema.parse(arguments_),
-    (projectSessionId, request) =>
-      probeProjectVideoTimeline(activeProjectSessions, projectSessionId, request),
+    (projectSessionId, request) => {
+      const job = videoJob(projectSessionId, request.assetId);
+      const timing = job && videoQueue.timing(job);
+      return probeProjectVideoTimeline(
+        activeProjectSessions,
+        projectSessionId,
+        request,
+        undefined,
+        undefined,
+        job && timing ? { revision: job.revision, timing } : undefined,
+      );
+    },
   );
 
   guardedIpc.handle(
@@ -2510,11 +2567,13 @@ void app.whenReady().then(async () => {
           },
         };
       }
-      return clearPreparedMediaCache({
+      const result = await clearPreparedMediaCache({
         projectRoot,
         budgetBytes,
         protectedKeys: enginePreviewServer.activePreparedMediaKeys(),
       });
+      if (result.ok) videoQueue.invalidate();
+      return result;
     },
   );
 

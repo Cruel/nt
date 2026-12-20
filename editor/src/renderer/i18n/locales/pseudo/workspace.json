@@ -3246,5 +3246,12 @@
       "setIncludeChoices": "⟦Set Dialogue choice window inclusion⟧",
       "setWindowLimit": "⟦Set Dialogue window limit⟧"
     }
+  },
+  "videoPreparation": {
+    "idle": "[Idle]",
+    "queued": "[Queued]",
+    "preparing": "[Preparing]",
+    "ready": "[Ready]",
+    "failed": "[Failed]"
   }
 }

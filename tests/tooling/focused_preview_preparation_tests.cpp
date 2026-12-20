@@ -255,6 +255,7 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
         }
     } guard{scratch};
     fs::create_directories(scratch);
+    ScopedEnv isolated_user_config("NOVELTEA_USER_CONFIG_ROOT", (scratch / "config").string());
     const auto project_root = scratch / "project";
     fs::copy(feature_lab, project_root, fs::copy_options::recursive);
     fs::remove_all(project_root / ".noveltea");
@@ -342,9 +343,7 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     require(cold_counts.video_encodes == 1 && cold_counts.probes >= 2,
             "Cold focused preview must run exactly 1 full video encode separately from probes.");
 
-    // 2. Saved export & motions with different Animation/Motion IDs, unequal trims,
-    //    frameSampling modes, and different logical canvases reuse the single physical
-    //    Video Asset encode with 0 encodes and 0 probes, and deduplicate archive entries.
+    // 2. Saved export uses its own delivery recipe and deduplicates motions.
     reset_counts();
     auto target_fps_motion = make_video_motion("fps-motion", 500, 1500);
     target_fps_motion["frameSampling"] = jsoncons::json::object(
@@ -368,10 +367,8 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     auto saved_artifact = make_empty_media_artifact();
     cli::prepare_native_runtime_media(saved_artifact, shared_project, revisions, project_root, {});
     const auto dedup_counts = parse_ffmpeg_counts(log_path);
-    require(dedup_counts.video_encodes == 0 && dedup_counts.probes == 0 &&
-                dedup_counts.versions == 0,
-            "Unequal trims, sampling modes, canvases, and saved export must reuse the single "
-            "physical Video Asset encode with 0 FFmpeg invocations.");
+    require(dedup_counts.video_encodes == 1 && dedup_counts.probes >= 2,
+            "Saved export must prepare its distinct delivery recipe once.");
     const auto dedup_manifest = extract_prepared_manifest(saved_artifact);
     require(dedup_manifest.at("videos").size() == 1,
             "All motions over one Video Asset must share one prepared-media videos[] entry.");
@@ -446,7 +443,8 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     fs::create_directory(isolated_working_root);
     auto working_hit_artifact = make_empty_media_artifact();
     cli::prepare_native_runtime_media(working_hit_artifact, relabeled_project, revisions,
-                                      project_root, {}, isolated_working_root, project_root);
+                                      project_root, {}, isolated_working_root, project_root, {},
+                                      std::nullopt, nullptr, 720);
     const auto working_hit_counts = parse_ffmpeg_counts(log_path);
     require(working_hit_counts.video_encodes == 0 && working_hit_counts.probes == 0 &&
                 !fs::exists(isolated_working_root / ".noveltea/build/prepared-media"),
@@ -459,7 +457,8 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
                                                              "colors", 1000, 1800)}))}}));
     auto unsaved_artifact = make_empty_media_artifact();
     cli::prepare_native_runtime_media(unsaved_artifact, unsaved_trim_project, revisions,
-                                      project_root, {}, isolated_working_root, project_root);
+                                      project_root, {}, isolated_working_root, project_root, {},
+                                      std::nullopt, nullptr, 720);
     require(parse_ffmpeg_counts(log_path).video_encodes == 0 &&
                 !fs::exists(isolated_working_root / ".noveltea/build/prepared-media"),
             "Unsaved trim over a cached Video Asset must reuse read-only cache with 0 encodes.");
@@ -610,7 +609,7 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
                                     "-threads",
                                     "2",
                                     alpha_path_disk.string()});
-    const auto alpha_revisions = jsoncons::json::object(
+    const jsoncons::json alpha_revisions = jsoncons::json::object(
         {{alpha_rel, authoring::exact_source_revision(read_file_bytes(alpha_path_disk))}});
     const auto alpha_project = make_video_project(
         alpha_rel,
@@ -646,6 +645,15 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     require(alpha_warm_counts.video_encodes == 0 && alpha_warm_counts.alpha_encodes == 0 &&
                 alpha_warm_counts.probes == 0,
             "Warm transparent media cache must incur 0 encodes and 0 probes.");
+
+    const auto working_alpha = cli::prepare_import_video(
+        project_root, alpha_rel, alpha_revisions.at(alpha_rel).as<std::string>(),
+        512ULL * 1024 * 1024, project_root, 32);
+    require(working_alpha.at("browserVideo").at("width") == 48 &&
+                working_alpha.at("alphaWebp").at("width") == 48 &&
+                working_alpha.at("alphaWebp").at("height") == 32 &&
+                working_alpha.at("samples") == alpha_video.at("samples"),
+            "Working color and alpha must fit together without changing presentation timing.");
 
     // 9. Corrupt metadata and corrupt stream never satisfy a request and self-repair atomically.
     const auto cache_dir = project_root / ".noveltea/build/prepared-media" / base_hash;
@@ -785,14 +793,17 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
         require(cli::resolve_prepared_media_cache_budget_bytes() ==
                     cli::kDefaultPreparedMediaCacheBudgetBytes,
                 "Missing user config must resolve to the default 2 GiB video cache budget.");
-        write_file_bytes(user_config_root / "config.json",
-                         R"({"format":"noveltea.user-config","formatVersion":1,)"
-                         R"("preferences":{"videoCache":{"maxBytes":536870912}}})");
+        write_file_bytes(
+            user_config_root / "config.json",
+            R"({"format":"noveltea.user-config","formatVersion":1,)"
+            R"("preferences":{"videoCache":{"workingHeight":480,"maxBytes":536870912}}})");
         require(cli::resolve_prepared_media_cache_budget_bytes() == 512ULL * 1024 * 1024,
                 "User config videoCache.maxBytes must configure the local disk budget.");
+        require(cli::resolve_working_video_height() == 480,
+                "User config workingHeight must control the working video ceiling.");
         write_file_bytes(user_config_root / "config.json",
                          R"({"format":"noveltea.user-config","formatVersion":1,)"
-                         R"("preferences":{"videoCache":{"maxBytes":1024}}})");
+                         R"("preferences":{"videoCache":{"workingHeight":720,"maxBytes":1024}}})");
         require(
             cli::resolve_prepared_media_cache_budget_bytes() ==
                 cli::kMinPreparedMediaCacheBudgetBytes,
@@ -813,9 +824,12 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
                                   "\"\n"
                                   "kind=\"other\"\n"
                                   "prev=\"\"\n"
+                                  "seen_input=0\n"
                                   "for arg in \"$@\"; do\n"
-                                  "  if [[ \"$prev\" == \"-c:v\" && \"$arg\" == \"libvpx-vp9\" ]]; "
+                                  "  if [[ \"$prev\" == \"-c:v\" && \"$arg\" == \"libvpx-vp9\" && "
+                                  "\"$seen_input\" == 1 ]]; "
                                   "then kind=\"video_encode\"; fi\n"
+                                  "  if [[ \"$arg\" == -i ]]; then seen_input=1; fi\n"
                                   "  prev=\"$arg\"\n"
                                   "done\n"
                                   "echo \"$kind\" >> \"$LOG_PATH\"\n"
@@ -830,30 +844,130 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
     const std::string video_rel = "assets/video/opaque-colors.mp4";
     const std::string video_b_rel = "assets/video/opaque-b.mp4";
     const std::string video_c_rel = "assets/video/opaque-c.mp4";
-    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
-                                    (project_root / video_rel).string(), "-an", "-vf", "negate",
-                                    "-c:v", "mpeg4", "-q:v", "4",
-                                    (project_root / video_b_rel).string()});
-    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
-                                    (project_root / video_rel).string(), "-an", "-vf", "hflip",
-                                    "-c:v", "mpeg4", "-q:v", "4",
-                                    (project_root / video_c_rel).string()});
+    run_ffmpeg_direct(real_ffmpeg,
+                      {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                       (project_root / video_rel).string(), "-an", "-vf", "negate", "-c:v", "mpeg4",
+                       "-q:v", "4", (project_root / video_b_rel).string()});
+    run_ffmpeg_direct(real_ffmpeg,
+                      {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                       (project_root / video_rel).string(), "-an", "-vf", "hflip", "-c:v", "mpeg4",
+                       "-q:v", "4", (project_root / video_c_rel).string()});
+    const auto working_cache = scratch / "working-cache";
+    const auto working_revision =
+        authoring::exact_source_revision(read_file_bytes(project_root / video_rel));
+    reset_counts();
+    const auto working = cli::prepare_import_video(project_root, video_rel, working_revision,
+                                                   512ULL * 1024 * 1024, working_cache, 32);
+    require(working.at("browserVideo").at("height").as<int>() <= 32 &&
+                !working.at("sampleTimesMs").empty(),
+            "Working preparation must respect the height ceiling and return timing.");
+    require(parse_ffmpeg_counts(log_path).video_encodes == 1,
+            "Conversion-required source must be encoded once.");
+    reset_counts();
+    const auto cached = cli::prepare_import_video(project_root, video_rel, working_revision,
+                                                  512ULL * 1024 * 1024, working_cache, 32);
+    require(cached.at("contentHash") == working.at("contentHash") &&
+                parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Identical working recipe must reuse its verified cache entry.");
+    const auto source_bytes = read_file_bytes(project_root / video_rel);
+    const auto sha_revision =
+        "sha256:" +
+        core::sha256_hex(std::as_bytes(std::span(source_bytes.data(), source_bytes.size())));
+    const auto sha_cached = cli::prepare_import_video(project_root, video_rel, sha_revision,
+                                                      512ULL * 1024 * 1024, working_cache, 32);
+    require(sha_cached.at("contentHash") == working.at("contentHash"),
+            "An admitted SHA-256 revision must reuse the same verified working media.");
+    bool rejected_sha = false;
+    try {
+        (void)cli::prepare_import_video(project_root, video_rel, "sha256:" + std::string(64, '0'),
+                                        512ULL * 1024 * 1024, working_cache, 32);
+    } catch (const cli::MediaPreparationError& error) {
+        rejected_sha = error.kind == cli::MediaFailureKind::SourceDrift;
+    }
+    require(rejected_sha, "A mismatched SHA-256 admission revision must fail.");
+    {
+        const auto oversized_wrapper = scratch / "oversized-ffmpeg.sh";
+        write_file_bytes(
+            oversized_wrapper,
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "prev=\"\"; encode=0; output=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "  if [[ \"$prev\" == -c:v && \"$arg\" == libvpx-vp9 ]]; then encode=1; fi\n"
+            "  prev=\"$arg\"; output=\"$arg\"\n"
+            "done\n"
+            "if [[ $encode == 1 ]]; then truncate -s 135266304 \"$output\"; exec sleep 10; fi\n"
+            "exec \"" +
+                real_ffmpeg.string() + "\" \"$@\"\n");
+        fs::permissions(oversized_wrapper, fs::perms::owner_all, fs::perm_options::replace);
+        ScopedEnv oversized_ffmpeg("NOVELTEA_FFMPEG", oversized_wrapper.string());
+        const auto started = std::chrono::steady_clock::now();
+        bool rejected = false;
+        try {
+            (void)cli::prepare_import_video(project_root, video_rel, working_revision,
+                                            512ULL * 1024 * 1024, working_cache, 31);
+        } catch (const cli::MediaPreparationError& error) {
+            rejected = std::string(error.what()).find("output limit") != std::string::npos;
+        }
+        require(rejected && std::chrono::steady_clock::now() - started < std::chrono::seconds(8),
+                "Oversized video output must stop the encoder before it exits.");
+    }
+    const std::string compatible_rel = "assets/video/compatible-working.webm";
+    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner",
+                                    "-loglevel",
+                                    "error",
+                                    "-nostdin",
+                                    "-y",
+                                    "-i",
+                                    (project_root / video_rel).string(),
+                                    "-an",
+                                    "-vf",
+                                    "scale=48:32,format=yuv420p,setparams=color_primaries=bt709:"
+                                    "color_trc=bt709:colorspace=bt709:range=tv",
+                                    "-c:v",
+                                    "libvpx-vp9",
+                                    "-color_primaries",
+                                    "bt709",
+                                    "-color_trc",
+                                    "bt709",
+                                    "-colorspace",
+                                    "bt709",
+                                    "-color_range",
+                                    "tv",
+                                    "-g",
+                                    "30",
+                                    "-lag-in-frames",
+                                    "0",
+                                    "-auto-alt-ref",
+                                    "0",
+                                    (project_root / compatible_rel).string()});
+    reset_counts();
+    const auto compatible_revision =
+        authoring::exact_source_revision(read_file_bytes(project_root / compatible_rel));
+    const auto compatible = cli::prepare_import_video(
+        project_root, compatible_rel, compatible_revision, 512ULL * 1024 * 1024, working_cache, 32);
+    require(compatible.at("browserVideo").at("height").as<int>() == 32 &&
+                parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Compatible working source must be reused without an encode.");
+    reset_counts();
     const auto original_source_bytes = read_file_bytes(project_root / video_rel);
     const auto original_project_yaml = read_file_bytes(project_root / "project.yaml");
     const auto published_pkg = scratch / "published-game.ntpkg";
     write_file_bytes(published_pkg, "published-package-witness-bytes");
     const auto revisions = jsoncons::json::object(
         {{video_rel, authoring::exact_source_revision(original_source_bytes)},
-         {video_b_rel, authoring::exact_source_revision(read_file_bytes(project_root / video_b_rel))},
-         {video_c_rel, authoring::exact_source_revision(read_file_bytes(project_root / video_c_rel))}});
+         {video_b_rel,
+          authoring::exact_source_revision(read_file_bytes(project_root / video_b_rel))},
+         {video_c_rel,
+          authoring::exact_source_revision(read_file_bytes(project_root / video_c_rel))}});
 
     const auto prepare_source = [&](const std::string& source_rel) {
         auto project = make_video_project(
             source_rel,
             jsoncons::json::object(
-                {{"anim-a", make_animation_record("Cache Test", 96, 64,
-                                                  jsoncons::json::array({make_video_motion(
-                                                      "m", 0, 800)}))}}));
+                {{"anim-a", make_animation_record(
+                                "Cache Test", 96, 64,
+                                jsoncons::json::array({make_video_motion("m", 0, 800)}))}}));
         auto artifact = make_empty_media_artifact();
         cli::prepare_native_runtime_media(artifact, project, revisions, project_root, {});
         return extract_prepared_manifest(artifact)
@@ -1006,9 +1120,11 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
 
     // Simulate restart reuse: surviving verified key_b incurs 0 encodes; cleared key_c regenerates.
     reset_counts();
-    require(prepare_source(video_b_rel) == key_b && parse_ffmpeg_counts(log_path).video_encodes == 0,
+    require(prepare_source(video_b_rel) == key_b &&
+                parse_ffmpeg_counts(log_path).video_encodes == 0,
             "Surviving verified cache entry must be reused with 0 encodes after restart.");
-    require(prepare_source(video_c_rel) == key_c && parse_ffmpeg_counts(log_path).video_encodes == 1,
+    require(prepare_source(video_c_rel) == key_c &&
+                parse_ffmpeg_counts(log_path).video_encodes == 1,
             "Cleared cache entry must recreate on demand while surviving entries stay warm.");
 
     std::cout << "Video cache storage management certification passed.\n";

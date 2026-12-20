@@ -278,6 +278,7 @@ Object.defineProperty(window, 'noveltea', {
     compileShaders: vi
       .fn()
       .mockResolvedValue({ ok: true, success: true, diagnostics: [], outputs: [] }),
+    videoPreparationStatus: vi.fn().mockResolvedValue({ state: 'idle' }),
     probeVideoTimeline: vi.fn().mockRejectedValue(new Error('No video timeline test fixture.')),
     saveProjectContent: vi.fn().mockResolvedValue({
       ok: true,

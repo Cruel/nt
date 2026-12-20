@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type {
@@ -7,28 +7,50 @@ import type {
 } from '../../shared/prepared-media-contracts';
 import {
   installedMediaTool,
-  runMediaPreparation,
+  inspectMediaTool,
   type MediaTool,
   type MediaToolRunner,
 } from './media-preparation-service';
 
-// showinfo output grows with source frame count. Keep the enlarged capture
-// in the Node-only video service; ScriptC cannot lower spawnSync.maxBuffer.
-export const runVideoMediaToolProcess: MediaToolRunner = (executable, args) => {
-  const result = spawnSync(executable, [...args], {
-    encoding: 'utf8',
-    stdio: 'pipe',
-    maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true,
-  });
-  if (result.error)
-    throw new Error(`Cannot execute media tool '${executable}': ${result.error.message}`);
-  if (result.status !== 0)
-    throw new Error(
-      `Media tool '${executable}' failed (${String(result.status)}): ${result.stderr || result.stdout || 'no diagnostics'}`,
+export type VideoToolRunner = (
+  executable: string,
+  args: readonly string[],
+) => ReturnType<MediaToolRunner> | Promise<ReturnType<MediaToolRunner>>;
+
+export const runVideoMediaToolProcess: VideoToolRunner = (executable, args) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      executable,
+      [...args],
+      { windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 15 * 60_000 },
+      (error, stdout, stderr) => {
+        if (error)
+          reject(
+            new Error(
+              error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+                ? 'Video timing probe exceeded its diagnostic limit.'
+                : error.killed
+                  ? 'Video timing probe timed out.'
+                  : stderr || error.message,
+            ),
+          );
+        else resolve({ stdout, stderr });
+      },
     );
-  return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
-};
+  });
+
+async function probeMedia(tool: MediaTool, args: string[], run: VideoToolRunner) {
+  const checks = new Map<string, ReturnType<MediaToolRunner>>();
+  for (const args of [
+    ['-version'],
+    ['-hide_banner', '-encoders'],
+    ['-hide_banner', '-protocols'],
+  ]) {
+    checks.set(args.join(' '), await run(tool.executable, args));
+  }
+  inspectMediaTool(tool, (_, args) => checks.get(args.join(' '))!);
+  return run(tool.executable, ['-nostdin', '-hide_banner', ...args]);
+}
 
 export function seconds(milliseconds: number): string {
   return (milliseconds / 1000).toFixed(6).replace(/0+$/u, '').replace(/\.$/u, '');
@@ -150,7 +172,7 @@ export async function probeOpaqueVideoTimeline(
   projectRoot: string,
   request: VideoSourceTimingRequest,
   tool: MediaTool = installedMediaTool(),
-  run: MediaToolRunner = runVideoMediaToolProcess,
+  run: VideoToolRunner = runVideoMediaToolProcess,
   admittedSourceBytes?: Uint8Array,
 ): Promise<VideoSourceTimingResult> {
   const sourceBytes =
@@ -164,7 +186,7 @@ export async function probeOpaqueVideoTimeline(
   try {
     const source = join(directory, 'source.snapshot');
     await writeFile(source, sourceBytes);
-    const probe = runMediaPreparation(
+    const probe = await probeMedia(
       tool,
       [
         '-i',

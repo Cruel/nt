@@ -318,6 +318,8 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.invoke(IPC_CHANNELS.RESOLVE_PLAYER_TEMPLATE, request),
   compileShaders: (projectSessionId: string, shaderProject: unknown, options = {}) =>
     ipcRenderer.invoke(IPC_CHANNELS.COMPILE_SHADERS, projectSessionId, shaderProject, options),
+  videoPreparationStatus: (session, asset, demand) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_STATUS, session, asset, demand),
   probeVideoTimeline: (projectSessionId: string, request) =>
     ipcRenderer.invoke(IPC_CHANNELS.PROBE_VIDEO_TIMELINE, projectSessionId, request),
   loadUserExportConfig: () => ipcRenderer.invoke(IPC_CHANNELS.LOAD_USER_EXPORT_CONFIG),

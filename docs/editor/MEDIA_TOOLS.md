@@ -45,9 +45,16 @@ or Node authoring host. Both paths resolve the verified private tool rather than
 relying on an ambient PATH executable. Do not expose raw arguments from authored
 data or IPC.
 
-The native physical-preparation owner now serves both editor Play/focused preview
-and standalone CLI Runtime Package export. #832 removed the unused Electron
-prepared-video IPC endpoint. Authoring-time sample timing inspection remains in
+After a successful Asset publication, Electron queues the admitted source path and revision
+for the native `prepare-import-video` operation. The renderer requests status by session and
+Asset ID. It never supplies an encoder command or cache path. See the
+[working picture policy](../engine/ANIMATION.md#editor-video-preparation) for scheduling and limits.
+Import, focused preview and Play use the same working recipe. The local
+`preferences.videoCache.workingHeight` selects 480, 720, 1080, 1440 or 2160 pixels.
+The native host includes this ceiling and the VP9 compression and color settings in the working
+cache key. Package export retains its separate full-resolution delivery recipe.
+
+ Authoring-time sample timing inspection remains in
 `video-source-timing-service.ts`; `project-video-preparation-service.ts` authorizes
 the active Video Asset identity, rejects a mismatched renderer path, and reads a
 bounded, contained, hash-verified regular-file snapshot through existing Asset
@@ -56,11 +63,11 @@ not the Electron executable location. It returns sample timestamps and endpoint,
 not prepared runtime media. Independent media encoding/decoder qualification
 helpers are test-only (`editor/src/test-support/media-qualification/`) and
 production closure forbids them.
-It hashes the verified source bytes plus the picture-preparation recipe (`representationVersion` 6
+The native compiler hashes the verified source bytes plus the picture-preparation recipe (`representationVersion` 6
 and pinned tool release — excluding Animation IDs, motion IDs, `sourceRange`, `frameSampling`, and
 logical canvas dimensions), selects only the first video stream, disables audio/subtitle/data
-output, and emits a deterministic full-timeline source-timed VP9 WebM at display-oriented source
-dimensions (plus an optional decoupled lossless animated WebP alpha sidecar stored under its own
+output, and emits a deterministic full-timeline source-timed VP9 WebM at the fitted working dimensions or display-oriented source
+dimensions for export (plus an optional decoupled lossless animated WebP alpha sidecar stored under its own
 `alphaContentHash`) beneath `.noveltea/build/prepared-media/<contentHash>/`. Motion trims,
 `frameSampling` (`source`, rational `target-fps`, or `retain-percent`), and aspect-preserving
 logical canvas fitting are applied at runtime against the shared `samples[]` timeline without

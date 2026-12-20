@@ -88,7 +88,7 @@ samples the texture through the existing raster quad/Engine2D Material path. Sou
 do not change occurrence placement.
 
 For a video motion, runtime-artifact preparation invokes the pinned private FFmpeg tool while keeping
-the creator Video Asset intact. Preparation encodes each referenced Video Asset (and admitted
+the creator Video Asset intact. Delivery preparation encodes each referenced Video Asset (and admitted
 localized variant) once at display-oriented source dimensions over its full source timeline,
 emitting a muted VP9/WebM stream (plus an optional decoupled lossless animated WebP alpha sidecar
 under its own `alphaContentHash`) with private prepared-media metadata in `videos[]`. Native and
@@ -159,6 +159,26 @@ for epoch ownership and reconstruction, and
 [preview communication](../editor/preview/ENGINE_PREVIEW_COMMUNICATION.md#editor-managed-authoring-previews)
 for focused publication (the focused-document section describes the owning transport).
 
+## Editor video preparation
+
+Import decodes a single frame with the host FFmpeg tool for display dimensions, a duration hint
+and a 160 × 90 thumbnail. After publication, the main process queues every imported Video Asset,
+including unused clips. The Project Explorer and Asset Inspector show readiness or a failure.
+A failure leaves the source and record available for inspection and replacement. A project open
+does not queue a full rebuild. Opening a video, focusing or hovering its row, or editing its
+Animation requests priority. One additional interactive job can overtake a running batch job.
+The native preparation lock protects publication when focused preview or Play requests the same
+picture. The verified sample timeline replaces the duration hint when preparation finishes.
+
+**Settings → Workspace → Working video height** controls the local 16:9 bounding box, initially
+1280 × 720. Working pictures fit without enlargement. The source limit is 512 MiB. Each prepared
+stream is limited to 128 MiB, with a maximum dimension of 8192 pixels. Working preparation uses
+single-threaded software VP9, CRF 32, realtime speed 5 and at most 30 frames between keyframes.
+The same fit applies to lossless alpha. A compatible WebM bypasses encoding only after color,
+orientation, timing, keyframe and native packet checks, including a single video track without
+audio. Import, focused preview and Play share the working cache. Delivery uses a distinct recipe.
+Changing the working ceiling leaves delivery settings and the source untouched.
+
 ## Editor behavior and known gaps
 
 The source-timed VP9 preparation path is in use for both current runtime targets. Native decoding
@@ -169,10 +189,10 @@ nearest-timestamp mapping duplicates samples. Range clipping retains the sample 
 range start and shifts subsequent timestamps to that boundary inside FFmpeg's filtergraph;
 packaged WebM decoding is re-checked for authoritative timestamps and a zero-origin first frame.
 Retain % can keep only the first frame for very short clips, holding it to the full source endpoint.
-The pinned FFmpeg r2 build provides `zscale` and `tonemap` for tagged BT.2020
+The pinned FFmpeg r3 build provides `zscale` and `tonemap` for tagged BT.2020
 PQ/HLG sources. Incomplete or unsupported HDR color metadata is rejected rather
 than silently retagged as BT.709; ordinary tagged SDR still uses FFmpeg's
-colorspace conversion. The same canonical output serves native, Web, and focused preview.
+colorspace conversion. Native and Web use the same prepared representation for a given recipe.
 
 Animation records open a specialized timeline editor with motion selection, absolute-time markers,
 frame-duration editing, scrub/play/pause/restart, and sprite frame stepping. Video motions use their

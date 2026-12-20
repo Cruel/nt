@@ -1,3 +1,5 @@
+import { selectPendingInput, usePendingInputStore } from '@/workbench/pending-input-store';
+import { useVideoPreparation } from '@/video/useVideoPreparation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { useWorkbenchEditorTabState } from '@/workbench/workbench-tab-state';
@@ -30,6 +32,7 @@ import { isAuthoringProjectView } from '../../../shared/project-schema/authoring
 import type { VideoFrameSampling } from '../../../shared/prepared-media-contracts';
 import { targetFpsDuplicatesSource } from '../../../shared/video-fps-duplicates';
 import {
+  NATIVE_VIDEO_MAX_DIMENSION,
   NATIVE_VIDEO_MIN_TESTED_NVDEC_DIMENSION,
   videoCanvasNotice,
 } from '../../../shared/native-video-playback-limits';
@@ -95,7 +98,19 @@ export function AnimationEditor({ tab }: WorkbenchEditorProps) {
     canvas: { width: width.value, height: height.value },
   };
   const hasVideoMotion = data?.motions.some((entry) => entry.kind === 'video') ?? false;
-  const canvasNotice = hasVideoMotion && data ? videoCanvasNotice(data.canvas) : null;
+  const exceedsLimit = usePendingInputStore((state) =>
+    ['width', 'height'].some(
+      (axis) =>
+        Number(
+          selectPendingInput(state, saveUnitId, `/animations/${id}/data/canvas/${axis}`)?.value,
+        ) > NATIVE_VIDEO_MAX_DIMENSION,
+    ),
+  );
+  const canvasNotice = hasVideoMotion
+    ? exceedsLimit
+      ? 'native-limit'
+      : videoCanvasNotice(data.canvas)
+    : null;
   const [newFrameAsset, setNewFrameAsset] = useState<string | null>(null);
   const [newFrameDuration, setNewFrameDuration] = useState(100);
   const imageIds = project
@@ -124,11 +139,21 @@ export function AnimationEditor({ tab }: WorkbenchEditorProps) {
     null,
   );
   const videoUrl = motion?.kind === 'video' ? urls[motion.video.$ref.id] : null;
+  const videoAssetId = motion?.kind === 'video' ? motion.video.$ref.id : undefined;
+  const { status: videoStatus } = useVideoPreparation(
+    session,
+    videoAssetId,
+    !!videoAssetId,
+    true,
+    videoAssetId ? project?.assets[videoAssetId]?.data.contentHash : undefined,
+  );
   const timelineMotion = useMemo(() => {
+    if (motion?.kind === 'video' && !motion.sourceRange && videoStatus?.endpointMs)
+      return { ...motion, sourceRange: { startMs: 0, endMs: videoStatus.endpointMs } };
     if (motion?.kind !== 'video' || motion.sourceRange || videoMetadata?.url !== videoUrl)
       return motion;
     return { ...motion, sourceRange: { startMs: 0, endMs: videoMetadata.durationMs } };
-  }, [motion, videoMetadata, videoUrl]);
+  }, [motion, videoMetadata, videoUrl, videoStatus?.endpointMs]);
   const duration = timelineMotion ? animationDuration(timelineMotion) : 0;
   const start = timelineMotion ? animationMarkerTime(timelineMotion, rangeStart) : null;
   const end = timelineMotion ? animationMarkerTime(timelineMotion, rangeEnd) : null;
@@ -352,7 +377,7 @@ export function AnimationEditor({ tab }: WorkbenchEditorProps) {
               value={data.canvas[axis]}
               mode="integer"
               min={1}
-              max={10000}
+              max={NATIVE_VIDEO_MAX_DIMENSION}
             />
           </div>
         ))}

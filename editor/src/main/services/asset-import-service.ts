@@ -5,7 +5,10 @@ import { dialog, type BrowserWindow } from 'electron';
 import sharp from 'sharp';
 import { importAnimationFiles } from './animation-import-service';
 import { validateImportedFont } from './font-import-validation-service';
-import { validateImportedAudioVideo } from './media-import-validation-service';
+import {
+  rememberVideoPreview,
+  validateImportedAudioVideo,
+} from './media-import-validation-service';
 import type {
   AssetImportOptions,
   AssetImportResponse,
@@ -111,6 +114,8 @@ async function copyAssetIntoProject(
   if (!sourceStat.isFile()) throw new Error('Asset import source is not a file.');
   const extension = path.extname(sourceAbsolute).toLowerCase();
   const kind = inferAssetKindFromExtension(extension);
+  if (kind === 'video' && sourceStat.size > 512 * 1024 * 1024)
+    throw new Error('Video source exceeds the 512 MiB admission limit.');
   if (
     kind === 'model' ||
     (replacement && inferAssetKindFromExtension(replacement.path) === 'model')
@@ -143,7 +148,10 @@ async function copyAssetIntoProject(
   }
   // Validate before the write transaction: a header-plausible but undecodable file
   // must not become a registered runtime Asset through the file picker either.
-  if (kind === 'audio' || kind === 'video') await validateImportedAudioVideo(sourceAbsolute, kind);
+  const preview =
+    kind === 'audio' || kind === 'video'
+      ? await validateImportedAudioVideo(sourceAbsolute, kind)
+      : undefined;
   if (kind === 'font') await validateImportedFont(sourceAbsolute, extension);
   const bytes = await fs.readFile(sourceAbsolute);
   const imageMetadata =
@@ -177,6 +185,7 @@ async function copyAssetIntoProject(
     contentHash,
     importedAt: new Date().toISOString(),
   };
+  if (preview) rememberVideoPreview(common.contentHash, preview);
   if (kind !== 'image') return { ...common, kind, imageMetadata: null };
   if (!imageMetadata) throw new Error('Image metadata is unavailable.');
   return { ...common, kind, imageMetadata };

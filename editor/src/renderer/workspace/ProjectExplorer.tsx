@@ -1,3 +1,4 @@
+import { useVideoPreparation } from '@/video/useVideoPreparation';
 import { useCommandStore } from '@/commands/command-store';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { projectEdits } from '@/commands/project-editing';
@@ -1307,6 +1308,19 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
   onHoverDetails: (state: HoverDetailsState | null) => void;
   getHoverDetailsX: () => number | null;
 }) {
+  const { t } = useTranslation('workspace');
+  const sessionId = useProjectStore((state) => state.projectSessionId);
+  const isVideo =
+    node.collection === 'assets' &&
+    !!node.entityId &&
+    project?.assets[node.entityId]?.data.kind === 'video';
+  const preparation = useVideoPreparation(
+    sessionId,
+    node.entityId,
+    !!isVideo,
+    false,
+    isVideo && node.entityId ? project?.assets[node.entityId]?.data.contentHash : undefined,
+  );
   const selectedId = useWorkspaceStore((state) => state.selectedAssetId);
   const setSelectedId = useWorkspaceStore((state) => state.setSelectedAssetId);
   const expandedNodeIds = useProjectExplorerStore((state) => state.expandedNodeIds);
@@ -1441,7 +1455,11 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
         className={`group flex h-7 w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1 text-left text-sm transition-colors hover:bg-accent ${cursorClass} ${selected ? 'bg-accent text-accent-foreground' : ''} ${inertClass} ${dimClass}`}
         style={{ paddingLeft: `${8 + depth * 14}px` }}
         onClick={openNode}
+        onFocus={() => {
+          if (isVideo) preparation.request();
+        }}
         onMouseEnter={(event) => {
+          if (isVideo) preparation.request();
           if (!project) return;
           const rect = event.currentTarget.getBoundingClientRect();
           onHoverDetails({ node, x: getHoverDetailsX() ?? rect.right, y: rect.top });
@@ -1481,6 +1499,14 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
           />
         ) : null}
         <span className={`truncate ${diagnosticClass}`}>{node.label}</span>
+        {isVideo && preparation.status ? (
+          <span
+            className="ml-1 shrink-0 text-[10px] text-muted-foreground"
+            title={preparation.status.message}
+          >
+            {t(`videoPreparation.${preparation.status.state}`)}
+          </span>
+        ) : null}
         {recordMetadata.tags.length ? (
           <Badge variant="outline" className="ml-1 h-4 px-1 text-[9px]">
             {recordMetadata.tags.length}

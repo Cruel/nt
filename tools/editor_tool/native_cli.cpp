@@ -21,6 +21,7 @@
 #include "native_focused_preview_preparation.hpp"
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_media_cache.hpp"
+#include "native_runtime_media.hpp"
 #include "native_runtime_physical.hpp"
 #include "tooling_native_c.h"
 #include "tooling_native.hpp"
@@ -4372,6 +4373,19 @@ int run_editor_native_operation(std::string_view operation)
         if (compiled.response_json.size() > 16 * 1024 * 1024)
             throw std::runtime_error("Shader compilation response exceeds 16 MiB.");
         std::cout << compiled.response_json;
+        return std::cout ? 0 : 1;
+    }
+    if (operation == "prepare-import-video") {
+        const auto input = noveltea::core::json_access::parse(request).value();
+        const auto root =
+            noveltea::cli::native_path_from_utf8(input.at("projectRoot").as<std::string>());
+        const auto result = noveltea::cli::prepare_import_video(
+            root, input.at("sourcePath").as<std::string>(), input.at("revision").as<std::string>(),
+            noveltea::cli::resolve_prepared_media_cache_budget_bytes(), root,
+            noveltea::cli::resolve_working_video_height());
+        std::cout << noveltea::core::json_access::dump(
+            jsoncons::json::object({{"sampleTimesMs", result.at("sampleTimesMs")},
+                                    {"endpointMs", result.at("endpointMs")}}));
         return std::cout ? 0 : 1;
     }
     if (operation == "prepare-focused-working") {

@@ -550,7 +550,9 @@
       "success": "Cache de vídeo limpo.",
       "successProtected": "Cache de vídeo limpo. {{count}} item(ns) ativo(s) permanecem protegidos até o término da prévia ou exportação.",
       "title": "Cache de preparação de vídeo",
-      "usage": "{{used}} de {{budget}} usados ({{entries}} em cache)"
+      "usage": "{{used}} de {{budget}} usados ({{entries}} em cache)",
+      "workingHeightLabel": "Altura do vídeo de trabalho",
+      "workingHeightDescription": "Altura máxima para vídeos preparados localmente."
     },
     "changeDefaultProjectDirectory": "Alterar…",
     "defaultProjectDirectory": "Diretório padrão de projetos",
