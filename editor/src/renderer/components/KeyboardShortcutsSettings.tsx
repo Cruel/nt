@@ -10,12 +10,10 @@ import {
   useHeldKeys,
   useHotkeyRecorder,
 } from '@tanstack/react-hotkeys';
-import { AlertTriangle, Info, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, Info, Lock, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -25,6 +23,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { SearchInput } from '@/components/ui/search-input';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
 import {
@@ -341,14 +340,26 @@ export function KeyboardShortcutsSettings({ visible = true }: { visible?: boolea
     setResetAllDialogOpen(false);
   }
 
+  function clearRowTransientState(id: EditorHotkeyId) {
+    if (recordingIdRef.current === id) cancelActiveRecording();
+    setPendingConflict((current) => (current?.targetId === id ? null : current));
+    setFlyOverlapNoticeId((current) => (current === id ? null : current));
+  }
+
   return (
     <section data-workbench-anchor="settings.shortcuts" className="grid min-w-0 gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">{t('settings:shortcuts.description')}</p>
+      <div className="flex items-center gap-2">
+        <SearchInput
+          className="min-w-0 flex-1"
+          value={searchQuery}
+          onValueChange={setSearchQuery}
+          placeholder={t('settings:shortcuts.searchPlaceholder')}
+          aria-label={t('settings:shortcuts.searchAriaLabel')}
+          clearAriaLabel={t('settings:shortcuts.clearSearch')}
+        />
         <Button
           type="button"
           variant="outline"
-          size="sm"
           disabled={!hasCustomOverrides}
           onClick={() => setResetAllDialogOpen(true)}
         >
@@ -357,82 +368,121 @@ export function KeyboardShortcutsSettings({ visible = true }: { visible?: boolea
         </Button>
       </div>
 
-      <SearchInput
-        value={searchQuery}
-        onValueChange={setSearchQuery}
-        placeholder={t('settings:shortcuts.searchPlaceholder')}
-        aria-label={t('settings:shortcuts.searchAriaLabel')}
-        clearAriaLabel={t('settings:shortcuts.clearSearch')}
-      />
-
       {groupedCommands.length === 0 ? (
         <p className="rounded-md border border-dashed px-4 py-8 text-center text-xs text-muted-foreground">
           {t('settings:shortcuts.noMatches')}
         </p>
       ) : (
-        <div className="grid gap-4">
-          {groupedCommands.map(({ category, categoryLabel, commands }) => (
-            <Card key={category} size="sm">
-              <CardHeader className="gap-0">
-                <CardTitle>{categoryLabel}</CardTitle>
-              </CardHeader>
-              <CardContent className="grid divide-y">
-                {commands.map((id) => {
-                  const meta = EDITOR_HOTKEY_METADATA[id];
-                  const commandLabel = t(`settings:${meta.labelKey}`);
-                  const commandDescription = t(`settings:${meta.descriptionKey}`);
-                  const effectiveChords = resolveEffectiveEditorHotkeys(
-                    id,
-                    hotkeyOverrides,
-                    platform,
-                  );
-                  const primaryChord = effectiveChords[0] ?? null;
-                  const isModified = Object.hasOwn(hotkeyOverrides, id);
-                  const isRecordingThis = recordingId === id;
-                  const rowValidationError =
-                    validationError?.commandId === id ? validationError.message : null;
-                  const rowConflict = pendingConflict?.targetId === id ? pendingConflict : null;
-                  const showFlyOverlapNote =
-                    meta.scope === 'viewport-edit' &&
-                    primaryChord !== null &&
-                    (flyOverlapNoticeId === id ||
-                      (isModified &&
-                        validateEditorHotkeyBinding(id, primaryChord, platform).notes.includes(
-                          'viewport-fly-overlap',
-                        )));
+        <TooltipProvider delay={500}>
+          <div className="grid gap-5">
+            {groupedCommands.map(({ category, categoryLabel, commands }) => (
+              <div key={category} className="grid gap-1">
+                <h3
+                  data-slot="shortcut-category-title"
+                  className="px-2 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
+                >
+                  {categoryLabel}
+                </h3>
+                <div className="grid divide-y divide-border/60">
+                  {commands.map((id) => {
+                    const meta = EDITOR_HOTKEY_METADATA[id];
+                    const commandLabel = t(`settings:${meta.labelKey}`);
+                    const commandDescription = t(`settings:${meta.descriptionKey}`);
+                    const effectiveChords = resolveEffectiveEditorHotkeys(
+                      id,
+                      hotkeyOverrides,
+                      platform,
+                    );
+                    const primaryChord = effectiveChords[0] ?? null;
+                    const isModified = Object.hasOwn(hotkeyOverrides, id);
+                    const isRecordingThis = recordingId === id;
+                    const rowValidationError =
+                      validationError?.commandId === id ? validationError.message : null;
+                    const rowConflict = pendingConflict?.targetId === id ? pendingConflict : null;
+                    const showFlyOverlapNote =
+                      meta.scope === 'viewport-edit' &&
+                      primaryChord !== null &&
+                      (flyOverlapNoticeId === id ||
+                        (isModified &&
+                          validateEditorHotkeyBinding(id, primaryChord, platform).notes.includes(
+                            'viewport-fly-overlap',
+                          )));
+                    const canUnbind = meta.rebindable && effectiveChords.length > 0;
+                    const canReset = meta.rebindable && isModified;
 
-                  return (
-                    <div
-                      key={id}
-                      ref={isRecordingThis ? activeRecorderRowRef : undefined}
-                      data-workbench-anchor={`settings.shortcuts.${id}`}
-                      tabIndex={-1}
-                      className="grid gap-2 py-3 first:pt-0 last:pb-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-medium">{commandLabel}</span>
-                            {meta.scope !== 'global' ? (
-                              <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                                {t(`settings:shortcuts.scopes.${meta.scope}`)}
-                              </Badge>
-                            ) : null}
+                    return (
+                      <div
+                        key={id}
+                        ref={isRecordingThis ? activeRecorderRowRef : undefined}
+                        data-workbench-anchor={`settings.shortcuts.${id}`}
+                        tabIndex={-1}
+                        className="group/row focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <div className="flex h-8 items-center gap-2 rounded-sm px-2 group-hover/row:bg-muted/40">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <Tooltip>
+                              <TooltipTrigger render={<span className="truncate text-xs" />}>
+                                {commandLabel}
+                              </TooltipTrigger>
+                              <TooltipContent side="top" align="start">
+                                {commandDescription}
+                              </TooltipContent>
+                            </Tooltip>
                             {isModified ? (
-                              <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                                {t('settings:shortcuts.badges.modified')}
-                              </Badge>
+                              <span
+                                className="size-1.5 shrink-0 rounded-full bg-primary"
+                                title={t('settings:shortcuts.badges.modified')}
+                              >
+                                <span className="sr-only">
+                                  {t('settings:shortcuts.badges.modified')}
+                                </span>
+                              </span>
                             ) : null}
                             {!meta.rebindable ? (
-                              <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                                {t('settings:shortcuts.badges.nonRebindable')}
-                              </Badge>
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <span className="inline-flex shrink-0 text-muted-foreground" />
+                                  }
+                                >
+                                  <Lock className="size-3" aria-hidden />
+                                  <span className="sr-only">
+                                    {t('settings:shortcuts.badges.nonRebindable')}
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent side="top">
+                                  {t('settings:shortcuts.validation.not-rebindable')}
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : null}
+                            {showFlyOverlapNote ? (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <span className="inline-flex shrink-0 text-muted-foreground" />
+                                  }
+                                >
+                                  <Info className="size-3" aria-hidden />
+                                  <span className="sr-only">
+                                    {t('settings:shortcuts.notes.viewportFlyOverlap')}
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent side="top">
+                                  {t('settings:shortcuts.notes.viewportFlyOverlap')}
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : null}
+                            {rowValidationError ? (
+                              <span
+                                role="alert"
+                                title={rowValidationError}
+                                className="ml-auto truncate text-[11px] text-destructive"
+                              >
+                                {rowValidationError}
+                              </span>
                             ) : null}
                           </div>
-                          <p className="text-xs text-muted-foreground">{commandDescription}</p>
-                        </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
                           <Button
                             type="button"
                             size="sm"
@@ -443,99 +493,77 @@ export function KeyboardShortcutsSettings({ visible = true }: { visible?: boolea
                             })}
                             aria-pressed={isRecordingThis}
                             onClick={() => startRecordingFor(id)}
-                            className="min-w-28 justify-center font-mono text-[11px]"
+                            className="w-36 justify-center font-mono text-[11px]"
                           >
-                            {isRecordingThis ? (
-                              heldModifierLabel ? (
-                                t('settings:shortcuts.recording.held', { keys: heldModifierLabel })
+                            <span className="truncate">
+                              {isRecordingThis ? (
+                                heldModifierLabel ? (
+                                  t('settings:shortcuts.recording.held', {
+                                    keys: heldModifierLabel,
+                                  })
+                                ) : (
+                                  t('settings:shortcuts.recording.prompt')
+                                )
+                              ) : primaryChord ? (
+                                <kbd className="font-mono">{formatForDisplay(primaryChord)}</kbd>
                               ) : (
-                                t('settings:shortcuts.recording.prompt')
-                              )
-                            ) : primaryChord ? (
-                              <kbd className="font-mono">{formatForDisplay(primaryChord)}</kbd>
-                            ) : (
-                              <span className="font-sans text-muted-foreground">
-                                {t('settings:shortcuts.badges.unbound')}
-                              </span>
-                            )}
+                                <span className="font-sans text-muted-foreground">
+                                  {t('settings:shortcuts.badges.unbound')}
+                                </span>
+                              )}
+                            </span>
                           </Button>
 
-                          {meta.rebindable ? (
-                            <>
+                          {/* Space stays reserved so binding buttons align across rows. */}
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+                            {canUnbind ? (
                               <Button
                                 type="button"
                                 size="icon-sm"
                                 variant="ghost"
-                                disabled={effectiveChords.length === 0}
                                 aria-label={t('settings:shortcuts.actions.unbindCommand', {
                                   command: commandLabel,
                                 })}
                                 title={t('settings:shortcuts.actions.unbind')}
                                 onClick={() => {
-                                  if (isRecordingThis) cancelActiveRecording();
-                                  setPendingConflict((current) =>
-                                    current?.targetId === id ? null : current,
-                                  );
-                                  setFlyOverlapNoticeId((current) =>
-                                    current === id ? null : current,
-                                  );
+                                  clearRowTransientState(id);
                                   setHotkeyOverride(id, null);
                                 }}
                               >
-                                <X className="size-3.5" />
+                                <X />
                               </Button>
-
+                            ) : (
+                              <span className="size-6" aria-hidden />
+                            )}
+                            {canReset ? (
                               <Button
                                 type="button"
                                 size="icon-sm"
                                 variant="ghost"
-                                disabled={!isModified}
                                 aria-label={t('settings:shortcuts.actions.resetCommand', {
                                   command: commandLabel,
                                 })}
                                 title={t('settings:shortcuts.actions.reset')}
                                 onClick={() => {
-                                  if (isRecordingThis) cancelActiveRecording();
-                                  setPendingConflict((current) =>
-                                    current?.targetId === id ? null : current,
-                                  );
-                                  setFlyOverlapNoticeId((current) =>
-                                    current === id ? null : current,
-                                  );
+                                  clearRowTransientState(id);
                                   resetHotkeyOverride(id);
                                 }}
                               >
-                                <RotateCcw className="size-3.5" />
+                                <RotateCcw />
                               </Button>
-                            </>
-                          ) : null}
+                            ) : (
+                              <span className="size-6" aria-hidden />
+                            )}
+                          </div>
                         </div>
-                      </div>
 
-                      {isRecordingThis ? (
-                        <p className="text-[11px] text-muted-foreground">
-                          {t('settings:shortcuts.recording.hint')}
-                        </p>
-                      ) : null}
-
-                      {rowValidationError ? (
-                        <p
-                          role="alert"
-                          className="flex items-center gap-1.5 text-[11px] text-destructive"
-                        >
-                          <AlertTriangle className="size-3.5 shrink-0" />
-                          <span>{rowValidationError}</span>
-                        </p>
-                      ) : null}
-
-                      {rowConflict ? (
-                        <div
-                          role="alert"
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs"
-                        >
-                          <div className="flex items-center gap-1.5 text-foreground">
+                        {rowConflict ? (
+                          <div
+                            role="alert"
+                            className="mx-2 mb-1.5 flex items-center gap-2 rounded-sm bg-destructive/10 px-2 py-1 text-[11px]"
+                          >
                             <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
-                            <span>
+                            <span className="min-w-0 flex-1 truncate">
                               {t('settings:shortcuts.conflict.message', {
                                 shortcut: formatForDisplay(rowConflict.chord),
                                 commands: rowConflict.conflictingIds
@@ -545,36 +573,27 @@ export function KeyboardShortcutsSettings({ visible = true }: { visible?: boolea
                                   .join(', '),
                               })}
                             </span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
                             <Button
                               type="button"
-                              size="sm"
-                              variant="outline"
+                              size="xs"
+                              variant="ghost"
                               onClick={() => setPendingConflict(null)}
                             >
                               {t('settings:shortcuts.actions.cancel')}
                             </Button>
-                            <Button type="button" size="sm" onClick={resolveConflictAndAssign}>
+                            <Button type="button" size="xs" onClick={resolveConflictAndAssign}>
                               {t('settings:shortcuts.actions.assignAndUnbind')}
                             </Button>
                           </div>
-                        </div>
-                      ) : null}
-
-                      {showFlyOverlapNote ? (
-                        <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <Info className="size-3.5 shrink-0" />
-                          <span>{t('settings:shortcuts.notes.viewportFlyOverlap')}</span>
-                        </p>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </TooltipProvider>
       )}
 
       <Dialog open={resetAllDialogOpen} onOpenChange={setResetAllDialogOpen}>

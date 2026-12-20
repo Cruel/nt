@@ -208,7 +208,13 @@ and `Space` pan precedence.
   localized label, description, category, command ID, or formatted binding),
   interactive single-chord recording via `useHotkeyRecorder` with live held
   modifier feedback, unbind (`Backspace`/`Delete` or row button), per-command
-  Reset, and section-level **Reset all shortcuts** confirmation.
+  Reset, and section-level **Reset all shortcuts** confirmation. Rows stay
+  single-line and fixed-height (including while recording): command
+  descriptions and the Fly-key note are tooltips, scope is implied by the
+  category heading rather than per-row badges, and unbind/reset actions appear
+  only on row hover or keyboard focus. Shifted symbols follow TanStack's
+  recorder contract: Ctrl+Shift+`[` on a US layout records `Mod+{` because the
+  symbol already implies Shift, and matching accepts the implicit Shift.
 - **Validation and scope-aware conflicts:**
   `validateEditorHotkeyBinding` rejects bare modifiers, whitespace, invalid
   chords, non-rebindable `viewport.cancel`, and unmodified non-function keys in

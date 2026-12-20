@@ -45,46 +45,57 @@ describe('KeyboardShortcutsSettings', () => {
     vi.mocked(window.noveltea.setHotkeyRecording).mockClear();
   });
 
-  it('lists all registered commands under localized categories with scope, unbound, fixed, and modified indicators', () => {
+  it('lists all registered commands under localized categories with unbound, fixed, and modified indicators but no per-row scope badges', () => {
     usePreferencesStore.getState().setHotkeyOverride('file.save', 'Mod+K');
     renderShortcuts({ platform: 'linux' });
 
-    const categoryTitles = Array.from(document.querySelectorAll('[data-slot="card-title"]')).map(
-      (element) => element.textContent,
-    );
+    const categoryTitles = Array.from(
+      document.querySelectorAll('[data-slot="shortcut-category-title"]'),
+    ).map((element) => element.textContent);
     expect(categoryTitles).toEqual(['File', 'Edit', 'View & Workbench', 'Window', 'Viewport Edit']);
 
     for (const id of EDITOR_HOTKEY_IDS) {
       expect(getCommandRow(id)).toBeInTheDocument();
     }
 
-    // Global command has no scope badge, shows Modified badge when customized
+    // Customized command exposes a Modified indicator; descriptions stay out of the row
     const saveRow = within(getCommandRow('file.save'));
     expect(saveRow.getByText('Save')).toBeInTheDocument();
-    expect(saveRow.queryByText('Global')).not.toBeInTheDocument();
     expect(saveRow.getByText('Modified')).toBeInTheDocument();
     expect(saveRow.getByText('Ctrl+K')).toBeInTheDocument();
+    expect(saveRow.queryByText('Save the active editor or document.')).not.toBeInTheDocument();
 
     // Unbound-by-default command displays explicit Unbound state
     const saveAllRow = within(getCommandRow('file.saveAll'));
     expect(saveAllRow.getByText('Save All')).toBeInTheDocument();
     expect(saveAllRow.getByText('Unbound')).toBeInTheDocument();
 
-    // Non-global commands display scope badges
-    expect(within(getCommandRow('edit.undo')).getByText('Workbench')).toBeInTheDocument();
+    // Scope already follows from the category heading, so rows do not repeat it
+    expect(within(getCommandRow('edit.undo')).queryByText('Workbench')).not.toBeInTheDocument();
     expect(
-      within(getCommandRow('window.toggleFullscreen')).getByText('Window'),
-    ).toBeInTheDocument();
-    expect(
-      within(getCommandRow('viewport.toggleCameraPreview')).getByText('Viewport Edit'),
-    ).toBeInTheDocument();
+      within(getCommandRow('viewport.toggleCameraPreview')).queryByText('Viewport Edit'),
+    ).not.toBeInTheDocument();
 
-    // Non-rebindable viewport.cancel is fixed and disabled
+    // Non-rebindable viewport.cancel is fixed and disabled, without unbind/reset actions
     const cancelRow = within(getCommandRow('viewport.cancel'));
     expect(cancelRow.getByText('Fixed')).toBeInTheDocument();
     expect(
       cancelRow.getByRole('button', { name: 'Record shortcut for Cancel / Clear Selection' }),
     ).toBeDisabled();
+    expect(cancelRow.queryByRole('button', { name: /^Unbind / })).not.toBeInTheDocument();
+  });
+
+  it('offers per-row unbind and reset actions only when they apply', () => {
+    usePreferencesStore.getState().setHotkeyOverride('file.save', 'Mod+K');
+    renderShortcuts({ platform: 'linux' });
+
+    const saveRow = within(getCommandRow('file.save'));
+    expect(saveRow.getByRole('button', { name: 'Unbind Save' })).toBeInTheDocument();
+    expect(saveRow.getByRole('button', { name: 'Reset Save' })).toBeInTheDocument();
+
+    const saveAllRow = within(getCommandRow('file.saveAll'));
+    expect(saveAllRow.queryByRole('button', { name: 'Unbind Save All' })).not.toBeInTheDocument();
+    expect(saveAllRow.queryByRole('button', { name: 'Reset Save All' })).not.toBeInTheDocument();
   });
 
   it('filters commands by localized label, description, category, semantic ID, and formatted binding', () => {
@@ -269,7 +280,7 @@ describe('KeyboardShortcutsSettings', () => {
     expect(usePreferencesStore.getState().hotkeys['viewport.frame']).toBe('A');
     expect(
       frameRow.getByText(
-        'Note: While holding right-mouse in a 3D viewport, W/A/S/D/Q/E control Fly movement before viewport shortcuts.',
+        'While holding right-mouse in a 3D viewport, W/A/S/D/Q/E control Fly movement before viewport shortcuts.',
       ),
     ).toBeInTheDocument();
   });

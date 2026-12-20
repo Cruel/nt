@@ -315,7 +315,6 @@
   },
   "shortcuts": {
     "title": "Keyboard Shortcuts",
-    "description": "Search and customize editor shortcuts. Changes are saved to your personal editor preferences.",
     "searchPlaceholder": "Search by command, description, category, ID, or shortcut…",
     "searchAriaLabel": "Search keyboard shortcuts",
     "clearSearch": "Clear shortcut search",
@@ -331,12 +330,6 @@
       "unbound": "Unbound",
       "nonRebindable": "Fixed"
     },
-    "scopes": {
-      "global": "Global",
-      "workbench": "Workbench",
-      "window": "Window",
-      "viewport-edit": "Viewport Edit"
-    },
     "actions": {
       "record": "Record shortcut for {{command}}",
       "unbind": "Unbind",
@@ -348,8 +341,7 @@
     },
     "recording": {
       "prompt": "Press shortcut…",
-      "held": "{{keys}} + …",
-      "hint": "Press a key combination, Backspace to unbind, or Escape to cancel."
+      "held": "{{keys}} + …"
     },
     "validation": {
       "not-rebindable": "This shortcut cannot be rebound.",
@@ -362,7 +354,7 @@
       "missing-code": "That key press could not be identified."
     },
     "notes": {
-      "viewportFlyOverlap": "Note: While holding right-mouse in a 3D viewport, W/A/S/D/Q/E control Fly movement before viewport shortcuts."
+      "viewportFlyOverlap": "While holding right-mouse in a 3D viewport, W/A/S/D/Q/E control Fly movement before viewport shortcuts."
     },
     "conflict": {
       "message": "{{shortcut}} is already assigned to {{commands}}."

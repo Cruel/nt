@@ -315,7 +315,6 @@
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
-    "description": "Pesquise e personalize os atalhos do editor. As alterações são salvas nas suas preferências pessoais do editor.",
     "searchPlaceholder": "Pesquisar por comando, descrição, categoria, ID ou atalho…",
     "searchAriaLabel": "Pesquisar atalhos de teclado",
     "clearSearch": "Limpar pesquisa de atalhos",
@@ -331,12 +330,6 @@
       "unbound": "Sem atalho",
       "nonRebindable": "Fixo"
     },
-    "scopes": {
-      "global": "Global",
-      "workbench": "Bancada",
-      "window": "Janela",
-      "viewport-edit": "Edição de viewport"
-    },
     "actions": {
       "record": "Gravar atalho para {{command}}",
       "unbind": "Remover",
@@ -348,8 +341,7 @@
     },
     "recording": {
       "prompt": "Pressione um atalho…",
-      "held": "{{keys}} + …",
-      "hint": "Pressione uma combinação de teclas, Backspace para remover ou Escape para cancelar."
+      "held": "{{keys}} + …"
     },
     "validation": {
       "not-rebindable": "Este atalho não pode ser alterado.",
@@ -362,7 +354,7 @@
       "missing-code": "Não foi possível identificar essa tecla pressionada."
     },
     "notes": {
-      "viewportFlyOverlap": "Observação: ao manter o botão direito pressionado em uma viewport 3D, W/A/S/D/Q/E controlam o movimento Fly antes dos atalhos da viewport."
+      "viewportFlyOverlap": "Ao manter o botão direito pressionado em uma viewport 3D, W/A/S/D/Q/E controlam o movimento Fly antes dos atalhos da viewport."
     },
     "conflict": {
       "message": "{{shortcut}} já está atribuído a {{commands}}."
