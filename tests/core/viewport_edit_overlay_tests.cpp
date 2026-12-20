@@ -3389,3 +3389,106 @@ TEST_CASE("Perspective workspace wheel dolly uses signed view depth for an off-a
     CHECK(camera.world[12] == 0);
     CHECK(camera.world[13] == 0);
 }
+
+TEST_CASE("World3D workspace orbit scales isotropically across widescreen viewports",
+          "[viewport-edit]")
+{
+    constexpr float to_rad = std::numbers::pi_v<float> / 180.0f;
+    const Rect viewport{0, 0, 960, 540};
+    auto world = identity_matrix;
+    world[14] = 5;
+
+    // Dragging horizontally by 1/4 of the viewport width (240px on a 960px major span)
+    // rotates yaw by 30 degrees (120 * 240/960).
+    StageViewOverride yaw_camera{Orthographic3D{.vertical_size = 2.25f}, world};
+    REQUIRE(navigate_workspace(yaw_camera, viewport, WorkspaceCameraAction::Orbit, {.25f, 0, 0},
+                               Vec3{0, 0, 0}));
+    const auto yaw_eye = transform_point(yaw_camera.world, {});
+    CHECK(yaw_eye.x == Approx(-5.0f * std::sin(30.0f * to_rad)).margin(1e-3f));
+    CHECK(yaw_eye.y == Approx(0.0f).margin(1e-4f));
+    CHECK(yaw_eye.z == Approx(5.0f * std::cos(30.0f * to_rad)).margin(1e-3f));
+
+    // Dragging vertically by the same 240px (240/540 of height) rotates pitch by the same
+    // 30 degrees rather than being amplified by the viewport aspect ratio.
+    StageViewOverride pitch_camera{Orthographic3D{.vertical_size = 2.25f}, world};
+    REQUIRE(navigate_workspace(pitch_camera, viewport, WorkspaceCameraAction::Orbit,
+                               {0, 240.0f / 540.0f, 0}, Vec3{0, 0, 0}));
+    const auto pitch_eye = transform_point(pitch_camera.world, {});
+    CHECK(pitch_eye.x == Approx(0.0f).margin(1e-4f));
+    CHECK(pitch_eye.y == Approx(5.0f * std::sin(30.0f * to_rad)).margin(1e-3f));
+    CHECK(pitch_eye.z == Approx(5.0f * std::cos(30.0f * to_rad)).margin(1e-3f));
+}
+
+TEST_CASE("World3D default orbit center prefers rendered draws and excludes the active camera",
+          "[viewport-edit]")
+{
+    using noveltea::editor_preview::world_selection_center;
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("humanoid-orbit");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0.85f, 5};
+    camera.attachments.emplace_back(Camera{Orthographic3D{.vertical_size = 2.25f}});
+
+    StageNode light{.id = id<StageNodeId>("key")};
+    light.transform.position = {20, 30, 40};
+
+    StageNode left{.id = id<StageNodeId>("left")};
+    left.transform.position = {-0.9f, 0.8f, 0};
+    left.attachments.emplace_back(
+        Mesh{.primitive = MeshPrimitive::Box, .size = {0.6f, 1.6f, 0.4f}});
+
+    StageNode right{.id = id<StageNodeId>("right")};
+    right.transform.position = {0.9f, 0.8f, 0};
+    right.attachments.emplace_back(
+        Mesh{.primitive = MeshPrimitive::Box, .size = {0.6f, 1.6f, 0.4f}});
+
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, light, left, right},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage_id};
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto output =
+        evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 960, 540}, {});
+    REQUIRE(output);
+
+    const auto camera_occ = output.value().camera;
+    const auto center = world_selection_center(stage, output.value(), {}, {}, camera_occ);
+    REQUIRE(center.has_value());
+    CHECK(center->x == Approx(0.0f).margin(1e-4f));
+    CHECK(center->y == Approx(0.8f).margin(1e-4f));
+    CHECK(center->z == Approx(0.0f).margin(1e-4f));
+
+    // Selecting only the active camera excludes it so callers fall back to the scene center.
+    const std::array<StageNodeAddress, 1> camera_selection{StageNodeAddress{{}, {camera.id}}};
+    CHECK_FALSE(world_selection_center(stage, output.value(), camera_selection, {}, camera_occ)
+                    .has_value());
+}
+
+TEST_CASE("3D navigation switches orthographic workspace cameras to framing-matched perspective",
+          "[viewport-edit]")
+{
+    using noveltea::editor_preview::ensure_perspective_workspace;
+    const Rect viewport{0, 0, 960, 540};
+    auto world = identity_matrix;
+    world[13] = 0.85f;
+    world[14] = 5.0f;
+    StageViewOverride view{
+        Orthographic3D{.vertical_size = 2.25f, .near_clip = 0.1f, .far_clip = 100.0f}, world};
+    const Vec3 focus{0.0f, 0.8f, 0.0f};
+
+    REQUIRE(ensure_perspective_workspace(view, viewport, focus));
+    const auto* perspective = std::get_if<Perspective3D>(&view.projection);
+    REQUIRE(perspective != nullptr);
+    const float expected_distance =
+        2.25f /
+        (2.0f * std::tan(perspective->vertical_fov_degrees * std::numbers::pi_v<float> / 360.0f));
+    CHECK(view.world[12] == Approx(0.0f).margin(1e-4f));
+    CHECK(view.world[13] == Approx(0.85f).margin(1e-4f));
+    CHECK(view.world[14] == Approx(expected_distance).margin(1e-3f));
+}

@@ -1548,6 +1548,107 @@ frame_world_model_selection(const core::WorldStageOutputFrame& output,
     return frame_workspace(view, output.viewport, points) ? std::optional{view} : std::nullopt;
 }
 
+namespace {
+std::optional<Vec3> points_center(std::span<const Vec3> points)
+{
+    if (points.empty())
+        return std::nullopt;
+    Vec3 minimum = points.front();
+    Vec3 maximum = minimum;
+    for (const auto point : points) {
+        if (!finite(point))
+            return std::nullopt;
+        minimum = {std::min(minimum.x, point.x), std::min(minimum.y, point.y),
+                   std::min(minimum.z, point.z)};
+        maximum = {std::max(maximum.x, point.x), std::max(maximum.y, point.y),
+                   std::max(maximum.z, point.z)};
+    }
+    return mul(add(minimum, maximum), .5f);
+}
+} // namespace
+
+std::optional<Vec3>
+world_selection_center(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                       std::span<const core::StageNodeAddress> selection,
+                       const std::map<core::StageOccurrenceId, bool>& visibility,
+                       std::optional<core::StageOccurrenceId> excluded_occurrence)
+{
+    std::vector<Vec3> draw_points;
+    std::vector<Vec3> fallback_points;
+    for (const auto& node : stage.nodes) {
+        if (excluded_occurrence && node.occurrence == *excluded_occurrence)
+            continue;
+        if (!frame_node(stage, node, selection, visibility))
+            continue;
+        const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                            &core::EvaluatedStageNode::occurrence);
+        if (pose == output.evaluated_nodes.end())
+            continue;
+        const auto before_draws = draw_points.size();
+        for (const auto& draw : output.draws)
+            if (draw.node == node.occurrence)
+                append_shape(draw_points, draw.world, draw.shape);
+        const auto before_fallback = fallback_points.size();
+        for (const auto& attachment : node.attachments)
+            if (const auto shape = world_attachment_edit_geometry(attachment))
+                append_shape(fallback_points, pose->transform.world, *shape);
+        if (draw_points.size() == before_draws && fallback_points.size() == before_fallback)
+            fallback_points.push_back(
+                core::transform_point(pose->transform.world, pose->transform.local.pivot));
+    }
+    // Prefer rendered geometry bounds so distant lights/helpers don't pull the default orbit pivot.
+    if (!draw_points.empty())
+        return points_center(draw_points);
+    return points_center(fallback_points);
+}
+
+std::optional<Vec3> world_model_selection_center(const core::WorldStageOutputFrame& output,
+                                                 core::StageOccurrenceId occurrence,
+                                                 std::uint32_t model_node)
+{
+    std::vector<Vec3> points;
+    for (const auto& draw : output.draws)
+        if (const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
+            draw.node == occurrence && part && part->node == model_node)
+            append_shape(points, draw.world, draw.shape);
+    return points_center(points);
+}
+
+bool ensure_perspective_workspace(core::StageViewOverride& view, Rect viewport,
+                                  std::optional<Vec3> focus_target)
+{
+    const auto* ortho = std::get_if<core::Orthographic3D>(&view.projection);
+    if (!ortho)
+        return true;
+    const auto matrices = core::camera_matrices(view.projection, view.world, viewport);
+    const auto pose = matrices ? core::inverse_affine(matrices->view) : std::nullopt;
+    if (!pose)
+        return false;
+    constexpr float workspace_fov_degrees = 50.0f;
+    const float desired_distance = std::max(
+        0.1f, ortho->vertical_size / (2.0f * std::tan(workspace_fov_degrees / degrees / 2.0f)));
+    const Vec3 eye{(*pose)[12], (*pose)[13], (*pose)[14]};
+    const Vec3 forward = core::transform_vector(*pose, {0, 0, -1});
+    const Vec3 target = focus_target.value_or(add(eye, mul(forward, desired_distance)));
+    const float depth = -dot(sub(eye, target), forward);
+    const Vec3 next_eye = std::isfinite(depth) ? add(eye, mul(forward, depth - desired_distance))
+                                               : sub(target, mul(forward, desired_distance));
+    auto next_world = *pose;
+    next_world[12] = next_eye.x;
+    next_world[13] = next_eye.y;
+    next_world[14] = next_eye.z;
+    const core::Perspective3D perspective{
+        .vertical_fov_degrees = workspace_fov_degrees,
+        .near_clip = std::clamp(ortho->near_clip, 0.01f, 0.1f),
+        .far_clip = std::max({ortho->far_clip, desired_distance * 20.0f, 100.0f}),
+    };
+    if (!core::camera_matrices(perspective, next_world, viewport))
+        return false;
+    view.projection = perspective;
+    view.world = next_world;
+    return true;
+}
+
 bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceCameraAction action,
                         Vec3 delta, std::optional<Vec3> orbit_target,
                         std::optional<Vec2> zoom_anchor)
@@ -1634,9 +1735,15 @@ bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceC
         } else {
             // World-up yaw followed by camera-local pitch. Apply the exact
             // same rotation to the orbit offset to keep the target fixed.
+            // Scale both axes against the larger viewport span so horizontal
+            // and vertical drags rotate isotropically in screen pixels.
+            constexpr float orbit_degrees_per_span = 120.0f;
+            const float span = std::max(viewport.width, viewport.height);
+            const float yaw_deg = -delta.x * (viewport.width / span) * orbit_degrees_per_span;
+            const float pitch_deg = -delta.y * (viewport.height / span) * orbit_degrees_per_span;
             core::Transform yaw, pitch;
-            yaw.rotation = core::euler_yxz_degrees({0, -delta.x * 180, 0});
-            pitch.rotation = core::euler_yxz_degrees({-delta.y * 180, 0, 0});
+            yaw.rotation = core::euler_yxz_degrees({0, yaw_deg, 0});
+            pitch.rotation = core::euler_yxz_degrees({pitch_deg, 0, 0});
             const auto y = core::local_matrix(yaw), p = core::local_matrix(pitch);
             if (!y || !p)
                 return false;

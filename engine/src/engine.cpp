@@ -5024,7 +5024,9 @@ resolve_workspace_views(const RealizedStageFrame& frame,
                     continue;
                 for (const auto& attachment : node.attachments)
                     if (const auto* camera = std::get_if<core::Camera>(&attachment);
-                        camera && camera->projection.index() == found->second.projection.index())
+                        camera &&
+                        std::holds_alternative<core::Canvas2D>(camera->projection) ==
+                            std::holds_alternative<core::Canvas2D>(found->second.projection))
                         views.emplace(node.occurrence, found->second);
             }
     return views;

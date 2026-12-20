@@ -185,6 +185,16 @@ frame_world_selection(const core::MountedStage& stage, const core::WorldStageOut
 [[nodiscard]] std::optional<core::StageViewOverride>
 frame_world_model_selection(const core::WorldStageOutputFrame& output,
                             core::StageOccurrenceId occurrence, std::uint32_t model_node);
+[[nodiscard]] std::optional<Vec3>
+world_selection_center(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                       std::span<const core::StageNodeAddress> selection,
+                       const std::map<core::StageOccurrenceId, bool>& visibility = {},
+                       std::optional<core::StageOccurrenceId> excluded_occurrence = std::nullopt);
+[[nodiscard]] std::optional<Vec3>
+world_model_selection_center(const core::WorldStageOutputFrame& output,
+                             core::StageOccurrenceId occurrence, std::uint32_t model_node);
+[[nodiscard]] bool ensure_perspective_workspace(core::StageViewOverride& view, Rect viewport,
+                                                std::optional<Vec3> focus_target = std::nullopt);
 [[nodiscard]] bool navigate_workspace(core::StageViewOverride& view, Rect viewport,
                                       WorkspaceCameraAction action, Vec3 delta,
                                       std::optional<Vec3> orbit_target = std::nullopt,

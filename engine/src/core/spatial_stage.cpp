@@ -3976,7 +3976,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     if (!visible)
         return Result::success(std::move(frame));
     // Resolve all targets from the same logical transform snapshot. Controller
-    // and editor-only transforms never participate in authoritative targeting.
+    // transforms never participate in authoritative targeting; editor workspace
+    // viewport drags (single or multi-select) do so live gaze/IK previews track
+    // moved nodes before commit.
     const bool needs_targets = std::ranges::any_of(stage.nodes, [&](const auto& node) {
         const auto input = samples.model_pose_inputs.find(node.occurrence);
         return std::ranges::any_of(node.attachments, [&](const auto& attachment) {
@@ -3994,8 +3996,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     });
     std::vector<EvaluatedStageNode> target_nodes;
     if (needs_targets) {
-        auto settled = evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
-                                             samples.motion_additive, {}, {});
+        auto settled = evaluate_stage_layers(
+            stage, desired, samples.motion_replace, samples.finite, samples.motion_additive,
+            workspace_viewport ? samples.disposable : StageTransformSamples{}, {});
         if (!settled)
             return Result::failure(std::move(settled).error());
         target_nodes = std::move(settled).value();
