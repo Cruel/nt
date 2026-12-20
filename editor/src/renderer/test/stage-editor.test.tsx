@@ -54,7 +54,7 @@ const host = vi.hoisted(() => ({
     .mockResolvedValue(undefined),
   inputs: null as unknown,
   deferApply: false,
-  publish: null as (() => void) | null,
+  publish: null as ((pictureRevision?: string) => void) | null,
   fail: null as ((message: string) => void) | null,
   prepareRetirement: null as ((revision: number) => StageOverlayRetirement | undefined) | null,
 }));
@@ -111,14 +111,14 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         const nativeRevision = useCommandStore.getState().nativeWorkingRevision;
         const retirement =
           nativeRevision === null ? undefined : prepareOverlayRetirement?.(nativeRevision);
-        const publish = () => {
+        const publish = (pictureRevision?: string) => {
           retirement?.acknowledge();
           committed = {
             disposition: 'applied',
             kind: 'stage-preview',
             recordId: root?.recordId ?? 'hall',
             projectInstanceId: project!,
-            revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
+            revision: pictureRevision ?? `sha256:${revision.toString(16).padStart(64, '0')}`,
             resourceStageGeneration: revision,
             sampleGeneration: revision + 1,
           };
@@ -1939,6 +1939,28 @@ describe('Stage editor viewport command boundary', () => {
       },
     },
   ])('places a $collection record centered at its native projected point', async (entry) => {
+    if (entry.collection === 'animations') {
+      const project = structuredClone(useProjectStore.getState().admittedProject!);
+      project.assets.clip = {
+        id: 'clip',
+        label: 'Clip',
+        data: {
+          kind: 'video',
+          source: { type: 'project-file', path: 'assets/video/clip.mp4' },
+          aliases: [],
+          imageMetadata: null,
+        },
+      };
+      project.animations.pulse!.data.motions = [
+        {
+          id: 'idle',
+          kind: 'video',
+          markers: [],
+          video: { $ref: { collection: 'assets', id: 'clip' } },
+        },
+      ];
+      admitNativeRendererCommandFixture(project);
+    }
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
     const config = await editConfiguration();
@@ -1972,6 +1994,29 @@ describe('Stage editor viewport command boundary', () => {
       expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     });
     expect(useProjectStore.getState().admittedProject?.stages.hall?.data.nodes).toHaveLength(2);
+    if (entry.collection !== 'animations') return;
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'pulse' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.nodePath).toEqual(['pulse']));
+    const drag = host.configure.mock.calls.at(-1)![0]!;
+    act(() => {
+      emit(drag, 'movie', { phase: 'begin' });
+      emit(drag, 'movie', { phase: 'update', position: [48, 12, 0] });
+    });
+    act(() => host.publish?.('sha256:' + 'f'.repeat(64)));
+    expect(screen.getByLabelText('Position X')).toHaveValue('48');
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    await act(async () => {
+      emit(drag, 'movie', { phase: 'release', position: [48, 12, 0] });
+      await flushSpeculativeGestures();
+    });
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[2]).toMatchObject({
+      id: 'pulse',
+      bounds: entry.bounds,
+      visual: entry.visual,
+      transform: { position: [48, 12, 0] },
+    });
   });
 
   it('commits a marquee group and a consecutive bounds resize as separate atomic history entries', async () => {

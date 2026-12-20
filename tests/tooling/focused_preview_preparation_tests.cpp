@@ -1972,6 +1972,80 @@ int main(int argc, char** argv)
         require(snapshot.accepted, snapshot.error);
         // A qualified identity must never fall back to the standalone Stage
         // of the same local ID when the Room does not own that Stage.
+        {
+            Fixture video_fixture(argv[1]);
+            const auto video_root = video_fixture.directory / "project";
+            const auto lab = fs::path(argv[1]).parent_path() / "feature-lab";
+            for (const auto* path :
+                 {"records/assets/opaque-colors.yaml", "records/animations/opaque-color-loop.yaml",
+                  "assets/video/opaque-colors.mp4"}) {
+                fs::create_directories((video_root / path).parent_path());
+                fs::copy_file(lab / path, video_root / path);
+            }
+            std::ofstream(video_root / "records/rooms/hall.yaml") << R"(id: hall
+label: Hall
+archetype: null
+archetypeOverrides: {}
+traits: []
+localProperties: []
+data:
+  displayName: Hall
+  stages:
+    - inline:
+        id: foreground
+        space: canvas-2d
+        nodes:
+          - id: camera
+            camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+          - id: movie
+            bounds: {x: 10, "y": 20, width: 312, height: 203}
+            visual: {kind: animation, animation: opaque-color-loop, motionId: null, playback: null}
+)";
+            const auto editor = authoring::ProjectSession::open_editor(video_root, error);
+            require(bool(editor), error);
+            cli::FocusedStageOptions opts{.id = "room:hall:foreground", .request_id = "pending"};
+            opts.context = cli::FocusedPreparationContext::InteractiveEditor;
+            const auto source = editor->prepare_focused_working(0, "stage", opts.id);
+            require(source.accepted, source.error);
+            std::string previous;
+            for (const auto* status : {"pending", "failed"}) {
+                opts.video_placeholders["opaque-colors"] = status;
+                const auto dir = video_fixture.directory / status;
+                fs::create_directory(dir);
+                const auto result = cli::prepare_focused_stage(source, video_root, dir, opts);
+                require(result.prepared.has_value(), result.diagnostics.empty()
+                                                         ? "Video placeholder failed"
+                                                         : result.diagnostics.front().message);
+                const auto& wire = result.prepared->request_wire;
+                const auto& data = wire.at("data");
+                const auto& animation = data.at("animations").at(0);
+                require(animation.at("canvas").at("width") == 96 &&
+                            animation.at("motions").at(0).at("kind") == "sprite-sequence" &&
+                            !data.contains("preparedVideos") &&
+                            wire.at("resources").at(0).at("kind") == "image",
+                        "Unavailable video must retain its canvas without demanding a stream.");
+                const auto revision = wire.at("resourceRevision").as<std::string>();
+                require(previous != revision, "Failure must replace the pending picture.");
+                previous = revision;
+            }
+            const auto moved =
+                editor->patch(editor->working_revision(),
+                              {{authoring::RoomPatch::Operation::Replace,
+                                "/rooms/hall/data/stages/0/inline/nodes/1/bounds/x", "47"}});
+            require(moved.accepted, moved.error);
+            const auto saved =
+                editor->save_owners(editor->working_revision(), {"rooms/hall"}, false,
+                                    authoring::TransactionDecision::KeepComments);
+            require(saved.accepted, saved.error);
+            const auto reopened = authoring::ProjectSession::open_editor(video_root, error);
+            require(bool(reopened), error);
+            const auto restored = reopened->prepare_focused_working(0, "stage", opts.id);
+            require(restored.accepted &&
+                        restored.project_json.find("opaque-color-loop") != std::string::npos &&
+                        restored.project_json.find(".focused-video") == std::string::npos &&
+                        restored.project_json.find("\"x\":47") != std::string::npos,
+                    "Save must preserve the moved Stage and original Animation reference.");
+        }
         const auto inline_snapshot =
             session->prepare_focused_working(0, "stage", "room:hall:layered");
         require(!inline_snapshot.accepted,

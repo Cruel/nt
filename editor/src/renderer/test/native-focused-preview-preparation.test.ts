@@ -110,6 +110,31 @@ function hostFixture() {
 }
 
 describe('focused main-owned preparation', () => {
+  it('uses the selected physical video while keeping logical placeholder identity', async () => {
+    const fixture = hostFixture();
+    const demandVideo = vi.fn(() => 'preparing' as const);
+    const result = await prepareNativeFocusedWorking({
+      ...fixture.options,
+      demandVideo,
+      captureSnapshot: async () => ({
+        ...fixture.proof,
+        project: {
+          animations: {
+            loop: { data: { motions: [{ kind: 'video', video: { $ref: { id: 'clip' } } }] } },
+          },
+        },
+        localizedAssets: { clip: 'localized' },
+      }),
+    });
+    try {
+      expect(demandVideo).toHaveBeenCalledWith('localized');
+      expect(fixture.invoke.mock.calls[0]![0].videoPlaceholders).toEqual({ clip: 'pending' });
+      expect(result).toMatchObject({ status: 'prepared', pendingVideos: ['localized'] });
+    } finally {
+      await rm(fixture.invoke.mock.calls[0]![0].privateRoot, { recursive: true, force: true });
+    }
+  });
+
   it('registers resources only from the exact admitted working snapshot', async () => {
     const fixture = hostFixture();
     const prepared = await prepareNativeFocusedWorking(fixture.options);
@@ -626,9 +651,23 @@ data:
         filter: (file) => !file.split(path.sep).includes('.noveltea'),
       });
       const source = path.join(root, 'records/stages/layered.yaml');
-      const saved = await readFile(source, 'utf8');
+      for (const file of [
+        'records/assets/opaque-colors.yaml',
+        'records/animations/opaque-color-loop.yaml',
+        'assets/video/opaque-colors.mp4',
+      ]) {
+        await cp(path.resolve('../tests/projects/feature-lab', file), path.join(root, file));
+      }
+      const saved =
+        (await readFile(source, 'utf8')) +
+        `
+    - id: movie
+      bounds: {x: 10, "y": 20, width: 312, height: 203}
+      visual: {kind: animation, animation: opaque-color-loop, motionId: null, playback: null}
+`;
+      await writeFile(source, saved);
       process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = root;
-      const { writeFile } = await import('node:fs/promises');
+
       await writeFile(path.join(root, 'index.html'), '<!doctype html>');
       server.setProjectFilePath(path.join(root, 'project.yaml'), 'focused-working');
       const session = await server.getSession();
@@ -651,17 +690,21 @@ data:
       );
       expect(edited.accepted, edited.error).toBe(true);
       const revision = edited.workingRevision;
-      const result = await prepareNativeFocusedWorking({
-        projectSessionId: 'focused-working',
-        projectRoot: root,
-        expectedWorkingRevision: revision,
-        request: stageRequest,
-        shaderVariant: 'essl-300',
-        previewServer: server,
-        captureSnapshot: () => working.prepareFocusedWorking(revision, stageRequest),
-        isCurrent: () => working.workingRevision() === revision,
-      });
+      const prepare = (state: 'preparing' | 'failed' | 'ready') =>
+        prepareNativeFocusedWorking({
+          demandVideo: () => state,
+          projectSessionId: 'focused-working',
+          projectRoot: root,
+          expectedWorkingRevision: revision,
+          request: stageRequest,
+          shaderVariant: 'essl-300',
+          previewServer: server,
+          captureSnapshot: () => working.prepareFocusedWorking(revision, stageRequest),
+          isCurrent: () => working.workingRevision() === revision,
+        });
+      const result = await prepare('preparing');
       expect(result.status, JSON.stringify(result.diagnostics)).toBe('prepared');
+      expect(result).toMatchObject({ pendingVideos: ['opaque-colors'] });
       if (result.status !== 'prepared') throw new Error('Expected native focused document.');
       expect(result.document.data).toMatchObject({ sampleTimeMs: null });
       expect(result.document.data).not.toHaveProperty('localization');
@@ -683,6 +726,30 @@ data:
       expect(Buffer.from(await response.arrayBuffer())).toEqual(
         await readFile(path.join(root, 'assets/images/red.png')),
       );
+      const placeholder = document.resources.find(
+        (entry) => entry.resourceId === 'asset:opaque-colors',
+      );
+      expect(placeholder?.kind).toBe('image');
+      const picture = await fetch(
+        `${session.origin}/project-assets/${placeholder!.pinnedFetchPath}?sessionToken=${session.sessionToken}`,
+      );
+      expect(
+        Buffer.from(await picture.arrayBuffer())
+          .subarray(1, 4)
+          .toString(),
+      ).toBe('PNG');
+      const failed = await prepare('failed');
+      expect(failed).toMatchObject({ failedVideos: ['opaque-colors'], pendingVideos: [] });
+      if (failed.status !== 'prepared') throw new Error('Expected failed picture.');
+      expect(failed.resourceRevision).not.toBe(result.resourceRevision);
+      if (process.env.NOVELTEA_FFMPEG) {
+        const ready = await prepare('ready');
+        if (ready.status !== 'prepared') throw new Error(JSON.stringify(ready.diagnostics));
+        expect(
+          ready.document.resources.some((entry) => entry.sourceKind === 'prepared-media'),
+        ).toBe(true);
+        expect(ready.document.data).toMatchObject({ stages: result.document.data.stages });
+      }
       expect(await readFile(source, 'utf8')).toBe(saved);
     } finally {
       await bridge?.closeAndWait();

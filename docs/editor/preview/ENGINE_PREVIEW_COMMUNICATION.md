@@ -834,6 +834,19 @@ and application. When a layer references an Animation with video, the notice
 explains that preparation may take minutes. The editor has no per-encoder progress
 signal. The Scene Tree and Inspector remain available while the preview loads.
 
+For Stage and Composition tabs, main requests the selected physical Video Assets
+from the [import queue](../MEDIA_TOOLS.md). During preparation the native host
+projects each unavailable Animation motion onto one opaque image frame in the
+private preview document. The play icon shows dots while pending and an alert
+on failure. The failure notice identifies the Asset to inspect or replace.
+The Animation canvas, Stage nodes and authored motion references stay intact.
+
+The focused coordinator watches pending Asset IDs across transform deltas.
+A terminal status triggers preparation from the latest admitted working revision.
+The existing native document application rebinds the active gesture and selection.
+No Project command is submitted. Changing the focused target or replacing the
+document cancels the previous watch. Save and Undo operate on the authored graph.
+
 Stage model gaze and IK target references use a searchable occurrence hierarchy
 or a temporary viewport selection mode. Picking consumes the occurrence path
 without changing the inspector selection or submitting a transform command.

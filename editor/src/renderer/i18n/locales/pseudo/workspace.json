@@ -355,6 +355,7 @@
   },
   "stageShell": {
     "preparingPreview": "⟦Preparing preview…⟧",
+    "videoPreparationFailed": "⟦Could not prepare {{assets}}. Open the Video Asset to check the source or replace it.⟧",
     "videoPreparationHint": "⟦Videos can take a few minutes to prepare. You can keep editing.⟧",
     "preview": "⟦Preview⟧",
     "toggleTree": "⟦Toggle scene tree⟧",

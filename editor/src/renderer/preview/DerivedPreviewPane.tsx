@@ -8,6 +8,7 @@ import { nativeRendererGraphService } from '@/project/native-authoring-graph-run
 import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
+import { useTranslation } from 'react-i18next';
 import { LoaderCircle } from 'lucide-react';
 import {
   useCallback,
@@ -146,6 +147,8 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const [readyRevision, setReadyRevision] = useState(0);
   const loadingIndicator = props.root ? props.loadingIndicator : undefined;
   const trackLoading = props.root?.kind === 'room-preview' || loadingIndicator !== undefined;
+  const { t } = useTranslation('workspace');
+  const [failedVideos, setFailedVideos] = useState<string[]>([]);
   const [focusedLoading, setFocusedLoading] = useState(trackLoading);
   const coordinatorRef = useRef<FocusedPreviewFreshnessCoordinator | null>(null);
   if (!coordinatorRef.current) coordinatorRef.current = new FocusedPreviewFreshnessCoordinator();
@@ -232,6 +235,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       root,
       inputs: effectiveInputs,
       lease,
+      onVideoFailures: setFailedVideos,
       onLoadingChange: trackLoading ? setFocusedLoading : undefined,
       onApplied: (result) => {
         if (result.disposition !== 'superseded')
@@ -342,6 +346,11 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   return (
     <>
       {enabled && lease && focusedLoading ? loadingIndicator : null}
+      {enabled && lease && failedVideos.length > 0 && (
+        <div role="status" className="bg-muted px-3 py-2 text-xs text-foreground">
+          {t('stageShell.videoPreparationFailed', { assets: failedVideos.join(', ') })}
+        </div>
+      )}
       {pane}
     </>
   );

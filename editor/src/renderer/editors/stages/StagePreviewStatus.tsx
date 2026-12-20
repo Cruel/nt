@@ -14,14 +14,16 @@ export function StagePreviewStatus({
 
   useEffect(() => {
     const start = performance.now();
-    const update = () => setSeconds(Math.floor((performance.now() - start) / 1000));
-    // Fast edits and cache hits should never shift the viewport or flash a spinner.
-    const delay = window.setTimeout(update, 400);
-    const timer = window.setInterval(update, 1000);
-    return () => {
-      window.clearTimeout(delay);
-      window.clearInterval(timer);
+    const update = () => {
+      const elapsed = performance.now() - start;
+      setSeconds(Math.floor(elapsed / 1000));
+      // A timer can wake just before the next whole second. Reschedule from
+      // elapsed time so the first tick cannot be lost for another second.
+      timer = window.setTimeout(update, Math.ceil(1000 - (elapsed % 1000)));
     };
+    // Fast edits and cache hits should never shift the viewport or flash a spinner.
+    let timer = window.setTimeout(update, 400);
+    return () => window.clearTimeout(timer);
   }, []);
 
   if (seconds === null) return null;

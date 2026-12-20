@@ -18,7 +18,12 @@ import {
 } from './native-authoring-worker-contract';
 import { prepareFocusedWorkingArtifact } from './native-runtime-tool-service';
 
+export type DemandFocusedVideo = (
+  assetId: string,
+) => import('../../shared/prepared-media-contracts').VideoPreparationStatus['state'];
+
 export interface FocusedHostPreparationRequest {
+  videoPlaceholders: Record<string, 'pending' | 'failed'>;
   expectedWorkingRevision: number;
   snapshot: NativeFocusedWorkingPreparation;
   request: NativeFocusedWorkingRequest;
@@ -54,6 +59,8 @@ export type PreparedFocusedWorking =
   | { status: 'blocked'; workingRevision: number; diagnostics: Diagnostics }
   | {
       status: 'prepared';
+      pendingVideos: string[];
+      failedVideos: string[];
       workingRevision: number;
       document: FocusedEditorDocumentRequestEnvelope;
       resourceRevision: string;
@@ -62,6 +69,7 @@ export type PreparedFocusedWorking =
     };
 
 interface Options {
+  demandVideo?: DemandFocusedVideo;
   projectSessionId: string;
   projectRoot: string;
   expectedWorkingRevision: number;
@@ -72,6 +80,35 @@ interface Options {
   isCurrent(): boolean;
   isSupersededByEdit?(): boolean;
   invoke?: (payload: FocusedHostPreparationRequest) => Promise<unknown>;
+}
+
+function focusedVideos(snapshot: NativeFocusedWorkingPreparation, options: Options) {
+  const placeholders = new Map<string, 'pending' | 'failed'>();
+  const pending = new Set<string>();
+  if (options.request.subject === 'stage' || options.request.subject === 'composition') {
+    const motion = z.object({
+      kind: z.string(),
+      video: z.object({ $ref: z.object({ id: z.string() }) }).nullish(),
+    });
+    const animations = z
+      .record(z.string(), z.object({ data: z.object({ motions: z.array(motion) }) }))
+      .parse(snapshot.project?.animations ?? {});
+    const logicalIds = new Set<string>();
+    for (const animation of Object.values(animations)) {
+      for (const item of animation.data.motions) {
+        if (item.kind === 'video' && item.video) logicalIds.add(item.video.$ref.id);
+      }
+    }
+    for (const id of logicalIds) {
+      const physical = snapshot.localizedAssets[id] ?? id;
+      const state = options.demandVideo?.(physical);
+      if (!state || state === 'ready') continue;
+      const failed = state === 'failed' || state === 'idle';
+      placeholders.set(id, failed ? 'failed' : 'pending');
+      if (!failed) pending.add(physical);
+    }
+  }
+  return { videoPlaceholders: Object.fromEntries(placeholders), pendingVideos: [...pending] };
 }
 
 /** Main-owned admission, not an editor renderer or CLI image render. The
@@ -135,8 +172,10 @@ export async function prepareNativeFocusedWorking(
     try {
       assertCurrent();
       const requestId = randomUUID();
+      const { videoPlaceholders, pendingVideos } = focusedVideos(snapshot, options);
       const reply = hostResultSchema.parse(
         await (options.invoke ?? prepareFocusedWorkingArtifact)({
+          videoPlaceholders,
           expectedWorkingRevision,
           snapshot,
           request,
@@ -190,6 +229,10 @@ export async function prepareNativeFocusedWorking(
       published = true;
       return {
         status: 'prepared',
+        pendingVideos,
+        failedVideos: Object.keys(videoPlaceholders).filter(
+          (id) => videoPlaceholders[id] === 'failed',
+        ),
         workingRevision: expectedWorkingRevision,
         document,
         resourceRevision: document.resourceRevision,

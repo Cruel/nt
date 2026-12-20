@@ -1828,6 +1828,12 @@ void app.whenReady().then(async () => {
         request,
         shaderVariant,
         enginePreviewServer,
+        (id) => {
+          const job = videoJob(projectSessionId, id);
+          return job
+            ? videoQueue.request(job, true, videoPreviewFor(job.revision)).state
+            : 'failed';
+        },
       );
     },
   );

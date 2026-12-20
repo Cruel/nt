@@ -20,6 +20,7 @@ import type { AuthoringProject } from '../../shared/project-schema/authoring-pro
 import { sha256PrefixedUtf8 } from '../../shared/web-crypto';
 
 export interface FocusedPreviewBuildContext {
+  onVideos?(pending: string[], failed: string[]): void;
   project: AuthoringProject;
   projectSessionId: string | null;
   nativeWorkingRevision: number | null | undefined;
@@ -108,6 +109,7 @@ async function prepareNativeDocument(
     result.document.resourceRevision !== result.resourceRevision
   )
     throw new Error('Native focused preview returned a mismatched document.');
+  context.onVideos?.(result.pendingVideos, result.failedVideos);
   return transportPinnedFocusedDocument(result.document, result.fetchPaths, {
     projectInstanceId: context.projectInstanceId,
     projectRevision: context.projectRevision,

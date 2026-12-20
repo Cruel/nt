@@ -57,6 +57,7 @@ export interface FocusedPreviewDesiredState {
   onLoadingChange?(loading: boolean): void;
   onApplied?(result: AppliedPreviewDocumentResult): void;
   revealOnApplied?: boolean;
+  onVideoFailures?(ids: string[]): void;
   reportBuildFailure?(message: string): void;
 }
 
@@ -81,9 +82,52 @@ export class FocusedPreviewFreshnessCoordinator {
     result: AppliedPreviewDocumentResult;
   } | null = null;
   private disposed = false;
+  private videoRefresh = false;
+  private videoWatch?: AbortController;
+
+  private watchVideos(state: FocusedPreviewDesiredState, ids: string[]) {
+    this.videoWatch?.abort();
+    const session = state.projectSessionId;
+    if (!session || !ids.length) return;
+    const watch = new AbortController();
+    this.videoWatch = watch;
+    // Transform deltas may advance the working revision while the same
+    // picture is pending. Always rebuild from the latest admitted state.
+    const check = async () => {
+      const statuses = await Promise.all(
+        ids.map((id) =>
+          window.noveltea.videoPreparationStatus(session, id, false).catch(() => null),
+        ),
+      );
+      if (watch.signal.aborted || !this.desired) return;
+      if (
+        statuses.some(
+          (status) => status && status.state !== 'queued' && status.state !== 'preparing',
+        )
+      ) {
+        this.videoRefresh = true;
+        this.pending = true;
+        this.schedule();
+        return;
+      }
+      const timer = setTimeout(check, 1000);
+      watch.signal.onabort = () => clearTimeout(timer);
+    };
+    void check();
+  }
 
   submit(next: FocusedPreviewDesiredState): void {
     if (this.disposed) return;
+    if (
+      this.desired?.lease.leaseId !== next.lease.leaseId ||
+      this.desired.projectInstanceId !== next.projectInstanceId ||
+      this.desired.projectSessionId !== next.projectSessionId ||
+      this.desired.root.kind !== next.root.kind ||
+      this.desired.root.recordId !== next.root.recordId
+    ) {
+      this.videoWatch?.abort();
+      this.videoRefresh = false;
+    }
     this.desired = next;
     this.desiredGeneration += 1;
     this.pending = true;
@@ -94,12 +138,14 @@ export class FocusedPreviewFreshnessCoordinator {
   release(leaseId: string): void {
     if (this.desired?.lease.leaseId === leaseId) {
       this.desired.onLoadingChange?.(false);
+      this.videoWatch?.abort();
       this.desired = null;
     }
     if (this.lastApplied?.leaseId === leaseId) this.lastApplied = null;
   }
 
   dispose(): void {
+    this.videoWatch?.abort();
     this.disposed = true;
     this.desired?.onLoadingChange?.(false);
     this.desired = null;
@@ -327,12 +373,14 @@ export class FocusedPreviewFreshnessCoordinator {
 
   private async build(
     state: FocusedPreviewDesiredState,
+    onVideos: (pending: string[], failed: string[]) => void,
     prepared: NonNullable<Awaited<ReturnType<FocusedPreviewFreshnessCoordinator['prepareBuild']>>>,
   ): Promise<FocusedRecordPreviewDocument | null> {
     const hostCapabilities: FocusedPreviewHostCapabilities = {
       activeShaderVariant: prepared.activeShaderVariant,
     };
     return prepared.adapter.build({
+      onVideos,
       project: state.project,
       projectSessionId: state.projectSessionId,
       nativeWorkingRevision: state.nativeWorkingRevision,
@@ -457,6 +505,10 @@ export class FocusedPreviewFreshnessCoordinator {
         return;
       }
       const { inputRevision, activeShaderVariant } = prepared;
+      if (this.videoRefresh) {
+        this.videoRefresh = false;
+        this.lastApplied = null;
+      }
       const graph =
         state.graph && 'nativeGraph' in state.graph
           ? (state.graph as NativeRendererGraphSnapshot).nativeGraph
@@ -581,7 +633,15 @@ export class FocusedPreviewFreshnessCoordinator {
       let document: FocusedRecordPreviewDocument | null;
       try {
         const startedAt = performance.now();
-        document = await this.build(state, prepared);
+        document = await this.build(
+          state,
+          (pending, failed) => {
+            if (!current()) return;
+            this.watchVideos(state, pending);
+            state.onVideoFailures?.(failed);
+          },
+          prepared,
+        );
         if (!document) {
           if (current()) state.onLoadingChange?.(false);
           return;

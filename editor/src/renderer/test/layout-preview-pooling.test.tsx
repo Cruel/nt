@@ -370,6 +370,8 @@ beforeEach(async () => {
         request: { subject: string; recordId: string },
       ) => ({
         status: 'prepared',
+        pendingVideos: [],
+        failedVideos: [],
         workingRevision,
         resourceRevision: revision,
         fetchPaths: {},

@@ -242,6 +242,8 @@ beforeEach(async () => {
     value: vi.fn(
       async (_session: string, workingRevision: number, request: { recordId: string }) => ({
         status: 'prepared',
+        pendingVideos: [],
+        failedVideos: [],
         workingRevision,
         resourceRevision: revision,
         fetchPaths: {},

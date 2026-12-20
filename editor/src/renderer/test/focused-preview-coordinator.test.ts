@@ -372,95 +372,131 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
     },
   );
 
-  it('uses native full preparation once and retains the certified Stage transform delta path', async () => {
-    const coordinator = new FocusedPreviewFreshnessCoordinator();
-    const project = createAuthoringProject();
-    project.stages.hall = {
-      id: 'hall',
-      label: 'Hall',
-      data: {
-        kind: 'stage',
-        space: 'canvas-2d',
-        nodes: [{ id: 'sprite', transform: { position: [0, 0, 0] } }],
-      },
-    };
-    const result: AppliedPreviewDocumentResult = {
-      disposition: 'applied',
-      projectInstanceId: 'project-one',
-      kind: 'stage-preview',
-      recordId: 'hall',
-      revision,
-      resourceStageGeneration: 1,
-    };
-    const prepare = vi.fn(async (_session: string, workingRevision: number) => ({
-      status: 'prepared',
-      workingRevision,
-      resourceRevision: revision,
-      fetchPaths: {},
-      diagnostics: [],
-      document: {
-        protocol: 'noveltea.focused-editor-document',
-        protocolVersion: 1,
-        requestId: 'host',
-        applySequence: 1,
-        projectInstanceId: 'host-source-proof',
-        resourceStageGeneration: 1,
+  it.each(['ready', 'removed'])(
+    'retains Stage transform deltas while a pending video becomes %s',
+    async (outcome) => {
+      const coordinator = new FocusedPreviewFreshnessCoordinator();
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: {
+          kind: 'stage',
+          space: 'canvas-2d',
+          nodes: [{ id: 'sprite', transform: { position: [0, 0, 0] } }],
+        },
+      };
+      const result: AppliedPreviewDocumentResult = {
+        disposition: 'applied',
+        projectInstanceId: 'project-one',
         kind: 'stage-preview',
         recordId: 'hall',
         revision,
-        resourceRevision: revision,
-        resources: [],
-        data: {},
-      },
-    }));
-    vi.stubGlobal('window', { noveltea: { nativeProjectPrepareFocusedWorking: prepare } });
-    const applyFull = vi.fn(async () => result);
-    const applyDelta = vi.fn(async (update: StageTransformDelta) => ({
-      ...result,
-      revision: update.nextRevision,
-    }));
-    const lease = createLease(applyFull, null, null, applyDelta);
-    const submit = (n: number, affectedPaths: string[]) =>
-      coordinator.submit({
-        project,
-        projectSessionId: '11111111-1111-4111-8111-111111111111',
-        projectInstanceId: 'project-one',
-        projectRevision: n,
-        nativeWorkingRevision: n,
-        affectedPaths,
-        graph: nativeRoomGraph(n, 'old', n, {}, 7),
-        root: { kind: 'stage-preview', recordId: 'hall' },
-        inputs: { displayPreference: { mode: 'project' }, sampleTimeMs: null },
-        lease,
-      });
-    try {
-      submit(1, ['/']);
-      await runNextFrame();
-      expect(prepare).toHaveBeenCalledWith(
-        '11111111-1111-4111-8111-111111111111',
-        1,
-        {
-          subject: 'stage',
-          recordId: 'hall',
-          locale: 'en',
-          displayPreference: { mode: 'project' },
-          previewInputs: { sampleTimeMs: null },
-        },
-        'glsl-330',
+        resourceStageGeneration: 1,
+      };
+      let finish!: (status: { state: string }) => void;
+      const videoPreparationStatus = vi.fn(
+        () =>
+          new Promise<{ state: string }>((resolve) => {
+            finish = resolve;
+          }),
       );
-      expect(applyFull).toHaveBeenCalledTimes(1);
-      expect(adapterBuild).not.toHaveBeenCalled();
-      project.stages.hall!.data.nodes[0]!.transform = { position: [15, 20, 0] };
-      submit(2, ['/stages/hall/data/nodes/0/transform/position/0']);
-      await runNextFrame();
-      await vi.waitFor(() => expect(applyDelta).toHaveBeenCalledTimes(1));
-      expect(prepare).toHaveBeenCalledTimes(1);
-      expect(applyFull).toHaveBeenCalledTimes(1);
-      expect(applyDelta.mock.calls[0]?.[0].baseRevision).toBe(revision);
-    } finally {
-      coordinator.dispose();
-    }
-  });
+      let ready = false;
+      const picture = `sha256:${'a'.repeat(64)}`;
+      const prepare = vi.fn(async (_session: string, workingRevision: number) => ({
+        status: 'prepared',
+        pendingVideos: ready ? [] : ['clip'],
+        failedVideos: [],
+        workingRevision,
+        resourceRevision: revision,
+        fetchPaths: {},
+        diagnostics: [],
+        document: {
+          protocol: 'noveltea.focused-editor-document',
+          protocolVersion: 1,
+          requestId: 'host',
+          applySequence: 1,
+          projectInstanceId: 'host-source-proof',
+          resourceStageGeneration: 1,
+          kind: 'stage-preview',
+          recordId: 'hall',
+          revision: ready ? picture : revision,
+          resourceRevision: revision,
+          resources: [],
+          data: {},
+        },
+      }));
+      vi.stubGlobal('window', {
+        noveltea: { nativeProjectPrepareFocusedWorking: prepare, videoPreparationStatus },
+      });
+      const applyFull = vi.fn(async () => (ready ? { ...result, revision: picture } : result));
+      const applyDelta = vi.fn(async (update: StageTransformDelta) => ({
+        ...result,
+        revision: update.nextRevision,
+      }));
+      const lease = createLease(applyFull, null, null, applyDelta);
+      const submit = (n: number, affectedPaths: string[]) =>
+        coordinator.submit({
+          project,
+          projectSessionId: '11111111-1111-4111-8111-111111111111',
+          projectInstanceId: 'project-one',
+          projectRevision: n,
+          nativeWorkingRevision: n,
+          affectedPaths,
+          graph: nativeRoomGraph(n, 'old', n, {}, 7),
+          root: { kind: 'stage-preview', recordId: 'hall' },
+          inputs: { displayPreference: { mode: 'project' }, sampleTimeMs: null },
+          lease,
+        });
+      try {
+        submit(1, ['/']);
+        await runNextFrame();
+        expect(prepare).toHaveBeenCalledWith(
+          '11111111-1111-4111-8111-111111111111',
+          1,
+          {
+            subject: 'stage',
+            recordId: 'hall',
+            locale: 'en',
+            displayPreference: { mode: 'project' },
+            previewInputs: { sampleTimeMs: null },
+          },
+          'glsl-330',
+        );
+        expect(applyFull).toHaveBeenCalledTimes(1);
+        expect(adapterBuild).not.toHaveBeenCalled();
+        project.stages.hall!.data.nodes[0]!.transform = { position: [15, 20, 0] };
+        submit(2, ['/stages/hall/data/nodes/0/transform/position/0']);
+        await runNextFrame();
+        await vi.waitFor(() => expect(applyDelta).toHaveBeenCalledTimes(1));
+        expect(prepare).toHaveBeenCalledTimes(1);
+        expect(applyFull).toHaveBeenCalledTimes(1);
+        expect(applyDelta.mock.calls[0]?.[0].baseRevision).toBe(revision);
+        expect(videoPreparationStatus).toHaveBeenCalledTimes(1);
+        ready = true;
+        if (outcome === 'removed') {
+          project.stages.hall!.data.nodes = [];
+          submit(3, ['/stages/hall/data/nodes']);
+          await runNextFrame();
+          expect(prepare.mock.calls.at(-1)?.[1]).toBe(3);
+          finish({ state: 'ready' });
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          expect(frames).toHaveLength(0);
+          expect(applyFull).toHaveBeenCalledTimes(2);
+          return;
+        }
+        finish({ state: 'ready' });
+        await vi.waitFor(() => expect(frames).toHaveLength(1));
+        await runNextFrame();
+        expect(prepare.mock.calls.at(-1)?.[1]).toBe(2);
+        expect(lease.committedFocusedResult()?.revision).toBe(picture);
+        expect(applyDelta).toHaveBeenCalledTimes(1);
+        expect(project.stages.hall!.data.nodes[0]!.transform?.position).toEqual([15, 20, 0]);
+      } finally {
+        coordinator.dispose();
+      }
+    },
+  );
 
   it.each(['delta', 'full'] as const)(
     'retires only the dispatched overlay prefix when a newer revision supersedes an in-flight %s',
@@ -892,6 +928,8 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
     const coordinator = new FocusedPreviewFreshnessCoordinator();
     const prepare = vi.fn(async (_session: string, workingRevision: number) => ({
       status: 'prepared',
+      pendingVideos: [],
+      failedVideos: [],
       workingRevision,
       resourceRevision: revision,
       fetchPaths: {},

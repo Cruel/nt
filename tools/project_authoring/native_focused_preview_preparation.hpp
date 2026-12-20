@@ -61,6 +61,7 @@ struct FocusedStageOptions {
     jsoncons::json expression_weights = nullptr;
     std::optional<std::string> target_node;
     bool explicit_time_ms = false;
+    std::map<std::string, std::string> video_placeholders;
 };
 
 struct PreparedFocusedStage {

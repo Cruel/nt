@@ -355,6 +355,7 @@
   },
   "stageShell": {
     "preparingPreview": "Preparando a pré-visualização…",
+    "videoPreparationFailed": "Não foi possível preparar {{assets}}. Abra o recurso de vídeo para verificar ou substituir a origem.",
     "videoPreparationHint": "Os vídeos podem levar alguns minutos para ficar prontos. Você pode continuar editando.",
     "preview": "Pré-visualização",
     "toggleTree": "Alternar árvore da cena",

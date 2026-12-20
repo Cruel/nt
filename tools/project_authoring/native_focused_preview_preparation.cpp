@@ -18,6 +18,7 @@
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/rich_text.hpp>
 
+#include <png.h>
 #include <algorithm>
 #include <chrono>
 #include <array>
@@ -50,6 +51,37 @@ struct Failure : std::runtime_error {
     {
     }
 };
+
+// A single opaque frame keeps normal Sprite geometry and native picking while
+// the import queue owns encoding. The play glyph carries dots or an alert.
+std::string video_placeholder_png(bool failed)
+{
+    constexpr int width = 96, height = 64;
+    std::array<unsigned char, width * height * 3> pixels{};
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const bool play = x >= 26 && x + 3 * std::abs(y - 32) / 2 <= 52;
+            const bool status =
+                failed ? (x >= 63 && x <= 68 && ((y >= 19 && y <= 35) || (y >= 40 && y <= 45)))
+                       : (x >= 58 && x < 80 && (x - 58) % 8 < 5 && y >= 30 && y <= 34);
+            const auto index = 3 * (y * width + x);
+            pixels[index] = play || status ? 255 : failed ? 135 : 48;
+            pixels[index + 1] = play || status ? 255 : failed ? 42 : 57;
+            pixels[index + 2] = play || status ? 255 : failed ? 42 : 70;
+        }
+    }
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    image.width = width;
+    image.height = height;
+    image.format = PNG_FORMAT_RGB;
+    png_alloc_size_t size = PNG_IMAGE_PNG_SIZE_MAX(image);
+    std::string bytes(size, '\0');
+    if (!png_image_write_to_memory(&image, bytes.data(), &size, 0, pixels.data(), 0, nullptr))
+        throw Failure(6, "Cannot encode focused video placeholder.");
+    bytes.resize(size);
+    return bytes;
+}
 
 // A detached Room retains the initial world for queries, but only its
 // possible visual occurrences require animation decoding. Compose may
@@ -2570,6 +2602,52 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
         }
 
+        // Only the private focused projection changes. Keep the authored motion,
+        // canvas and node IDs in the validated graph and in the working Project.
+        if (interactive && (options.subject == "stage" || composition) &&
+            !options.video_placeholders.empty()) {
+            std::set<std::string> staged;
+            for (auto& animation_entry : data.at("animations").array_range()) {
+                auto& authored = media_project.at("animations")
+                                     .at(animation_entry.at("id").as<std::string>())
+                                     .at("data")
+                                     .at("motions");
+                for (auto& motion : animation_entry.at("motions").array_range()) {
+                    if (motion.at("kind") != "video")
+                        continue;
+                    const auto id = motion.at("video").at("id").as<std::string>();
+                    const auto status = options.video_placeholders.find(id);
+                    if (status == options.video_placeholders.end())
+                        continue;
+                    if (staged.insert(id).second) {
+                        const bool failed = status->second == "failed";
+                        if (!failed && status->second != "pending")
+                            throw Failure(4, "Invalid focused video status.");
+                        staging.stage_resource("assets/.focused-video/" + id + ".png",
+                                               video_placeholder_png(failed),
+                                               Json::object({{"resourceId", "asset:" + id},
+                                                             {"sourceKind", "authoring-asset"},
+                                                             {"kind", "image"},
+                                                             {"assetId", id},
+                                                             {"sampling", "linear"},
+                                                             {"retainAlphaCoverage", true}}));
+                    }
+                    const auto original = std::find_if(
+                        authored.array_range().begin(), authored.array_range().end(),
+                        [&](const auto& item) { return item.at("id") == motion.at("id"); });
+                    if (original == authored.array_range().end())
+                        throw Failure(4, "Missing focused video motion.");
+                    authored.erase(original);
+                    motion = Json::object(
+                        {{"id", motion.at("id")},
+                         {"kind", "sprite-sequence"},
+                         {"markers", Json::array()},
+                         {"frames", Json::array({Json::object(
+                                        {{"image", motion.at("video")}, {"durationMs", 1000}})})}});
+                }
+            }
+        }
+
         // The authored graph is validated before its video motions are
         // projected onto the existing focused preview's private stream
         // transport. This is the same encoded VP9/alpha representation
@@ -2914,6 +2992,8 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text)
         const auto& preview = object(request, "request");
         FocusedStageOptions options;
         options.context = FocusedPreparationContext::InteractiveEditor;
+        if (request.contains("videoPlaceholders"))
+            options.video_placeholders = strings(request, "videoPlaceholders");
         options.id = string(preview, "recordId");
         options.subject = string(preview, "subject");
         options.locale = string(preview, "locale");

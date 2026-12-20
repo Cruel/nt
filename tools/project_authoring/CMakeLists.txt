@@ -198,7 +198,7 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
     target_compile_features(noveltea_focused_preview_preparation PUBLIC cxx_std_20)
     target_link_libraries(noveltea_focused_preview_preparation
         PUBLIC noveltea_project_authoring_session noveltea_content
-        PRIVATE noveltea_jsoncons noveltea_native_project_compiler noveltea_tooling_native noveltea_runtime
+        PRIVATE PNG::PNG noveltea_jsoncons noveltea_native_project_compiler noveltea_tooling_native noveltea_runtime
                 noveltea_presentation)
     noveltea_apply_policy_warnings(noveltea_focused_preview_preparation)
 endif()
