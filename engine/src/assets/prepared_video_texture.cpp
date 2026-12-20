@@ -2,28 +2,21 @@
 
 namespace noveltea::assets {
 
-TextureAssetRequest prepared_video_texture_request(const core::PreparedVideoMotion& motion,
+TextureAssetRequest prepared_video_texture_request(const core::ResolvedPreparedVideoMotion& motion,
                                                    std::size_t index)
 {
-    TextureAssetRequest request{.path = "project:/" + motion.frames[index].path,
+    const auto& frame = motion.frames[index];
+    const auto& video = motion.browser_video;
+    TextureAssetRequest request{.path = "project:/" + video.path,
                                 .sampler = MaterialTextureSampler::ClampLinear};
     // The private WebM representation is shared by native and browser decoding.
-    if (motion.browser_video) {
-        // Rounded semantic boundaries can precede codec PTS; sample inside the interval.
-        double time = static_cast<double>(motion.frames[index].duration_ms) / 2.0;
-        for (std::size_t previous = 0; previous < index; ++previous)
-            time += motion.frames[previous].duration_ms;
-        const auto& video = *motion.browser_video;
-        request.video_sample = PreparedVideoTextureSample{.media_path = "project:/" + video.path,
-                                                          .time_ms = time,
-                                                          .width = video.width,
-                                                          .height = video.height};
-    }
-#ifndef __EMSCRIPTEN__
-    else {
-        request.video_sample = PreparedVideoTextureSample{};
-    }
-#endif
+    // Rounded semantic boundaries can precede codec PTS; sample inside the source interval.
+    const double time = static_cast<double>(frame.source_time_ms) +
+                        static_cast<double>(frame.source_duration_ms) / 2.0;
+    request.video_sample = PreparedVideoTextureSample{.media_path = "project:/" + video.path,
+                                                      .time_ms = time,
+                                                      .width = video.width,
+                                                      .height = video.height};
     return request;
 }
 

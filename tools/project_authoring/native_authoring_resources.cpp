@@ -108,6 +108,8 @@ Json animations(const Json& project)
                 value["video"] = asset_ref(motion.at("video"));
                 if (motion.contains("sourceRange") && !motion.at("sourceRange").is_null())
                     value["sourceRange"] = motion.at("sourceRange");
+                if (motion.contains("frameSampling") && !motion.at("frameSampling").is_null())
+                    value["frameSampling"] = motion.at("frameSampling");
             } else {
                 throw std::runtime_error("Normalized Animation kind cannot be lowered.");
             }

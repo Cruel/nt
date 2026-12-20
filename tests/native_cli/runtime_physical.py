@@ -40,21 +40,18 @@ def main():
     assert len(media) == 1, "Feature Lab must produce the video-backed Animation manifest"
     manifest = json.loads(media[0]["text"])
     assert manifest["schema"] == "noveltea.private.prepared-media"
-    assert len(manifest["motions"]) >= 1
-    for motion in manifest["motions"]:
-        media_path = motion["browserVideo"]["path"]
+    assert len(manifest["videos"]) >= 1
+    for video in manifest["videos"]:
+        media_path = video["browserVideo"]["path"]
         assert any(entry["packagePath"] == media_path and Path(entry["source"]).is_file()
                    for entry in artifact["fileEntries"])
     video_source = (root / "assets/video/opaque-colors.mp4").read_bytes()
-    key_data = {"canvas": {"width": 96, "height": 64},
-                "sourceRange": {"startMs": 500, "endMs": 2500},
-                "sampling": {"mode": "source"}, "representationVersion": 5,
-                "toolRelease": "ffmpeg-r3"}
+    key_data = {"representationVersion": 6, "toolRelease": "ffmpeg-r3"}
     canonical_hash = hashlib.sha256(video_source + b"\0" + json.dumps(
         key_data, separators=(",", ":"), ensure_ascii=False,
     ).encode()).hexdigest()
-    assert manifest["motions"][0]["contentHash"] == canonical_hash
-    assert manifest["motions"][0]["browserVideo"]["path"] == (
+    assert manifest["videos"][0]["contentHash"] == canonical_hash
+    assert manifest["videos"][0]["browserVideo"]["path"] == (
         f"assets/.prepared-media/{canonical_hash}/opaque.webm"
     )
     assert "licenses/index.json" in {item["packagePath"]
@@ -85,7 +82,7 @@ def main():
             assert decoded["verified"], decoded.get("diagnostics", [])[:5]
             executed = invoke(["--exercise-compiled-stdin"], json.loads(archive.read("game")))
             assert executed["interactionExecuted"] and executed["dialogueExecuted"]
-            for item in manifest["motions"]:
+            for item in manifest["videos"]:
                 assert item["browserVideo"]["path"] in paths
             for path in artifact["requiredShaderBinaryPaths"]:
                 assert path in paths

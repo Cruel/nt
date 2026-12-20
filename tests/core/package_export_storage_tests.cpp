@@ -252,30 +252,31 @@ TEST_CASE("runtime package exporter packages one stored stream for deduplicated 
         std::filesystem::temp_directory_path() / "noveltea-package-dedup-prepared-media-test";
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root);
-    const std::string hash(64, 'd');
-    const std::string video_path = "assets/.prepared-media/" + hash + "/opaque.webm";
-    const std::string alpha_path = "assets/.prepared-media/" + hash + "/alpha.webp";
+    const std::string video_hash(64, 'd');
+    const std::string alpha_hash(64, 'e');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const std::string alpha_path = "assets/.prepared-media/" + alpha_hash + "/alpha.webp";
     const std::string video_bytes = "VP9-DEDUP-PAYLOAD";
     const std::string alpha_bytes = "WEBP-ALPHA-PAYLOAD";
     write_file(root / "opaque.webm", video_bytes);
     write_file(root / "alpha.webp", alpha_bytes);
 
-    const auto motion_entry = [&](const char* animation_id, const char* motion_id) {
-        return jsoncons::json::object(
-            {{"animationId", animation_id},
-             {"motionId", motion_id},
-             {"representation", "opaque-vp9-webm"},
-             {"contentHash", hash},
-             {"browserVideo",
-              jsoncons::json::object({{"path", video_path}, {"width", 96}, {"height", 64}})},
-             {"alphaWebp", jsoncons::json::object({{"path", alpha_path}})},
-             {"frames", jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})}});
-    };
     const jsoncons::json manifest = jsoncons::json::object(
         {{"schema", "noveltea.private.prepared-media"},
          {"version", 1},
-         {"motions", jsoncons::json::array(
-                         {motion_entry("anim-a", "idle"), motion_entry("anim-b", "copy")})}});
+         {"videos",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"assetId", "video-source"},
+               {"representation", "opaque-vp9-webm"},
+               {"contentHash", video_hash},
+               {"browserVideo",
+                jsoncons::json::object({{"path", video_path}, {"width", 96}, {"height", 64}})},
+               {"alphaWebp", jsoncons::json::object({{"contentHash", alpha_hash},
+                                                     {"path", alpha_path},
+                                                     {"width", 96},
+                                                     {"height", 64}})},
+               {"samples",
+                jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})}})})}});
 
     PackageExportOptions options;
     options.project_name = "Dedup Prepared Media";

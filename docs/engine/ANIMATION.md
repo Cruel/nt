@@ -18,12 +18,13 @@ An Animation owns one stable logical canvas, a default motion, and Animation-loc
 Each motion is either `sprite-sequence` or `video`. Sprite motions contain one or more Image Asset
 frames with explicit positive integer millisecond durations; a one-frame motion is valid. Video
 motions reference one semantic Video Asset and may specify an optional `{ startMs, endMs }` source
-range with a positive extent. Video motions may also select an authoring-only `frameSampling` policy:
+range with a positive extent. Video motions may also select a `frameSampling` policy:
 absent or `source` preserves presentation timestamps, `target-fps` selects a positive rational
-numerator/denominator (for example 30000/1001) using FFmpeg's timestamp-directed constant-rate
+numerator/denominator (for example 30000/1001) for timestamp-directed constant-rate
 resampling, and `retain-percent` samples an integer 1–100% of frames while preserving the first/last
-source samples and their original VFR timestamps. Frame-sampling policy is preparation input, not
-compiled Animation or gameplay time. The default and any use-site selected motion must exist. Asset
+source samples and their original VFR timestamps. `frameSampling` compiles onto video
+`SpriteAnimationMotion`s and is resolved at runtime against the shared prepared video samples
+rather than baked into the encoded stream. The default and any use-site selected motion must exist. Asset
 references participate in the ordinary dependency graph, rename/delete safety, validation,
 compilation, and resource closure. Localization remains at the Asset layer.
 Empty manual Animations start with a `default` motion with no frames. They are saveable authoring
@@ -87,17 +88,24 @@ samples the texture through the existing raster quad/Engine2D Material path. Sou
 do not change occurrence placement.
 
 For a video motion, runtime-artifact preparation invokes the pinned private FFmpeg tool while keeping
-the creator Video Asset intact. Preparation normalizes the selected source/range to the Animation
-logical canvas and emits a muted VP9/WebM stream with private prepared-media metadata. Native and
-Web players consume that encoded stream. Preparation and package export no longer generate or ship
-private PNG frames. The private
-manifest's `browserVideo` field names the packaged WebM and canvas dimensions for both targets,
-never an authored Video/Animation field. Package paths and metadata shape are deliberately private;
-Animation authoring/compiled semantics name the Video Asset and range, not a codec or generated file.
+the creator Video Asset intact. Preparation encodes each referenced Video Asset (and admitted
+localized variant) once at display-oriented source dimensions over its full source timeline,
+emitting a muted VP9/WebM stream (plus an optional decoupled lossless animated WebP alpha sidecar
+under its own `alphaContentHash`) with private prepared-media metadata in `videos[]`. Native and
+Web players consume that encoded stream and map logical `sourceRange`, `frameSampling`, and
+`Animation.canvas` geometry (centered aspect-preserving contain fit) at runtime via
+`resolve_prepared_video_motion`, `prepared_video_frame_at`, and `prepared_video_content_rect`, so
+new trims, sampling changes, and canvas changes reuse the same physical encode with zero
+additional encodes. Preparation and package export no longer generate or ship private PNG frames.
+The private manifest's `browserVideo` field names the packaged WebM and encoded media dimensions
+(decoder bounds `1..8192`, independent of `Animation.canvas`), never an authored Video/Animation
+field. Package paths and metadata shape are deliberately private; Animation authoring/compiled
+semantics name the Video Asset, range, and sampling policy, not a codec or generated file.
 Preparation probes decoded source presentation timestamps before encoding; its output uses
-explicitly monotonic timestamp records and does not force 30 FPS. Prepared frame durations close
-exactly on the authored source-range endpoint when one is given; unranged video obtains its semantic
-endpoint from prepared media. Source and retained frames keep their VFR presentation spacing;
+explicitly monotonic timestamp records and does not force 30 FPS. Runtime mapping closes logical
+durations exactly on the authored source-range endpoint when one is given; unranged video obtains
+its semantic endpoint from prepared media. Source and retained frames keep their VFR presentation
+spacing;
 Target FPS may duplicate or discard samples to occupy the chosen rational clock. Embedded audio is
 stripped and warned about; HDR PQ/HLG BT.2020 source undergoes linear-light
 float RGB Hable tone mapping before BT.709 SDR conversion. High-bit-depth/HDR sources

@@ -215,30 +215,29 @@ try {
     const archive = path.join(work, label, 'game.ntpkg');
     runCliPackageExport({ cli, ffmpeg, cwd: repo, projectDir: dir, archivePath: archive, scenario: label, timeout: 120_000 });
     const manifest = JSON.parse(fromZip(archive, 'assets/.prepared-media/manifest.json', 'utf8', label));
-    if (manifest.motions.length !== 1 || manifest.motions[0].representation !== 'opaque-vp9-webm') {
+    if (manifest.videos.length !== 1 || manifest.videos[0].representation !== 'opaque-vp9-webm') {
       throw phaseError('package', 'missing canonical VP9 representation', { scenario: label });
     }
-    const motion = manifest.motions[0];
-    const durations = motion.frames.map((f) => f.durationMs);
+    const video = manifest.videos[0];
+    const durations = video.samples.map((s) => s.durationMs);
     if (!durations.length || durations.some((v) => !Number.isInteger(v) || v <= 0) ||
-        durations.reduce((a, b) => a + b, 0) !== endpoint ||
-        (expectedFrames && durations.length !== expectedFrames)) {
-      throw phaseError('package', 'invalid frames or endpoint', { scenario: label });
+        durations.reduce((a, b) => a + b, 0) < endpoint) {
+      throw phaseError('package', 'invalid samples or endpoint', { scenario: label });
     }
-    const contentHash = hash(fromZip(archive, motion.browserVideo.path, 'buffer', label));
+    const contentHash = hash(fromZip(archive, video.browserVideo.path, 'buffer', label));
     if (label === 'target-30000-1001') {
       const repeatedArchive = path.join(work, label, 'game-repeated.ntpkg');
       runCliPackageExport({ cli, ffmpeg, cwd: repo, projectDir: dir, archivePath: repeatedArchive, scenario: label, timeout: 120_000 });
       if (fromZip(archive, 'assets/.prepared-media/manifest.json', 'utf8', label) !==
             fromZip(repeatedArchive, 'assets/.prepared-media/manifest.json', 'utf8', label) ||
-          contentHash !== hash(fromZip(repeatedArchive, motion.browserVideo.path, 'buffer', label))) {
+          contentHash !== hash(fromZip(repeatedArchive, video.browserVideo.path, 'buffer', label))) {
         throw phaseError('package', 'Rational FPS re-export produced non-deterministic prepared media.', { scenario: label });
       }
     }
     if (web) await browserSmoke(archive, label);
     if (native) await nativeSmoke(archive, label);
     const report = { label, frames: durations.length, endpointMs: endpoint, hash: contentHash.slice(0, 16) };
-    reports.push({ ...report, fullHash: contentHash, preparedIdentity: motion.contentHash });
+    reports.push({ ...report, fullHash: contentHash, preparedIdentity: video.contentHash });
     process.stdout.write(JSON.stringify(report) + '\n');
   }
 

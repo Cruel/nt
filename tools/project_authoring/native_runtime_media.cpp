@@ -380,6 +380,39 @@ struct Sample {
     double duration_ms;
 };
 
+struct VideoDimensions {
+    int width = 0;
+    int height = 0;
+};
+
+[[nodiscard]] VideoDimensions dimensions_from_ffmpeg(std::string_view log,
+                                                     MediaFailureKind failure_kind)
+{
+    static const std::regex size_pattern(R"(\bs:(\d+)x(\d+)\b)");
+    std::istringstream stream{std::string(log)};
+    std::string line;
+    while (std::getline(stream, line)) {
+        if (line.find("Parsed_showinfo_") == line.npos)
+            continue;
+        std::smatch match;
+        if (!std::regex_search(line, match, size_pattern))
+            continue;
+        try {
+            const int width = std::stoi(match[1].str());
+            const int height = std::stoi(match[2].str());
+            if (width < 1 || height < 1 || width > 8192 || height > 8192)
+                throw VideoError("Video dimensions exceed the native decoder's 8192x8192 limit.",
+                                 failure_kind);
+            return {width, height};
+        } catch (const VideoError&) {
+            throw;
+        } catch (...) {
+            throw VideoError("Video reported invalid frame dimensions.", failure_kind);
+        }
+    }
+    throw VideoError("FFmpeg did not report decoded video dimensions.", failure_kind);
+}
+
 [[nodiscard]] std::vector<Sample> samples_from_ffmpeg(std::string_view log,
                                                       MediaFailureKind failure_kind)
 {
@@ -490,18 +523,6 @@ struct ColorConversion {
     return {{}, reduced};
 }
 
-[[nodiscard]] std::string seconds(std::int64_t milliseconds)
-{
-    std::ostringstream out;
-    out << std::fixed << std::setprecision(6) << (milliseconds / 1000.0);
-    auto result = out.str();
-    while (result.back() == '0')
-        result.pop_back();
-    if (result.back() == '.')
-        result.pop_back();
-    return result;
-}
-
 [[nodiscard]] bool source_has_alpha(std::string_view diagnostics)
 {
     static const std::regex format(R"(\bfmt:(\w+))");
@@ -533,17 +554,24 @@ struct ColorConversion {
         .value();
 }
 
+struct PreparedVideoReference {
+    std::string animation_id;
+    std::string motion_id;
+};
+
 // One projection for both freshly transcoded and verified cached media.
-[[nodiscard]] Json append_prepared_video(const Json& request, const std::string& key,
-                                         const fs::path& destination, const Json& metadata,
-                                         Json& artifact, std::set<std::string>& added_package_paths)
+[[nodiscard]] Json append_prepared_video(const std::string& asset_id,
+                                         const std::vector<PreparedVideoReference>& references,
+                                         const std::string& key, const fs::path& destination,
+                                         const Json& metadata, Json& artifact,
+                                         std::set<std::string>& added_package_paths)
 {
-    const auto animation = request.at("animationId").as<std::string>();
-    const auto motion = request.at("motionId").as<std::string>();
-    const auto& canvas = request.at("canvas");
     const auto package_path = "assets/.prepared-media/" + key + "/opaque.webm";
+    const auto width = metadata.at("width").as<int>();
+    const auto height = metadata.at("height").as<int>();
     const auto append_file = [&](const std::string& filename, const std::string& path,
-                                 const std::string& suffix, const Json& hash) {
+                                 const std::string& file_hash, const std::string& suffix,
+                                 const Json& hash) {
         if (!added_package_paths.insert(path).second)
             return;
         Json entry = Json::object({{"source", runtime_path_to_utf8(destination / filename)},
@@ -551,44 +579,73 @@ struct ColorConversion {
                                    {"storage", "stored"},
                                    {"expectedSha256", hash}});
         artifact["packageOptions"]["fileEntries"].push_back(entry);
-        entry["assetId"] = "prepared-media:" + key + ":" + suffix;
+        entry["assetId"] = "prepared-media:" + file_hash + ":" + suffix;
         entry["kind"] = "prepared-media";
         artifact["fileEntries"].push_back(std::move(entry));
     };
-    const auto append_warning = [&](std::string code, std::string message) {
-        const auto owner = "/animations/" + animation;
+    const auto append_warning = [&](const std::string& owner, const std::string& path,
+                                    std::string code, std::string message) {
         artifact["diagnostics"].push_back(
             Json::object({{"code", std::move(code)},
                           {"severity", "warning"},
-                          {"path", owner + "/data/motions"},
+                          {"path", path},
                           {"message", std::move(message)},
                           {"category", "Animations"},
                           {"boundaries", Json::array({"authoring", "runtime-package"})},
                           {"ownerPaths", Json::array({owner})}}));
     };
-    if (metadata.at("reducedPrecision") == true)
-        append_warning("animation.video.color-precision-reduced",
-                       "Video motion '" + motion +
-                           "' uses HDR or high-bit-depth color. Runtime preparation converts it to "
-                           "SDR/8-bit BT.709.");
-    if (metadata.at("audioIgnored") == true)
-        append_warning("animation.video.audio-ignored",
-                       "Video motion '" + motion +
-                           "' contains audio. Generic Animation is visual-only; embedded audio is "
-                           "ignored and removed from the prepared runtime representation.");
-    append_file("opaque.webm", package_path, "browser", metadata.at("videoSha256"));
-    Json result = Json::object({{"animationId", animation},
-                                {"motionId", motion},
-                                {"representation", "opaque-vp9-webm"},
-                                {"contentHash", key},
-                                {"browserVideo", Json::object({{"path", package_path},
-                                                               {"width", canvas.at("width")},
-                                                               {"height", canvas.at("height")}})},
-                                {"frames", metadata.at("frames")}});
+    if (metadata.at("reducedPrecision") == true) {
+        if (references.empty()) {
+            const auto owner = "/assets/" + asset_id;
+            append_warning(owner, owner + "/data/source", "animation.video.color-precision-reduced",
+                           "Video Asset '" + asset_id +
+                               "' uses HDR or high-bit-depth color. Runtime preparation converts "
+                               "it to SDR/8-bit BT.709.");
+        } else {
+            for (const auto& ref : references) {
+                const auto owner = "/animations/" + ref.animation_id;
+                append_warning(owner, owner + "/data/motions",
+                               "animation.video.color-precision-reduced",
+                               "Video motion '" + ref.motion_id +
+                                   "' uses HDR or high-bit-depth color. Runtime preparation "
+                                   "converts it to SDR/8-bit BT.709.");
+            }
+        }
+    }
+    if (metadata.at("audioIgnored") == true) {
+        if (references.empty()) {
+            const auto owner = "/assets/" + asset_id;
+            append_warning(owner, owner + "/data/source", "animation.video.audio-ignored",
+                           "Video Asset '" + asset_id +
+                               "' contains audio. Embedded audio is excluded from the prepared "
+                               "video picture stream.");
+        } else {
+            for (const auto& ref : references) {
+                const auto owner = "/animations/" + ref.animation_id;
+                append_warning(owner, owner + "/data/motions", "animation.video.audio-ignored",
+                               "Video motion '" + ref.motion_id +
+                                   "' contains audio. Generic Animation is visual-only; embedded "
+                                   "audio is ignored and removed from the prepared runtime "
+                                   "representation.");
+            }
+        }
+    }
+    append_file("opaque.webm", package_path, key, "browser", metadata.at("videoSha256"));
+    Json result = Json::object(
+        {{"assetId", asset_id},
+         {"representation", "opaque-vp9-webm"},
+         {"contentHash", key},
+         {"browserVideo",
+          Json::object({{"path", package_path}, {"width", width}, {"height", height}})},
+         {"samples", metadata.at("samples")}});
     if (!metadata.at("alphaSha256").is_null()) {
-        const auto alpha_path = "assets/.prepared-media/" + key + "/alpha.webp";
-        result["alphaWebp"] = Json::object({{"path", alpha_path}});
-        append_file("alpha.webp", alpha_path, "alpha", metadata.at("alphaSha256"));
+        const auto alpha_hash = metadata.at("alphaContentHash").as<std::string>();
+        const auto alpha_path = "assets/.prepared-media/" + alpha_hash + "/alpha.webp";
+        result["alphaWebp"] = Json::object({{"contentHash", alpha_hash},
+                                            {"path", alpha_path},
+                                            {"width", width},
+                                            {"height", height}});
+        append_file("alpha.webp", alpha_path, alpha_hash, "alpha", metadata.at("alphaSha256"));
     }
     return result;
 }
@@ -606,28 +663,34 @@ struct ColorConversion {
         if (!parsed)
             return std::nullopt;
         auto& metadata = *parsed;
-        if (!metadata.is_object() || metadata.size() != 10 || !metadata.contains("schema") ||
+        if (!metadata.is_object() || metadata.size() != 13 || !metadata.contains("schema") ||
             !metadata.contains("version") || !metadata.contains("contentHash") ||
             !metadata.contains("representationVersion") || !metadata.contains("toolRelease") ||
+            !metadata.contains("width") || !metadata.contains("height") ||
             !metadata.contains("reducedPrecision") || !metadata.contains("audioIgnored") ||
-            !metadata.contains("frames") || !metadata.contains("videoSha256") ||
-            !metadata.contains("alphaSha256") ||
+            !metadata.contains("samples") || !metadata.contains("videoSha256") ||
+            !metadata.contains("alphaContentHash") || !metadata.contains("alphaSha256") ||
             metadata.at("schema") != "noveltea.private.prepared-media-cache" ||
             metadata.at("version") != 1 || metadata.at("contentHash") != Json(key) ||
             metadata.at("representationVersion") !=
                 Json(kCurrentPreparedMediaRepresentationVersion) ||
             metadata.at("toolRelease") != Json(kCurrentPreparedMediaToolRelease) ||
+            !metadata.at("width").is_uint64() || !metadata.at("height").is_uint64() ||
             !metadata.at("reducedPrecision").is_bool() || !metadata.at("audioIgnored").is_bool())
             return std::nullopt;
-        const auto& frames = metadata.at("frames");
-        if (!frames.is_array() || frames.empty() || frames.size() > 65536)
+        const auto width = metadata.at("width").as<std::uint64_t>();
+        const auto height = metadata.at("height").as<std::uint64_t>();
+        if (width < 1 || width > 8192 || height < 1 || height > 8192)
+            return std::nullopt;
+        const auto& samples = metadata.at("samples");
+        if (!samples.is_array() || samples.empty() || samples.size() > 65536)
             return std::nullopt;
         std::uint64_t total = 0;
-        for (const auto& frame : frames.array_range()) {
-            if (!frame.is_object() || frame.size() != 1 || !frame.contains("durationMs") ||
-                !frame.at("durationMs").is_uint64())
+        for (const auto& sample : samples.array_range()) {
+            if (!sample.is_object() || sample.size() != 1 || !sample.contains("durationMs") ||
+                !sample.at("durationMs").is_uint64())
                 return std::nullopt;
-            const auto duration = frame.at("durationMs").as<std::uint64_t>();
+            const auto duration = sample.at("durationMs").as<std::uint64_t>();
             if (duration == 0 || duration > 86'400'000 || total > 86'400'000 - duration)
                 return std::nullopt;
             total += duration;
@@ -643,12 +706,23 @@ struct ColorConversion {
         if (!matches("opaque.webm", metadata.at("videoSha256")))
             return std::nullopt;
         if (metadata.at("alphaSha256").is_null()) {
+            if (!metadata.at("alphaContentHash").is_null())
+                return std::nullopt;
             std::error_code alpha_error;
             if (fs::exists(fs::symlink_status(destination / "alpha.webp", alpha_error)) ||
                 (alpha_error && alpha_error != std::errc::no_such_file_or_directory))
                 return std::nullopt;
-        } else if (!matches("alpha.webp", metadata.at("alphaSha256"))) {
-            return std::nullopt;
+        } else {
+            if (!metadata.at("alphaContentHash").is_string())
+                return std::nullopt;
+            const auto alpha_hash = metadata.at("alphaContentHash").as<std::string>();
+            if (alpha_hash.size() != 64 ||
+                !std::all_of(
+                    alpha_hash.begin(), alpha_hash.end(),
+                    [](char ch) { return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'); }) ||
+                metadata.at("alphaSha256").as<std::string>() != "sha256:" + alpha_hash ||
+                !matches("alpha.webp", metadata.at("alphaSha256")))
+                return std::nullopt;
         }
         return parsed;
     } catch (const std::exception&) {
@@ -775,10 +849,6 @@ struct WorkDirectoryGuard {
 struct EncodeInputs {
     std::string source;
     std::string relative;
-    int width = 0;
-    int height = 0;
-    Json range;
-    Json sampling;
     std::string key;
     fs::path cache_root;
     fs::path parent;
@@ -836,61 +906,21 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
         stage, cancelled, true);
     const auto source_samples =
         samples_from_ffmpeg(probe.stderr_text, MediaFailureKind::InvalidContent);
+    const auto probed_dims =
+        dimensions_from_ffmpeg(probe.stderr_text, MediaFailureKind::InvalidContent);
     const auto color = source_color_conversion(probe.stderr_text);
-    std::size_t first = 0, end = source_samples.size();
     double endpoint = source_samples.back().time_ms + source_samples.back().duration_ms;
     if (source_samples.back().duration_ms <= 0 && source_samples.size() > 1)
         endpoint = source_samples.back().time_ms + source_samples.back().time_ms -
                    source_samples[source_samples.size() - 2].time_ms;
+    if (endpoint <= source_samples.back().time_ms)
+        endpoint = source_samples.back().time_ms + 33.0;
     std::string filter = "setpts=PTS-STARTPTS";
-    if (!inputs.range.is_null()) {
-        const auto start = inputs.range.at("startMs").as<std::int64_t>();
-        const auto stop = inputs.range.at("endMs").as<std::int64_t>();
-        if (start < 0 || stop <= start)
-            throw VideoError("Video motion has an invalid clip range.",
-                             MediaFailureKind::InvalidContent);
-        while (first + 1 < source_samples.size() && source_samples[first + 1].time_ms <= start)
-            ++first;
-        end = first + 1;
-        while (end < source_samples.size() && source_samples[end].time_ms < stop)
-            ++end;
-        endpoint = stop - start;
-        filter += ",select='between(n\\," + std::to_string(first) + "\\," +
-                  std::to_string(end - 1) + ")',setpts='if(eq(N\\,0)\\,0\\,PTS-" + seconds(start) +
-                  "/TB)'";
-    }
-    const auto mode = inputs.sampling.at("mode").as<std::string>();
-    if (mode == "target-fps") {
-        const auto fps = inputs.sampling.at("fps");
-        filter += ",fps=fps=" + std::to_string(fps.at("numerator").as<int>()) + "/" +
-                  std::to_string(fps.at("denominator").as<int>()) + ":round=near";
-        filter += ",trim=end=" + seconds(static_cast<std::int64_t>(std::round(endpoint)));
-    } else if (mode == "retain-percent") {
-        const int count = static_cast<int>(end - first);
-        const double percent = inputs.sampling.at("percent").as<double>();
-        const int kept =
-            std::min(count, std::max(1, static_cast<int>(std::round(count * percent / 100))));
-        if (kept == 1)
-            filter += ",select='eq(n\\,0)'";
-        else if (kept < count) {
-            const auto last = count - 1;
-            const auto intervals = kept - 1;
-            filter += ",select='eq(n\\,0)+eq(n\\," + std::to_string(last) + ")+gt(floor(n*" +
-                      std::to_string(intervals) + "/" + std::to_string(last) + ")\\,floor((n-1)*" +
-                      std::to_string(intervals) + "/" + std::to_string(last) + "))'";
-        }
-    } else if (mode != "source") {
-        throw VideoError("Video motion uses an unsupported frame sampling mode.",
-                         MediaFailureKind::InvalidContent);
-    }
-    const auto semantic_filter = filter;
     for (const auto& color_filter : color.filters)
         filter += "," + color_filter;
-    // A private prepared video always has an opaque BT.709 YUV420P color stream.
-    filter += ",scale=" + std::to_string(inputs.width) + ":" + std::to_string(inputs.height) +
-              ":force_original_aspect_ratio=decrease:out_color_matrix=bt709,pad=" +
-              std::to_string(inputs.width) + ":" + std::to_string(inputs.height) +
-              ":(ow-iw)/2:(oh-ih)/2:color=black,format=yuv420p,showinfo";
+    // A private prepared video always has an opaque BT.709 YUV420P color stream at
+    // display-oriented source dimensions; motion timing and canvas fit are applied at runtime.
+    filter += ",scale=out_color_matrix=bt709,format=yuv420p,showinfo";
     const auto stage_video = stage / "opaque.webm";
     (void)run_ffmpeg({"-hide_banner",
                       "-y",
@@ -945,10 +975,14 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                    stage, cancelled);
     const auto verified =
         samples_from_ffmpeg(verification.stderr_text, MediaFailureKind::Infrastructure);
+    const auto encoded_dims =
+        dimensions_from_ffmpeg(verification.stderr_text, MediaFailureKind::Infrastructure);
+    if (encoded_dims.width != probed_dims.width || encoded_dims.height != probed_dims.height)
+        throw VideoError("Packaged VP9 dimensions disagree with decoded source dimensions.");
     if (std::round(verified.front().time_ms) != 0 || verified.size() > 65536 ||
-        (mode == "source" && verified.size() != end - first))
+        verified.size() != source_samples.size())
         throw VideoError("Packaged VP9 samples disagree with source timing.");
-    Json frames = Json::array();
+    Json samples = Json::array();
     std::vector<std::uint64_t> durations;
     for (std::size_t index = 0; index < verified.size(); ++index) {
         const auto from = static_cast<std::int64_t>(std::round(verified[index].time_ms));
@@ -956,8 +990,8 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                             ? static_cast<std::int64_t>(std::round(verified[index + 1].time_ms))
                             : static_cast<std::int64_t>(std::round(endpoint));
         if (to <= from)
-            throw VideoError("Prepared VP9 frame duration is invalid.");
-        frames.push_back(Json::object({{"durationMs", to - from}}));
+            throw VideoError("Prepared VP9 sample duration is invalid.");
+        samples.push_back(Json::object({{"durationMs", to - from}}));
         durations.push_back(static_cast<std::uint64_t>(to - from));
     }
     const auto browser_bytes = read(stage_video, 128ull * 1024 * 1024);
@@ -990,11 +1024,7 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
     const auto stage_alpha = stage / "alpha.webp";
     if (has_alpha) {
         const auto alpha_filter =
-            semantic_filter + ",format=rgba,alphaextract,scale=" + std::to_string(inputs.width) +
-            ":" + std::to_string(inputs.height) +
-            ":force_original_aspect_ratio=decrease:flags=bicubic,pad=" +
-            std::to_string(inputs.width) + ":" + std::to_string(inputs.height) +
-            ":(ow-iw)/2:(oh-ih)/2:color=black,format=gray,format=rgba," +
+            "setpts=PTS-STARTPTS,format=rgba,alphaextract,format=gray,format=rgba,"
             "geq=r=255:g=255:b=255:a=r(X\\,Y),showinfo";
         std::vector<std::string> arguments{"-nostdin", "-hide_banner", "-y"};
         arguments.insert(arguments.end(), decoder.begin(), decoder.end());
@@ -1024,8 +1054,8 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
             Json::object({{"executable", runtime_path_to_utf8(absolute_ffmpeg_binary())},
                           {"arguments", arguments},
                           {"durationsMs", durations},
-                          {"width", inputs.width},
-                          {"height", inputs.height},
+                          {"width", encoded_dims.width},
+                          {"height", encoded_dims.height},
                           {"outputPath", runtime_path_to_utf8(stage_alpha)}}));
         if (!json_access::value_or(alpha, "ok", false))
             throw VideoError(
@@ -1039,15 +1069,19 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
         throw VideoError("Video preparation was cancelled.");
     const auto alpha_bytes =
         encoded_alpha ? read(stage_alpha, 128ull * 1024 * 1024) : std::string{};
-    const auto alpha_digest = encoded_alpha ? "sha256:" + digest(alpha_bytes) : std::string{};
+    const auto alpha_hash = encoded_alpha ? digest(alpha_bytes) : std::string{};
+    const auto alpha_digest = encoded_alpha ? "sha256:" + alpha_hash : std::string{};
     const Json metadata =
         Json::object({{"schema", "noveltea.private.prepared-media-cache"},
                       {"version", 1},
                       {"contentHash", inputs.key},
                       {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
                       {"toolRelease", kCurrentPreparedMediaToolRelease},
-                      {"frames", std::move(frames)},
+                      {"width", encoded_dims.width},
+                      {"height", encoded_dims.height},
+                      {"samples", std::move(samples)},
                       {"videoSha256", "sha256:" + digest(browser_bytes)},
+                      {"alphaContentHash", encoded_alpha ? Json(alpha_hash) : Json(nullptr)},
                       {"alphaSha256", encoded_alpha ? Json(alpha_digest) : Json(nullptr)},
                       {"reducedPrecision", color.reduced_precision},
                       {"audioIgnored", probe.stderr_text.find(" Audio:") != std::string::npos}});
@@ -1151,16 +1185,16 @@ InFlightRegistry& in_flight_registry()
 }
 
 [[nodiscard]] Json prepare_video(
-    const Json& request, const Json& revisions, const fs::path& root, Json& artifact,
-    const std::function<bool()>& cancelled, const fs::path& cache_root,
-    const fs::path& read_cache_root,
+    const std::string& asset_id, const std::string& relative,
+    const std::vector<PreparedVideoReference>& references, const Json& revisions,
+    const fs::path& root, Json& artifact, const std::function<bool()>& cancelled,
+    const fs::path& cache_root, const fs::path& read_cache_root,
     const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
     std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
     std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases)
 {
     if (cancelled && cancelled())
         throw VideoError("Video preparation was cancelled.");
-    const auto relative = request.at("sourcePath").as<std::string>();
     if (!revisions.contains(relative))
         throw VideoError("Video source is missing an admitted physical revision.",
                          MediaFailureKind::InvalidContent);
@@ -1170,35 +1204,11 @@ InFlightRegistry& in_flight_registry()
         !authoring::source_revision_matches(source, revisions.at(relative).as<std::string>()))
         throw VideoError("Video source changed after Project admission.",
                          MediaFailureKind::SourceDrift);
-    const auto& canvas = request.at("canvas");
-    const int width = canvas.at("width").as<int>();
-    const int height = canvas.at("height").as<int>();
-    if (width < 1 || height < 1 || width > 10000 || height > 10000)
-        throw VideoError("Video canvas exceeds the native decoder's bounds.",
-                         MediaFailureKind::InvalidContent);
-    const Json range = request.contains("sourceRange") ? request.at("sourceRange") : Json::null();
-    const Json sampling = request.contains("frameSampling")
-                              ? request.at("frameSampling")
-                              : Json(Json::object({{"mode", "source"}}));
-    const OrderedJson ordered_canvas = OrderedJson::object({{"width", width}, {"height", height}});
-    OrderedJson ordered_range = nullptr;
-    if (!range.is_null())
-        ordered_range =
-            OrderedJson::object({{"startMs", json_access::to_ordered(range.at("startMs"))},
-                                 {"endMs", json_access::to_ordered(range.at("endMs"))}});
-    OrderedJson ordered_sampling =
-        OrderedJson::object({{"mode", json_access::to_ordered(sampling.at("mode"))}});
-    if (sampling.contains("percent"))
-        ordered_sampling["percent"] = json_access::to_ordered(sampling.at("percent"));
-    if (sampling.contains("fps"))
-        ordered_sampling["fps"] = OrderedJson::object(
-            {{"numerator", json_access::to_ordered(sampling.at("fps").at("numerator"))},
-             {"denominator", json_access::to_ordered(sampling.at("fps").at("denominator"))}});
+    // Physical cache identity depends only on verified source bytes and the
+    // picture-preparation recipe; motion trims, sampling policies, and logical
+    // canvases are mapped at runtime without re-encoding.
     OrderedJson key_data =
-        OrderedJson::object({{"canvas", ordered_canvas},
-                             {"sourceRange", ordered_range},
-                             {"sampling", ordered_sampling},
-                             {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
+        OrderedJson::object({{"representationVersion", kCurrentPreparedMediaRepresentationVersion},
                              {"toolRelease", kCurrentPreparedMediaToolRelease}});
     const auto key = digest(source + std::string(1, '\0') + json_access::dump(key_data));
     const auto& cache = cache_root.empty() ? root : cache_root;
@@ -1215,8 +1225,8 @@ InFlightRegistry& in_flight_registry()
                 referenced_keys.insert(key);
                 active_leases.push_back(std::move(lease));
                 runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheHits);
-                return append_prepared_video(request, key, destination, *cached, artifact,
-                                             added_package_paths);
+                return append_prepared_video(asset_id, references, key, destination, *cached,
+                                             artifact, added_package_paths);
             }
         }
     }
@@ -1232,8 +1242,8 @@ InFlightRegistry& in_flight_registry()
                 touch_prepared_media_entry(read_destination);
                 active_leases.push_back(std::move(lease));
                 runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheHits);
-                return append_prepared_video(request, key, read_destination, *cached, artifact,
-                                             added_package_paths);
+                return append_prepared_video(asset_id, references, key, read_destination, *cached,
+                                             artifact, added_package_paths);
             }
         }
     }
@@ -1261,10 +1271,6 @@ InFlightRegistry& in_flight_registry()
             job->active_consumers.store(1);
             EncodeInputs inputs{source,
                                 relative,
-                                width,
-                                height,
-                                range,
-                                sampling,
                                 key,
                                 cache,
                                 parent,
@@ -1378,7 +1384,7 @@ InFlightRegistry& in_flight_registry()
         runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheMisses);
     else
         runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheHits);
-    return append_prepared_video(request, key, destination, *job->metadata, artifact,
+    return append_prepared_video(asset_id, references, key, destination, *job->metadata, artifact,
                                  added_package_paths);
 }
 
@@ -1397,9 +1403,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                                   std::optional<std::uint64_t> cache_budget_bytes,
                                   std::vector<PreparedMediaLease>* out_leases)
 {
-    Json manifest = Json::object({{"schema", "noveltea.private.prepared-media"},
-                                  {"version", 1},
-                                  {"motions", Json::array()}});
+    Json manifest = Json::object(
+        {{"schema", "noveltea.private.prepared-media"}, {"version", 1}, {"videos", Json::array()}});
     const auto& effective_cache = cache_root.empty() ? root : cache_root;
     std::shared_ptr<WorkDirectoryGuard> work_guard;
     PreparedMediaInFlightGuard work_dir_in_flight;
@@ -1422,45 +1427,95 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
         }
         return work_guard;
     };
+    struct AssetDemand {
+        std::string source_path;
+        std::vector<PreparedVideoReference> references;
+    };
+    std::map<std::string, AssetDemand> required_videos;
     std::set<std::string> added_package_paths;
     std::set<std::string> referenced_keys;
     std::vector<PreparedMediaLease> active_leases;
+    const auto& assets = project.contains("assets") ? project.at("assets") : Json(Json::object());
     const auto animations =
         project.contains("animations") ? project.at("animations") : Json(Json::object());
+    std::set<std::string> base_video_ids;
     for (const auto& [id, record] : animations.object_range()) {
         const auto& data = record.at("data");
         for (const auto& motion : data.at("motions").array_range()) {
             if (json_access::value_or(motion, "kind", std::string{}) != "video")
                 continue;
             const auto asset_id = motion.at("video").at("$ref").at("id").as<std::string>();
-            const auto& asset = project.at("assets").at(asset_id).at("data");
+            if (!assets.contains(asset_id))
+                throw VideoError("Animation video motion references an unknown Video Asset.",
+                                 MediaFailureKind::InvalidContent);
+            const auto& asset = assets.at(asset_id).at("data");
             if (json_access::value_or(asset, "kind", std::string{}) != "video")
                 throw VideoError("Animation video motion must reference a Video Asset.",
                                  MediaFailureKind::InvalidContent);
-            Json request = Json::object({{"animationId", id},
-                                         {"motionId", motion.at("id")},
-                                         {"assetId", asset_id},
-                                         {"sourcePath", asset.at("source").at("path")},
-                                         {"canvas", data.at("canvas")}});
-            for (const auto* optional : {"sourceRange", "frameSampling"})
-                if (motion.contains(optional))
-                    request[optional] = motion.at(optional);
-            try {
-                manifest["motions"].push_back(
-                    prepare_video(request, revisions, root, artifact, cancelled, cache_root,
-                                  read_cache_root, ensure_work_guard, added_package_paths,
-                                  cache_budget_bytes, referenced_keys, active_leases));
-            } catch (const MediaPreparationError& error) {
-                throw VideoError("Cannot prepare Animation '" + id + "' motion '" +
-                                     motion.at("id").as<std::string>() + "': " + error.what(),
-                                 error.kind);
-            } catch (const std::exception& error) {
-                throw VideoError("Cannot prepare Animation '" + id + "' motion '" +
-                                 motion.at("id").as<std::string>() + "': " + error.what());
+            if (motion.contains("sourceRange") && !motion.at("sourceRange").is_null()) {
+                const auto& range = motion.at("sourceRange");
+                const auto start = range.at("startMs").as<std::int64_t>();
+                const auto stop = range.at("endMs").as<std::int64_t>();
+                if (start < 0 || stop <= start)
+                    throw VideoError("Video motion has an invalid clip range.",
+                                     MediaFailureKind::InvalidContent);
+            }
+            if (motion.contains("frameSampling") && !motion.at("frameSampling").is_null()) {
+                const auto mode = motion.at("frameSampling").at("mode").as<std::string>();
+                if (mode != "source" && mode != "target-fps" && mode != "retain-percent")
+                    throw VideoError("Video motion uses an unsupported frame sampling mode.",
+                                     MediaFailureKind::InvalidContent);
+            }
+            base_video_ids.insert(asset_id);
+            auto& demand = required_videos[asset_id];
+            demand.source_path = asset.at("source").at("path").as<std::string>();
+            demand.references.push_back({id, motion.at("id").as<std::string>()});
+        }
+    }
+    if (project.contains("localization") && project.at("localization").is_object() &&
+        project.at("localization").contains("assets") &&
+        project.at("localization").at("assets").is_object()) {
+        for (const auto& [locale, targets] :
+             project.at("localization").at("assets").object_range()) {
+            (void)locale;
+            if (!targets.is_object())
+                continue;
+            for (const auto& base_id : base_video_ids) {
+                if (!targets.contains(base_id))
+                    continue;
+                const auto& target = targets.at(base_id);
+                if (!target.is_object() || target.contains("useSource") ||
+                    !target.contains("asset") || !target.at("asset").is_object() ||
+                    !target.at("asset").contains("$ref"))
+                    continue;
+                const auto variant_id = target.at("asset").at("$ref").at("id").as<std::string>();
+                if (!assets.contains(variant_id))
+                    continue;
+                const auto& variant = assets.at(variant_id).at("data");
+                if (json_access::value_or(variant, "kind", std::string{}) != "video")
+                    continue;
+                const auto variant_path = variant.at("source").at("path").as<std::string>();
+                if (!revisions.contains(variant_path))
+                    continue;
+                auto& demand = required_videos[variant_id];
+                demand.source_path = variant_path;
             }
         }
     }
-    if (!manifest["motions"].empty()) {
+    for (const auto& [asset_id, demand] : required_videos) {
+        try {
+            manifest["videos"].push_back(prepare_video(
+                asset_id, demand.source_path, demand.references, revisions, root, artifact,
+                cancelled, cache_root, read_cache_root, ensure_work_guard, added_package_paths,
+                cache_budget_bytes, referenced_keys, active_leases));
+        } catch (const MediaPreparationError& error) {
+            throw VideoError("Cannot prepare Video Asset '" + asset_id + "': " + error.what(),
+                             error.kind);
+        } catch (const std::exception& error) {
+            throw VideoError("Cannot prepare Video Asset '" + asset_id + "': " + error.what());
+        }
+    }
+    if (!manifest["videos"].empty()) {
         artifact["packageOptions"]["textEntries"].push_back(
             Json::object({{"text", json_access::dump(manifest)},
                           {"packagePath", "assets/.prepared-media/manifest.json"},

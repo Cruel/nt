@@ -460,97 +460,88 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
         }
     }
 
-    std::unordered_set<std::string> prepared_motion_keys;
-    for (std::size_t index = 0; index < prepared_media.motions.size(); ++index) {
-        const auto& prepared = prepared_media.motions[index];
-        const auto key = prepared.animation.text() + "\n" + prepared.motion.text();
-        if (!prepared_motion_keys.insert(key).second)
-            add_assembly_error(diagnostics, "runtime_package.duplicate_prepared_video_motion",
-                               "Prepared media contains a duplicate Animation motion.",
-                               "/prepared_media/motions/" + std::to_string(index));
-        const auto animation = std::ranges::find_if(project.animations(), [&](const auto& value) {
-            return value.id == prepared.animation;
-        });
-        const compiled::SpriteAnimationMotion* motion = nullptr;
-        if (animation != project.animations().end()) {
-            const auto found = std::ranges::find_if(
-                animation->motions, [&](const auto& value) { return value.id == prepared.motion; });
-            if (found != animation->motions.end())
-                motion = &*found;
-        }
-        if (!motion || motion->kind != compiled::AnimationMotionKind::Video)
-            add_assembly_error(diagnostics, "runtime_package.invalid_prepared_video_motion",
-                               "Prepared media must match a semantic video Animation motion.",
-                               "/prepared_media/motions/" + std::to_string(index));
-        const bool valid_hash =
-            prepared.content_hash.size() == 64 &&
-            std::all_of(prepared.content_hash.begin(), prepared.content_hash.end(), [](char ch) {
-                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-            });
+    const auto is_valid_sha256 = [](const std::string& candidate) {
+        return candidate.size() == 64 &&
+               std::all_of(candidate.begin(), candidate.end(), [](char ch) {
+                   return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+               });
+    };
+    std::unordered_set<AssetId> prepared_video_assets;
+    for (std::size_t index = 0; index < prepared_media.videos.size(); ++index) {
+        const auto& prepared = prepared_media.videos[index];
+        const auto pointer = "/prepared_media/videos/" + std::to_string(index);
+        if (!prepared_video_assets.insert(prepared.asset).second)
+            add_assembly_error(diagnostics, "runtime_package.duplicate_prepared_video",
+                               "Prepared media contains a duplicate Video Asset entry.", pointer);
+        const auto* asset = project.find_asset(prepared.asset);
+        if (!asset || asset->kind != compiled::AssetKind::Video)
+            add_assembly_error(diagnostics, "runtime_package.invalid_prepared_video",
+                               "Prepared media must match a declared Video Asset.", pointer);
+        const bool valid_hash = is_valid_sha256(prepared.content_hash);
         const auto expected_video_path =
             valid_hash ? ("assets/.prepared-media/" + prepared.content_hash + "/opaque.webm")
                        : std::string{};
-        const auto expected_alpha_path =
-            valid_hash ? ("assets/.prepared-media/" + prepared.content_hash + "/alpha.webp")
-                       : std::string{};
-        if (prepared.browser_video) {
-            const auto& browser = *prepared.browser_video;
-            if (!valid_hash || !ProjectPackageWriter::is_allowed_package_path(browser.path) ||
-                browser.path != expected_video_path || !declared.contains(browser.path) ||
-                animation == project.animations().end() ||
-                browser.width != animation->canvas.width ||
-                browser.height != animation->canvas.height)
-                add_assembly_error(
-                    diagnostics, "runtime_package.invalid_browser_video",
-                    "Browser video must match the Animation canvas and package inventory.",
-                    "/prepared_media/motions/" + std::to_string(index));
-        }
+        const auto& browser = prepared.browser_video;
+        if (!valid_hash || !ProjectPackageWriter::is_allowed_package_path(browser.path) ||
+            browser.path != expected_video_path || !declared.contains(browser.path) ||
+            browser.width == 0 || browser.height == 0 || browser.width > 8192 ||
+            browser.height > 8192)
+            add_assembly_error(
+                diagnostics, "runtime_package.invalid_browser_video",
+                "Prepared browser video must match decoder bounds and package inventory.", pointer);
         if (prepared.alpha_webp) {
-            const auto& alpha = prepared.alpha_webp->path;
-            const bool safe = valid_hash && ProjectPackageWriter::is_allowed_package_path(alpha) &&
-                              alpha == expected_alpha_path;
-            const bool colocated = prepared.browser_video &&
-                                   prepared.browser_video->path == expected_video_path &&
-                                   alpha == expected_alpha_path;
-            if (!safe || !declared.contains(alpha) || !colocated)
+            const auto& alpha = *prepared.alpha_webp;
+            const bool valid_alpha_hash = is_valid_sha256(alpha.content_hash);
+            const auto expected_alpha_path =
+                valid_alpha_hash ? ("assets/.prepared-media/" + alpha.content_hash + "/alpha.webp")
+                                 : std::string{};
+            const bool safe = valid_alpha_hash &&
+                              ProjectPackageWriter::is_allowed_package_path(alpha.path) &&
+                              alpha.path == expected_alpha_path;
+            const bool dims_ok = alpha.width > 0 && alpha.height > 0 && alpha.width <= 8192 &&
+                                 alpha.height <= 8192 && alpha.width == browser.width &&
+                                 alpha.height == browser.height;
+            if (!safe || !declared.contains(alpha.path) || !dims_ok)
                 add_assembly_error(
                     diagnostics, "runtime_package.invalid_video_alpha",
-                    "Video alpha must be a colocated private WebP sidecar in the package inventory "
-                    "(path=" +
-                        alpha + ", color=" +
-                        (prepared.browser_video ? prepared.browser_video->path : "(missing)") +
-                        ", validPath=" + (safe ? "yes" : "no") +
-                        ", declared=" + (declared.contains(alpha) ? "yes" : "no") + ").",
-                    "/prepared_media/motions/" + std::to_string(index));
+                    "Prepared video alpha must be a content-addressed private WebP in the package "
+                    "inventory matching the video dimensions (path=" +
+                        alpha.path + ", validPath=" + (safe ? "yes" : "no") +
+                        ", declared=" + (declared.contains(alpha.path) ? "yes" : "no") + ").",
+                    pointer);
         }
-        if (prepared.frames.empty())
-            add_assembly_error(diagnostics, "runtime_package.empty_prepared_video_motion",
-                               "Prepared video motion must contain at least one semantic sample.",
-                               "/prepared_media/motions/" + std::to_string(index));
-        for (std::size_t frame_index = 0; frame_index < prepared.frames.size(); ++frame_index) {
-            const auto& frame = prepared.frames[frame_index];
-            const auto frame_path = "/prepared_media/motions/" + std::to_string(index) +
-                                    "/frames/" + std::to_string(frame_index);
-            if (!valid_hash || !ProjectPackageWriter::is_allowed_package_path(frame.path) ||
-                frame.path != expected_video_path || !declared.contains(frame.path))
-                add_assembly_error(
-                    diagnostics, "runtime_package.invalid_prepared_video_frame",
-                    "Prepared video stream is missing or outside the private media namespace.",
-                    frame_path);
-            if (frame.duration_ms == 0)
+        if (prepared.samples.empty())
+            add_assembly_error(diagnostics, "runtime_package.empty_prepared_video",
+                               "Prepared video must contain at least one timed sample.", pointer);
+        for (std::size_t sample_index = 0; sample_index < prepared.samples.size(); ++sample_index) {
+            if (prepared.samples[sample_index].duration_ms == 0)
                 add_assembly_error(diagnostics,
-                                   "runtime_package.invalid_prepared_video_frame_duration",
-                                   "Prepared video frame duration must be positive.", frame_path);
+                                   "runtime_package.invalid_prepared_video_sample_duration",
+                                   "Prepared video sample duration must be positive.",
+                                   pointer + "/samples/" + std::to_string(sample_index));
         }
     }
     for (const auto& animation : project.animations()) {
         for (const auto& motion : animation.motions) {
-            if (motion.kind != compiled::AnimationMotionKind::Video)
+            if (motion.kind != compiled::AnimationMotionKind::Video || !motion.video)
                 continue;
-            const auto key = animation.id.text() + "\n" + motion.id.text();
-            if (!prepared_motion_keys.contains(key))
-                add_assembly_error(diagnostics, "runtime_package.missing_prepared_video_motion",
-                                   "Video Animation motion has no prepared runtime representation.",
+            bool checked_any_locale = false;
+            for (const auto& locale : project.localization().locales) {
+                if (!locale.supported)
+                    continue;
+                checked_any_locale = true;
+                const auto* resolved = project.resolve_asset(*motion.video, locale.locale);
+                const AssetId& target_id = resolved ? resolved->id : *motion.video;
+                if (!prepared_video_assets.contains(target_id))
+                    add_assembly_error(diagnostics, "runtime_package.missing_prepared_video",
+                                       "Video Asset '" + target_id.text() +
+                                           "' has no prepared runtime representation.",
+                                       "/resources/animations");
+            }
+            if (!checked_any_locale && !prepared_video_assets.contains(*motion.video))
+                add_assembly_error(diagnostics, "runtime_package.missing_prepared_video",
+                                   "Video Asset '" + motion.video->text() +
+                                       "' has no prepared runtime representation.",
                                    "/resources/animations");
         }
     }

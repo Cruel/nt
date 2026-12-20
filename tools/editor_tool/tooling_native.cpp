@@ -421,11 +421,10 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
         entries.push_back(Json::object({{"path", path}, {"size", 0}}));
         files.push_back({path, 0, std::nullopt});
     };
-    for (const auto& motion : prepared_media.motions) {
-        if (motion.browser_video)
-            add_prepared_media(motion.browser_video->path);
-        if (motion.alpha_webp)
-            add_prepared_media(motion.alpha_webp->path);
+    for (const auto& video : prepared_media.videos) {
+        add_prepared_media(video.browser_video.path);
+        if (video.alpha_webp)
+            add_prepared_media(video.alpha_webp->path);
     }
 
     Json manifest = Json::object({
@@ -850,15 +849,22 @@ Result<void, Diagnostics> certify_compiled_export(const Json& project,
             return Result<void, Diagnostics>::failure(std::move(decoded).error());
         prepared_media = std::move(decoded).value();
     }
-    for (const auto& motion : prepared_media.motions) {
-        if (motion.browser_video) {
-            const auto& path = motion.browser_video->path;
+    for (const auto& video : prepared_media.videos) {
+        const auto& path = video.browser_video.path;
+        if (std::none_of(options.file_entries.begin(), options.file_entries.end(),
+                         [&](const auto& entry) { return entry.package_path == path; }))
+            return Result<void, Diagnostics>::failure(
+                {{.code = "export.missing_prepared_media",
+                  .message = "Prepared video file is absent from export inventory.",
+                  .source_path = path}});
+        if (video.alpha_webp) {
+            const auto& alpha_path = video.alpha_webp->path;
             if (std::none_of(options.file_entries.begin(), options.file_entries.end(),
-                             [&](const auto& entry) { return entry.package_path == path; }))
+                             [&](const auto& entry) { return entry.package_path == alpha_path; }))
                 return Result<void, Diagnostics>::failure(
                     {{.code = "export.missing_prepared_media",
-                      .message = "Prepared video file is absent from export inventory.",
-                      .source_path = path}});
+                      .message = "Prepared video alpha file is absent from export inventory.",
+                      .source_path = alpha_path}});
         }
     }
     auto input =

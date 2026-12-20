@@ -565,6 +565,22 @@ struct VideoAnimationSourceRange {
     std::uint64_t end_ms = 0;
     bool operator==(const VideoAnimationSourceRange&) const = default;
 };
+enum class VideoFrameSamplingMode : std::uint8_t {
+    Source,
+    TargetFps,
+    RetainPercent
+};
+struct VideoFrameRate {
+    std::uint64_t numerator = 0;
+    std::uint64_t denominator = 0;
+    bool operator==(const VideoFrameRate&) const = default;
+};
+struct VideoFrameSampling {
+    VideoFrameSamplingMode mode = VideoFrameSamplingMode::Source;
+    std::optional<VideoFrameRate> fps = std::nullopt;
+    std::optional<std::uint32_t> percent = std::nullopt;
+    bool operator==(const VideoFrameSampling&) const = default;
+};
 struct SpriteAnimationMotion {
     AnimationMotionId id;
     std::vector<SpriteAnimationFrame> frames;
@@ -572,6 +588,7 @@ struct SpriteAnimationMotion {
     AnimationMotionKind kind = AnimationMotionKind::SpriteSequence;
     std::optional<AssetId> video = std::nullopt;
     std::optional<VideoAnimationSourceRange> source_range = std::nullopt;
+    std::optional<VideoFrameSampling> frame_sampling = std::nullopt;
     bool operator==(const SpriteAnimationMotion&) const = default;
 };
 struct AnimationResource {

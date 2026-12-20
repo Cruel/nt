@@ -92,13 +92,13 @@ try {
   runCliPackageExport({ cli, ffmpeg, cwd: root, projectDir: project, archivePath: archive, scenario: 'alpha', timeout: 180_000 });
 
   const manifest = JSON.parse(fromPackage(archive, 'assets/.prepared-media/manifest.json'));
-  if (manifest.motions.length !== 1) {
-    throw phaseError('package', 'Expected one prepared Motion: ' + JSON.stringify(manifest), { scenario: 'alpha' });
+  if (manifest.videos.length !== 1) {
+    throw phaseError('package', 'Expected one prepared Video: ' + JSON.stringify(manifest), { scenario: 'alpha' });
   }
-  const motion = manifest.motions[0];
-  const alphaPath = motion.alphaWebp?.path;
-  if (!alphaPath || !alphaPath.endsWith('/alpha.webp') || !motion.browserVideo.path.endsWith('/opaque.webm')) {
-    throw phaseError('package', 'Compiled transparent motion is missing its paired WebP: ' + JSON.stringify(motion), {
+  const video = manifest.videos[0];
+  const alphaPath = video.alphaWebp?.path;
+  if (!alphaPath || !alphaPath.endsWith('/alpha.webp') || !video.browserVideo.path.endsWith('/opaque.webm')) {
+    throw phaseError('package', 'Compiled transparent video is missing its paired WebP: ' + JSON.stringify(video), {
       scenario: 'alpha',
     });
   }
@@ -107,9 +107,9 @@ try {
       !alpha.includes(Buffer.from('ANIM')) || !alpha.includes(Buffer.from('ANMF'))) {
     throw phaseError('package', 'Packaged alpha WebP must be an animated, lossless RIFF stream.', { scenario: 'alpha' });
   }
-  const durations = motion.frames.map((frame) => frame.durationMs);
-  if (!durations.length || durations.reduce((sum, value) => sum + value, 0) !== 2000) {
-    throw phaseError('package', 'Source color/alpha timeline changed.', { scenario: 'alpha' });
+  const durations = video.samples.map((sample) => sample.durationMs);
+  if (!durations.length || durations.reduce((sum, value) => sum + value, 0) < 2000) {
+    throw phaseError('package', 'Source color/alpha timeline is shorter than expected.', { scenario: 'alpha' });
   }
   console.log('ALPHA_PACKAGE_OK frames=' + durations.length + ' webpBytes=' + alpha.length +
               ' packageBytes=' + (await fs.stat(archive)).size);

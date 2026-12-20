@@ -2882,7 +2882,7 @@ private:
                           "Animation motion must contain at least one sprite frame.",
                           motion_path + "/frames");
                 if (motion.kind == AnimationMotionKind::SpriteSequence) {
-                    if (motion.video || motion.source_range)
+                    if (motion.video || motion.source_range || motion.frame_sampling)
                         error("compiled_project.invalid_animation_motion_shape",
                               "Sprite Animation motions do not admit video fields.", motion_path);
                     for (std::size_t frame_index = 0; frame_index < motion.frames.size();
@@ -2922,6 +2922,22 @@ private:
                         error("compiled_project.invalid_animation_video_range",
                               "Video Animation source range end must be after its start.",
                               motion_path + "/sourceRange");
+                    if (motion.frame_sampling) {
+                        const auto& sampling = *motion.frame_sampling;
+                        const bool valid =
+                            (sampling.mode == VideoFrameSamplingMode::Source && !sampling.fps &&
+                             !sampling.percent) ||
+                            (sampling.mode == VideoFrameSamplingMode::TargetFps && sampling.fps &&
+                             sampling.fps->numerator > 0 && sampling.fps->denominator > 0 &&
+                             !sampling.percent) ||
+                            (sampling.mode == VideoFrameSamplingMode::RetainPercent &&
+                             sampling.percent && *sampling.percent >= 1 &&
+                             *sampling.percent <= 100 && !sampling.fps);
+                        if (!valid)
+                            error("compiled_project.invalid_animation_video_sampling",
+                                  "Video Animation frame sampling policy is invalid.",
+                                  motion_path + "/frameSampling");
+                    }
                 }
             }
             if (!default_found)

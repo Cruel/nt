@@ -2801,6 +2801,19 @@ const animationResourceSchema = strict({
           startMs: z.number().int().nonnegative(),
           endMs: z.number().int().positive(),
         }).optional(),
+        frameSampling: z
+          .discriminatedUnion('mode', [
+            strict({ mode: z.literal('source') }),
+            strict({
+              mode: z.literal('target-fps'),
+              fps: strict({
+                numerator: z.number().int().positive().safe(),
+                denominator: z.number().int().positive().safe(),
+              }),
+            }),
+            strict({ mode: z.literal('retain-percent'), percent: z.number().int().min(1).max(100) }),
+          ])
+          .optional(),
       }),
     ]),
   ),

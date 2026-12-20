@@ -91,22 +91,24 @@ struct Fixture {
     }
 };
 
-core::PreparedVideoMotion representation()
+core::PreparedVideo representation()
 {
-    return {id<core::AnimationId>("video"),
-            id<core::AnimationMotionId>("idle"),
+    return {id<core::AssetId>("source"),
             std::string(64, 'a'),
-            {{"not-packaged-0.png", 50},
-             {"not-packaged-1.png", 50},
-             {"not-packaged-2.png", 50},
-             {"not-packaged-3.png", 50}},
-            core::PreparedBrowserVideo{"opaque-vp9.webm", 32, 16}};
+            core::PreparedBrowserVideo{"opaque-vp9.webm", 32, 16},
+            {{50}, {50}, {50}, {50}}};
 }
 
 bool run(Fixture& fixture)
 {
+    const auto animation_id = id<core::AnimationId>("video");
+    const auto motion_id = id<core::AnimationMotionId>("idle");
     const auto media = representation();
-    const auto initial = assets::prepared_video_texture_request(media, 0);
+    const auto resolved = core::resolve_prepared_video_motion(
+        media, core::compiled::VideoAnimationSourceRange{0, 200});
+    if (!check(resolved.has_value(), "resolved video timing"))
+        return false;
+    const auto initial = assets::prepared_video_texture_request(*resolved, 0);
     auto requested = fixture.assets.request_texture(initial, assets::AssetRequestReason::Demand);
     if (!check(static_cast<bool>(requested), "initial request"))
         return false;
@@ -129,18 +131,17 @@ bool run(Fixture& fixture)
         assets::StructuredAssetLeaseSet({{{initial, seed->cache_key()}, *seed}}));
     AssetWorldPresentationResourceResolver resources(fixture.assets);
     resources.bind_catalog({.images = {},
-                            .animations = {{media.animation,
+                            .animations = {{animation_id,
                                             {32, 16},
-                                            media.motion,
-                                            {{media.motion,
+                                            motion_id,
+                                            {{motion_id,
                                               {},
                                               {},
                                               core::compiled::AnimationMotionKind::Video,
-                                              id<core::AssetId>("source"),
+                                              media.asset,
                                               core::compiled::VideoAnimationSourceRange{0, 200}}}}},
-                            .prepared_video_motions = {media}});
-    const core::compiled::Visual visual{
-        core::compiled::AnimationVisual{media.animation, media.motion}};
+                            .prepared_videos = {media}});
+    const core::compiled::Visual visual{core::compiled::AnimationVisual{animation_id, motion_id}};
     auto left_visual = resources.resolve_visual(visual, std::nullopt, "native-smoke-left");
     auto right_visual = resources.resolve_visual(visual, std::nullopt, "native-smoke-right");
     if (!check(left_visual && right_visual, "independent occurrence realization"))
@@ -409,9 +410,15 @@ bool run(Fixture& fixture)
 
 bool run_alpha_trace(Fixture& fixture, const std::filesystem::path& directory)
 {
+    const auto animation_id = id<core::AnimationId>("video");
+    const auto motion_id = id<core::AnimationMotionId>("idle");
     auto media = representation();
-    media.alpha_webp = core::PreparedVideoAlpha{"alpha.webp"};
-    const auto initial = assets::prepared_video_texture_request(media, 0);
+    media.alpha_webp = core::PreparedVideoAlpha{std::string(64, 'b'), "alpha.webp", 32, 16};
+    const auto resolved = core::resolve_prepared_video_motion(
+        media, core::compiled::VideoAnimationSourceRange{0, 200});
+    if (!check(resolved.has_value(), "trace resolved video timing"))
+        return false;
+    const auto initial = assets::prepared_video_texture_request(*resolved, 0);
     auto requested = fixture.assets.request_texture(initial, assets::AssetRequestReason::Demand);
     if (!check(static_cast<bool>(requested), "trace initial sample request"))
         return false;
@@ -428,18 +435,18 @@ bool run_alpha_trace(Fixture& fixture, const std::filesystem::path& directory)
         assets::StructuredAssetLeaseSet({{{initial, seed->cache_key()}, *seed}}));
     AssetWorldPresentationResourceResolver resources(fixture.assets);
     resources.bind_catalog({.images = {},
-                            .animations = {{media.animation,
+                            .animations = {{animation_id,
                                             {32, 16},
-                                            media.motion,
-                                            {{media.motion,
+                                            motion_id,
+                                            {{motion_id,
                                               {},
                                               {},
                                               core::compiled::AnimationMotionKind::Video,
-                                              id<core::AssetId>("source"),
+                                              media.asset,
                                               core::compiled::VideoAnimationSourceRange{0, 200}}}}},
-                            .prepared_video_motions = {media}});
+                            .prepared_videos = {media}});
     auto visual = resources.resolve_visual(
-        core::compiled::Visual{core::compiled::AnimationVisual{media.animation, media.motion}},
+        core::compiled::Visual{core::compiled::AnimationVisual{animation_id, motion_id}},
         std::nullopt, "traced-alpha-occurrence");
     if (!check(static_cast<bool>(visual), "trace actual WorldVideoStream realization"))
         return false;
@@ -548,7 +555,7 @@ bool run_alpha_trace(Fixture& fixture, const std::filesystem::path& directory)
     // A second occurrence must allocate and own a different alpha plane; it
     // must not publish or upload another occurrence's sampled WebP page.
     auto independent = resources.resolve_visual(
-        core::compiled::Visual{core::compiled::AnimationVisual{media.animation, media.motion}},
+        core::compiled::Visual{core::compiled::AnimationVisual{animation_id, motion_id}},
         std::nullopt, "second-transparent-occurrence");
     if (!check(static_cast<bool>(independent) && independent.value().video_stream &&
                    independent.value().video_stream != stream,

@@ -407,11 +407,10 @@ make_running_game_input(Json gameplay, std::optional<Json> shader_materials,
         entries.push_back(Json::object({{"path", path}, {"size", 0}}));
         files.push_back({path, 0, std::nullopt});
     };
-    for (const auto& motion : prepared_media.motions) {
-        if (motion.browser_video)
-            add_prepared_media(motion.browser_video->path);
-        if (motion.alpha_webp)
-            add_prepared_media(motion.alpha_webp->path);
+    for (const auto& video : prepared_media.videos) {
+        add_prepared_media(video.browser_video.path);
+        if (video.alpha_webp)
+            add_prepared_media(video.alpha_webp->path);
     }
 
     Json manifest = Json::object({

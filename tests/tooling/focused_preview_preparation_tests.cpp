@@ -342,9 +342,17 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     require(cold_counts.video_encodes == 1 && cold_counts.probes >= 2,
             "Cold focused preview must run exactly 1 full video encode separately from probes.");
 
-    // 2. Saved export & identical motions with different Animation/Motion IDs reuse the warm cache
-    //    with 0 encodes and 0 probes, and deduplicate fileEntries / packageOptions.fileEntries.
+    // 2. Saved export & motions with different Animation/Motion IDs, unequal trims,
+    //    frameSampling modes, and different logical canvases reuse the single physical
+    //    Video Asset encode with 0 encodes and 0 probes, and deduplicate archive entries.
     reset_counts();
+    auto target_fps_motion = make_video_motion("fps-motion", 500, 1500);
+    target_fps_motion["frameSampling"] = jsoncons::json::object(
+        {{"mode", "target-fps"},
+         {"fps", jsoncons::json::object({{"numerator", 30000}, {"denominator", 1001}})}});
+    auto retain_motion = make_video_motion("retain-motion", 500, 2000);
+    retain_motion["frameSampling"] =
+        jsoncons::json::object({{"mode", "retain-percent"}, {"percent", 50}});
     const auto shared_project = make_video_project(
         video_rel,
         jsoncons::json::object(
@@ -352,32 +360,33 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
               make_animation_record(
                   "Original Label", 96, 64,
                   jsoncons::json::array({make_video_motion("colors", 500, 2500),
-                                         make_video_motion("colors-dup", 500, 2500)}))},
-             {"other-animation", make_animation_record("Second Animation", 96, 64,
-                                                       jsoncons::json::array({make_video_motion(
-                                                           "alt-motion", 500, 2500)}))}}));
+                                         make_video_motion("short-trim", 500, 1200)}))},
+             {"other-animation",
+              make_animation_record("Second Canvas", 160, 160,
+                                    jsoncons::json::array({std::move(target_fps_motion),
+                                                           std::move(retain_motion)}))}}));
     auto saved_artifact = make_empty_media_artifact();
     cli::prepare_native_runtime_media(saved_artifact, shared_project, revisions, project_root, {});
     const auto dedup_counts = parse_ffmpeg_counts(log_path);
     require(dedup_counts.video_encodes == 0 && dedup_counts.probes == 0 &&
                 dedup_counts.versions == 0,
-            "Identical motions and saved export must reuse verified focused cache with 0 FFmpeg "
-            "invocations.");
+            "Unequal trims, sampling modes, canvases, and saved export must reuse the single "
+            "physical Video Asset encode with 0 FFmpeg invocations.");
     const auto dedup_manifest = extract_prepared_manifest(saved_artifact);
-    require(dedup_manifest.at("motions").size() == 3,
-            "All three identical motions must appear in the prepared-media manifest.");
-    const auto base_hash = dedup_manifest.at("motions").at(0).at("contentHash").as<std::string>();
+    require(dedup_manifest.at("videos").size() == 1,
+            "All motions over one Video Asset must share one prepared-media videos[] entry.");
+    const auto& v0 = dedup_manifest.at("videos").at(0);
+    const auto base_hash = v0.at("contentHash").as<std::string>();
     const auto expected_pkg_path = "assets/.prepared-media/" + base_hash + "/opaque.webm";
-    for (const auto& m : dedup_manifest.at("motions").array_range()) {
-        require(m.at("contentHash").as<std::string>() == base_hash &&
-                    m.at("browserVideo").at("path").as<std::string>() == expected_pkg_path,
-                "Identical motions with different IDs must share one content-addressed path.");
-    }
+    require(v0.at("assetId").as<std::string>() == "opaque-colors" &&
+                v0.at("browserVideo").at("path").as<std::string>() == expected_pkg_path &&
+                v0.at("samples").size() > 0,
+            "Prepared video entry must reference the physical Video Asset and timed samples.");
     require(saved_artifact.at("fileEntries").size() == 1 &&
                 saved_artifact.at("packageOptions").at("fileEntries").size() == 1 &&
                 saved_artifact.at("fileEntries").at(0).at("assetId").as<std::string>() ==
                     "prepared-media:" + base_hash + ":browser",
-            "Identical motions must deduplicate into one physical archive file entry.");
+            "Shared video motions must deduplicate into one physical archive file entry.");
 
     // 3. Relabeling and cold restart (fresh ProjectSession) hit warm cache with 0 FFmpeg calls.
     reset_counts();
@@ -406,41 +415,32 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     require(restart_counts.video_encodes == 0 && restart_counts.probes == 0,
             "Relabeling and cold restart with warm cache must incur 0 encodes and 0 probes.");
 
-    // 4. Two distinct trims must produce distinct hashes, distinct frame durations, and never
-    //    serve the wrong trim's frames.
+    // 4. Two distinct trims and a second logical canvas share the single physical encode (0 new
+    //    encodes) and preserve distinct runtime sample mappings.
     reset_counts();
     const auto two_trims_project = make_video_project(
-        video_rel,
-        jsoncons::json::object(
-            {{"opaque-color-loop",
-              make_animation_record(
-                  "Two Trims", 96, 64,
-                  jsoncons::json::array({make_video_motion("colors", 500, 2500),
-                                         make_video_motion("short-trim", 500, 1200)}))}}));
+        video_rel, jsoncons::json::object(
+                       {{"opaque-color-loop",
+                         make_animation_record(
+                             "Two Trims", 96, 64,
+                             jsoncons::json::array({make_video_motion("colors", 500, 2500),
+                                                    make_video_motion("short-trim", 500, 1200)}))},
+                        {"canvas-b", make_animation_record("Tall Canvas", 64, 128,
+                                                           jsoncons::json::array({make_video_motion(
+                                                               "tall-clip", 200, 1600)}))}}));
     auto trims_artifact = make_empty_media_artifact();
     cli::prepare_native_runtime_media(trims_artifact, two_trims_project, revisions, project_root,
                                       {});
     const auto trim_counts = parse_ffmpeg_counts(log_path);
-    require(trim_counts.video_encodes == 1,
-            "Second distinct trim must trigger exactly 1 new encode while first trim hits cache.");
+    require(trim_counts.video_encodes == 0 && trim_counts.probes == 0,
+            "Distinct trims and logical canvases over the same Video Asset must trigger 0 "
+            "additional encodes.");
     const auto trims_manifest = extract_prepared_manifest(trims_artifact);
-    require(trims_manifest.at("motions").size() == 2, "Expected two trim entries.");
-    const auto& m0 = trims_manifest.at("motions").at(0);
-    const auto& m1 = trims_manifest.at("motions").at(1);
-    require(m0.at("contentHash") != m1.at("contentHash") &&
-                m0.at("browserVideo").at("path") != m1.at("browserVideo").at("path"),
-            "Distinct sourceRange trims must never share a contentHash or package path.");
-    const auto sum_durations = [](const jsoncons::json& frames) {
-        std::uint64_t total = 0;
-        for (const auto& f : frames.array_range())
-            total += f.at("durationMs").as<std::uint64_t>();
-        return total;
-    };
-    require(sum_durations(m0.at("frames")) == 2000 && sum_durations(m1.at("frames")) == 700,
-            "Trimmed motions must preserve their exact distinct frame durations.");
+    require(trims_manifest.at("videos").size() == 1,
+            "Expected one shared physical video entry for all trims and canvases.");
 
     // 5. Working vs saved consumers: shared read-only fallback preserves working write isolation,
-    //    and Play (share_verified_media_cache) reuses warm cache without mutating saved trims.
+    //    and Play (share_verified_media_cache) reuses warm cache even for an unsaved trim.
     reset_counts();
     const auto isolated_working_root = scratch / "isolated-working-cache";
     fs::create_directory(isolated_working_root);
@@ -460,17 +460,9 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     auto unsaved_artifact = make_empty_media_artifact();
     cli::prepare_native_runtime_media(unsaved_artifact, unsaved_trim_project, revisions,
                                       project_root, {}, isolated_working_root, project_root);
-    require(parse_ffmpeg_counts(log_path).video_encodes == 1 &&
-                fs::exists(isolated_working_root / ".noveltea/build/prepared-media"),
-            "Isolated working miss must encode into working cache only.");
-    const auto unsaved_hash = extract_prepared_manifest(unsaved_artifact)
-                                  .at("motions")
-                                  .at(0)
-                                  .at("contentHash")
-                                  .as<std::string>();
-    require(unsaved_hash != base_hash &&
-                !fs::exists(project_root / ".noveltea/build/prepared-media" / unsaved_hash),
-            "Isolated working encode must not publish into saved project cache.");
+    require(parse_ffmpeg_counts(log_path).video_encodes == 0 &&
+                !fs::exists(isolated_working_root / ".noveltea/build/prepared-media"),
+            "Unsaved trim over a cached Video Asset must reuse read-only cache with 0 encodes.");
 
     // 6. Concurrent same-process requests join (1 encode), and cancelling one consumer never
     //    kills work still needed by another consumer.
@@ -585,8 +577,8 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
             extract_prepared_manifest(core::json_access::parse(read_file_bytes(out1)).value());
         const auto m_c2 =
             extract_prepared_manifest(core::json_access::parse(read_file_bytes(out2)).value());
-        require(m_c1.at("motions").at(0).at("contentHash") ==
-                    m_c2.at("motions").at(0).at("contentHash"),
+        require(m_c1.at("videos").at(0).at("contentHash") ==
+                    m_c2.at("videos").at(0).at("contentHash"),
                 "Concurrent cross-process consumers must receive the same contentHash.");
         require(parse_ffmpeg_counts(log_path).video_encodes == 1,
                 "Concurrent cross-process producers must share 1 full encode via lock + recheck.");
@@ -639,6 +631,14 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     require(alpha_artifact.at("fileEntries").size() == 2 &&
                 alpha_artifact.at("packageOptions").at("fileEntries").size() == 2,
             "Two identical transparent motions must deduplicate to one WebM and one WebP entry.");
+    const auto alpha_manifest = extract_prepared_manifest(alpha_artifact);
+    const auto& alpha_video = alpha_manifest.at("videos").at(0);
+    const auto alpha_content_hash = alpha_video.at("alphaWebp").at("contentHash").as<std::string>();
+    const auto alpha_video_hash = alpha_video.at("contentHash").as<std::string>();
+    require(alpha_content_hash != alpha_video_hash &&
+                alpha_video.at("alphaWebp").at("path").as<std::string>() ==
+                    "assets/.prepared-media/" + alpha_content_hash + "/alpha.webp",
+            "Transparent alpha WebP must be decoupled under its own contentHash.");
     reset_counts();
     auto alpha_warm = make_empty_media_artifact();
     cli::prepare_native_runtime_media(alpha_warm, alpha_project, alpha_revisions, project_root, {});
@@ -696,13 +696,50 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     cli::prepare_native_runtime_media(changed_artifact, relabeled_project, changed_revisions,
                                       project_root, {});
     const auto changed_hash = extract_prepared_manifest(changed_artifact)
-                                  .at("motions")
+                                  .at("videos")
                                   .at(0)
                                   .at("contentHash")
                                   .as<std::string>();
     require(changed_hash != base_hash && parse_ffmpeg_counts(log_path).video_encodes == 1 &&
                 read_file_bytes(project_root / video_rel) == changed_bytes,
             "Admitted source change must produce fresh media while preserving original bytes.");
+
+    // 11. Two visibly different locale variants produce two distinct physical videos[] entries.
+    const auto loc_revisions = jsoncons::json::object(
+        {{video_rel, authoring::exact_source_revision(changed_bytes)},
+         {alpha_rel, authoring::exact_source_revision(read_file_bytes(alpha_path_disk))}});
+    auto localized_project = make_video_project(
+        video_rel,
+        jsoncons::json::object(
+            {{"opaque-color-loop", make_animation_record("Localized", 96, 64,
+                                                         jsoncons::json::array({make_video_motion(
+                                                             "colors", 0, 500)}))}}));
+    localized_project["assets"]["localized-variant"] = jsoncons::json::object(
+        {{"data",
+          jsoncons::json::object(
+              {{"kind", "video"}, {"source", jsoncons::json::object({{"path", alpha_rel}})}})}});
+    localized_project["localization"] = jsoncons::json::object(
+        {{"assets",
+          jsoncons::json::object(
+              {{"fr", jsoncons::json::object(
+                          {{"opaque-colors",
+                            jsoncons::json::object(
+                                {{"asset",
+                                  jsoncons::json::object(
+                                      {{"$ref", jsoncons::json::object(
+                                                    {{"id", "localized-variant"}})}})}})}})}})}});
+    reset_counts();
+    auto loc_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(loc_artifact, localized_project, loc_revisions, project_root,
+                                      {});
+    require(parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Cached base and localized Video Assets must reuse their verified encodes.");
+    const auto loc_manifest = extract_prepared_manifest(loc_artifact);
+    require(loc_manifest.at("videos").size() == 2,
+            "Localized Video Asset variant must produce its own videos[] entry.");
+    require(loc_manifest.at("videos").at(0).at("contentHash") !=
+                loc_manifest.at("videos").at(1).at("contentHash"),
+            "Visibly different locale variants must map to distinct prepared content hashes.");
     std::cout << "Shared verified video encode certification passed.\n";
 }
 
@@ -791,35 +828,47 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
     };
 
     const std::string video_rel = "assets/video/opaque-colors.mp4";
+    const std::string video_b_rel = "assets/video/opaque-b.mp4";
+    const std::string video_c_rel = "assets/video/opaque-c.mp4";
+    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                                    (project_root / video_rel).string(), "-an", "-vf", "negate",
+                                    "-c:v", "mpeg4", "-q:v", "4",
+                                    (project_root / video_b_rel).string()});
+    run_ffmpeg_direct(real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                                    (project_root / video_rel).string(), "-an", "-vf", "hflip",
+                                    "-c:v", "mpeg4", "-q:v", "4",
+                                    (project_root / video_c_rel).string()});
     const auto original_source_bytes = read_file_bytes(project_root / video_rel);
     const auto original_project_yaml = read_file_bytes(project_root / "project.yaml");
     const auto published_pkg = scratch / "published-game.ntpkg";
     write_file_bytes(published_pkg, "published-package-witness-bytes");
     const auto revisions = jsoncons::json::object(
-        {{video_rel, authoring::exact_source_revision(original_source_bytes)}});
+        {{video_rel, authoring::exact_source_revision(original_source_bytes)},
+         {video_b_rel, authoring::exact_source_revision(read_file_bytes(project_root / video_b_rel))},
+         {video_c_rel, authoring::exact_source_revision(read_file_bytes(project_root / video_c_rel))}});
 
-    const auto prepare_range = [&](int start_ms, int end_ms) {
+    const auto prepare_source = [&](const std::string& source_rel) {
         auto project = make_video_project(
-            video_rel,
+            source_rel,
             jsoncons::json::object(
                 {{"anim-a", make_animation_record("Cache Test", 96, 64,
                                                   jsoncons::json::array({make_video_motion(
-                                                      "m", start_ms, end_ms)}))}}));
+                                                      "m", 0, 800)}))}}));
         auto artifact = make_empty_media_artifact();
         cli::prepare_native_runtime_media(artifact, project, revisions, project_root, {});
         return extract_prepared_manifest(artifact)
-            .at("motions")
+            .at("videos")
             .at(0)
             .at("contentHash")
             .as<std::string>();
     };
 
     // 2. Populate three distinct verified entries (A, B, C) plus obsolete/corrupt/temp entries.
-    const auto key_a = prepare_range(0, 800);
-    const auto key_b = prepare_range(400, 1400);
-    const auto key_c = prepare_range(800, 2000);
+    const auto key_a = prepare_source(video_rel);
+    const auto key_b = prepare_source(video_b_rel);
+    const auto key_c = prepare_source(video_c_rel);
     require(key_a != key_b && key_b != key_c && key_a != key_c,
-            "Distinct clip ranges must produce distinct cache keys.");
+            "Distinct Video Asset sources must produce distinct cache keys.");
 
     const auto cache_parent = cli::prepared_media_cache_dir(project_root);
     const auto entry_size = [&](const std::string& key) {
@@ -927,10 +976,10 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
     // 6. On-demand regeneration after clear and warm reuse of surviving verified entries after
     // restart.
     reset_counts();
-    const auto regenerated_b = prepare_range(400, 1400);
+    const auto regenerated_b = prepare_source(video_b_rel);
     require(regenerated_b == key_b && parse_ffmpeg_counts(log_path).video_encodes == 1,
             "Cleared cache entry must regenerate on demand.");
-    const auto regenerated_c = prepare_range(800, 2000);
+    const auto regenerated_c = prepare_source(video_c_rel);
     require(regenerated_c == key_c && parse_ffmpeg_counts(log_path).video_encodes == 2,
             "Second cleared entry must regenerate on demand.");
 
@@ -957,9 +1006,9 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
 
     // Simulate restart reuse: surviving verified key_b incurs 0 encodes; cleared key_c regenerates.
     reset_counts();
-    require(prepare_range(400, 1400) == key_b && parse_ffmpeg_counts(log_path).video_encodes == 0,
+    require(prepare_source(video_b_rel) == key_b && parse_ffmpeg_counts(log_path).video_encodes == 0,
             "Surviving verified cache entry must be reused with 0 encodes after restart.");
-    require(prepare_range(800, 2000) == key_c && parse_ffmpeg_counts(log_path).video_encodes == 1,
+    require(prepare_source(video_c_rel) == key_c && parse_ffmpeg_counts(log_path).video_encodes == 1,
             "Cleared cache entry must recreate on demand while surviving entries stay warm.");
 
     std::cout << "Video cache storage management certification passed.\n";

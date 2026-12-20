@@ -7,25 +7,74 @@
 int main()
 {
     using namespace noveltea;
-    const auto animation = *core::AnimationId::create("clip").value_if();
-    const auto motion_id = *core::AnimationMotionId::create("loop").value_if();
-    core::PreparedVideoMotion motion{
-        animation,
-        motion_id,
-        {},
-        {{"assets/.prepared-media/first.png", 33}, {"assets/.prepared-media/last.png", 1}}};
-    const auto focused = assets::prepared_video_texture_request(motion, 1);
-    assert(focused.path == "project:/assets/.prepared-media/last.png");
-    assert(!focused.video_sample);
+    const auto asset = *core::AssetId::create("clip").value_if();
+    const std::string video_hash(64, 'a');
+    // Variable source durations: [0..40), [40..100), [100..133), [133..200).
+    const core::PreparedVideo video{
+        asset,
+        video_hash,
+        core::PreparedBrowserVideo{"assets/.prepared-media/" + video_hash + "/opaque.webm", 96, 64},
+        {{40}, {60}, {33}, {67}}};
 
-    motion.browser_video = core::PreparedBrowserVideo{"assets/.prepared-media/clip.webm", 96, 64};
-    const auto browser = assets::prepared_video_texture_request(motion, 1);
-    assert(browser.video_sample);
-    assert(browser.video_sample->media_path == "project:/assets/.prepared-media/clip.webm");
-    assert(browser.video_sample->width == 96 && browser.video_sample->height == 64);
-    assert(browser.video_sample->time_ms == 33.5);
-    assert(browser.sampler == MaterialTextureSampler::ClampLinear);
-    assert(assets::make_texture_cache_key(browser, {}).stable_identity !=
-           assets::make_texture_cache_key(focused, {}).stable_identity);
-    std::puts("[web-video-request] focused raster transport and fractional directed sample passed");
+    // Two unequal trims over the same PreparedVideo produce distinct timelines and exact ends.
+    const auto range_a = core::resolve_prepared_video_motion(
+        video, core::compiled::VideoAnimationSourceRange{20, 115}, std::nullopt);
+    const auto range_b = core::resolve_prepared_video_motion(
+        video, core::compiled::VideoAnimationSourceRange{100, 180}, std::nullopt);
+    assert(range_a && range_b);
+    assert(core::prepared_video_duration_ms(*range_a) == 95);
+    assert(range_a->frames.size() == 3);
+    assert(range_a->frames[0].source_sample_index == 0 &&
+           range_a->frames[0].logical_duration_ms == 20);
+    assert(range_a->frames[1].source_sample_index == 1 &&
+           range_a->frames[1].logical_duration_ms == 60);
+    assert(range_a->frames[2].source_sample_index == 2 &&
+           range_a->frames[2].logical_duration_ms == 15);
+    assert(core::prepared_video_duration_ms(*range_b) == 80);
+    assert(range_b->frames.size() == 2);
+    assert(range_b->frames[0].source_sample_index == 2 &&
+           range_b->frames[0].logical_duration_ms == 33);
+    assert(range_b->frames[1].source_sample_index == 3 &&
+           range_b->frames[1].logical_duration_ms == 47);
+
+    // Directed sample time maps to the physical source sample midpoint, not logical trim time.
+    const auto req_a0 = assets::prepared_video_texture_request(*range_a, 0);
+    const auto req_a2 = assets::prepared_video_texture_request(*range_a, 2);
+    assert(req_a0.video_sample && req_a2.video_sample);
+    assert(req_a0.video_sample->media_path ==
+           "project:/assets/.prepared-media/" + video_hash + "/opaque.webm");
+    assert(req_a0.video_sample->width == 96 && req_a0.video_sample->height == 64);
+    assert(req_a0.video_sample->time_ms == 20.0);
+    assert(req_a2.video_sample->time_ms == 116.5);
+    assert(req_a0.sampler == MaterialTextureSampler::ClampLinear);
+    assert(assets::make_texture_cache_key(req_a0, {}).stable_identity !=
+           assets::make_texture_cache_key(req_a2, {}).stable_identity);
+
+    // Hold-last-frame semantics beyond the logical endpoint.
+    assert(core::prepared_video_frame_at(*range_a, 94) == 2);
+    assert(core::prepared_video_frame_at(*range_a, 5000) == 2);
+
+    // Retain percent keeps first and last samples and spans the exact source range.
+    const auto retained = core::resolve_prepared_video_motion(
+        video, std::nullopt,
+        core::compiled::VideoFrameSampling{
+            .mode = core::compiled::VideoFrameSamplingMode::RetainPercent, .percent = 50});
+    assert(retained && retained->frames.size() == 2);
+    assert(retained->frames[0].source_sample_index == 0);
+    assert(retained->frames[1].source_sample_index == 3);
+    assert(core::prepared_video_duration_ms(*retained) == 200);
+
+    // Rational target-fps maps onto the nearest trimmed source timestamp and closes on endpoint.
+    const auto resampled = core::resolve_prepared_video_motion(
+        video, core::compiled::VideoAnimationSourceRange{0, 100},
+        core::compiled::VideoFrameSampling{.mode =
+                                               core::compiled::VideoFrameSamplingMode::TargetFps,
+                                           .fps = core::compiled::VideoFrameRate{30000, 1001}});
+    assert(resampled && !resampled->frames.empty());
+    assert(core::prepared_video_duration_ms(*resampled) == 100);
+    assert(resampled->frames.front().source_sample_index == 0);
+    assert(resampled->frames.back().source_sample_index == 1);
+
+    std::puts(
+        "[web-video-request] decoupled sampling, unequal ranges, rational fps, and holds passed");
 }

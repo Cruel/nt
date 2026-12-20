@@ -2367,6 +2367,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // RML/CSS literal references), but read the selected locale's pinned
         // physical bytes and image sampling policy.
         auto media_project = project;
+        if (media_project.contains("localization") && media_project.at("localization").is_object())
+            media_project["localization"]["assets"] = Json::object();
         std::set<core::AssetId> explicit_region_masks;
         std::set<core::AssetId> indexed_region_masks;
         const auto collect_masks = [&](const auto& self,
@@ -2598,21 +2600,21 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             result.diagnostics.push_back(std::move(warning));
         }
         std::map<std::string, std::pair<std::string, std::string>> staged_media;
+        Json prepared_videos = Json::array();
         for (const auto& manifest : media.at("packageOptions").at("textEntries").array_range()) {
             const auto prepared = json_access::parse(manifest.at("text").as<std::string>()).value();
-            for (const auto& motion : prepared.at("motions").array_range()) {
-                const auto animation_id = motion.at("animationId").as<std::string>();
-                const auto motion_id = motion.at("motionId").as<std::string>();
-                const auto key = motion.at("contentHash").as<std::string>();
-                const auto prefix = "prepared-video-" + key.substr(0, 16);
-                const auto stream_id = prefix + "-stream";
-                const auto& video = motion.at("browserVideo");
-                const auto stage_media = [&](const Json& entry, const std::string& id,
-                                             const std::string& kind) {
+            for (const auto& entry : prepared.at("videos").array_range()) {
+                const auto asset_id = entry.at("assetId").as<std::string>();
+                const auto key = entry.at("contentHash").as<std::string>();
+                const auto stream_id = "prepared-video-" + key.substr(0, 16) + "-stream";
+                const auto& video = entry.at("browserVideo");
+                const auto stage_media = [&](const std::string& package_path, const std::string& id,
+                                             const std::string& kind, const Json& width,
+                                             const Json& height) {
                     const auto found = std::find_if(
                         media.at("fileEntries").array_range().begin(),
                         media.at("fileEntries").array_range().end(), [&](const auto& file) {
-                            return file.at("packagePath") == entry.at("path");
+                            return file.at("packagePath") == Json(package_path);
                         });
                     if (found == media.at("fileEntries").array_range().end())
                         throw Failure(6, "Prepared media file entry is missing.");
@@ -2640,37 +2642,34 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                          {"assetId", id},
                                                          {"kind", kind},
                                                          {"sampling", "linear"},
-                                                         {"width", video.at("width")},
-                                                         {"height", video.at("height")}}));
+                                                         {"width", width},
+                                                         {"height", height}}));
                     staged_media.emplace(relative_key, std::make_pair(id, expected_hash));
                 };
-                stage_media(video, stream_id, "video");
-                if (motion.contains("alphaWebp"))
-                    stage_media(motion.at("alphaWebp"), prefix + "-alpha", "video-alpha");
-                auto animation =
-                    std::find_if(data.at("animations").array_range().begin(),
-                                 data.at("animations").array_range().end(), [&](const auto& item) {
-                                     return item.at("id") == Json(animation_id);
-                                 });
-                if (animation == data.at("animations").array_range().end())
-                    throw Failure(70, "Prepared Animation is absent from the typed document.");
-                auto& motions = animation->at("motions");
-                auto target = std::find_if(
-                    motions.array_range().begin(), motions.array_range().end(),
-                    [&](const auto& item) { return item.at("id") == Json(motion_id); });
-                if (target == motions.array_range().end() || target->at("kind") != "video")
-                    throw Failure(70, "Prepared video motion does not match authored motion.");
-                Json frames = Json::array();
-                for (const auto& frame : motion.at("frames").array_range())
-                    frames.push_back(Json::object(
-                        {{"image", Json::object({{"kind", "asset"}, {"id", stream_id}})},
-                         {"durationMs", frame.at("durationMs")}}));
-                target->erase("video");
-                target->erase("sourceRange");
-                (*target)["kind"] = "sprite-sequence";
-                (*target)["frames"] = std::move(frames);
+                stage_media(video.at("path").as<std::string>(), stream_id, "video",
+                            video.at("width"), video.at("height"));
+                Json focused_video = Json::object({{"assetId", asset_id},
+                                                   {"contentHash", key},
+                                                   {"streamAssetId", stream_id},
+                                                   {"width", video.at("width")},
+                                                   {"height", video.at("height")},
+                                                   {"samples", entry.at("samples")}});
+                if (entry.contains("alphaWebp")) {
+                    const auto& alpha = entry.at("alphaWebp");
+                    const auto alpha_hash = alpha.at("contentHash").as<std::string>();
+                    const auto alpha_id = "prepared-video-" + alpha_hash.substr(0, 16) + "-alpha";
+                    stage_media(alpha.at("path").as<std::string>(), alpha_id, "video-alpha",
+                                alpha.at("width"), alpha.at("height"));
+                    focused_video["alpha"] = Json::object({{"contentHash", alpha_hash},
+                                                           {"assetId", alpha_id},
+                                                           {"width", alpha.at("width")},
+                                                           {"height", alpha.at("height")}});
+                }
+                prepared_videos.push_back(std::move(focused_video));
             }
         }
+        if (!prepared_videos.empty())
+            data["preparedVideos"] = std::move(prepared_videos);
         auto projected = core::editor::decode_editor_stage_preview_document_text(
             json_access::dump(data), {}, composition, standalone_layout || room);
         if (!projected)
@@ -2770,8 +2769,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 for (const auto* field :
                      {"stages", "mounts", "compositions", "motionTracks", "animations", "layouts"})
                     stack[field] = data.at(field);
-                for (const auto* field :
-                     {"localization", "typography", "roomStageMounts", "controllerResources"})
+                for (const auto* field : {"preparedVideos", "localization", "typography",
+                                          "roomStageMounts", "controllerResources"})
                     if (data.contains(field))
                         stack[field] = data.at(field);
                 room_document["spatial"] = std::move(stack);

@@ -800,11 +800,10 @@ core::LoadedCompiledPackage video_animation_collector_package()
     auto shader_materials = core::decode_shader_material_manifest(shader_material_manifest());
     REQUIRE(shader_materials);
     core::PreparedMediaCatalog prepared{
-        {core::PreparedVideoMotion{id<core::AnimationId>("video-loop"),
-                                   id<core::AnimationMotionId>("idle"),
-                                   std::string(64, 'a'),
-                                   {{std::string(video_path), 50}, {std::string(video_path), 100}},
-                                   core::PreparedBrowserVideo{std::string(video_path), 64, 32}}}};
+        {core::PreparedVideo{id<core::AssetId>("video-source"),
+                             std::string(64, 'a'),
+                             core::PreparedBrowserVideo{std::string(video_path), 64, 32},
+                             {{50}, {100}}}}};
     auto inventory = inventory_for(manifest.value());
     auto package = core::assemble_compiled_package(
         std::move(project).value(), std::move(manifest).value(),
@@ -1806,8 +1805,10 @@ TEST_CASE("finite video motion prepares only its initial sample before causal st
     auto initial = gate.take_ready_transaction_on_owner();
     REQUIRE(initial);
     REQUIRE(initial->commit_on_owner(false));
-    const auto final_request =
-        assets::prepared_video_texture_request(package.prepared_media().motions.front(), 1);
+    const auto resolved_video = core::resolve_prepared_video_motion(
+        package.prepared_media().videos.front(), core::compiled::VideoAnimationSourceRange{0, 150});
+    REQUIRE(resolved_video);
+    const auto final_request = assets::prepared_video_texture_request(*resolved_video, 1);
     CHECK(fixture.manager.leased_texture_on_owner(final_request) == nullptr);
 
     desired.revision = core::PresentationSnapshotRevision::from_number(2);

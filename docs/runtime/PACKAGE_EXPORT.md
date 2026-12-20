@@ -128,9 +128,12 @@ semantic frame metadata and opaque VP9/WebM through the pinned authoring FFmpeg.
 omitted and yields an authoring warning because generic Animation is visual-only. Native players use
 libwebm plus persistent hardware-preferred/libvpx fallback decoding of that same prepared WebM;
 browser preview retains browser decoding. The prepared-media package deduplicates identical encodes
-under `assets/.prepared-media/<contentHash>/opaque.webm` (and optional colocated `alpha.webp`) and
-maps each video motion to its shared stream plus semantic sample durations in
-`assets/.prepared-media/manifest.json`, without intermediate PNGs or a raster fallback.
+under `assets/.prepared-media/<contentHash>/opaque.webm` (and decoupled
+`assets/.prepared-media/<alphaContentHash>/alpha.webp`) and emits physical-asset-keyed `videos[]`
+entries with encoded dimensions and `samples[]` durations in
+`assets/.prepared-media/manifest.json`, without intermediate PNGs or a raster fallback. Trimming,
+`frameSampling`, and logical canvas aspect-fit mapping happen at runtime rather than per-motion
+encoding.
 Native YUV upload/conversion and sample residency use the existing typed transactions and
 asynchronous requests; see `docs/assets/NATIVE_VIDEO.md`. Ordinary publication and causal finite named-motion startup require only the selected
 initial sample (including the operation's initial marker) and Material closure, not every video

@@ -637,7 +637,7 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
     const jsoncons::json document = parsed ? *parsed : jsoncons::json::null();
     Decoder decoder(std::move(source_path), "prepared_media");
     PreparedMediaCatalog output;
-    if (!decoder.object(document, "", {"schema", "version", "motions"}))
+    if (!decoder.object(document, "", {"schema", "version", "videos"}))
         return Result<PreparedMediaCatalog, Diagnostics>::failure(decoder.take());
     const auto* schema_value = decoder.required(document, "schema", "");
     const auto* version_value = decoder.required(document, "version", "");
@@ -645,29 +645,30 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
         version_value ? decoder.integer<unsigned>(*version_value, "/version", true) : std::nullopt;
     if (version && *version != 1)
         decoder.error("unsupported_version", "Unsupported prepared media version.", "/version");
-    const auto* motions_value = decoder.required(document, "motions", "");
+    const auto* videos_value = decoder.required(document, "videos", "");
     auto schema = schema_value ? decoder.string(*schema_value, "/schema", true) : std::nullopt;
     if (schema && *schema != prepared_media_schema)
         decoder.error("unsupported_schema", "Unsupported prepared media schema.", "/schema");
-    if (motions_value && motions_value->is_array()) {
-        for (std::size_t index = 0; index < motions_value->size(); ++index) {
-            const auto pointer = "/motions/" + std::to_string(index);
-            const auto* value = json_access::element(*motions_value, index);
+    const auto is_valid_sha256_hex = [](const std::string& candidate) {
+        return candidate.size() == 64 &&
+               std::all_of(candidate.begin(), candidate.end(), [](char c) {
+                   return std::isdigit(static_cast<unsigned char>(c)) || (c >= 'a' && c <= 'f');
+               });
+    };
+    if (videos_value && videos_value->is_array()) {
+        for (std::size_t index = 0; index < videos_value->size(); ++index) {
+            const auto pointer = "/videos/" + std::to_string(index);
+            const auto* value = json_access::element(*videos_value, index);
             if (!value || !decoder.object(*value, pointer,
-                                          {"animationId", "motionId", "representation",
-                                           "contentHash", "frames", "browserVideo", "alphaWebp"}))
+                                          {"assetId", "representation", "contentHash",
+                                           "browserVideo", "samples", "alphaWebp"}))
                 continue;
-            const auto* animation_value = decoder.required(*value, "animationId", pointer);
-            const auto* motion_value = decoder.required(*value, "motionId", pointer);
+            const auto* asset_value = decoder.required(*value, "assetId", pointer);
             const auto* representation_value = decoder.required(*value, "representation", pointer);
             const auto* hash_value = decoder.required(*value, "contentHash", pointer);
-            const auto* frames_value = decoder.required(*value, "frames", pointer);
-            auto animation = animation_value ? decoder.id<AnimationId>(*animation_value,
-                                                                       pointer + "/animationId")
-                                             : std::nullopt;
-            auto motion = motion_value
-                              ? decoder.id<AnimationMotionId>(*motion_value, pointer + "/motionId")
-                              : std::nullopt;
+            const auto* samples_value = decoder.required(*value, "samples", pointer);
+            auto asset = asset_value ? decoder.id<AssetId>(*asset_value, pointer + "/assetId")
+                                     : std::nullopt;
             auto representation =
                 representation_value
                     ? decoder.string(*representation_value, pointer + "/representation", true)
@@ -677,10 +678,7 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                               pointer + "/representation");
             auto hash = hash_value ? decoder.string(*hash_value, pointer + "/contentHash", true)
                                    : std::nullopt;
-            const bool valid_hash =
-                hash && hash->size() == 64 && std::all_of(hash->begin(), hash->end(), [](char c) {
-                    return std::isdigit(static_cast<unsigned char>(c)) || (c >= 'a' && c <= 'f');
-                });
+            const bool valid_hash = hash && is_valid_sha256_hex(*hash);
             if (hash && !valid_hash)
                 decoder.error("invalid_hash",
                               "Prepared media content hash must be lowercase SHA-256 hex.",
@@ -712,69 +710,93 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                         "invalid_path",
                         "Browser video path must match the content-addressed private WebM layout.",
                         bp + "/path");
-                if (width && height && (*width > 10000 || *height > 10000))
-                    decoder.error("out_of_range",
-                                  "Browser video dimensions exceed preparation limits.", bp);
+                if (width && height && (*width > 8192 || *height > 8192))
+                    decoder.error("out_of_range", "Browser video dimensions exceed decoder limits.",
+                                  bp);
                 if (path && width && height)
                     browser_video = PreparedBrowserVideo{std::move(*path), *width, *height};
             }
             if (!browser_video)
-                decoder.error("missing_video", "Prepared VP9 motion requires its WebM stream.",
+                decoder.error("missing_video", "Prepared VP9 video requires its WebM stream.",
                               pointer + "/browserVideo");
             std::optional<PreparedVideoAlpha> alpha_webp;
             if (const auto* alpha = json_access::member(*value, "alphaWebp")) {
                 const auto ap = pointer + "/alphaWebp";
-                if (decoder.object(*alpha, ap, {"path"})) {
+                if (decoder.object(*alpha, ap, {"contentHash", "path", "width", "height"})) {
+                    const auto* alpha_hash_value = decoder.required(*alpha, "contentHash", ap);
                     const auto* path_value = decoder.required(*alpha, "path", ap);
+                    const auto* width_value = decoder.required(*alpha, "width", ap);
+                    const auto* height_value = decoder.required(*alpha, "height", ap);
+                    auto alpha_hash = alpha_hash_value ? decoder.string(*alpha_hash_value,
+                                                                        ap + "/contentHash", true)
+                                                       : std::nullopt;
+                    const bool valid_alpha_hash = alpha_hash && is_valid_sha256_hex(*alpha_hash);
+                    if (alpha_hash && !valid_alpha_hash)
+                        decoder.error("invalid_hash",
+                                      "Video alpha content hash must be lowercase SHA-256 hex.",
+                                      ap + "/contentHash");
                     auto path =
                         path_value ? decoder.string(*path_value, ap + "/path", true) : std::nullopt;
+                    auto width = width_value ? decoder.integer<std::uint16_t>(*width_value,
+                                                                              ap + "/width", true)
+                                             : std::nullopt;
+                    auto height =
+                        height_value
+                            ? decoder.integer<std::uint16_t>(*height_value, ap + "/height", true)
+                            : std::nullopt;
                     const auto expected_alpha_path =
-                        valid_hash ? ("assets/.prepared-media/" + *hash + "/alpha.webp")
-                                   : std::string{};
-                    if (path && (!ProjectPackageWriter::is_allowed_package_path(*path) ||
-                                 (valid_hash ? *path != expected_alpha_path
-                                             : (!path->starts_with("assets/.prepared-media/") ||
-                                                !path->ends_with("/alpha.webp")))))
+                        valid_alpha_hash ? ("assets/.prepared-media/" + *alpha_hash + "/alpha.webp")
+                                         : std::string{};
+                    if (path &&
+                        (!ProjectPackageWriter::is_allowed_package_path(*path) ||
+                         (valid_alpha_hash ? *path != expected_alpha_path
+                                           : (!path->starts_with("assets/.prepared-media/") ||
+                                              !path->ends_with("/alpha.webp")))))
                         decoder.error("invalid_path",
-                                      "Video alpha path must match the content-addressed private "
-                                      "WebP sidecar layout.",
+                                      "Video alpha path must match its content-addressed private "
+                                      "WebP layout.",
                                       ap + "/path");
-                    if (path)
-                        alpha_webp = PreparedVideoAlpha{std::move(*path)};
+                    if (width && height && (*width > 8192 || *height > 8192))
+                        decoder.error("out_of_range",
+                                      "Video alpha dimensions exceed decoder limits.", ap);
+                    if (alpha_hash && path && width && height)
+                        alpha_webp = PreparedVideoAlpha{std::move(*alpha_hash), std::move(*path),
+                                                        *width, *height};
                 }
             }
-            std::vector<PreparedRasterMediaFrame> frames;
-            if (!frames_value || !frames_value->is_array()) {
-                if (frames_value)
-                    decoder.error("type", "Expected an array.", pointer + "/frames");
+            std::vector<PreparedVideoSample> samples;
+            if (!samples_value || !samples_value->is_array()) {
+                if (samples_value)
+                    decoder.error("type", "Expected an array.", pointer + "/samples");
             } else {
-                for (std::size_t frame_index = 0; frame_index < frames_value->size();
-                     ++frame_index) {
-                    const auto frame_pointer = pointer + "/frames/" + std::to_string(frame_index);
-                    const auto* frame = json_access::element(*frames_value, frame_index);
-                    if (!frame || !decoder.object(*frame, frame_pointer, {"durationMs"}))
+                for (std::size_t sample_index = 0; sample_index < samples_value->size();
+                     ++sample_index) {
+                    const auto sample_pointer =
+                        pointer + "/samples/" + std::to_string(sample_index);
+                    const auto* sample = json_access::element(*samples_value, sample_index);
+                    if (!sample || !decoder.object(*sample, sample_pointer, {"durationMs"}))
                         continue;
                     const auto* duration_value =
-                        decoder.required(*frame, "durationMs", frame_pointer);
+                        decoder.required(*sample, "durationMs", sample_pointer);
                     auto duration = duration_value
                                         ? decoder.integer<std::uint64_t>(
-                                              *duration_value, frame_pointer + "/durationMs", true)
+                                              *duration_value, sample_pointer + "/durationMs", true)
                                         : std::nullopt;
-                    if (duration && browser_video)
-                        frames.push_back({browser_video->path, *duration});
+                    if (duration)
+                        samples.push_back({*duration});
                 }
             }
-            if (frames.empty())
-                decoder.error("missing_frames",
-                              "Prepared video motion requires at least one frame.",
-                              pointer + "/frames");
-            if (animation && motion && representation && hash && browser_video && !frames.empty())
-                output.motions.push_back({std::move(*animation), std::move(*motion),
-                                          std::move(*hash), std::move(frames),
-                                          std::move(browser_video), std::move(alpha_webp)});
+            if (samples.empty())
+                decoder.error("missing_samples",
+                              "Prepared video requires at least one timed sample.",
+                              pointer + "/samples");
+            if (asset && representation && hash && browser_video && !samples.empty())
+                output.videos.push_back({std::move(*asset), std::move(*hash),
+                                         std::move(*browser_video), std::move(samples),
+                                         std::move(alpha_webp)});
         }
-    } else if (motions_value) {
-        decoder.error("type", "Expected an array.", "/motions");
+    } else if (videos_value) {
+        decoder.error("type", "Expected an array.", "/videos");
     }
     if (decoder.failed())
         return Result<PreparedMediaCatalog, Diagnostics>::failure(decoder.take());

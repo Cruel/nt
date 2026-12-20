@@ -87,21 +87,25 @@ export function preparedVideoAlphaPackagePath(contentHash: string): string {
 export const preparedMediaManifestSchema = strict({
   schema: z.literal(PREPARED_MEDIA_SCHEMA),
   version: z.literal(PREPARED_MEDIA_VERSION),
-  motions: z.array(
+  videos: z.array(
     strict({
-      animationId: z.string().min(1),
-      motionId: z.string().min(1),
+      assetId: z.string().min(1),
       representation: z.literal('opaque-vp9-webm'),
       contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
       browserVideo: strict({
         path: z.string().min(1),
-        width: z.number().int().positive().max(10_000),
-        height: z.number().int().positive().max(10_000),
+        width: z.number().int().positive().max(8192),
+        height: z.number().int().positive().max(8192),
       }),
-      frames: z.array(strict({ durationMs: z.number().int().positive() })).min(1),
-      alphaWebp: strict({ path: z.string().min(1) }).optional(),
-    }).superRefine((motion, ctx) => {
-      if (motion.browserVideo.path !== preparedVideoPackagePath(motion.contentHash)) {
+      samples: z.array(strict({ durationMs: z.number().int().positive() })).min(1),
+      alphaWebp: strict({
+        contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
+        path: z.string().min(1),
+        width: z.number().int().positive().max(8192),
+        height: z.number().int().positive().max(8192),
+      }).optional(),
+    }).superRefine((video, ctx) => {
+      if (video.browserVideo.path !== preparedVideoPackagePath(video.contentHash)) {
         ctx.addIssue({
           code: 'custom',
           path: ['browserVideo', 'path'],
@@ -109,13 +113,24 @@ export const preparedMediaManifestSchema = strict({
         });
       }
       if (
-        motion.alphaWebp &&
-        motion.alphaWebp.path !== preparedVideoAlphaPackagePath(motion.contentHash)
+        video.alphaWebp &&
+        video.alphaWebp.path !== preparedVideoAlphaPackagePath(video.alphaWebp.contentHash)
       ) {
         ctx.addIssue({
           code: 'custom',
           path: ['alphaWebp', 'path'],
-          message: 'Video alpha path must match the content-addressed private WebP sidecar layout.',
+          message: 'Video alpha path must match its content-addressed private WebP layout.',
+        });
+      }
+      if (
+        video.alphaWebp &&
+        (video.alphaWebp.width !== video.browserVideo.width ||
+          video.alphaWebp.height !== video.browserVideo.height)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['alphaWebp'],
+          message: 'Video alpha dimensions must match the prepared browser video dimensions.',
         });
       }
     }),

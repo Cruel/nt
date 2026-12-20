@@ -1849,9 +1849,9 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const jsonco
                   *motions_value, pointer_child(pointer, "motions"),
                   [&](const jsoncons::json& motion_value,
                       const std::string& motion_pointer) -> std::optional<SpriteAnimationMotion> {
-                      if (!decoder.object(
-                              motion_value, motion_pointer,
-                              {"frames", "id", "kind", "markers", "sourceRange", "video"}))
+                      if (!decoder.object(motion_value, motion_pointer,
+                                          {"frameSampling", "frames", "id", "kind", "markers",
+                                           "sourceRange", "video"}))
                           return std::nullopt;
                       const auto* motion_id_value =
                           decoder.member(motion_value, "id", motion_pointer);
@@ -1922,6 +1922,7 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const jsonco
                       }
                       std::optional<AssetId> video;
                       std::optional<VideoAnimationSourceRange> source_range;
+                      std::optional<VideoFrameSampling> frame_sampling;
                       if (kind && *kind == "video") {
                           if (frames_value)
                               decoder.error(k_code_unknown,
@@ -1961,9 +1962,104 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const jsonco
                                                 "Video source range end must be after its start.",
                                                 range_pointer);
                           }
+                          if (const auto* sampling_value =
+                                  json_access::member(motion_value, "frameSampling")) {
+                              const auto sampling_pointer =
+                                  pointer_child(motion_pointer, "frameSampling");
+                              if (decoder.object(*sampling_value, sampling_pointer,
+                                                 {"fps", "mode", "percent"})) {
+                                  const auto* mode_value =
+                                      decoder.member(*sampling_value, "mode", sampling_pointer);
+                                  auto mode =
+                                      mode_value
+                                          ? decoder.string(*mode_value,
+                                                           pointer_child(sampling_pointer, "mode"),
+                                                           true)
+                                          : std::nullopt;
+                                  if (mode && *mode == "source") {
+                                      if (json_access::member(*sampling_value, "fps") ||
+                                          json_access::member(*sampling_value, "percent"))
+                                          decoder.error(k_code_unknown,
+                                                        "Source frame sampling does not admit fps "
+                                                        "or percent.",
+                                                        sampling_pointer);
+                                      else
+                                          frame_sampling = VideoFrameSampling{
+                                              .mode = VideoFrameSamplingMode::Source};
+                                  } else if (mode && *mode == "target-fps") {
+                                      if (json_access::member(*sampling_value, "percent"))
+                                          decoder.error(
+                                              k_code_unknown,
+                                              "Target FPS sampling does not admit percent.",
+                                              pointer_child(sampling_pointer, "percent"));
+                                      const auto* fps_value =
+                                          decoder.member(*sampling_value, "fps", sampling_pointer);
+                                      const auto fps_pointer =
+                                          pointer_child(sampling_pointer, "fps");
+                                      if (fps_value &&
+                                          decoder.object(*fps_value, fps_pointer,
+                                                         {"denominator", "numerator"})) {
+                                          const auto* num_value =
+                                              decoder.member(*fps_value, "numerator", fps_pointer);
+                                          const auto* den_value = decoder.member(
+                                              *fps_value, "denominator", fps_pointer);
+                                          auto num =
+                                              num_value
+                                                  ? decoder.unsigned_integer<std::uint64_t>(
+                                                        *num_value,
+                                                        pointer_child(fps_pointer, "numerator"))
+                                                  : std::nullopt;
+                                          auto den =
+                                              den_value
+                                                  ? decoder.unsigned_integer<std::uint64_t>(
+                                                        *den_value,
+                                                        pointer_child(fps_pointer, "denominator"))
+                                                  : std::nullopt;
+                                          if (num && den && *num > 0 && *den > 0)
+                                              frame_sampling = VideoFrameSampling{
+                                                  .mode = VideoFrameSamplingMode::TargetFps,
+                                                  .fps = VideoFrameRate{*num, *den}};
+                                          else if (num && den)
+                                              decoder.error(
+                                                  k_code_number,
+                                                  "Target FPS numerator and denominator must be "
+                                                  "positive.",
+                                                  fps_pointer);
+                                      }
+                                  } else if (mode && *mode == "retain-percent") {
+                                      if (json_access::member(*sampling_value, "fps"))
+                                          decoder.error(
+                                              k_code_unknown,
+                                              "Retain percent sampling does not admit fps.",
+                                              pointer_child(sampling_pointer, "fps"));
+                                      const auto* percent_value = decoder.member(
+                                          *sampling_value, "percent", sampling_pointer);
+                                      auto percent =
+                                          percent_value
+                                              ? decoder.unsigned_integer<std::uint32_t>(
+                                                    *percent_value,
+                                                    pointer_child(sampling_pointer, "percent"))
+                                              : std::nullopt;
+                                      if (percent && *percent >= 1 && *percent <= 100)
+                                          frame_sampling = VideoFrameSampling{
+                                              .mode = VideoFrameSamplingMode::RetainPercent,
+                                              .percent = *percent};
+                                      else if (percent)
+                                          decoder.error(k_code_number,
+                                                        "Retain percent must be between 1 and 100.",
+                                                        pointer_child(sampling_pointer, "percent"));
+                                  } else if (mode) {
+                                      decoder.error(k_code_enum,
+                                                    "Video frame sampling mode must be 'source', "
+                                                    "'target-fps', or 'retain-percent'.",
+                                                    pointer_child(sampling_pointer, "mode"));
+                                  }
+                              }
+                          }
                       } else if (kind) {
                           if (json_access::member(motion_value, "video") ||
-                              json_access::member(motion_value, "sourceRange"))
+                              json_access::member(motion_value, "sourceRange") ||
+                              json_access::member(motion_value, "frameSampling"))
                               decoder.error(k_code_unknown,
                                             "Sprite Animation motions do not admit video fields.",
                                             motion_pointer);
@@ -2012,6 +2108,7 @@ std::optional<AnimationResource> decode_animation(Decoder& decoder, const jsonco
                           motion.kind = AnimationMotionKind::Video;
                           motion.video = std::move(video);
                           motion.source_range = source_range;
+                          motion.frame_sampling = frame_sampling;
                       }
                       return motion;
                   })

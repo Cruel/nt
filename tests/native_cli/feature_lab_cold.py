@@ -110,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
                 assert archive.read(notice["path"]) == expected_notice
                 assert notice["contentHash"] == "sha256:" + hashlib.sha256(expected_notice).hexdigest()
             assert media["schema"] == "noveltea.private.prepared-media"
-            assert any(m["browserVideo"]["path"] in paths for m in media["motions"])
+            assert any(v["browserVideo"]["path"] in paths for v in media["videos"])
             # Lua resolves these audio assets by string ID: they are genuinely
             # reachable even though authored references are not typed $refs.
             audio = {asset["id"] for asset in gameplay["resources"]["assets"]
@@ -171,8 +171,8 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     ], capture_output=True, text=True, timeout=120)
     assert transform.returncode == 0, transform.stderr[-2000:]
     with ZipFile(cold_package) as archive:
-        old_motion = json.loads(archive.read("assets/.prepared-media/manifest.json"))["motions"][0]
-        old_video = archive.read(old_motion["browserVideo"]["path"])
+        old_video_entry = json.loads(archive.read("assets/.prepared-media/manifest.json"))["videos"][0]
+        old_video = archive.read(old_video_entry["browserVideo"]["path"])
     old_generation = (package_cold_project / ".noveltea/cache/runtime/current").read_text()
     os.replace(inverted, video)
     changed = run("package", "export", "--output", str(cold_package),
@@ -181,9 +181,9 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert changed["success"] and changed["runtimeCache"]["status"] == "stale", changed
     assert (package_cold_project / ".noveltea/cache/runtime/current").read_text() != old_generation
     with ZipFile(cold_package) as archive:
-        new_motion = json.loads(archive.read("assets/.prepared-media/manifest.json"))["motions"][0]
-        assert new_motion["contentHash"] != old_motion["contentHash"]
-        assert archive.read(new_motion["browserVideo"]["path"]) != old_video
+        new_video_entry = json.loads(archive.read("assets/.prepared-media/manifest.json"))["videos"][0]
+        assert new_video_entry["contentHash"] != old_video_entry["contentHash"]
+        assert archive.read(new_video_entry["browserVideo"]["path"]) != old_video
         assert archive.read("assets/video/opaque-colors.mp4") == video.read_bytes()
 
     def corrupt_prepared_media():

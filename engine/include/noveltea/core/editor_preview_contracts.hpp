@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/core/compiled_package.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/focused_model_preview.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
@@ -624,6 +625,22 @@ struct TypedEditorStagePreviewDocument {
     // A detached inline Stage has exactly one Room-owned mount.
     std::optional<RoomId> inline_stage_room;
     std::vector<compiled::AnimationResource> animations;
+    struct PreparedVideo {
+        AssetId asset;
+        std::string content_hash;
+        std::string stream_asset_id;
+        std::uint16_t width = 0;
+        std::uint16_t height = 0;
+        std::vector<PreparedVideoSample> samples;
+        struct Alpha {
+            std::string content_hash;
+            std::string asset_id;
+            std::uint16_t width = 0;
+            std::uint16_t height = 0;
+        };
+        std::optional<Alpha> alpha = std::nullopt;
+    };
+    std::vector<PreparedVideo> prepared_videos;
     std::vector<TypedEditorLayoutPreviewDocument> layouts;
     ShaderMaterialProject shader_materials;
     std::optional<std::uint64_t> sample_time_ms;

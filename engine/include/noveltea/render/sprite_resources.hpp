@@ -105,6 +105,7 @@ struct PreparedSpriteVisual {
     std::optional<assets::AssetLease<assets::TextureAsset>> texture_lease;
     std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
     std::optional<Size> logical_size;
+    std::optional<Rect> video_content_rect;
     std::string animation_key;
     std::optional<core::AnimationMotionId> animation_motion;
     std::vector<AnimationFrame> animation_frames;

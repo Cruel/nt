@@ -76,17 +76,15 @@ namespace {
 
 class PreparedVideoStream final : public WorldVideoStream {
 public:
-    PreparedVideoStream(assets::AssetManager& assets, core::PreparedVideoMotion representation,
+    PreparedVideoStream(assets::AssetManager& assets,
+                        core::ResolvedPreparedVideoMotion representation,
+                        std::string diagnostic_context, Rect content_rect,
                         std::size_t initial_index, assets::AssetLease<assets::TextureAsset> initial)
         : m_assets(assets), m_representation(std::move(representation)),
+          m_context(std::move(diagnostic_context)), m_content_rect(content_rect),
           m_generation(initial.cache_key().source_generation), m_current_index(initial_index),
           m_current(std::move(initial)), m_seed(m_current)
     {
-        std::uint64_t at = 0;
-        for (const auto& frame : m_representation.frames) {
-            m_frame_offsets.push_back(at);
-            at += frame.duration_ms;
-        }
         if (m_seed->video_source)
             m_session = m_seed->video_source->create_session();
     }
@@ -106,17 +104,17 @@ public:
         if (!m_session)
             return fail({diagnostic("presentation.video_decoder_unavailable",
                                     "Video media source did not provide an occurrence decoder.",
-                                    m_representation.animation.text())});
+                                    m_context)});
         if (m_generation != m_assets.source_generation_on_owner())
-            return fail(
-                {diagnostic("presentation.video_source_changed",
-                            "Video stream source generation changed; reconstruct presentation.",
-                            m_representation.animation.text())});
+            return fail({diagnostic(
+                "presentation.video_source_changed",
+                "Video stream source generation changed; reconstruct presentation.", m_context)});
         if (m_representation.alpha_webp && !m_alpha &&
-            !prepare_alpha(m_frame_offsets[m_current_index]))
+            !prepare_alpha(m_representation.frames[m_current_index].source_time_ms))
             return fail({diagnostic("presentation.video_alpha_decoder_unavailable", m_alpha_error,
-                                    m_representation.animation.text())});
+                                    m_context)});
         const auto index = core::prepared_video_frame_at(m_representation, time_ms);
+        const auto target_source = m_representation.frames[index].source_sample_index;
         // A late forward sample is useful; a sample from before a loop/rewind is not.
         if (m_pending && m_last_requested_time && time_ms < *m_last_requested_time)
             m_pending_obsolete = true;
@@ -132,7 +130,7 @@ public:
                 if (!ready)
                     return fail({diagnostic("presentation.video_frame_unavailable",
                                             "Ready video frame did not yield a texture lease.",
-                                            m_representation.animation.text())});
+                                            m_context)});
                 if (m_session && !m_session_anchor) {
                     m_session_anchor = *ready;
                     m_session_pin = m_session->retain_residency(*ready);
@@ -140,17 +138,20 @@ public:
                 if ((!m_session || !m_pending_obsolete) &&
                     !present_sample(std::move(*ready), m_pending_index))
                     return fail({diagnostic("presentation.video_alpha_sample_failed", m_alpha_error,
-                                            m_representation.animation.text())});
+                                            m_context)});
             }
         }
-        if (m_session && index == m_seed_index && index != m_current_index &&
+        if (m_session &&
+            target_source == m_representation.frames[m_seed_index].source_sample_index &&
+            target_source != m_representation.frames[m_current_index].source_sample_index &&
             (!m_alpha || m_alpha->can_advance())) {
-            if (!present_sample(m_seed, m_seed_index))
+            if (!present_sample(m_seed, index))
                 return fail({diagnostic("presentation.video_alpha_sample_failed", m_alpha_error,
-                                        m_representation.animation.text())});
+                                        m_context)});
         }
-        if (index == m_current_index) {
-            // Loop wrap must not cancel a slow seek before it can ever produce a sample.
+        if (target_source == m_representation.frames[m_current_index].source_sample_index) {
+            // Loop wrap or held source sample must not cancel an in-flight decode.
+            m_current_index = index;
             m_state = assets::AssetRequestState::Ready;
             m_current.mark_used_on_owner();
             return Sample::success(m_current);
@@ -189,9 +190,9 @@ public:
             (m_pending_obsolete || !m_alpha || m_alpha->can_advance())) {
             auto ready = std::move(m_pending).take_ready();
             if (!ready)
-                return fail({diagnostic("presentation.video_frame_unavailable",
-                                        "Ready video frame did not yield a texture lease.",
-                                        m_representation.animation.text())});
+                return fail(
+                    {diagnostic("presentation.video_frame_unavailable",
+                                "Ready video frame did not yield a texture lease.", m_context)});
             if (m_session && !m_session_anchor) {
                 m_session_anchor = *ready;
                 m_session_pin = m_session->retain_residency(*ready);
@@ -199,7 +200,7 @@ public:
             if ((!m_session || !m_pending_obsolete) &&
                 !present_sample(std::move(*ready), m_pending_index))
                 return fail({diagnostic("presentation.video_alpha_sample_failed", m_alpha_error,
-                                        m_representation.animation.text())});
+                                        m_context)});
         }
         m_current.mark_used_on_owner();
         return Sample::success(m_current);
@@ -255,7 +256,7 @@ public:
             error = "Video motion has no prepared alpha coverage.";
             return {};
         }
-        if (!m_alpha && !prepare_alpha(m_frame_offsets[m_current_index])) {
+        if (!m_alpha && !prepare_alpha(m_representation.frames[m_current_index].source_time_ms)) {
             error = m_alpha_error;
             return {};
         }
@@ -263,32 +264,41 @@ public:
     }
     std::optional<float> alpha_at(float u, float v) const noexcept override
     {
-        return m_alpha ? m_alpha->alpha_at(u, v) : std::nullopt;
+        if (!m_alpha)
+            return std::nullopt;
+        if (!std::isfinite(u) || !std::isfinite(v) || u < 0.0f || v < 0.0f || u > 1.0f || v > 1.0f)
+            return std::nullopt;
+        if (m_content_rect.width <= 0.0f || m_content_rect.height <= 0.0f)
+            return 0.0f;
+        if (u < m_content_rect.x || u > m_content_rect.x + m_content_rect.width ||
+            v < m_content_rect.y || v > m_content_rect.y + m_content_rect.height)
+            return 0.0f;
+        return m_alpha->alpha_at((u - m_content_rect.x) / m_content_rect.width,
+                                 (v - m_content_rect.y) / m_content_rect.height);
     }
     std::array<std::uint32_t, 2> alpha_extent() const noexcept override
     {
-        if (!m_alpha || !m_alpha->ready() || !m_representation.browser_video)
+        if (!m_alpha || !m_alpha->ready() || !m_representation.alpha_webp)
             return {};
-        return {m_representation.browser_video->width, m_representation.browser_video->height};
+        return {m_representation.alpha_webp->width, m_representation.alpha_webp->height};
     }
     bool sample_ready(std::uint64_t time_ms) const noexcept override
     {
+        const auto target = core::prepared_video_frame_at(m_representation, time_ms);
         return m_state != assets::AssetRequestState::Failed &&
                m_generation == m_assets.source_generation_on_owner() &&
                (!m_representation.alpha_webp || (m_alpha && m_alpha->ready())) &&
-               m_current_index == core::prepared_video_frame_at(m_representation, time_ms);
+               m_representation.frames[m_current_index].source_sample_index ==
+                   m_representation.frames[target].source_sample_index;
     }
 
 private:
-    bool prepare_alpha(std::uint64_t initial_time)
+    bool prepare_alpha(std::uint64_t initial_source_time)
     {
         if (!m_representation.alpha_webp)
             return true;
-        if (!m_representation.browser_video) {
-            m_alpha_error = "Transparent video has no canvas extent.";
-            return false;
-        }
-        const auto path = "project:/" + m_representation.alpha_webp->path;
+        const auto& alpha = *m_representation.alpha_webp;
+        const auto path = "project:/" + alpha.path;
         const auto source = m_assets.stat(path);
         if (!source || source.value->uncompressed_size > 128u * 1024u * 1024u) {
             m_alpha_error = "Prepared alpha WebP is missing or exceeds the source budget.";
@@ -299,15 +309,14 @@ private:
             m_alpha_error = "Prepared alpha WebP cannot be read: " + bytes.error.message;
             return false;
         }
-        const auto duration = core::prepared_video_duration_ms(m_representation);
-        if (!duration) {
-            m_alpha_error = "Prepared alpha motion has an invalid duration.";
+        if (m_representation.source_duration_ms == 0) {
+            m_alpha_error = "Prepared alpha video has an invalid duration.";
             return false;
         }
-        auto session = media::make_video_alpha_session(
-            bytes.value->bytes, m_representation.browser_video->width,
-            m_representation.browser_video->height, *duration, m_alpha_error);
-        if (!session || !session->sample(initial_time, m_alpha_error))
+        auto session =
+            media::make_video_alpha_session(bytes.value->bytes, alpha.width, alpha.height,
+                                            m_representation.source_duration_ms, m_alpha_error);
+        if (!session || !session->sample(initial_source_time, m_alpha_error))
             return false;
         m_alpha = std::move(session);
         return true;
@@ -317,8 +326,10 @@ private:
     {
         // Publish alpha first; the new color lease is never exposed with an old
         // alpha mask if decoding or upload fails. Both consumers see one pair.
-        if (m_alpha && index != m_current_index &&
-            !m_alpha->sample(m_frame_offsets[index], m_alpha_error))
+        if (m_alpha &&
+            m_representation.frames[index].source_sample_index !=
+                m_representation.frames[m_current_index].source_sample_index &&
+            !m_alpha->sample(m_representation.frames[index].source_time_ms, m_alpha_error))
             return false;
         m_current = std::move(sample);
         m_current_index = index;
@@ -328,13 +339,14 @@ private:
     }
 
     assets::AssetManager& m_assets;
-    core::PreparedVideoMotion m_representation;
+    core::ResolvedPreparedVideoMotion m_representation;
+    std::string m_context;
+    Rect m_content_rect{0.0f, 0.0f, 1.0f, 1.0f};
     assets::AssetSourceGeneration m_generation;
     std::size_t m_current_index;
     assets::AssetLease<assets::TextureAsset> m_current;
     assets::AssetLease<assets::TextureAsset> m_seed;
     std::unique_ptr<media::VideoAlphaSession> m_alpha;
-    std::vector<std::uint64_t> m_frame_offsets;
     std::string m_alpha_error;
     std::size_t m_seed_index = m_current_index;
     std::shared_ptr<assets::VideoTextureSession> m_session;
@@ -350,17 +362,17 @@ private:
 
 } // namespace
 
-std::string prepared_video_motion_key(const core::AnimationId& animation,
-                                      const core::AnimationMotionId& motion)
-{
-    return animation.text() + "\n" + motion.text();
-}
-
 void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledProject& project,
                                                           std::string_view active_locale)
 {
     WorldPresentationResourceCatalog catalog;
     for (const auto& asset : project.assets()) {
+        if (asset.kind == core::compiled::AssetKind::Video) {
+            const auto* resolved = project.resolve_asset(asset.id, active_locale);
+            catalog.resolved_video_assets.emplace(asset.id.text(),
+                                                  resolved ? resolved->id : asset.id);
+            continue;
+        }
         if (asset.kind != core::compiled::AssetKind::Image)
             continue;
         const auto* resolved = project.resolve_asset(asset.id, active_locale);
@@ -391,9 +403,8 @@ void AssetWorldPresentationResourceResolver::bind_package(
     if (package.shader_materials())
         m_text_materials =
             std::make_shared<const ShaderMaterialProject>(*package.shader_materials());
-    for (const auto& prepared : package.prepared_media().motions)
-        m_prepared_video_motions.emplace(
-            prepared_video_motion_key(prepared.animation, prepared.motion), prepared);
+    for (const auto& prepared : package.prepared_media().videos)
+        m_prepared_videos.emplace(prepared.asset.text(), prepared);
 }
 
 void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResourceCatalog catalog)
@@ -409,10 +420,10 @@ void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResou
     m_animations.clear();
     for (auto& animation : catalog.animations)
         m_animations.emplace(animation.id.text(), std::move(animation));
-    m_prepared_video_motions.clear();
-    for (auto& prepared : catalog.prepared_video_motions)
-        m_prepared_video_motions.emplace(
-            prepared_video_motion_key(prepared.animation, prepared.motion), std::move(prepared));
+    m_prepared_videos.clear();
+    for (auto& prepared : catalog.prepared_videos)
+        m_prepared_videos.emplace(prepared.asset.text(), std::move(prepared));
+    m_resolved_video_assets = std::move(catalog.resolved_video_assets);
 }
 
 void AssetWorldPresentationResourceResolver::clear()
@@ -425,7 +436,8 @@ void AssetWorldPresentationResourceResolver::clear()
     m_preview_sample_time_ms.reset();
     m_images.clear();
     m_animations.clear();
-    m_prepared_video_motions.clear();
+    m_prepared_videos.clear();
+    m_resolved_video_assets.clear();
 }
 
 core::Result<PreparedStageText, core::Diagnostics>
@@ -932,27 +944,37 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
     }
 
     const auto policy = selection.playback.value_or(core::MotionPlaybackPolicy{});
-    const core::PreparedVideoMotion* prepared_video = nullptr;
+    std::optional<core::ResolvedPreparedVideoMotion> prepared_video;
     std::optional<std::uint64_t> prepared_video_duration;
     if (motion->kind == core::compiled::AnimationMotionKind::Video) {
-        const auto prepared = m_prepared_video_motions.find(
-            prepared_video_motion_key(selection.animation, motion_id));
-        if (prepared == m_prepared_video_motions.end())
+        if (!motion->video)
+            return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
+                {diagnostic("presentation.world_video_representation_unresolved",
+                            "World presentation video Animation has no Video Asset: " +
+                                selection.animation.text() + "/" + motion_id.text(),
+                            context)});
+        std::string physical_id = motion->video->text();
+        if (const auto mapped = m_resolved_video_assets.find(physical_id);
+            mapped != m_resolved_video_assets.end())
+            physical_id = mapped->second.text();
+        const auto prepared = m_prepared_videos.find(physical_id);
+        if (prepared == m_prepared_videos.end())
             return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
                 {diagnostic("presentation.world_video_representation_unresolved",
                             "World presentation video Animation has no prepared representation: " +
                                 selection.animation.text() + "/" + motion_id.text(),
                             context)});
-        prepared_video = &prepared->second;
-        std::uint64_t duration = 0;
-        for (const auto& frame : prepared_video->frames) {
-            if (frame.duration_ms > std::numeric_limits<std::uint64_t>::max() - duration)
-                return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
-                    {diagnostic("presentation.world_video_duration_invalid",
-                                "Prepared video Animation duration overflows.", context)});
-            duration += frame.duration_ms;
-        }
-        prepared_video_duration = duration;
+        prepared_video = core::resolve_prepared_video_motion(prepared->second, motion->source_range,
+                                                             motion->frame_sampling);
+        if (!prepared_video)
+            return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
+                {diagnostic("presentation.world_video_duration_invalid",
+                            "Prepared video Animation timing is invalid.", context)});
+        prepared_video_duration = core::prepared_video_duration_ms(*prepared_video);
+        if (!prepared_video_duration)
+            return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
+                {diagnostic("presentation.world_video_duration_invalid",
+                            "Prepared video Animation duration overflows.", context)});
     }
     const auto initial =
         core::compiled::motion_initial_time(*motion, policy, prepared_video_duration);
@@ -982,7 +1004,14 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
     result.motion_loop_ms =
         core::compiled::motion_loop_times(*motion, policy, prepared_video_duration);
     if (prepared_video) {
+        const auto fit = core::prepared_video_content_rect(
+            resource->second.canvas.width, resource->second.canvas.height,
+            prepared_video->browser_video.width, prepared_video->browser_video.height);
+        const Rect content_rect{fit[0], fit[1], fit[2], fit[3]};
+        result.video_content_rect = content_rect;
         result.animation_key += ":video:" + prepared_video->content_hash;
+        if (prepared_video->alpha_webp)
+            result.animation_key += ":alpha:" + prepared_video->alpha_webp->content_hash;
         const auto seed_phase =
             m_preview_sample_time_ms
                 ? core::raster_motion_phase(policy, *prepared_video_duration, result.motion_loop_ms,
@@ -992,15 +1021,16 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
         const auto initial_index =
             core::prepared_video_frame_at(*prepared_video, static_cast<std::uint64_t>(seed_phase));
         result.animation_frames.reserve(prepared_video->frames.size());
+        const auto logical_path = "project:/" + prepared_video->browser_video.path;
         for (std::size_t index = 0; index < prepared_video->frames.size(); ++index) {
             const auto& frame = prepared_video->frames[index];
-            const auto logical_path = "project:/" + frame.path;
-            const auto request = assets::prepared_video_texture_request(*prepared_video, index);
-            result.animation_key += ":" + frame.path + ":" + std::to_string(frame.duration_ms);
+            result.animation_key += ":" + std::to_string(frame.source_time_ms) + ":" +
+                                    std::to_string(frame.logical_duration_ms);
             if (index != initial_index) {
-                result.animation_frames.push_back({frame.duration_ms, {}, std::nullopt});
+                result.animation_frames.push_back({frame.logical_duration_ms, {}, std::nullopt});
                 continue;
             }
+            const auto request = assets::prepared_video_texture_request(*prepared_video, index);
             const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
             if (lease == nullptr)
                 return core::Result<WorldPreparedVisual, core::Diagnostics>::failure({diagnostic(
@@ -1010,11 +1040,12 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
                         ")",
                     std::string(context) + "/frame/" + std::to_string(index))});
             lease->mark_used_on_owner();
-            result.animation_frames.push_back({frame.duration_ms, lease->asset(), *lease});
+            result.animation_frames.push_back({frame.logical_duration_ms, lease->asset(), *lease});
             result.texture = lease->asset();
             result.texture_lease = *lease;
-            result.video_stream = std::make_shared<PreparedVideoStream>(m_assets, *prepared_video,
-                                                                        initial_index, *lease);
+            result.video_stream = std::make_shared<PreparedVideoStream>(
+                m_assets, *prepared_video, selection.animation.text(), content_rect, initial_index,
+                *lease);
         }
     } else {
         result.animation_frames.reserve(motion->frames.size());

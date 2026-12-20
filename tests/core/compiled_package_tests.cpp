@@ -235,12 +235,12 @@ CompiledProject video_animation_project()
 
 PreparedMediaCatalog prepared_video_catalog()
 {
-    return PreparedMediaCatalog{{PreparedVideoMotion{
-        AnimationId::create("video-animation").value(),
-        AnimationMotionId::create("idle").value(),
-        std::string(64, 'a'),
-        {{"assets/.prepared-media/video-animation/idle/a/frame-000000.png", 500},
-         {"assets/.prepared-media/video-animation/idle/a/frame-000001.png", 500}}}}};
+    const std::string hash(64, 'a');
+    return PreparedMediaCatalog{{PreparedVideo{
+        AssetId::create("video-source").value(),
+        hash,
+        PreparedBrowserVideo{"assets/.prepared-media/" + hash + "/opaque.webm", 320, 180},
+        {{500}, {500}}}}};
 }
 
 void erase_manifest_entry(jsoncons::json& manifest, std::string_view path)
@@ -357,9 +357,34 @@ TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fi
     CHECK_FALSE(decode_shader_material_manifest(document).has_value());
 }
 
-TEST_CASE("private prepared media decodes strictly and assembles only for matching video motions")
+TEST_CASE("private prepared media decodes strictly and assembles independently of canvas")
 {
+    const std::string video_hash(64, 'a');
+    const std::string alpha_hash(64, 'b');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const std::string alpha_path = "assets/.prepared-media/" + alpha_hash + "/alpha.webp";
     const auto prepared_json = R"json({
+      "schema":"noveltea.private.prepared-media",
+      "version":1,
+      "videos":[{
+        "assetId":"video-source",
+        "representation":"opaque-vp9-webm",
+        "contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "browserVideo":{"path":"assets/.prepared-media/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/opaque.webm","width":640,"height":360},
+        "samples":[
+          {"durationMs":500},
+          {"durationMs":700}
+        ]
+      }]
+    })json";
+    auto decoded = decode_prepared_media_catalog_json(prepared_json, "prepared-media.json");
+    REQUIRE(decoded.has_value());
+    REQUIRE(decoded.value().videos.size() == 1);
+    CHECK(decoded.value().videos.front().samples.size() == 2);
+    CHECK_FALSE(decoded.value().videos.front().alpha_webp.has_value());
+
+    // Retired per-motion catalog shape must be rejected.
+    const auto legacy_motions_json = R"json({
       "schema":"noveltea.private.prepared-media",
       "version":1,
       "motions":[{
@@ -368,21 +393,14 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
         "representation":"opaque-vp9-webm",
         "contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "browserVideo":{"path":"assets/.prepared-media/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/opaque.webm","width":320,"height":180},
-        "frames":[
-          {"durationMs":500},
-          {"durationMs":500}
-        ]
+        "frames":[{"durationMs":500}]
       }]
     })json";
-    auto decoded = decode_prepared_media_catalog_json(prepared_json, "prepared-media.json");
-    REQUIRE(decoded.has_value());
-    REQUIRE(decoded.value().motions.size() == 1);
-    CHECK(decoded.value().motions.front().frames.size() == 2);
-    CHECK_FALSE(decoded.value().motions.front().alpha_webp.has_value());
+    CHECK_FALSE(decode_prepared_media_catalog_json(legacy_motions_json, "prepared-media.json"));
 
     // Retired per-motion package paths and hash mismatches must be rejected.
     auto legacy_path = noveltea::core::json_access::parse(prepared_json).value();
-    legacy_path["motions"][0]["browserVideo"]["path"] =
+    legacy_path["videos"][0]["browserVideo"]["path"] =
         "assets/.prepared-media/video-animation/idle/aaaaaaaaaaaaaaaa/opaque.webm";
     auto legacy_rejected = decode_prepared_media_catalog_json(
         noveltea::core::json_access::dump(legacy_path), "prepared-media.json");
@@ -390,33 +408,31 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
     CHECK(has_code(legacy_rejected.error(), "prepared_media.invalid_path"));
 
     auto mismatched_hash_path = noveltea::core::json_access::parse(prepared_json).value();
-    mismatched_hash_path["motions"][0]["browserVideo"]["path"] =
-        "assets/.prepared-media/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/"
-        "opaque.webm";
+    mismatched_hash_path["videos"][0]["browserVideo"]["path"] =
+        "assets/.prepared-media/" + alpha_hash + "/opaque.webm";
     CHECK_FALSE(decode_prepared_media_catalog_json(
         noveltea::core::json_access::dump(mismatched_hash_path), "prepared-media.json"));
 
     auto alpha_json = noveltea::core::json_access::parse(prepared_json).value();
-    const std::string alpha_path =
-        "assets/.prepared-media/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
-        "alpha.webp";
-    alpha_json["motions"][0]["alphaWebp"] = jsoncons::json::object({{"path", alpha_path}});
+    alpha_json["videos"][0]["alphaWebp"] = jsoncons::json::object(
+        {{"contentHash", alpha_hash}, {"path", alpha_path}, {"width", 640}, {"height", 360}});
     auto with_alpha = decode_prepared_media_catalog_json(
         noveltea::core::json_access::dump(alpha_json), "prepared-media.json");
     REQUIRE(with_alpha.has_value());
-    REQUIRE(with_alpha.value().motions.front().alpha_webp.has_value());
-    CHECK(with_alpha.value().motions.front().alpha_webp->path == alpha_path);
+    REQUIRE(with_alpha.value().videos.front().alpha_webp.has_value());
+    CHECK(with_alpha.value().videos.front().alpha_webp->content_hash == alpha_hash);
+    CHECK(with_alpha.value().videos.front().alpha_webp->path == alpha_path);
     auto malformed_alpha = alpha_json;
-    malformed_alpha["motions"][0]["alphaWebp"]["path"] = "../outside.webp";
+    malformed_alpha["videos"][0]["alphaWebp"]["path"] = "../outside.webp";
     CHECK_FALSE(decode_prepared_media_catalog_json(
         noveltea::core::json_access::dump(malformed_alpha), "prepared-media.json"));
     malformed_alpha = alpha_json;
-    malformed_alpha["motions"][0]["alphaWebp"]["path"] =
-        "assets/.prepared-media/video-animation/idle/aaaaaaaaaaaaaaaa/alpha.webp";
+    malformed_alpha["videos"][0]["alphaWebp"]["path"] =
+        "assets/.prepared-media/" + video_hash + "/alpha.webp";
     CHECK_FALSE(decode_prepared_media_catalog_json(
         noveltea::core::json_access::dump(malformed_alpha), "prepared-media.json"));
     malformed_alpha = alpha_json;
-    malformed_alpha["motions"][0]["alphaWebp"]["extra"] = true;
+    malformed_alpha["videos"][0]["alphaWebp"]["extra"] = true;
     CHECK_FALSE(decode_prepared_media_catalog_json(
         noveltea::core::json_access::dump(malformed_alpha), "prepared-media.json"));
 
@@ -425,7 +441,7 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
     CHECK_FALSE(decode_prepared_media_catalog_json(noveltea::core::json_access::dump(obsolete),
                                                    "prepared-media.json"));
     obsolete = noveltea::core::json_access::parse(prepared_json).value();
-    obsolete["motions"][0].erase("browserVideo");
+    obsolete["videos"][0].erase("browserVideo");
     CHECK_FALSE(decode_prepared_media_catalog_json(noveltea::core::json_access::dump(obsolete),
                                                    "prepared-media.json"));
     obsolete = noveltea::core::json_access::parse(prepared_json).value();
@@ -434,7 +450,7 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
                                                    "prepared-media.json"));
 
     auto unknown_representation = noveltea::core::json_access::parse(prepared_json).value();
-    unknown_representation["motions"][0]["representation"] = "future-codec";
+    unknown_representation["videos"][0]["representation"] = "future-codec";
     auto rejected = decode_prepared_media_catalog_json(
         noveltea::core::json_access::dump(unknown_representation), "prepared-media.json");
     REQUIRE_FALSE(rejected.has_value());
@@ -443,25 +459,27 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
     auto project = video_animation_project();
     auto manifest_json = package_manifest_for(project, false);
     const auto prepared = decoded.value();
-    CHECK(prepared.motions.front().browser_video->width == 320);
-    manifest_json["entries"].push_back(jsoncons::json::object(
-        {{"path", prepared.motions.front().browser_video->path}, {"size", 10}}));
+    // Encoded dimensions (640x360) intentionally differ from Animation canvas (320x180).
+    CHECK(prepared.videos.front().browser_video.width == 640);
+    manifest_json["entries"].push_back(
+        jsoncons::json::object({{"path", video_path}, {"size", 10}}));
     auto manifest = decode_runtime_package_manifest(manifest_json);
     REQUIRE(manifest.has_value());
     auto inventory = inventory_for(manifest.value());
 
     auto missing = assemble_compiled_package(project, manifest.value(), std::nullopt, inventory);
     REQUIRE_FALSE(missing.has_value());
-    CHECK(has_code(missing.error(), "runtime_package.missing_prepared_video_motion"));
+    CHECK(has_code(missing.error(), "runtime_package.missing_prepared_video"));
 
-    auto wrong_canvas = prepared;
-    wrong_canvas.motions.front().browser_video->width = 1;
-    auto invalid =
-        assemble_compiled_package(project, manifest.value(), std::nullopt, inventory, wrong_canvas);
+    auto out_of_bounds = prepared;
+    out_of_bounds.videos.front().browser_video.width = 9000;
+    auto invalid = assemble_compiled_package(project, manifest.value(), std::nullopt, inventory,
+                                             out_of_bounds);
     REQUIRE_FALSE(invalid.has_value());
     CHECK(has_code(invalid.error(), "runtime_package.invalid_browser_video"));
+
     auto missing_browser = manifest_json;
-    erase_manifest_entry(missing_browser, prepared.motions.front().browser_video->path);
+    erase_manifest_entry(missing_browser, video_path);
     auto missing_browser_manifest = decode_runtime_package_manifest(missing_browser);
     REQUIRE(missing_browser_manifest.has_value());
     invalid = assemble_compiled_package(project, missing_browser_manifest.value(), std::nullopt,
@@ -478,19 +496,26 @@ TEST_CASE("private prepared media decodes strictly and assembles only for matchi
         jsoncons::json::object({{"path", alpha_path}, {"size", 14}}));
     auto alpha_manifest = decode_runtime_package_manifest(alpha_manifest_json);
     REQUIRE(alpha_manifest.has_value());
+    auto mismatched_alpha = with_alpha.value();
+    mismatched_alpha.videos.front().alpha_webp->width = 320;
+    invalid = assemble_compiled_package(project, alpha_manifest.value(), std::nullopt,
+                                        inventory_for(alpha_manifest.value()), mismatched_alpha);
+    REQUIRE_FALSE(invalid.has_value());
+    CHECK(has_code(invalid.error(), "runtime_package.invalid_video_alpha"));
+
     auto paired =
         assemble_compiled_package(project, alpha_manifest.value(), std::nullopt,
                                   inventory_for(alpha_manifest.value()), with_alpha.value());
     REQUIRE(paired.has_value());
-    CHECK(paired.value().prepared_media().motions.front().alpha_webp->path == alpha_path);
+    CHECK(paired.value().prepared_media().videos.front().alpha_webp->path == alpha_path);
 
     auto assembled = assemble_compiled_package(std::move(project), std::move(manifest).value(),
                                                std::nullopt, std::move(inventory), prepared);
     REQUIRE(assembled.has_value());
-    CHECK(assembled.value().prepared_media().motions.size() == 1);
+    CHECK(assembled.value().prepared_media().videos.size() == 1);
 }
 
-TEST_CASE("identical video motions share one content-addressed prepared media stream in a package")
+TEST_CASE("multiple video motions with distinct canvases and timings share one prepared video")
 {
     auto document = read_json("minimal");
     document["resources"]["assets"].push_back(
@@ -498,11 +523,12 @@ TEST_CASE("identical video motions share one content-addressed prepared media st
                                 {"kind", "video"},
                                 {"path", "assets/video/source.mov"},
                                 {"aliases", jsoncons::json::array()}}));
-    const auto video_motion = [](const char* id) {
+    const auto video_motion = [](const char* id, std::uint64_t start_ms, std::uint64_t end_ms) {
         return jsoncons::json::object(
             {{"id", id},
              {"kind", "video"},
              {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video-source"}})},
+             {"sourceRange", jsoncons::json::object({{"startMs", start_ms}, {"endMs", end_ms}})},
              {"markers", jsoncons::json::array()}});
     };
     document["resources"]["animations"] = jsoncons::json::array({
@@ -510,38 +536,40 @@ TEST_CASE("identical video motions share one content-addressed prepared media st
             {{"id", "anim-a"},
              {"canvas", jsoncons::json::object({{"width", 320}, {"height", 180}})},
              {"defaultMotionId", "idle"},
-             {"motions", jsoncons::json::array({video_motion("idle")})}}),
+             {"motions", jsoncons::json::array({video_motion("idle", 0, 500)})}}),
         jsoncons::json::object(
             {{"id", "anim-b"},
-             {"canvas", jsoncons::json::object({{"width", 320}, {"height", 180}})},
+             {"canvas", jsoncons::json::object({{"width", 120}, {"height", 240}})},
              {"defaultMotionId", "alt"},
-             {"motions", jsoncons::json::array({video_motion("alt")})}}),
+             {"motions", jsoncons::json::array({video_motion("alt", 100, 350)})}}),
     });
     auto project = decode_compiled_project(document, "shared-video-project.json");
     REQUIRE(project.has_value());
-    const std::string hash(64, 'c');
-    const std::string video_path = "assets/.prepared-media/" + hash + "/opaque.webm";
-    const std::string alpha_path = "assets/.prepared-media/" + hash + "/alpha.webp";
-    const auto motion_entry = [&](const char* animation_id, const char* motion_id) {
-        return jsoncons::json::object(
-            {{"animationId", animation_id},
-             {"motionId", motion_id},
-             {"representation", "opaque-vp9-webm"},
-             {"contentHash", hash},
-             {"browserVideo",
-              jsoncons::json::object({{"path", video_path}, {"width", 320}, {"height", 180}})},
-             {"alphaWebp", jsoncons::json::object({{"path", alpha_path}})},
-             {"frames", jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})}});
-    };
+    const std::string video_hash(64, 'c');
+    const std::string alpha_hash(64, 'd');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const std::string alpha_path = "assets/.prepared-media/" + alpha_hash + "/alpha.webp";
     const jsoncons::json catalog_json = jsoncons::json::object(
         {{"schema", "noveltea.private.prepared-media"},
          {"version", 1},
-         {"motions",
-          jsoncons::json::array({motion_entry("anim-a", "idle"), motion_entry("anim-b", "alt")})}});
+         {"videos",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"assetId", "video-source"},
+               {"representation", "opaque-vp9-webm"},
+               {"contentHash", video_hash},
+               {"browserVideo",
+                jsoncons::json::object({{"path", video_path}, {"width", 640}, {"height", 360}})},
+               {"alphaWebp", jsoncons::json::object({{"contentHash", alpha_hash},
+                                                     {"path", alpha_path},
+                                                     {"width", 640},
+                                                     {"height", 360}})},
+               {"samples",
+                jsoncons::json::array({jsoncons::json::object({{"durationMs", 250}}),
+                                       jsoncons::json::object({{"durationMs", 250}})})}})})}});
     auto decoded = decode_prepared_media_catalog_json(
         noveltea::core::json_access::dump(catalog_json), "prepared-media.json");
     REQUIRE(decoded.has_value());
-    REQUIRE(decoded.value().motions.size() == 2);
+    REQUIRE(decoded.value().videos.size() == 1);
 
     auto manifest_json = package_manifest_for(project.value(), false);
     manifest_json["entries"].push_back(
@@ -554,9 +582,9 @@ TEST_CASE("identical video motions share one content-addressed prepared media st
         assemble_compiled_package(std::move(project).value(), manifest.value(), std::nullopt,
                                   inventory_for(manifest.value()), std::move(decoded).value());
     REQUIRE(assembled.has_value());
-    CHECK(assembled.value().prepared_media().motions.size() == 2);
-    CHECK(assembled.value().prepared_media().motions[0].browser_video->path == video_path);
-    CHECK(assembled.value().prepared_media().motions[1].browser_video->path == video_path);
+    CHECK(assembled.value().prepared_media().videos.size() == 1);
+    CHECK(assembled.value().prepared_media().videos[0].browser_video.path == video_path);
+    CHECK(assembled.value().prepared_media().videos[0].alpha_webp->path == alpha_path);
 }
 
 TEST_CASE("package manifest rejects unsafe paths and malformed checksums")

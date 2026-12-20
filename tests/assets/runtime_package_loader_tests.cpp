@@ -340,16 +340,15 @@ TEST_CASE("loose compiled Project admits prepared video motions for Play")
     jsoncons::json catalog = jsoncons::json::object({
         {"schema", "noveltea.private.prepared-media"},
         {"version", 1},
-        {"motions",
+        {"videos",
          jsoncons::json::array({
              jsoncons::json::object(
-                 {{"animationId", "video-animation"},
-                  {"motionId", "idle"},
+                 {{"assetId", "video-source"},
                   {"representation", "opaque-vp9-webm"},
                   {"contentHash", std::string(64, 'a')},
                   {"browserVideo",
                    jsoncons::json::object({{"path", media_path}, {"width", 320}, {"height", 180}})},
-                  {"frames",
+                  {"samples",
                    jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}}),
                                           jsoncons::json::object({{"durationMs", 500}})})}}),
          })},
@@ -363,7 +362,7 @@ TEST_CASE("loose compiled Project admits prepared video motions for Play")
     const auto missing = runtime::resolve_running_game_source(manager, "project:/game", "en");
     REQUIRE_FALSE(missing.has_value());
     CHECK(std::ranges::any_of(missing.error(), [](const auto& diagnostic) {
-        return diagnostic.code == "runtime_package.missing_prepared_video_motion";
+        return diagnostic.code == "runtime_package.missing_prepared_video";
     }));
 
     source->add("project:/assets/.prepared-media/manifest.json", json_bytes(catalog));
@@ -372,7 +371,7 @@ TEST_CASE("loose compiled Project admits prepared video motions for Play")
         for (const auto& diagnostic : resolved.error())
             UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
     REQUIRE(resolved.has_value());
-    CHECK(resolved.value_if()->input.package.prepared_media().motions.size() == 1);
+    CHECK(resolved.value_if()->input.package.prepared_media().videos.size() == 1);
     CHECK(
         std::ranges::any_of(resolved.value_if()->input.package.manifest().entries,
                             [media_path](const auto& entry) { return entry.path == media_path; }));

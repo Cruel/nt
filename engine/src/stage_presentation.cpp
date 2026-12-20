@@ -56,9 +56,23 @@ std::optional<core::InputRegionRasterCoverage> texture_raster(const assets::Text
         }};
 }
 
-template<class Video> core::InputRegionRasterCoverage video_raster(const Video& video)
+template<class Video>
+core::InputRegionRasterCoverage video_raster(const Video& video,
+                                             std::optional<Rect> content_rect = std::nullopt)
 {
     const auto extent = video->alpha_extent();
+    if (content_rect && (content_rect->x != 0.0f || content_rect->y != 0.0f ||
+                         content_rect->width != 1.0f || content_rect->height != 1.0f)) {
+        const Rect fit = *content_rect;
+        return {extent[0], extent[1], [video, fit](Vec2 uv) -> std::optional<float> {
+                    if (fit.width <= 0.0f || fit.height <= 0.0f)
+                        return 0.0f;
+                    if (uv.x < fit.x || uv.x > fit.x + fit.width || uv.y < fit.y ||
+                        uv.y > fit.y + fit.height)
+                        return 0.0f;
+                    return video->alpha_at((uv.x - fit.x) / fit.width, (uv.y - fit.y) / fit.height);
+                }};
+    }
     return {extent[0], extent[1], [video](Vec2 uv) { return video->alpha_at(uv.x, uv.y); }};
 }
 
@@ -3932,7 +3946,18 @@ std::optional<float> sample_stage_draw_alpha(const RealizedStageFrame& frame,
     if (video_mask) {
         if (const auto page = frame.replay_video_alpha.find(video_mask->handle);
             page != frame.replay_video_alpha.end()) {
-            const auto alpha = page->second->alpha_at(uv.x, uv.y);
+            Vec2 mapped_uv = uv;
+            if (const auto& fit = sprite.resource.video_content_rect;
+                fit &&
+                (fit->x != 0.0f || fit->y != 0.0f || fit->width != 1.0f || fit->height != 1.0f)) {
+                if (fit->width <= 0.0f || fit->height <= 0.0f)
+                    return 0.0f;
+                if (uv.x < fit->x || uv.x > fit->x + fit->width || uv.y < fit->y ||
+                    uv.y > fit->y + fit->height)
+                    return 0.0f;
+                mapped_uv = {(uv.x - fit->x) / fit->width, (uv.y - fit->y) / fit->height};
+            }
+            const auto alpha = page->second->alpha_at(mapped_uv.x, mapped_uv.y);
             return alpha ? std::optional{opacity * *alpha} : std::nullopt;
         }
     }
@@ -4142,16 +4167,21 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                                 continue;
                             const auto index = static_cast<std::size_t>(
                                 draw.base() - it->geometry.sprites.begin() - 1);
+                            const StageSpriteKey key{node, draw->attachment_index};
+                            const auto sprite = current->sprites.find(key);
                             if (index < it->batch.commands().size()) {
                                 const auto& command = it->batch.commands()[index];
                                 if (command.video_alpha_mask) {
                                     const auto page = current->replay_video_alpha.find(
                                         command.video_alpha_mask->handle);
                                     if (page != current->replay_video_alpha.end())
-                                        return video_raster(page->second);
+                                        return video_raster(
+                                            page->second,
+                                            sprite != current->sprites.end()
+                                                ? sprite->second.resource.video_content_rect
+                                                : std::nullopt);
                                 }
                             }
-                            const StageSpriteKey key{node, draw->attachment_index};
                             const auto motion = it->motion_samples.find(key);
                             if (motion != it->motion_samples.end()) {
                                 const auto& sample = motion->second;
@@ -4161,7 +4191,6 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                                     return texture_raster(&sample.texture->asset(),
                                                           region.alpha_threshold);
                             }
-                            const auto sprite = current->sprites.find(key);
                             if (sprite == current->sprites.end())
                                 continue;
                             if (const auto& video = sprite->second.resource.video_stream;

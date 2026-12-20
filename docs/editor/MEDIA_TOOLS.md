@@ -56,12 +56,15 @@ not the Electron executable location. It returns sample timestamps and endpoint,
 not prepared runtime media. Independent media encoding/decoder qualification
 helpers are test-only (`editor/src/test-support/media-qualification/`) and
 production closure forbids them.
-It hashes the verified source bytes plus effective encoding inputs (canvas, source range,
-frame sampling, representation version, and pinned tool release — excluding Animation and motion
-IDs), selects only the first video stream, disables audio/subtitle/data output, fits the image into
-the Animation logical canvas, and emits a deterministic source-timed VP9 WebM (plus optional
-lossless animated WebP alpha sidecar) beneath `.noveltea/build/prepared-media/<contentHash>/`,
-preserving source VFR samples, author-selected target rational FPS, or retained-frame VFR timing.
+It hashes the verified source bytes plus the picture-preparation recipe (`representationVersion` 6
+and pinned tool release — excluding Animation IDs, motion IDs, `sourceRange`, `frameSampling`, and
+logical canvas dimensions), selects only the first video stream, disables audio/subtitle/data
+output, and emits a deterministic full-timeline source-timed VP9 WebM at display-oriented source
+dimensions (plus an optional decoupled lossless animated WebP alpha sidecar stored under its own
+`alphaContentHash`) beneath `.noveltea/build/prepared-media/<contentHash>/`. Motion trims,
+`frameSampling` (`source`, rational `target-fps`, or `retain-percent`), and aspect-preserving
+logical canvas fitting are applied at runtime against the shared `samples[]` timeline without
+re-encoding.
 Focused preview, editor Play, and saved CLI export consult and populate this verified cache with
 in-process request joining (where cancelling one consumer does not terminate work still needed by
 another), per-key cross-process locking, and atomic staging publication, while isolated working
@@ -82,8 +85,10 @@ once active work ends. Clearing or evicting the cache never alters source videos
 or exported packages; missing entries regenerate on demand while surviving verified entries are
 reused after restart.
 Runtime-package assembly deduplicates identical outputs into
-`assets/.prepared-media/<contentHash>/opaque.webm` (and colocated `alpha.webp`) with per-motion
-references and private timestamp metadata in `assets/.prepared-media/manifest.json`. PQ/HLG BT.2020
+`assets/.prepared-media/<contentHash>/opaque.webm` (and decoupled
+`assets/.prepared-media/<alphaContentHash>/alpha.webp`) with physical-asset-keyed `videos[]`
+entries and private `samples[]` duration metadata in `assets/.prepared-media/manifest.json`.
+PQ/HLG BT.2020
 video is tone-mapped through zimg linear-light float processing before 8-bit BT.709 output;
 unrecognized HDR primaries/matrix are rejected.
 Embedded source audio is detected only for the authoring warning; Animation remains

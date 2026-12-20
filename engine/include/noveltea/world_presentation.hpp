@@ -55,7 +55,8 @@ struct FocusedStageTextFonts {
 struct WorldPresentationResourceCatalog {
     std::vector<WorldPresentationImageResource> images;
     std::vector<core::compiled::AnimationResource> animations;
-    std::vector<core::PreparedVideoMotion> prepared_video_motions;
+    std::vector<core::PreparedVideo> prepared_videos;
+    std::unordered_map<std::string, core::AssetId> resolved_video_assets;
     std::shared_ptr<const core::compiled::Localization> localization;
     std::shared_ptr<const ShaderMaterialProject> text_materials;
     std::shared_ptr<const FocusedStageTextFonts> text_fonts;
@@ -120,7 +121,8 @@ private:
     assets::AssetLeaseLookupScope m_lookup_scope = assets::AssetLeaseLookupScope::Runtime;
     std::unordered_map<std::string, WorldPresentationImageResource> m_images;
     std::unordered_map<std::string, core::compiled::AnimationResource> m_animations;
-    std::unordered_map<std::string, core::PreparedVideoMotion> m_prepared_video_motions;
+    std::unordered_map<std::string, core::PreparedVideo> m_prepared_videos;
+    std::unordered_map<std::string, core::AssetId> m_resolved_video_assets;
     std::optional<std::uint64_t> m_preview_sample_time_ms;
     ActiveTextStyledShaper m_text_shaper;
     std::shared_ptr<const core::compiled::Localization> m_localization;

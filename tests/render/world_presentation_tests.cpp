@@ -8,6 +8,7 @@
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/assets/prepared_video_texture.hpp"
 #include "noveltea/render/stage_text_resources.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/core/flow_executor.hpp"
@@ -6437,14 +6438,14 @@ TEST_CASE("transparent video preserves mandatory authored Material validation")
                                                  compiled::AnimationMotionKind::Video,
                                                  id<AssetId>("source"),
                                                  compiled::VideoAnimationSourceRange{0, 200}}}};
-    const PreparedVideoMotion media{
-        animation,
-        motion,
+    const PreparedVideo media{
+        id<AssetId>("source"),
         std::string(64, 'a'),
-        {{"assets/.prepared-media/video/opaque.webm", 100}},
         PreparedBrowserVideo{"assets/.prepared-media/video/opaque.webm", 32, 16},
-        PreparedVideoAlpha{"assets/.prepared-media/video/alpha.webp"}};
-    resolver.bind_catalog({.animations = {resource}, .prepared_video_motions = {media}});
+        {{100}, {100}},
+        PreparedVideoAlpha{std::string(64, 'b'), "assets/.prepared-media/video/alpha.webp", 32,
+                           16}};
+    resolver.bind_catalog({.animations = {resource}, .prepared_videos = {media}});
     const compiled::Visual visual{compiled::AnimationVisual{animation, motion}};
     const auto authored = id<core::MaterialId>("authored");
     const auto rejected = resolver.resolve_visual(visual, authored, "alpha-material");
@@ -6454,10 +6455,134 @@ TEST_CASE("transparent video preserves mandatory authored Material validation")
 
     auto opaque_media = media;
     opaque_media.alpha_webp.reset();
-    resolver.bind_catalog({.animations = {resource}, .prepared_video_motions = {opaque_media}});
+    resolver.bind_catalog({.animations = {resource}, .prepared_videos = {opaque_media}});
     const auto opaque = resolver.resolve_visual(visual, authored, "opaque-material");
     REQUIRE_FALSE(opaque);
     CHECK(opaque.error().front().code == "presentation.world_material_lease_missing");
+}
+
+TEST_CASE("prepared video motions decouple ranges, canvases, alpha, playheads, and locales")
+{
+    const auto source_id = id<AssetId>("video-base");
+    const auto localized_id = id<AssetId>("video-fr");
+    const std::string base_hash(64, 'a');
+    const std::string fr_hash(64, 'c');
+    const std::string alpha_hash(64, 'b');
+    const PreparedVideo base_video{
+        source_id,
+        base_hash,
+        PreparedBrowserVideo{"assets/.prepared-media/" + base_hash + "/opaque.webm", 160, 80},
+        {{40}, {60}, {100}},
+        PreparedVideoAlpha{alpha_hash, "assets/.prepared-media/" + alpha_hash + "/alpha.webp", 160,
+                           80}};
+    const PreparedVideo fr_video{
+        localized_id,
+        fr_hash,
+        PreparedBrowserVideo{"assets/.prepared-media/" + fr_hash + "/opaque.webm", 80, 160},
+        {{100}, {100}}};
+
+    const auto anim_wide_id = id<AnimationId>("anim-wide");
+    const auto anim_tall_id = id<AnimationId>("anim-tall");
+    const auto m_short = id<AnimationMotionId>("short");
+    const auto m_late = id<AnimationMotionId>("late");
+    const compiled::AnimationResource anim_wide{anim_wide_id,
+                                                {160, 80},
+                                                m_short,
+                                                {{m_short,
+                                                  {},
+                                                  {},
+                                                  compiled::AnimationMotionKind::Video,
+                                                  source_id,
+                                                  compiled::VideoAnimationSourceRange{0, 100}},
+                                                 {m_late,
+                                                  {},
+                                                  {},
+                                                  compiled::AnimationMotionKind::Video,
+                                                  source_id,
+                                                  compiled::VideoAnimationSourceRange{100, 200}}}};
+    const compiled::AnimationResource anim_tall{anim_tall_id,
+                                                {160, 160},
+                                                m_short,
+                                                {{m_short,
+                                                  {},
+                                                  {},
+                                                  compiled::AnimationMotionKind::Video,
+                                                  source_id,
+                                                  compiled::VideoAnimationSourceRange{0, 100}}}};
+
+    // Aspect-preserving contain fit for 160x80 media inside 160x160 canvas leaves vertical margins.
+    const auto fit = core::prepared_video_content_rect(160, 160, 160, 80);
+    CHECK(fit[0] == Catch::Approx(0.0f));
+    CHECK(fit[1] == Catch::Approx(0.25f));
+    CHECK(fit[2] == Catch::Approx(1.0f));
+    CHECK(fit[3] == Catch::Approx(0.5f));
+
+    // Distinct ranges, canvases, and locales share one PreparedVideo without leaking frames.
+    assets::AssetManager assets;
+    AssetWorldPresentationResourceResolver resolver(assets);
+    std::uint16_t next_handle = 100;
+    const auto seed_lease = [&](const PreparedVideo& video,
+                                const std::optional<compiled::VideoAnimationSourceRange>& range) {
+        const auto resolved = core::resolve_prepared_video_motion(video, range);
+        REQUIRE(resolved);
+        const auto req = assets::prepared_video_texture_request(*resolved, 0);
+        const auto key = assets::make_texture_cache_key(req, assets.source_generation_on_owner());
+        auto control = std::make_shared<TextureLeaseControl>(
+            assets::TextureAsset{.handle = next_handle++,
+                                 .path = req.path,
+                                 .width = req.video_sample->width,
+                                 .height = req.video_sample->height},
+            key);
+        control->retain_pin_on_owner();
+        return assets::StructuredAssetLeaseRecord{
+            {req, key},
+            assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control)};
+    };
+    std::vector<assets::StructuredAssetLeaseRecord> leases;
+    leases.push_back(seed_lease(base_video, compiled::VideoAnimationSourceRange{0, 100}));
+    leases.push_back(seed_lease(base_video, compiled::VideoAnimationSourceRange{100, 200}));
+    leases.push_back(seed_lease(fr_video, compiled::VideoAnimationSourceRange{0, 100}));
+    assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(std::move(leases)));
+
+    resolver.bind_catalog({.animations = {anim_wide, anim_tall},
+                           .prepared_videos = {base_video, fr_video},
+                           .resolved_video_assets = {{source_id.text(), source_id}}});
+    const auto first = resolver.resolve_visual(
+        compiled::Visual{compiled::AnimationVisual{anim_wide_id, m_short}}, std::nullopt, "first");
+    const auto second = resolver.resolve_visual(
+        compiled::Visual{compiled::AnimationVisual{anim_wide_id, m_short}}, std::nullopt, "second");
+    const auto late = resolver.resolve_visual(
+        compiled::Visual{compiled::AnimationVisual{anim_wide_id, m_late}}, std::nullopt, "late");
+    const auto tall = resolver.resolve_visual(
+        compiled::Visual{compiled::AnimationVisual{anim_tall_id, m_short}}, std::nullopt, "tall");
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(late);
+    REQUIRE(tall);
+    CHECK(first.value().video_stream != second.value().video_stream);
+    CHECK(first.value().animation_frames.size() == 2);
+    CHECK(late.value().animation_frames.size() == 1);
+    REQUIRE(tall.value().video_content_rect.has_value());
+    CHECK(tall.value().video_content_rect->y == Catch::Approx(0.25f));
+    CHECK(tall.value().video_content_rect->height == Catch::Approx(0.5f));
+    // Alpha sample outside the aspect-fit letterbox margin returns 0 once alpha is loaded;
+    // before loading, has_alpha_mask stays true and animation_key carries the decoupled alpha hash.
+    CHECK(tall.value().video_stream->has_alpha_mask());
+    CHECK(tall.value().animation_key.find(":alpha:" + alpha_hash) != std::string::npos);
+    CHECK(tall.value().animation_key.find(":video:" + base_hash) != std::string::npos);
+
+    // Localized video resolution switches to the distinct physical fr_video entry.
+    resolver.bind_catalog({.animations = {anim_wide},
+                           .prepared_videos = {base_video, fr_video},
+                           .resolved_video_assets = {{source_id.text(), localized_id}}});
+    const auto fr = resolver.resolve_visual(
+        compiled::Visual{compiled::AnimationVisual{anim_wide_id, m_short}}, std::nullopt, "fr");
+    REQUIRE(fr);
+    CHECK(fr.value().animation_key.find(":video:" + fr_hash) != std::string::npos);
+    CHECK(fr.value().animation_key.find(":alpha:") == std::string::npos);
+    REQUIRE(fr.value().video_content_rect.has_value());
+    CHECK(fr.value().video_content_rect->x == Catch::Approx(0.375f));
+    CHECK(fr.value().video_content_rect->width == Catch::Approx(0.25f));
 }
 
 TEST_CASE("world hotspot capture revalidates release containment and presentation generation")

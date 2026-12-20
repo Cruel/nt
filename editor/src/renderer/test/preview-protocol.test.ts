@@ -1065,7 +1065,7 @@ describe('preview protocol validation', () => {
         compiledProject: { engine: 1 },
         assets: [{ sourcePath: 'assets/images/foyer.png', runtimePath: 'textures/foyer.png' }],
         preparedMediaManifestText:
-          '{"schema":"noveltea.private.prepared-media","version":1,"motions":[]}',
+          '{"schema":"noveltea.private.prepared-media","version":1,"videos":[]}',
       }),
     ).toBe(false);
     expect(

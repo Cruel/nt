@@ -3414,15 +3414,17 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
     if (composition_preview)
         exact_fields(document,
                      {"schema", "environment", "compositionContext", "compositions", "animations",
-                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "typography", "controllerResources", "stages", "previewInputs"},
+                      "preparedVideos", "layouts", "shaderMaterials", "sampleTimeMs",
+                      "motionTracks", "localization", "typography", "controllerResources", "stages",
+                      "previewInputs"},
                      diagnostics, "/");
     else
         exact_fields(document,
                      {"schema", "environment", "stages", "compositions", "mounts", "animations",
-                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "typography", "textStylePlayback", "hotspotFocus", "inlineStageRoom",
-                      "roomStageMounts", "controllerResources", "previewInputs"},
+                      "preparedVideos", "layouts", "shaderMaterials", "sampleTimeMs",
+                      "motionTracks", "localization", "typography", "textStylePlayback",
+                      "hotspotFocus", "inlineStageRoom", "roomStageMounts", "controllerResources",
+                      "previewInputs"},
                      diagnostics, "/");
     if (!room_stack && json_access::member(document, "roomStageMounts") != nullptr)
         diagnostics.push_back(error("editor_preview.invalid_room_stack",
@@ -3761,6 +3763,142 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                 }))
             result.animations = std::move(*decoded);
     decoder.duplicate_ids(result.animations, "/animations", [](const auto& a) { return a.id; });
+    if (const auto* prepared_videos = json_access::member(document, "preparedVideos")) {
+        const auto is_valid_hash = [](const std::string& hash) {
+            return hash.size() == 64 && std::all_of(hash.begin(), hash.end(), [](char c) {
+                       return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                   });
+        };
+        if (auto decoded = decoder.array<TypedEditorStagePreviewDocument::PreparedVideo>(
+                *prepared_videos, "/preparedVideos",
+                [&](const auto& value, const auto& path)
+                    -> std::optional<TypedEditorStagePreviewDocument::PreparedVideo> {
+                    if (!decoder.object(value, path,
+                                        {"alpha", "assetId", "contentHash", "height", "samples",
+                                         "streamAssetId", "width"}))
+                        return std::nullopt;
+                    const auto* asset_value = decoder.member(value, "assetId", path);
+                    const auto* hash_value = decoder.member(value, "contentHash", path);
+                    const auto* stream_value = decoder.member(value, "streamAssetId", path);
+                    const auto* width_value = decoder.member(value, "width", path);
+                    const auto* height_value = decoder.member(value, "height", path);
+                    const auto* samples_value = decoder.member(value, "samples", path);
+                    auto asset = asset_value ? decoder.id<AssetId>(*asset_value, path + "/assetId")
+                                             : std::nullopt;
+                    auto hash = hash_value
+                                    ? decoder.string(*hash_value, path + "/contentHash", true)
+                                    : std::nullopt;
+                    if (hash && !is_valid_hash(*hash)) {
+                        decoder.error(wire::k_code_variant,
+                                      "Prepared video contentHash must be lowercase SHA-256 hex.",
+                                      path + "/contentHash");
+                        hash.reset();
+                    }
+                    auto stream_id =
+                        stream_value ? decoder.string(*stream_value, path + "/streamAssetId", true)
+                                     : std::nullopt;
+                    auto width =
+                        width_value
+                            ? decoder.unsigned_integer<std::uint16_t>(*width_value, path + "/width")
+                            : std::nullopt;
+                    auto height = height_value ? decoder.unsigned_integer<std::uint16_t>(
+                                                     *height_value, path + "/height")
+                                               : std::nullopt;
+                    if (width && (*width == 0 || *width > 8192)) {
+                        decoder.error(wire::k_code_number,
+                                      "Prepared video width is out of decoder range.",
+                                      path + "/width");
+                        width.reset();
+                    }
+                    if (height && (*height == 0 || *height > 8192)) {
+                        decoder.error(wire::k_code_number,
+                                      "Prepared video height is out of decoder range.",
+                                      path + "/height");
+                        height.reset();
+                    }
+                    auto samples =
+                        samples_value
+                            ? decoder.array<PreparedVideoSample>(
+                                  *samples_value, path + "/samples",
+                                  [&](const auto& item,
+                                      const auto& sp) -> std::optional<PreparedVideoSample> {
+                                      if (!decoder.object(item, sp, {"durationMs"}))
+                                          return std::nullopt;
+                                      const auto* dur_value =
+                                          decoder.member(item, "durationMs", sp);
+                                      auto dur = dur_value
+                                                     ? decoder.unsigned_integer<std::uint64_t>(
+                                                           *dur_value, sp + "/durationMs")
+                                                     : std::nullopt;
+                                      if (dur && *dur == 0) {
+                                          decoder.error(
+                                              wire::k_code_number,
+                                              "Prepared video sample duration must be positive.",
+                                              sp + "/durationMs");
+                                          dur.reset();
+                                      }
+                                      return dur ? std::optional{PreparedVideoSample{*dur}}
+                                                 : std::nullopt;
+                                  })
+                            : std::nullopt;
+                    if (samples && samples->empty()) {
+                        decoder.error(wire::k_code_missing,
+                                      "Prepared video requires at least one sample.",
+                                      path + "/samples");
+                        samples.reset();
+                    }
+                    std::optional<TypedEditorStagePreviewDocument::PreparedVideo::Alpha> alpha;
+                    if (const auto* alpha_value = json_access::member(value, "alpha")) {
+                        const auto ap = path + "/alpha";
+                        if (decoder.object(*alpha_value, ap,
+                                           {"assetId", "contentHash", "height", "width"})) {
+                            const auto* ahash_value =
+                                decoder.member(*alpha_value, "contentHash", ap);
+                            const auto* aid_value = decoder.member(*alpha_value, "assetId", ap);
+                            const auto* aw_value = decoder.member(*alpha_value, "width", ap);
+                            const auto* ah_value = decoder.member(*alpha_value, "height", ap);
+                            auto ahash = ahash_value ? decoder.string(*ahash_value,
+                                                                      ap + "/contentHash", true)
+                                                     : std::nullopt;
+                            if (ahash && !is_valid_hash(*ahash)) {
+                                decoder.error(
+                                    wire::k_code_variant,
+                                    "Prepared video alpha contentHash must be lowercase SHA-256 "
+                                    "hex.",
+                                    ap + "/contentHash");
+                                ahash.reset();
+                            }
+                            auto aid = aid_value ? decoder.string(*aid_value, ap + "/assetId", true)
+                                                 : std::nullopt;
+                            auto aw = aw_value ? decoder.unsigned_integer<std::uint16_t>(
+                                                     *aw_value, ap + "/width")
+                                               : std::nullopt;
+                            auto ah = ah_value ? decoder.unsigned_integer<std::uint16_t>(
+                                                     *ah_value, ap + "/height")
+                                               : std::nullopt;
+                            if (aw && ah && width && height && (*aw != *width || *ah != *height)) {
+                                decoder.error(
+                                    wire::k_code_number,
+                                    "Prepared video alpha dimensions must match the color stream.",
+                                    ap);
+                                aw.reset();
+                                ah.reset();
+                            }
+                            if (ahash && aid && aw && ah)
+                                alpha = TypedEditorStagePreviewDocument::PreparedVideo::Alpha{
+                                    std::move(*ahash), std::move(*aid), *aw, *ah};
+                        }
+                    }
+                    if (!asset || !hash || !stream_id || !width || !height || !samples)
+                        return std::nullopt;
+                    return TypedEditorStagePreviewDocument::PreparedVideo{
+                        std::move(*asset), std::move(*hash),    std::move(*stream_id), *width,
+                        *height,           std::move(*samples), std::move(alpha)};
+                }))
+            result.prepared_videos = std::move(*decoded);
+        decoder.duplicate_ids(result.prepared_videos, "/preparedVideos",
+                              [](const auto& v) { return v.asset; });
+    }
     if (const auto* localization = json_access::member(document, "localization"))
         result.localization = wire::decode_localization(decoder, *localization, "/localization");
     if (json_access::member(document, "typography"))

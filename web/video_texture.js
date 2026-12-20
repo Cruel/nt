@@ -43,7 +43,7 @@ addToLibrary({
         const ready = () => {
           if (session.task !== task || !task.seekCompleted || video.seeking || video.readyState < 2) return;
           if (video.videoWidth !== session.width || video.videoHeight !== session.height)
-            finish('Prepared browser video dimensions do not match its Animation canvas.');
+            finish('Prepared browser video dimensions do not match its prepared media metadata.');
           else finish(null);
         };
         const seek = () => {

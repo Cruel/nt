@@ -332,12 +332,25 @@ RunningGame::~RunningGame() = default;
 
 RuntimeSession::MotionDurationLookup RunningGame::motion_duration_lookup() const
 {
-    return [this](const core::AnimationId& animation,
-                  const core::AnimationMotionId& motion) -> std::optional<std::uint64_t> {
-        for (const auto& prepared : m_package.prepared_media().motions)
-            if (prepared.animation == animation && prepared.motion == motion)
-                return core::prepared_video_duration_ms(prepared);
-        return std::nullopt;
+    return [this](const core::AnimationId& animation_id,
+                  const core::AnimationMotionId& motion_id) -> std::optional<std::uint64_t> {
+        const auto* animation = m_package.project().find_animation(animation_id);
+        if (!animation)
+            return std::nullopt;
+        const auto motion = std::ranges::find_if(
+            animation->motions, [&](const auto& value) { return value.id == motion_id; });
+        if (motion == animation->motions.end() ||
+            motion->kind != core::compiled::AnimationMotionKind::Video || !motion->video)
+            return std::nullopt;
+        const auto* resolved_asset =
+            m_package.project().resolve_asset(*motion->video, m_runtime_locale);
+        const core::AssetId& video_asset = resolved_asset ? resolved_asset->id : *motion->video;
+        const auto* prepared = m_package.prepared_media().find_video(video_asset);
+        if (!prepared)
+            return std::nullopt;
+        const auto resolved = core::resolve_prepared_video_motion(*prepared, motion->source_range,
+                                                                  motion->frame_sampling);
+        return resolved ? core::prepared_video_duration_ms(*resolved) : std::nullopt;
     };
 }
 

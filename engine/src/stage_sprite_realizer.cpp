@@ -888,12 +888,28 @@ QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResourc
                           const StageMotionNodeSamples* motion,
                           core::StageMaterialReadback* readback)
 {
+    auto corners = draw.corners;
+    if (const auto& fit = sprite.resource.video_content_rect;
+        fit && (fit->x != 0.0f || fit->y != 0.0f || fit->width != 1.0f || fit->height != 1.0f)) {
+        const auto lerp_corner = [&](float u, float v) -> Vec2 {
+            const Vec2 top{corners[0].x + (corners[1].x - corners[0].x) * u,
+                           corners[0].y + (corners[1].y - corners[0].y) * u};
+            const Vec2 bottom{corners[3].x + (corners[2].x - corners[3].x) * u,
+                              corners[3].y + (corners[2].y - corners[3].y) * u};
+            return {top.x + (bottom.x - top.x) * v, top.y + (bottom.y - top.y) * v};
+        };
+        const float x0 = fit->x;
+        const float y0 = fit->y;
+        const float x1 = fit->x + fit->width;
+        const float y1 = fit->y + fit->height;
+        corners = {lerp_corner(x0, y0), lerp_corner(x1, y0), lerp_corner(x1, y1),
+                   lerp_corner(x0, y1)};
+    }
     QuadCommand command;
-    command.rect = {
-        draw.corners[0].x, draw.corners[0].y,
-        std::hypot(draw.corners[1].x - draw.corners[0].x, draw.corners[1].y - draw.corners[0].y),
-        std::hypot(draw.corners[3].x - draw.corners[0].x, draw.corners[3].y - draw.corners[0].y)};
-    command.affine_corners = draw.corners;
+    command.rect = {corners[0].x, corners[0].y,
+                    std::hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y),
+                    std::hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y)};
+    command.affine_corners = corners;
     command.uv = draw.visual.source_uv;
     if (clock && (draw.visual.scroll_per_second.x != 0 || draw.visual.scroll_per_second.y != 0)) {
         const auto elapsed =

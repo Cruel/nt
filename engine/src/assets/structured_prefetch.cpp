@@ -241,7 +241,7 @@ struct StructuredAssetDependencyIndex::Impl {
 
     std::unordered_map<core::AssetId, const core::compiled::AssetResource*> assets;
     std::unordered_map<core::AnimationId, const core::compiled::AnimationResource*> animations;
-    std::unordered_map<std::string, const core::PreparedVideoMotion*> prepared_video_motions;
+    std::unordered_map<core::AssetId, const core::PreparedVideo*> prepared_videos;
     std::unordered_map<core::LayoutId, const core::compiled::LayoutResource*> layouts;
     std::unordered_map<core::CharacterId, const core::compiled::CharacterDefinition*> characters;
     std::unordered_map<core::RoomId, const core::compiled::RoomDefinition*> rooms;
@@ -446,19 +446,31 @@ struct StructuredAssetDependencyIndex::Impl {
             return;
         }
         if (motion->kind == core::compiled::AnimationMotionKind::Video) {
-            const auto key = selected.animation.text() + "\n" + motion_id.text();
-            const auto prepared = prepared_video_motions.find(key);
-            if (prepared == prepared_video_motions.end()) {
+            if (!motion->video) {
+                add_diagnostic(
+                    collection_diagnostics, "assets.prefetch_missing_prepared_video_motion",
+                    std::string(context) + " references a video Animation without a Video Asset");
+                return;
+            }
+            const auto* resolved_asset = find_asset(*motion->video);
+            const core::AssetId& physical_id = resolved_asset ? resolved_asset->id : *motion->video;
+            const auto prepared = prepared_videos.find(physical_id);
+            if (prepared == prepared_videos.end()) {
                 add_diagnostic(
                     collection_diagnostics, "assets.prefetch_missing_prepared_video_motion",
                     std::string(context) + " references a video Animation without prepared media");
                 return;
             }
-            const auto& representation = *prepared->second;
-            const auto initial = core::compiled::motion_initial_time(
-                *motion, selected.playback.value_or(core::MotionPlaybackPolicy{}),
-                core::prepared_video_duration_ms(representation));
-            if (!initial || representation.frames.empty()) {
+            const auto resolved = core::resolve_prepared_video_motion(
+                *prepared->second, motion->source_range, motion->frame_sampling);
+            const auto duration =
+                resolved ? core::prepared_video_duration_ms(*resolved) : std::nullopt;
+            const auto initial =
+                duration ? core::compiled::motion_initial_time(
+                               *motion, selected.playback.value_or(core::MotionPlaybackPolicy{}),
+                               duration)
+                         : std::nullopt;
+            if (!resolved || !initial || resolved->frames.empty()) {
                 add_diagnostic(collection_diagnostics, "assets.prefetch_invalid_video_policy",
                                std::string(context) +
                                    " references an invalid prepared video policy");
@@ -466,7 +478,7 @@ struct StructuredAssetDependencyIndex::Impl {
             }
             // Publication needs one drawable seed; subsequent decoding follows requested time.
             auto request = prepared_video_texture_request(
-                representation, core::prepared_video_frame_at(representation, *initial));
+                *resolved, core::prepared_video_frame_at(*resolved, *initial));
             const auto cache_key = make_texture_cache_key(request, source_generation);
             output.add({.request = std::move(request), .cache_key = cache_key});
             return;
@@ -1040,9 +1052,8 @@ StructuredAssetDependencyIndex StructuredAssetDependencyIndex::build(
     }
     for (const auto& animation : project.animations())
         impl->animations.emplace(animation.id, &animation);
-    for (const auto& prepared : package.prepared_media().motions)
-        impl->prepared_video_motions.emplace(
-            prepared.animation.text() + "\n" + prepared.motion.text(), &prepared);
+    for (const auto& prepared : package.prepared_media().videos)
+        impl->prepared_videos.emplace(prepared.asset, &prepared);
     for (const auto& layout : project.layouts()) {
         const auto* registered = package.resources().find_layout(layout.id);
         if (registered != nullptr) {

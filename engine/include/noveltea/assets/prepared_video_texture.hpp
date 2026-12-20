@@ -8,6 +8,6 @@
 namespace noveltea::assets {
 
 [[nodiscard]] TextureAssetRequest
-prepared_video_texture_request(const core::PreparedVideoMotion& motion, std::size_t index);
+prepared_video_texture_request(const core::ResolvedPreparedVideoMotion& motion, std::size_t index);
 
 } // namespace noveltea::assets

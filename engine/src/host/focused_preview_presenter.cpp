@@ -1958,17 +1958,27 @@ FocusedPreviewPresenter::build_asset_requests(
             const auto motion_id = selected->motion.value_or(animation->default_motion);
             const auto motion = std::ranges::find_if(
                 animation->motions, [&](const auto& value) { return value.id == motion_id; });
-            const auto prepared = std::ranges::find_if(
-                room->world_catalog.prepared_video_motions, [&](const auto& value) {
-                    return value.animation == animation->id && value.motion == motion_id;
-                });
             if (motion == animation->motions.end() ||
-                prepared == room->world_catalog.prepared_video_motions.end())
+                motion->kind != core::compiled::AnimationMotionKind::Video || !motion->video)
+                return;
+            core::AssetId video_asset = *motion->video;
+            if (const auto mapped =
+                    room->world_catalog.resolved_video_assets.find(video_asset.text());
+                mapped != room->world_catalog.resolved_video_assets.end())
+                video_asset = mapped->second;
+            const auto prepared =
+                std::ranges::find_if(room->world_catalog.prepared_videos,
+                                     [&](const auto& value) { return value.asset == video_asset; });
+            if (prepared == room->world_catalog.prepared_videos.end())
+                return;
+            const auto resolved = core::resolve_prepared_video_motion(
+                *prepared, motion->source_range, motion->frame_sampling);
+            if (!resolved || resolved->frames.empty())
                 return;
             const auto policy = selected->playback.value_or(core::MotionPlaybackPolicy{});
-            const auto duration = core::prepared_video_duration_ms(*prepared);
+            const auto duration = core::prepared_video_duration_ms(*resolved);
             const auto initial = core::compiled::motion_initial_time(*motion, policy, duration);
-            if (!initial || !duration || prepared->frames.empty())
+            if (!initial || !duration)
                 return;
             const auto phase =
                 room->sample_time_ms
@@ -1978,8 +1988,8 @@ FocusedPreviewPresenter::build_asset_requests(
                           std::chrono::milliseconds(*room->sample_time_ms))
                     : static_cast<long double>(*initial);
             const auto typed = assets::prepared_video_texture_request(
-                *prepared,
-                core::prepared_video_frame_at(*prepared, static_cast<std::uint64_t>(phase)));
+                *resolved,
+                core::prepared_video_frame_at(*resolved, static_cast<std::uint64_t>(phase)));
             result.push_back(
                 {.request = typed, .cache_key = assets::make_texture_cache_key(typed, generation)});
         };
@@ -2028,6 +2038,51 @@ FocusedPreviewPresenter::build_asset_requests(
                         core::Diagnostics>::success(std::move(result));
 }
 
+core::Result<void, core::Diagnostics> append_focused_prepared_videos(
+    WorldPresentationResourceCatalog& catalog,
+    const std::vector<core::editor::TypedEditorStagePreviewDocument::PreparedVideo>& videos,
+    const core::editor::FocusedEditorDocumentRequest& request)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    for (const auto& entry : videos) {
+        const auto stream = std::ranges::find_if(request.resources, [&](const auto& value) {
+            return value.source_kind == "prepared-media" && value.asset_id == entry.stream_asset_id;
+        });
+        if (stream == request.resources.end() || stream->kind != "video" || !stream->width ||
+            !stream->height || *stream->width != entry.width || *stream->height != entry.height ||
+            !stream->logical_path.starts_with("project:/"))
+            return Result::failure(
+                {error("editor_preview.prepared_video_missing",
+                       "Focused video requires its prepared encoded stream and extent.")});
+        std::optional<core::PreparedVideoAlpha> alpha_webp;
+        if (entry.alpha) {
+            const auto alpha = std::ranges::find_if(request.resources, [&](const auto& value) {
+                return value.source_kind == "prepared-media" &&
+                       value.asset_id == entry.alpha->asset_id;
+            });
+            if (alpha == request.resources.end() || alpha->kind != "video-alpha" || !alpha->width ||
+                !alpha->height || *alpha->width != entry.alpha->width ||
+                *alpha->height != entry.alpha->height ||
+                !alpha->logical_path.starts_with("project:/") ||
+                !alpha->logical_path.ends_with("/alpha.webp"))
+                return Result::failure(
+                    {error("editor_preview.prepared_video_alpha_invalid",
+                           "Focused video alpha must use the matching private lossless WebP "
+                           "sidecar and extent.")});
+            alpha_webp =
+                core::PreparedVideoAlpha{entry.alpha->content_hash, alpha->logical_path.substr(9),
+                                         entry.alpha->width, entry.alpha->height};
+        }
+        catalog.prepared_videos.push_back(core::PreparedVideo{
+            .asset = entry.asset,
+            .content_hash = entry.content_hash,
+            .browser_video = {stream->logical_path.substr(9), entry.width, entry.height},
+            .samples = entry.samples,
+            .alpha_webp = std::move(alpha_webp)});
+    }
+    return Result::success();
+}
+
 core::Result<void, core::Diagnostics>
 append_focused_animation(WorldPresentationResourceCatalog& catalog,
                          core::compiled::AnimationResource resource,
@@ -2035,13 +2090,23 @@ append_focused_animation(WorldPresentationResourceCatalog& catalog,
 {
     using Result = core::Result<void, core::Diagnostics>;
     for (auto& compiled_motion : resource.motions) {
-        if (compiled_motion.kind != core::compiled::AnimationMotionKind::SpriteSequence)
-            return Result::failure(
-                {error("editor_preview.prepared_video_missing",
-                       "Focused Animation video requires private prepared media.")});
+        if (compiled_motion.kind == core::compiled::AnimationMotionKind::Video) {
+            if (!compiled_motion.video ||
+                std::ranges::none_of(catalog.prepared_videos, [&](const auto& value) {
+                    return value.asset == *compiled_motion.video;
+                }))
+                return Result::failure(
+                    {error("editor_preview.prepared_video_missing",
+                           "Focused Animation video requires private prepared media.")});
+            continue;
+        }
         auto source_frames = std::move(compiled_motion.frames);
         compiled_motion.frames.clear();
-        core::PreparedVideoMotion prepared_motion{resource.id, compiled_motion.id, {}, {}};
+        std::optional<core::AssetId> video_asset_id;
+        std::optional<core::PreparedBrowserVideo> browser_video;
+        std::optional<core::PreparedVideoAlpha> alpha_webp;
+        std::string content_hash;
+        std::vector<core::PreparedVideoSample> samples;
         for (const auto& frame : source_frames) {
             const auto prepared = std::ranges::find_if(request.resources, [&](const auto& value) {
                 return value.source_kind == "prepared-media" &&
@@ -2059,14 +2124,15 @@ append_focused_animation(WorldPresentationResourceCatalog& catalog,
                 const core::PreparedBrowserVideo video{
                     prepared->logical_path.substr(9), static_cast<std::uint16_t>(*prepared->width),
                     static_cast<std::uint16_t>(*prepared->height)};
-                if (prepared_motion.browser_video &&
-                    (prepared_motion.browser_video->path != video.path ||
-                     prepared_motion.browser_video->width != video.width ||
-                     prepared_motion.browser_video->height != video.height))
+                if (browser_video &&
+                    (browser_video->path != video.path || browser_video->width != video.width ||
+                     browser_video->height != video.height))
                     return Result::failure(
                         {error("editor_preview.mixed_video_streams",
                                "A focused motion must sample one prepared encoded stream.")});
-                prepared_motion.browser_video = video;
+                browser_video = video;
+                video_asset_id = frame.image;
+                content_hash = prepared->content_hash;
                 if (frame.image.text().ends_with("-stream")) {
                     const auto alpha_id =
                         frame.image.text().substr(0, frame.image.text().size() - 7) + "-alpha";
@@ -2084,28 +2150,35 @@ append_focused_animation(WorldPresentationResourceCatalog& catalog,
                             return Result::failure(
                                 {error("editor_preview.prepared_video_alpha_invalid",
                                        "Focused video alpha must use the matching private "
-                                       "lossless WebP sidecar and canvas.")});
+                                       "lossless WebP sidecar and extent.")});
                         const auto alpha_path = alpha->logical_path.substr(9);
-                        if (prepared_motion.alpha_webp &&
-                            prepared_motion.alpha_webp->path != alpha_path)
+                        if (alpha_webp && alpha_webp->path != alpha_path)
                             return Result::failure(
                                 {error("editor_preview.mixed_video_alpha",
                                        "A focused video motion must use one alpha sidecar.")});
-                        prepared_motion.alpha_webp = core::PreparedVideoAlpha{alpha_path};
+                        alpha_webp = core::PreparedVideoAlpha{alpha->content_hash, alpha_path,
+                                                              video.width, video.height};
                     }
                 }
-                prepared_motion.content_hash = prepared->content_hash;
-                prepared_motion.frames.push_back(
-                    {prepared->logical_path.substr(9), frame.duration_ms});
+                samples.push_back({frame.duration_ms});
             }
         }
-        if (!prepared_motion.frames.empty()) {
+        if (!samples.empty()) {
             if (!compiled_motion.frames.empty())
                 return Result::failure(
                     {error("editor_preview.mixed_video_frames",
                            "A prepared video motion cannot mix authored and private frames.")});
             compiled_motion.kind = core::compiled::AnimationMotionKind::Video;
-            catalog.prepared_video_motions.push_back(std::move(prepared_motion));
+            compiled_motion.video = video_asset_id;
+            if (std::ranges::none_of(catalog.prepared_videos, [&](const auto& value) {
+                    return value.asset == *video_asset_id;
+                }))
+                catalog.prepared_videos.push_back(
+                    core::PreparedVideo{.asset = *video_asset_id,
+                                        .content_hash = std::move(content_hash),
+                                        .browser_video = *browser_video,
+                                        .samples = std::move(samples),
+                                        .alpha_webp = std::move(alpha_webp)});
         }
     }
     catalog.animations.push_back(std::move(resource));
@@ -2977,6 +3050,10 @@ FocusedPreviewPresenter::prepare_stage_state(
                     error("editor_preview.manifest_path_missing",
                           "Stage Material texture is outside the manifest: " + texture.source));
     }
+    auto prepared_videos =
+        append_focused_prepared_videos(state.world_catalog, document.prepared_videos, request);
+    if (!prepared_videos)
+        return Result::failure(std::move(prepared_videos).error());
     for (const auto& animation : document.animations) {
         for (const auto& motion : animation.motions)
             for (const auto& frame : motion.frames) {

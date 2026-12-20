@@ -403,23 +403,29 @@ ProcessCacheRegistry& cache_registry()
         if (!parsed || !parsed->is_object())
             return false;
         const auto& metadata = *parsed;
-        if (metadata.size() != 10 || !metadata.contains("schema") ||
+        if (metadata.size() != 13 || !metadata.contains("schema") ||
             !metadata.contains("version") || !metadata.contains("contentHash") ||
             !metadata.contains("representationVersion") || !metadata.contains("toolRelease") ||
+            !metadata.contains("width") || !metadata.contains("height") ||
             !metadata.contains("reducedPrecision") || !metadata.contains("audioIgnored") ||
-            !metadata.contains("frames") || !metadata.contains("videoSha256") ||
-            !metadata.contains("alphaSha256"))
+            !metadata.contains("samples") || !metadata.contains("videoSha256") ||
+            !metadata.contains("alphaContentHash") || !metadata.contains("alphaSha256"))
             return false;
         if (metadata.at("schema") != "noveltea.private.prepared-media-cache" ||
             metadata.at("version") != 1 || metadata.at("contentHash") != Json(key) ||
             metadata.at("representationVersion") !=
                 Json(kCurrentPreparedMediaRepresentationVersion) ||
             metadata.at("toolRelease") != Json(kCurrentPreparedMediaToolRelease) ||
+            !metadata.at("width").is_uint64() || !metadata.at("height").is_uint64() ||
             !metadata.at("reducedPrecision").is_bool() || !metadata.at("audioIgnored").is_bool() ||
             !metadata.at("videoSha256").is_string())
             return false;
-        const auto& frames = metadata.at("frames");
-        if (!frames.is_array() || frames.empty() || frames.size() > 65536)
+        const auto width = metadata.at("width").as<std::uint64_t>();
+        const auto height = metadata.at("height").as<std::uint64_t>();
+        if (width < 1 || width > 8192 || height < 1 || height > 8192)
+            return false;
+        const auto& samples = metadata.at("samples");
+        if (!samples.is_array() || samples.empty() || samples.size() > 65536)
             return false;
         std::error_code error;
         const auto video_path = entry_dir / "opaque.webm";
@@ -432,11 +438,12 @@ ProcessCacheRegistry& cache_registry()
         const auto alpha_path = entry_dir / "alpha.webp";
         const auto alpha_status = fs::symlink_status(alpha_path, error);
         if (metadata.at("alphaSha256").is_null()) {
-            if (fs::exists(alpha_status) ||
+            if (!metadata.at("alphaContentHash").is_null() || fs::exists(alpha_status) ||
                 (error && error != std::errc::no_such_file_or_directory))
                 return false;
         } else {
-            if (!metadata.at("alphaSha256").is_string() || error || fs::is_symlink(alpha_status) ||
+            if (!metadata.at("alphaContentHash").is_string() ||
+                !metadata.at("alphaSha256").is_string() || error || fs::is_symlink(alpha_status) ||
                 !fs::is_regular_file(alpha_status))
                 return false;
             const auto alpha_size = fs::file_size(alpha_path, error);
