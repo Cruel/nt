@@ -184,10 +184,13 @@ existing native `video_alpha` shader at stage 1 for transparent videos.
 Missing masks are not replaced with opaque draws.
 
 `scripts/certify-transparent-video-package-scenarios.mjs --native --web`
+(or `--package-only` for package assertions without player launch)
 synthesizes a ProRes 4444 MOV with a changing alpha strip, exports it using
-the current native C++ CLI from a disposable sparse-YAML Feature Lab copy,
+the current native C++ CLI from a disposable sparse-YAML Feature Lab copy
+(ensure Feature Lab's gitignored test models are populated via
+`python3 scripts/fetch-test-models.py --offline --feature-lab` in fresh checkouts),
 and verifies the single animated-WebP sidecar and shared 2-second color timeline in the package, then launches
-native and Web players. The Web
+native and Web players while distinguishing `setup`, `encoder`, `package`, and `player` failures. The Web
 smoke instruments R8 GPU uploads and compares transparent/half/opaque strips
 within rendered WebGL screenshots **with an authored Engine2D Material**. It
 proves startup, source packaging, repeated alpha uploads, and actual

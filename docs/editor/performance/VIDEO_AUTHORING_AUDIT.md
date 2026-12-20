@@ -166,8 +166,25 @@ For the locale check map `opaque-colors` to a solid blue three-second video in
 `i18n/assets/fr.yaml` and compare the first focused and packaged frames.
 
 Both `scripts/certify-video-package-scenarios.mjs` and
-`scripts/certify-transparent-video-package-scenarios.mjs` failed before media processing.
-Their shared fixture writes `room.data.presentationSpace.defaultView`, which no longer exists
-on the inline Stage fixture. Repair that setup first and rerun both suites. Add the localized
-color check and an encode-count regression. Existing Feature Lab coverage demonstrates
-playback of a small clip. It cannot establish editor latency or packaging parity.
+`scripts/certify-transparent-video-package-scenarios.mjs` previously failed before media
+processing because their shared fixture wrote the retired `room.data.presentationSpace.defaultView`.
+`scripts/video-package-certification-fixture.mjs` now updates the active inline Stage `camera`
+node under `data.stages` to a neutral `canvas-2d` view on the disposable copy (leaving
+`tests/projects/feature-lab/` intact) and surfaces failures with explicit phases
+(`CERTIFICATION_FAILURE phase=setup|encoder|package|player`).
+
+Working reproduction (after building `build/cli/linux/noveltea`, `build/linux-debug/apps/player/noveltea-player`,
+and—for `--web`—`build/web-release`, and populating Feature Lab's gitignored test models in fresh
+checkouts/worktrees):
+
+```sh
+python3 scripts/fetch-test-models.py --offline --feature-lab
+node scripts/certify-video-package-scenarios.mjs --scenario source --native
+node scripts/certify-transparent-video-package-scenarios.mjs --native
+```
+
+Omit `--scenario` for the full opaque matrix (or add `--web` for browser raster/alpha smoke);
+`NOVELTEA_CLI`, `NOVELTEA_FFMPEG`, `NOVELTEA_PLAYER`, and `NOVELTEA_WEB_BUILD_DIR` may override
+default build paths. The localized color check and encode-count regression remain follow-up work.
+Existing Feature Lab coverage demonstrates playback of a small clip. It cannot establish editor
+latency or packaging parity.
