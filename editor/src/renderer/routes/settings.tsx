@@ -38,10 +38,18 @@ import { listComfyUiWorkflowLibrary } from '@/comfyui/comfyui-service';
 import { useComfyUiStore } from '@/comfyui/comfyui-store';
 import {
   SUPPORTED_EDITOR_LANGUAGES,
+  formatFileSize,
   languageLabel,
   resolveEditorLanguage,
   type EditorLanguage,
 } from '@/i18n';
+import {
+  MAX_VIDEO_CACHE_MAX_MB,
+  MIN_VIDEO_CACHE_MAX_MB,
+  videoCacheMaxBytesToMb,
+  videoCacheMbToMaxBytes,
+  type PreparedMediaCacheStats,
+} from '../../shared/video-cache-preferences';
 import {
   selectEditorPreferencesAreDefaults,
   usePreferencesStore,
@@ -421,6 +429,7 @@ export function SettingsPage({
   const comfyUiConfig = usePreferencesStore((s) => s.comfyUiConfig);
   const terminalPreferences = usePreferencesStore((s) => s.terminal);
   const exportPreferences = usePreferencesStore((s) => s.exportPreferences);
+  const videoCachePreferences = usePreferencesStore((s) => s.videoCache);
   const preferencesAtDefaults = usePreferencesStore(selectEditorPreferencesAreDefaults);
   const setTheme = usePreferencesStore((s) => s.setTheme);
   const setLanguage = usePreferencesStore((s) => s.setLanguage);
@@ -440,6 +449,7 @@ export function SettingsPage({
   const setComfyUiConfig = usePreferencesStore((s) => s.setComfyUiConfig);
   const setTerminalPreferences = usePreferencesStore((s) => s.setTerminalPreferences);
   const setExportPreferences = usePreferencesStore((s) => s.setExportPreferences);
+  const setVideoCachePreferences = usePreferencesStore((s) => s.setVideoCachePreferences);
   const resetPreferencesToDefaults = usePreferencesStore((s) => s.resetToDefaults);
   const comfyUiStatus = useComfyUiStore((s) => s.status);
   const checkComfyUiConnection = useComfyUiStore((s) => s.checkConnection);
@@ -514,6 +524,73 @@ export function SettingsPage({
     kind: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [videoCacheBudgetMbDraft, setVideoCacheBudgetMbDraft] = useState(
+    String(videoCacheMaxBytesToMb(videoCachePreferences.maxBytes)),
+  );
+  const videoCacheBudgetMbDraftValue = Number(videoCacheBudgetMbDraft);
+  const videoCacheBudgetMbDraftValid =
+    videoCacheBudgetMbDraft.trim().length > 0 &&
+    Number.isInteger(videoCacheBudgetMbDraftValue) &&
+    videoCacheBudgetMbDraftValue >= MIN_VIDEO_CACHE_MAX_MB &&
+    videoCacheBudgetMbDraftValue <= MAX_VIDEO_CACHE_MAX_MB;
+  const [videoCacheStats, setVideoCacheStats] = useState<PreparedMediaCacheStats | null>(null);
+  const [clearVideoCacheDialogOpen, setClearVideoCacheDialogOpen] = useState(false);
+  const [clearVideoCacheBusy, setClearVideoCacheBusy] = useState(false);
+  const [clearVideoCacheFeedback, setClearVideoCacheFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setVideoCacheBudgetMbDraft(String(videoCacheMaxBytesToMb(videoCachePreferences.maxBytes)));
+  }, [videoCachePreferences.maxBytes]);
+
+  const refreshVideoCacheStats = useCallback(async () => {
+    try {
+      const result = await window.noveltea.inspectVideoCache?.();
+      if (result?.ok) setVideoCacheStats(result.stats);
+    } catch {
+      // Leave prior stats unchanged if inspection is unavailable.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeCategory !== 'workspace') return;
+    void refreshVideoCacheStats();
+  }, [activeCategory, refreshVideoCacheStats]);
+
+  const clearVideoCache = useCallback(async () => {
+    setClearVideoCacheBusy(true);
+    setClearVideoCacheFeedback(null);
+    try {
+      const result = await window.noveltea.clearVideoCache();
+      if (result.ok) {
+        setVideoCacheStats(result.stats);
+        const protectedCount =
+          result.stats.protectedLeasedEntries + result.stats.protectedInFlightEntries;
+        setClearVideoCacheFeedback({
+          kind: 'success',
+          message:
+            protectedCount > 0
+              ? t('settings:workspace.videoCache.successProtected', { count: protectedCount })
+              : t('settings:workspace.videoCache.success'),
+        });
+        setClearVideoCacheDialogOpen(false);
+      } else {
+        setClearVideoCacheFeedback({
+          kind: 'error',
+          message: t('settings:workspace.videoCache.failure'),
+        });
+      }
+    } catch {
+      setClearVideoCacheFeedback({
+        kind: 'error',
+        message: t('settings:workspace.videoCache.failure'),
+      });
+    } finally {
+      setClearVideoCacheBusy(false);
+    }
+  }, [t]);
 
   const clearEditorCache = useCallback(async () => {
     setClearCacheBusy(true);
@@ -1410,6 +1487,101 @@ export function SettingsPage({
                     }
                   >
                     {clearCacheFeedback.message}
+                  </p>
+                ) : null}
+              </div>
+              <div
+                className="grid gap-3 border-t pt-4"
+                data-workbench-anchor="settings.workspace.videoCache"
+              >
+                <div className="flex items-start justify-between gap-6">
+                  <div>
+                    <Label>{t('settings:workspace.videoCache.title')}</Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t('settings:workspace.videoCache.description')}
+                    </p>
+                    {videoCacheStats ? (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {t('settings:workspace.videoCache.usage', {
+                          used: formatFileSize(videoCacheStats.retainedBytes, effectiveLanguage, {
+                            unitSystem: 'binary',
+                          }),
+                          budget: formatFileSize(videoCacheStats.budgetBytes, effectiveLanguage, {
+                            unitSystem: 'binary',
+                          }),
+                          entries: videoCacheStats.retainedEntries,
+                        })}
+                        {videoCacheStats.overshoot
+                          ? ` · ${t('settings:workspace.videoCache.overshoot', {
+                              overshoot: formatFileSize(
+                                videoCacheStats.overshootBytes,
+                                effectiveLanguage,
+                                { unitSystem: 'binary' },
+                              ),
+                            })}`
+                          : ''}
+                      </p>
+                    ) : null}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={clearVideoCacheBusy}
+                    onClick={() => {
+                      setClearVideoCacheFeedback(null);
+                      setClearVideoCacheDialogOpen(true);
+                    }}
+                  >
+                    {clearVideoCacheBusy
+                      ? t('settings:workspace.videoCache.clearing')
+                      : t('settings:workspace.videoCache.action')}
+                  </Button>
+                </div>
+                <div className="flex items-center justify-between gap-6">
+                  <div>
+                    <Label htmlFor="video-cache-budget-mb">
+                      {t('settings:workspace.videoCache.budgetLabel')}
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t('settings:workspace.videoCache.budgetDescription', {
+                        min: MIN_VIDEO_CACHE_MAX_MB,
+                        max: MAX_VIDEO_CACHE_MAX_MB,
+                      })}
+                    </p>
+                  </div>
+                  <Input
+                    id="video-cache-budget-mb"
+                    className="w-28"
+                    type="number"
+                    min={MIN_VIDEO_CACHE_MAX_MB}
+                    max={MAX_VIDEO_CACHE_MAX_MB}
+                    step="64"
+                    value={videoCacheBudgetMbDraft}
+                    aria-invalid={!videoCacheBudgetMbDraftValid}
+                    onChange={(event) => {
+                      const draft = event.currentTarget.value;
+                      setVideoCacheBudgetMbDraft(draft);
+                      const value = Number(draft);
+                      if (
+                        draft.trim().length > 0 &&
+                        Number.isInteger(value) &&
+                        value >= MIN_VIDEO_CACHE_MAX_MB &&
+                        value <= MAX_VIDEO_CACHE_MAX_MB
+                      ) {
+                        setVideoCachePreferences({ maxBytes: videoCacheMbToMaxBytes(value) });
+                      }
+                    }}
+                  />
+                </div>
+                {clearVideoCacheFeedback ? (
+                  <p
+                    className={
+                      clearVideoCacheFeedback.kind === 'error'
+                        ? 'text-xs text-destructive'
+                        : 'text-xs text-muted-foreground'
+                    }
+                  >
+                    {clearVideoCacheFeedback.message}
                   </p>
                 ) : null}
               </div>
@@ -2344,6 +2516,39 @@ export function SettingsPage({
               {clearCacheBusy
                 ? t('settings:workspace.cache.clearing')
                 : t('settings:workspace.cache.dialog.confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={clearVideoCacheDialogOpen} onOpenChange={setClearVideoCacheDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('settings:workspace.videoCache.dialog.title')}</DialogTitle>
+            <DialogDescription>
+              {t('settings:workspace.videoCache.dialog.description')}
+            </DialogDescription>
+          </DialogHeader>
+          {clearVideoCacheFeedback?.kind === 'error' ? (
+            <p className="text-sm text-destructive">{clearVideoCacheFeedback.message}</p>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={clearVideoCacheBusy}
+              onClick={() => setClearVideoCacheDialogOpen(false)}
+            >
+              {t('common:actions.cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={clearVideoCacheBusy}
+              onClick={() => void clearVideoCache()}
+            >
+              {clearVideoCacheBusy
+                ? t('settings:workspace.videoCache.clearing')
+                : t('settings:workspace.videoCache.dialog.confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>

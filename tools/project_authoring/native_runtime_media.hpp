@@ -1,10 +1,15 @@
 #pragma once
 
+#include "native_runtime_media_cache.hpp"
+
 #include <jsoncons/json.hpp>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace noveltea::cli {
 
@@ -35,13 +40,16 @@ focused_media_work_directory(const std::filesystem::path& cache_root,
 // read_cache_root is supplied and differs from cache_root, verified hits may be
 // reused read-only from read_cache_root while misses publish only into cache_root.
 // When focused_private_root is non-empty, staging occurs inside the supervisor's
-// focused media work directory.
+// focused media work directory. When out_leases is supplied, active leases for
+// every prepared cache entry are transferred to the caller until consumption ends.
 void prepare_native_runtime_media(jsoncons::json& artifact, const jsoncons::json& project,
                                   const jsoncons::json& source_revisions,
                                   const std::filesystem::path& root,
                                   const std::function<bool()>& cancelled,
                                   const std::filesystem::path& cache_root = {},
                                   const std::filesystem::path& read_cache_root = {},
-                                  const std::filesystem::path& focused_private_root = {});
+                                  const std::filesystem::path& focused_private_root = {},
+                                  std::optional<std::uint64_t> cache_budget_bytes = std::nullopt,
+                                  std::vector<PreparedMediaLease>* out_leases = nullptr);
 
 } // namespace noveltea::cli

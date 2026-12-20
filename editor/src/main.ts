@@ -229,9 +229,16 @@ import {
   TerminalService,
 } from './main/services/terminal-service';
 import {
+  clearPreparedMediaCache,
+  inspectPreparedMediaCache,
+  prunePreparedMediaCache,
+  reclaimPreparedMediaCache,
+} from './main/services/native-runtime-tool-service';
+import {
   loadNovelTeaUserPreferences,
   saveNovelTeaUserPreferences,
 } from './main/services/user-config-service';
+import { normalizeVideoCachePreferences } from './shared/video-cache-preferences';
 import {
   loadUserExportConfig,
   saveUserExportConfig,
@@ -394,6 +401,18 @@ app.on('second-instance', (_event, commandLine, workingDirectory) => {
 });
 
 const enginePreviewServer = new EnginePreviewServer();
+enginePreviewServer.setPreparedMediaLeaseReleaseHandler((projectRoot, remainingKeys) => {
+  void loadNovelTeaUserPreferences()
+    .then((preferences) => {
+      const budgetBytes = normalizeVideoCachePreferences(preferences.videoCache).maxBytes;
+      return reclaimPreparedMediaCache({
+        projectRoot,
+        budgetBytes,
+        protectedKeys: remainingKeys,
+      });
+    })
+    .catch(() => undefined);
+});
 const packageSmokeCacheRoot = process.argv.includes(PACKAGE_SMOKE_FLAG)
   ? process.env.NOVELTEA_EDITOR_PACKAGE_SMOKE_CACHE_ROOT?.trim()
   : undefined;
@@ -1086,6 +1105,15 @@ void app.whenReady().then(async () => {
     async (preferences) => {
       const saved = await saveNovelTeaUserPreferences(preferences);
       mainHotkeyOverrides = normalizeEditorHotkeyOverrides(saved.hotkeys);
+      const projectRoot = activeProjectSessions.currentProjectRoot();
+      if (projectRoot && 'videoCache' in saved) {
+        const budgetBytes = normalizeVideoCachePreferences(saved.videoCache).maxBytes;
+        void prunePreparedMediaCache({
+          projectRoot,
+          budgetBytes,
+          protectedKeys: enginePreviewServer.activePreparedMediaKeys(),
+        }).catch(() => undefined);
+      }
       return saved;
     },
   );
@@ -2412,6 +2440,82 @@ void app.whenReady().then(async () => {
     IPC_CHANNELS.CLEAR_EDITOR_CACHE,
     (arguments_) => noArgumentsSchema.parse(arguments_),
     () => imageThumbnailService.clearEditorCache(),
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.INSPECT_VIDEO_CACHE,
+    (arguments_) => noArgumentsSchema.parse(arguments_),
+    async () => {
+      const preferences = await loadNovelTeaUserPreferences();
+      const budgetBytes = normalizeVideoCachePreferences(preferences.videoCache).maxBytes;
+      const projectRoot = activeProjectSessions.currentProjectRoot();
+      if (!projectRoot) {
+        return {
+          ok: true as const,
+          stats: {
+            budgetBytes,
+            totalBytes: 0,
+            retainedBytes: 0,
+            freedBytes: 0,
+            leasedBytes: 0,
+            inFlightBytes: 0,
+            obsoleteBytes: 0,
+            overshootBytes: 0,
+            overshoot: false,
+            totalEntries: 0,
+            retainedEntries: 0,
+            evictedEntries: 0,
+            evictedObsoleteEntries: 0,
+            protectedLeasedEntries: 0,
+            protectedInFlightEntries: 0,
+            deferredReclaimEntries: 0,
+          },
+        };
+      }
+      return inspectPreparedMediaCache({
+        projectRoot,
+        budgetBytes,
+        protectedKeys: enginePreviewServer.activePreparedMediaKeys(),
+      });
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.CLEAR_VIDEO_CACHE,
+    (arguments_) => noArgumentsSchema.parse(arguments_),
+    async () => {
+      const preferences = await loadNovelTeaUserPreferences();
+      const budgetBytes = normalizeVideoCachePreferences(preferences.videoCache).maxBytes;
+      const projectRoot = activeProjectSessions.currentProjectRoot();
+      if (!projectRoot) {
+        return {
+          ok: true as const,
+          stats: {
+            budgetBytes,
+            totalBytes: 0,
+            retainedBytes: 0,
+            freedBytes: 0,
+            leasedBytes: 0,
+            inFlightBytes: 0,
+            obsoleteBytes: 0,
+            overshootBytes: 0,
+            overshoot: false,
+            totalEntries: 0,
+            retainedEntries: 0,
+            evictedEntries: 0,
+            evictedObsoleteEntries: 0,
+            protectedLeasedEntries: 0,
+            protectedInFlightEntries: 0,
+            deferredReclaimEntries: 0,
+          },
+        };
+      }
+      return clearPreparedMediaCache({
+        projectRoot,
+        budgetBytes,
+        protectedKeys: enginePreviewServer.activePreparedMediaKeys(),
+      });
+    },
   );
 
   guardedIpc.handle(

@@ -20,6 +20,7 @@
 #include "native_compiled_project.hpp"
 #include "native_focused_preview_preparation.hpp"
 #include "native_runtime_artifact.hpp"
+#include "native_runtime_media_cache.hpp"
 #include "native_runtime_physical.hpp"
 #include "tooling_native_c.h"
 #include "tooling_native.hpp"
@@ -4378,6 +4379,13 @@ int run_editor_native_operation(std::string_view operation)
             noveltea::cli::prepare_editor_focused_working(request));
         if (response.size() > 16 * 1024 * 1024)
             throw std::runtime_error("Focused editor preparation response exceeds 16 MiB.");
+        std::cout << response;
+        return std::cout ? 0 : 1;
+    }
+    if (operation == "inspect-prepared-media-cache" || operation == "clear-prepared-media-cache" ||
+        operation == "prune-prepared-media-cache" || operation == "reclaim-prepared-media-cache") {
+        const auto response = noveltea::core::json_access::dump(
+            noveltea::cli::handle_editor_prepared_media_cache_operation(operation, request));
         std::cout << response;
         return std::cout ? 0 : 1;
     }

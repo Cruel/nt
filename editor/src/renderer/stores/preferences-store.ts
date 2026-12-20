@@ -46,6 +46,11 @@ import {
   type RepairHarness,
   type RepairPreferences,
 } from '../../shared/repair-harness';
+import {
+  DEFAULT_VIDEO_CACHE_PREFERENCES,
+  normalizeVideoCachePreferences,
+  type VideoCachePreferences,
+} from '../../shared/video-cache-preferences';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type ProblemsSeverityFilters = Record<'error' | 'warning' | 'info', boolean>;
@@ -164,6 +169,7 @@ function sharedPreferencesSnapshot(state: ResettableEditorPreferences): NovelTea
     terminal: state.terminal,
     repair: state.repair,
     exportPreferences: state.exportPreferences,
+    videoCache: state.videoCache,
   };
 }
 
@@ -234,6 +240,7 @@ function sharedPreferencesState(
     exportPreferences: normalizeExportPreferences(
       candidate.exportPreferences ?? current.exportPreferences,
     ),
+    videoCache: normalizeVideoCachePreferences(candidate.videoCache ?? current.videoCache),
   };
 }
 
@@ -262,6 +269,7 @@ export interface ResettableEditorPreferences {
   terminal: TerminalPreferences;
   repair: RepairPreferences;
   exportPreferences: ExportPreferences;
+  videoCache: VideoCachePreferences;
 }
 
 interface PreferencesState extends ResettableEditorPreferences {
@@ -302,6 +310,7 @@ interface PreferencesState extends ResettableEditorPreferences {
   setRepairHarness: (harness: RepairHarness) => void;
   setRepairModel: (harness: RepairHarness, model: string) => void;
   setExportPreferences: (patch: Partial<ExportPreferences>) => void;
+  setVideoCachePreferences: (patch: Partial<VideoCachePreferences>) => void;
   resetToDefaults: () => void;
 }
 
@@ -331,6 +340,7 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     terminal: { ...DEFAULT_TERMINAL_PREFERENCES },
     repair: normalizeRepairPreferences(DEFAULT_REPAIR_PREFERENCES),
     exportPreferences: normalizeExportPreferences(DEFAULT_EXPORT_PREFERENCES),
+    videoCache: { ...DEFAULT_VIDEO_CACHE_PREFERENCES },
   };
 }
 
@@ -362,7 +372,8 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
       JSON.stringify(defaults.problemsSeverityFilters) &&
     JSON.stringify(state.terminal) === JSON.stringify(defaults.terminal) &&
     JSON.stringify(state.repair) === JSON.stringify(defaults.repair) &&
-    JSON.stringify(state.exportPreferences) === JSON.stringify(defaults.exportPreferences)
+    JSON.stringify(state.exportPreferences) === JSON.stringify(defaults.exportPreferences) &&
+    JSON.stringify(state.videoCache) === JSON.stringify(defaults.videoCache)
   );
 }
 
@@ -482,6 +493,13 @@ export const usePreferencesStore = create<PreferencesState>()(
         set((state) => ({
           exportPreferences: normalizeExportPreferences({
             ...state.exportPreferences,
+            ...patch,
+          }),
+        })),
+      setVideoCachePreferences: (patch) =>
+        set((state) => ({
+          videoCache: normalizeVideoCachePreferences({
+            ...state.videoCache,
             ...patch,
           }),
         })),

@@ -20,6 +20,14 @@ import {
   preparedVideoAlphaPackagePath,
   preparedVideoPackagePath,
 } from '../../shared/prepared-media';
+import {
+  DEFAULT_VIDEO_CACHE_MAX_BYTES,
+  MAX_VIDEO_CACHE_MAX_BYTES,
+  MIN_VIDEO_CACHE_MAX_BYTES,
+  normalizeVideoCachePreferences,
+  videoCacheOperationResultSchema,
+} from '../../shared/video-cache-preferences';
+import { defaultNovelTeaUserConfig, novelTeaUserConfigSchema } from '../../shared/user-config';
 import { targetFpsDuplicatesSource } from '../../shared/video-fps-duplicates';
 import { videoCanvasNotice } from '../../shared/native-video-playback-limits';
 import { probeProjectVideoTimeline } from '../../main/services/project-video-preparation-service';
@@ -984,5 +992,47 @@ describe('private media preparation tool', () => {
         ],
       }).success,
     ).toBe(false);
+  });
+
+  it('normalizes video cache budget in user-config and validates cache operation stats', () => {
+    expect(normalizeVideoCachePreferences(undefined)).toEqual({
+      maxBytes: DEFAULT_VIDEO_CACHE_MAX_BYTES,
+    });
+    expect(normalizeVideoCachePreferences({ maxBytes: 1 })).toEqual({
+      maxBytes: MIN_VIDEO_CACHE_MAX_BYTES,
+    });
+    expect(normalizeVideoCachePreferences({ maxBytes: MAX_VIDEO_CACHE_MAX_BYTES * 2 })).toEqual({
+      maxBytes: MAX_VIDEO_CACHE_MAX_BYTES,
+    });
+
+    const parsedConfig = novelTeaUserConfigSchema.parse({
+      ...defaultNovelTeaUserConfig(),
+      preferences: { videoCache: { maxBytes: 128 * 1024 * 1024 } },
+    });
+    expect(parsedConfig.preferences.videoCache).toEqual({ maxBytes: 128 * 1024 * 1024 });
+
+    expect(
+      videoCacheOperationResultSchema.parse({
+        ok: true,
+        stats: {
+          budgetBytes: 128 * 1024 * 1024,
+          totalBytes: 256 * 1024 * 1024,
+          retainedBytes: 192 * 1024 * 1024,
+          freedBytes: 64 * 1024 * 1024,
+          leasedBytes: 192 * 1024 * 1024,
+          inFlightBytes: 0,
+          obsoleteBytes: 0,
+          overshootBytes: 64 * 1024 * 1024,
+          overshoot: true,
+          totalEntries: 3,
+          retainedEntries: 2,
+          evictedEntries: 1,
+          evictedObsoleteEntries: 1,
+          protectedLeasedEntries: 2,
+          protectedInFlightEntries: 0,
+          deferredReclaimEntries: 0,
+        },
+      }).ok,
+    ).toBe(true);
   });
 });

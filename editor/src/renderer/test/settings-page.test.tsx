@@ -764,4 +764,69 @@ describe('SettingsPage editor cache', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText('sensitive cache path failure')).not.toBeInTheDocument();
   });
+
+  it('configures video cache disk budget and clears video cache while reporting protected active items', async () => {
+    vi.spyOn(window.noveltea, 'inspectVideoCache').mockResolvedValue({
+      ok: true,
+      stats: {
+        budgetBytes: 2048 * 1024 * 1024,
+        totalBytes: 256 * 1024 * 1024,
+        retainedBytes: 256 * 1024 * 1024,
+        freedBytes: 0,
+        leasedBytes: 128 * 1024 * 1024,
+        inFlightBytes: 0,
+        obsoleteBytes: 0,
+        overshootBytes: 0,
+        overshoot: false,
+        totalEntries: 2,
+        retainedEntries: 2,
+        evictedEntries: 0,
+        evictedObsoleteEntries: 0,
+        protectedLeasedEntries: 1,
+        protectedInFlightEntries: 0,
+        deferredReclaimEntries: 0,
+      },
+    });
+    const clearVideo = vi.spyOn(window.noveltea, 'clearVideoCache').mockResolvedValue({
+      ok: true,
+      stats: {
+        budgetBytes: 512 * 1024 * 1024,
+        totalBytes: 256 * 1024 * 1024,
+        retainedBytes: 128 * 1024 * 1024,
+        freedBytes: 128 * 1024 * 1024,
+        leasedBytes: 128 * 1024 * 1024,
+        inFlightBytes: 0,
+        obsoleteBytes: 0,
+        overshootBytes: 0,
+        overshoot: false,
+        totalEntries: 2,
+        retainedEntries: 1,
+        evictedEntries: 1,
+        evictedObsoleteEntries: 0,
+        protectedLeasedEntries: 1,
+        protectedInFlightEntries: 0,
+        deferredReclaimEntries: 1,
+      },
+    });
+
+    await renderSettingsPage();
+    selectSettingsCategory('Workspace');
+
+    const budgetInput = screen.getByLabelText('Video cache disk budget (MiB)');
+    expect(budgetInput).toHaveValue(2048);
+    fireEvent.change(budgetInput, { target: { value: '512' } });
+    expect(usePreferencesStore.getState().videoCache.maxBytes).toBe(512 * 1024 * 1024);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Video Cache' }));
+    expect(clearVideo).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear Video Cache' }),
+    );
+    await waitFor(() => expect(clearVideo).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByText(
+        'Video cache cleared. 1 active item(s) remain protected until their preview or export ends.',
+      ),
+    ).toBeInTheDocument();
+  });
 });

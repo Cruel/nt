@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { normalizeCameraPreview } from './camera-preview-preferences';
 import { normalizeEditorHotkeyOverrides } from './editor-hotkeys';
 import { normalizeWorldViewportStyle } from './preview-protocol';
+import { normalizeVideoCachePreferences } from './video-cache-preferences';
 import {
   comfyUiSharedUserConfigSchema,
   defaultComfyUiSharedUserConfig,
@@ -31,6 +32,9 @@ export const novelTeaUserPreferencesSchema = z
     }
     if ('hotkeys' in next) {
       next.hotkeys = normalizeEditorHotkeyOverrides(next.hotkeys);
+    }
+    if ('videoCache' in next) {
+      next.videoCache = normalizeVideoCachePreferences(next.videoCache);
     }
     return next;
   });

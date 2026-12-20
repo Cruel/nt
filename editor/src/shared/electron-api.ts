@@ -407,6 +407,8 @@ interface NovelTeaElectronApiContract {
   onEditorCacheEpoch(
     callback: (event: import('./image-thumbnails').EditorCacheEpochEvent) => void,
   ): () => void;
+  inspectVideoCache(): Promise<import('./video-cache-preferences').VideoCacheOperationResult>;
+  clearVideoCache(): Promise<import('./video-cache-preferences').VideoCacheOperationResult>;
   listProjectSourceFiles(
     request: import('./project-source-files').ListProjectSourceFilesRequest,
   ): Promise<import('./project-source-files').ListProjectSourceFilesResponse>;

@@ -534,6 +534,24 @@
       "success": "Cache do editor limpo.",
       "title": "Cache"
     },
+    "videoCache": {
+      "action": "Limpar cache de vídeo",
+      "budgetDescription": "Limite máximo local em disco em MiB ({{min}}–{{max}}). Versões obsoletas são removidas primeiro; prévias e exportações ativas nunca são interrompidas.",
+      "budgetLabel": "Limite de disco do cache de vídeo (MiB)",
+      "clearing": "Limpando…",
+      "description": "Armazenamento local descartável para vídeos preparados. Vídeos originais, registros do projeto e pacotes exportados nunca são alterados.",
+      "dialog": {
+        "confirm": "Limpar cache de vídeo",
+        "description": "Isso remove os arquivos de vídeo preparados sem uso do projeto ativo. Vídeos originais, registros do projeto e pacotes exportados não serão alterados. Arquivos usados por uma prévia ou exportação ativa permanecem protegidos até o trabalho terminar.",
+        "title": "Limpar o cache de vídeo?"
+      },
+      "failure": "Não foi possível limpar o cache de vídeo.",
+      "overshoot": "{{overshoot}} acima do limite enquanto prévias ou exportações ativas terminam",
+      "success": "Cache de vídeo limpo.",
+      "successProtected": "Cache de vídeo limpo. {{count}} item(ns) ativo(s) permanecem protegidos até o término da prévia ou exportação.",
+      "title": "Cache de preparação de vídeo",
+      "usage": "{{used}} de {{budget}} usados ({{entries}} em cache)"
+    },
     "changeDefaultProjectDirectory": "Alterar…",
     "defaultProjectDirectory": "Diretório padrão de projetos",
     "defaultProjectDirectoryDescription": "Novos projetos são criados em sua própria pasta dentro deste diretório.",

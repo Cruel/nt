@@ -50,6 +50,7 @@ interface PinnedFocusedAsset {
 interface PinnedFocusedGeneration {
   privateRoot: string;
   assets: readonly PinnedFocusedAsset[];
+  preparedMediaKeys: readonly string[];
 }
 
 const runtimeDigest = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
@@ -77,7 +78,17 @@ const runtimeManifestSchema = z
 interface PinnedRuntimeGeneration {
   manifest: string;
   sources: readonly { source: string; byteSize: number }[];
+  preparedMediaKeys: readonly string[];
   release: () => Promise<unknown>;
+}
+
+const FOCUSED_PREPARED_MEDIA_KEY_PATTERN =
+  /^project:\/\.noveltea\/build\/prepared-media\/([0-9a-f]{64})\//u;
+const RUNTIME_PREPARED_MEDIA_KEY_PATTERN = /^assets\/\.prepared-media\/([0-9a-f]{64})\//u;
+
+function extractPreparedMediaKey(value: string, pattern: RegExp): string | null {
+  const match = pattern.exec(value);
+  return match?.[1] ?? null;
 }
 
 export interface FocusedAssetRegistration {
@@ -97,6 +108,24 @@ export class EnginePreviewServer {
   private projectGeneration = 0;
   private readonly runtimeAssets = new Map<string, PinnedRuntimeGeneration>();
   private readonly focusedAssets = new Map<string, PinnedFocusedGeneration>();
+  private onPreparedMediaLeaseReleased:
+    | ((projectRoot: string, remainingKeys: readonly string[]) => void)
+    | null = null;
+
+  setPreparedMediaLeaseReleaseHandler(
+    handler: ((projectRoot: string, remainingKeys: readonly string[]) => void) | null,
+  ): void {
+    this.onPreparedMediaLeaseReleased = handler;
+  }
+
+  activePreparedMediaKeys(): string[] {
+    const keys = new Set<string>();
+    for (const batch of this.focusedAssets.values())
+      for (const key of batch.preparedMediaKeys) keys.add(key);
+    for (const batch of this.runtimeAssets.values())
+      for (const key of batch.preparedMediaKeys) keys.add(key);
+    return Array.from(keys);
+  }
 
   setProjectFilePath(
     projectFilePath: string | null | undefined,
@@ -169,7 +198,20 @@ export class EnginePreviewServer {
     }
     assertCurrent();
     const token = randomBytes(16).toString('hex');
-    this.focusedAssets.set(token, { privateRoot: root, assets });
+    const preparedMediaKeySet = new Set<string>();
+    for (const asset of assets) {
+      if (asset.resource.sourceKind !== 'prepared-media') continue;
+      const key = extractPreparedMediaKey(
+        asset.resource.logicalPath,
+        FOCUSED_PREPARED_MEDIA_KEY_PATTERN,
+      );
+      if (key) preparedMediaKeySet.add(key);
+    }
+    this.focusedAssets.set(token, {
+      privateRoot: root,
+      assets,
+      preparedMediaKeys: Array.from(preparedMediaKeySet),
+    });
     while (this.focusedAssets.size > 8)
       void this.releaseFocusedAssets(this.focusedAssets.keys().next().value!).catch(
         () => undefined,
@@ -188,8 +230,11 @@ export class EnginePreviewServer {
   private async releaseFocusedAssets(token: string): Promise<void> {
     const batch = this.focusedAssets.get(token);
     if (!batch) return;
+    const projectRoot = this.projectRoot;
     this.focusedAssets.delete(token);
     await rm(batch.privateRoot, { recursive: true, force: true });
+    if (projectRoot && batch.preparedMediaKeys.length > 0)
+      this.onPreparedMediaLeaseReleased?.(projectRoot, this.activePreparedMediaKeys());
   }
 
   private clearFocusedAssets(): void {
@@ -274,10 +319,16 @@ export class EnginePreviewServer {
         file.byteSize,
       );
     });
+    const preparedMediaKeySet = new Set<string>();
+    for (const file of manifest.files) {
+      const key = extractPreparedMediaKey(file.runtimePath, RUNTIME_PREPARED_MEDIA_KEY_PATTERN);
+      if (key) preparedMediaKeySet.add(key);
+    }
     assertCurrent();
     this.runtimeAssets.set(token, {
       manifest: JSON.stringify({ gameplay, shaderMetadata, files }),
       sources,
+      preparedMediaKeys: Array.from(preparedMediaKeySet),
       release: options.release,
     });
     return token;
@@ -287,8 +338,11 @@ export class EnginePreviewServer {
     if (projectSessionId !== undefined && projectSessionId !== this.projectSessionId) return false;
     const generation = this.runtimeAssets.get(token);
     if (!generation) return false;
+    const projectRoot = this.projectRoot;
     this.runtimeAssets.delete(token);
     await generation.release();
+    if (projectRoot && generation.preparedMediaKeys.length > 0)
+      this.onPreparedMediaLeaseReleased?.(projectRoot, this.activePreparedMediaKeys());
     return true;
   }
 

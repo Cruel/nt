@@ -2578,9 +2578,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
               Json::object({{"fileEntries", Json::array()}, {"textEntries", Json::array()}})},
              {"manifestPreview", Json::object({{"entryCount", 0}, {"assetCount", 0}})},
              {"diagnostics", Json::array()}});
+        std::vector<PreparedMediaLease> media_leases;
         try {
             prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
-                                         cancelled, root, {}, private_dir);
+                                         cancelled, root, {}, private_dir, std::nullopt,
+                                         &media_leases);
         } catch (const MediaPreparationError& error) {
             const auto code = error.kind == MediaFailureKind::InvalidContent ? 4
                               : error.kind == MediaFailureKind::SourceDrift  ? 5

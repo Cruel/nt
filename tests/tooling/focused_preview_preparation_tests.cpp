@@ -705,6 +705,265 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
             "Admitted source change must produce fresh media while preserving original bytes.");
     std::cout << "Shared verified video encode certification passed.\n";
 }
+
+void certify_video_cache_storage_management(const fs::path& projects_dir)
+{
+    const auto feature_lab = projects_dir / "feature-lab";
+    const auto video_fixture = feature_lab / "assets/video/opaque-colors.mp4";
+    if (!fs::is_regular_file(video_fixture))
+        return;
+    fs::path real_ffmpeg;
+    if (const auto* env_ffmpeg = std::getenv("NOVELTEA_FFMPEG"); env_ffmpeg && *env_ffmpeg)
+        real_ffmpeg = env_ffmpeg;
+    else
+        real_ffmpeg =
+            projects_dir.parent_path().parent_path() / "build/cli/linux/tools/ffmpeg/bin/ffmpeg";
+    if (!fs::is_regular_file(real_ffmpeg)) {
+        std::cout << "Skipping video cache storage certification (pinned FFmpeg unavailable).\n";
+        return;
+    }
+
+    const auto scratch =
+        fs::temp_directory_path() /
+        ("noveltea-video-cache-storage-cert-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct ScratchGuard {
+        fs::path path;
+        ~ScratchGuard()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } guard{scratch};
+    fs::create_directories(scratch);
+    const auto project_root = scratch / "project";
+    fs::copy(feature_lab, project_root, fs::copy_options::recursive);
+    fs::remove_all(project_root / ".noveltea");
+
+    // 1. User-config disk budget resolution stays separate from Project sources.
+    const auto user_config_root = scratch / "user-config";
+    fs::create_directories(user_config_root);
+    {
+        ScopedEnv env_cfg("NOVELTEA_USER_CONFIG_ROOT", user_config_root.string());
+        require(cli::resolve_prepared_media_cache_budget_bytes() ==
+                    cli::kDefaultPreparedMediaCacheBudgetBytes,
+                "Missing user config must resolve to the default 2 GiB video cache budget.");
+        write_file_bytes(user_config_root / "config.json",
+                         R"({"format":"noveltea.user-config","formatVersion":1,)"
+                         R"("preferences":{"videoCache":{"maxBytes":536870912}}})");
+        require(cli::resolve_prepared_media_cache_budget_bytes() == 512ULL * 1024 * 1024,
+                "User config videoCache.maxBytes must configure the local disk budget.");
+        write_file_bytes(user_config_root / "config.json",
+                         R"({"format":"noveltea.user-config","formatVersion":1,)"
+                         R"("preferences":{"videoCache":{"maxBytes":1024}}})");
+        require(
+            cli::resolve_prepared_media_cache_budget_bytes() ==
+                cli::kMinPreparedMediaCacheBudgetBytes,
+            "User config budget below minimum must clamp to kMinPreparedMediaCacheBudgetBytes.");
+    }
+    require(!fs::exists(project_root / "config.json"),
+            "User cache preferences must never be written into authored Project sources.");
+
+    const auto log_path = scratch / "ffmpeg-cache-invocations.log";
+    const auto wrapper = scratch / "counting-ffmpeg.sh";
+    write_file_bytes(wrapper, "#!/usr/bin/env bash\n"
+                              "set -euo pipefail\n"
+                              "REAL_FFMPEG=\"" +
+                                  real_ffmpeg.string() +
+                                  "\"\n"
+                                  "LOG_PATH=\"" +
+                                  log_path.string() +
+                                  "\"\n"
+                                  "kind=\"other\"\n"
+                                  "prev=\"\"\n"
+                                  "for arg in \"$@\"; do\n"
+                                  "  if [[ \"$prev\" == \"-c:v\" && \"$arg\" == \"libvpx-vp9\" ]]; "
+                                  "then kind=\"video_encode\"; fi\n"
+                                  "  prev=\"$arg\"\n"
+                                  "done\n"
+                                  "echo \"$kind\" >> \"$LOG_PATH\"\n"
+                                  "exec \"$REAL_FFMPEG\" \"$@\"\n");
+    fs::permissions(wrapper, fs::perms::owner_all, fs::perm_options::replace);
+    ScopedEnv env_ffmpeg("NOVELTEA_FFMPEG", wrapper.string());
+    const auto reset_counts = [&]() {
+        std::error_code ignored;
+        fs::remove(log_path, ignored);
+    };
+
+    const std::string video_rel = "assets/video/opaque-colors.mp4";
+    const auto original_source_bytes = read_file_bytes(project_root / video_rel);
+    const auto original_project_yaml = read_file_bytes(project_root / "project.yaml");
+    const auto published_pkg = scratch / "published-game.ntpkg";
+    write_file_bytes(published_pkg, "published-package-witness-bytes");
+    const auto revisions = jsoncons::json::object(
+        {{video_rel, authoring::exact_source_revision(original_source_bytes)}});
+
+    const auto prepare_range = [&](int start_ms, int end_ms) {
+        auto project = make_video_project(
+            video_rel,
+            jsoncons::json::object(
+                {{"anim-a", make_animation_record("Cache Test", 96, 64,
+                                                  jsoncons::json::array({make_video_motion(
+                                                      "m", start_ms, end_ms)}))}}));
+        auto artifact = make_empty_media_artifact();
+        cli::prepare_native_runtime_media(artifact, project, revisions, project_root, {});
+        return extract_prepared_manifest(artifact)
+            .at("motions")
+            .at(0)
+            .at("contentHash")
+            .as<std::string>();
+    };
+
+    // 2. Populate three distinct verified entries (A, B, C) plus obsolete/corrupt/temp entries.
+    const auto key_a = prepare_range(0, 800);
+    const auto key_b = prepare_range(400, 1400);
+    const auto key_c = prepare_range(800, 2000);
+    require(key_a != key_b && key_b != key_c && key_a != key_c,
+            "Distinct clip ranges must produce distinct cache keys.");
+
+    const auto cache_parent = cli::prepared_media_cache_dir(project_root);
+    const auto entry_size = [&](const std::string& key) {
+        std::uint64_t total = 0;
+        for (const auto& item : fs::recursive_directory_iterator(cache_parent / key))
+            if (item.is_regular_file())
+                total += static_cast<std::uint64_t>(item.file_size());
+        return total;
+    };
+
+    // Set deterministic access times so A is oldest, B is middle, C is newest.
+    const auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(cache_parent / key_a / "focused-cache.json",
+                        now - std::chrono::seconds(30));
+    fs::last_write_time(cache_parent / key_b / "focused-cache.json",
+                        now - std::chrono::seconds(20));
+    fs::last_write_time(cache_parent / key_c / "focused-cache.json",
+                        now - std::chrono::seconds(10));
+
+    // Seed Tier-0 obsolete/corrupt/orphan-temp artifacts with *newer* timestamps
+    // to prove obsolete-first ordering beats recency.
+    const std::string obsolete_key(64, 'a');
+    fs::create_directories(cache_parent / obsolete_key);
+    write_file_bytes(cache_parent / obsolete_key / "opaque.webm", std::string(4096, 'x'));
+    write_file_bytes(
+        cache_parent / obsolete_key / "focused-cache.json",
+        R"({"schema":"noveltea.private.prepared-media-cache","version":1,)"
+        R"("contentHash":")" +
+            obsolete_key +
+            R"(","representationVersion":4,"toolRelease":"ffmpeg-r2",)"
+            R"("reducedPrecision":false,"audioIgnored":false,)"
+            R"("frames":[{"durationMs":100}],"videoSha256":"sha256:0","alphaSha256":null})");
+    const std::string corrupt_key(64, 'b');
+    fs::create_directories(cache_parent / corrupt_key);
+    write_file_bytes(cache_parent / corrupt_key / "opaque.webm", std::string(4096, 'y'));
+    write_file_bytes(cache_parent / corrupt_key / "focused-cache.json", "{corrupt");
+    const auto orphan_temp = cache_parent / ".partial-orphan-123";
+    fs::create_directories(orphan_temp);
+    write_file_bytes(orphan_temp / "partial.webm", std::string(4096, 'z'));
+
+    const auto size_b = entry_size(key_b);
+    const auto size_c = entry_size(key_c);
+    const auto tight_budget = size_b + size_c + 512;
+
+    const auto pruned = cli::enforce_prepared_media_cache_budget(project_root, tight_budget);
+    require(!fs::exists(cache_parent / obsolete_key) && !fs::exists(cache_parent / corrupt_key) &&
+                !fs::exists(orphan_temp),
+            "Obsolete representation, corrupt, and orphaned temp entries must be evicted first.");
+    require(!fs::exists(cache_parent / key_a) && fs::exists(cache_parent / key_b) &&
+                fs::exists(cache_parent / key_c),
+            "Oldest LRU verified entry must be evicted once obsolete entries are gone.");
+    require(pruned.evicted_obsolete_entries >= 3 && !pruned.overshoot &&
+                pruned.retained_bytes <= tight_budget,
+            "Budget enforcement must report obsolete evictions and stay within budget.");
+
+    // 3. Active leases protect entries and report explicit overshoot when leases exceed budget.
+    {
+        auto lease_b = cli::acquire_prepared_media_lease(project_root, key_b, tight_budget);
+        auto lease_c = cli::acquire_prepared_media_lease(project_root, key_c, tight_budget);
+        const auto tiny_budget = std::uint64_t{64};
+        const auto overshot = cli::enforce_prepared_media_cache_budget(project_root, tiny_budget);
+        require(fs::exists(cache_parent / key_b) && fs::exists(cache_parent / key_c),
+                "Active leases must never be deleted during budget eviction.");
+        require(overshot.overshoot &&
+                    overshot.overshoot_bytes == overshot.retained_bytes - tiny_budget &&
+                    overshot.protected_leased_entries == 2 && overshot.evicted_entries == 0,
+                "Active leases exceeding budget must report explicit overshoot.");
+    }
+
+    // 4. In-flight writes (both key and staging directory) are protected during clear/eviction.
+    const auto active_stage = cache_parent / ".partial-active-456";
+    fs::create_directories(active_stage);
+    write_file_bytes(active_stage / "in-progress.webm", std::string(2048, 'w'));
+    {
+        auto keep_b = cli::acquire_prepared_media_lease(project_root, key_b, tight_budget);
+        auto in_flight_stage =
+            cli::register_prepared_media_in_flight(project_root, key_c, active_stage);
+        const auto during_write = cli::enforce_prepared_media_cache_budget(project_root, 64);
+        require(fs::exists(active_stage) && fs::exists(cache_parent / key_c) &&
+                    during_write.protected_in_flight_entries >= 2,
+                "In-flight staging dir and active encode key must never be evicted.");
+    }
+    fs::remove_all(active_stage);
+
+    // 5. Manual Clear Cache during active consumption protects leased entry, removes unused
+    //    entries immediately, preserves sources/records/packages, and reclaims safely on release.
+    {
+        auto active_lease_b = cli::acquire_prepared_media_lease(project_root, key_b);
+        const auto cleared = cli::clear_prepared_media_cache(project_root);
+        require(!fs::exists(cache_parent / key_c) && fs::exists(cache_parent / key_b),
+                "Manual Clear Cache must delete unused entries while protecting active leases.");
+        require(cleared.protected_leased_entries == 1 && cleared.deferred_reclaim_entries >= 1 &&
+                    cleared.evicted_entries >= 1,
+                "Manual Clear Cache must report protected active leases and deferred reclamation.");
+        require(
+            read_file_bytes(project_root / video_rel) == original_source_bytes &&
+                read_file_bytes(project_root / "project.yaml") == original_project_yaml &&
+                read_file_bytes(published_pkg) == "published-package-witness-bytes",
+            "Clearing cache must never alter source files, project records, or exported packages.");
+        active_lease_b.release();
+    }
+    require(!fs::exists(cache_parent / key_b),
+            "Releasing the final lease on a cleared entry must reclaim its unused storage safely.");
+
+    // 6. On-demand regeneration after clear and warm reuse of surviving verified entries after
+    // restart.
+    reset_counts();
+    const auto regenerated_b = prepare_range(400, 1400);
+    require(regenerated_b == key_b && parse_ffmpeg_counts(log_path).video_encodes == 1,
+            "Cleared cache entry must regenerate on demand.");
+    const auto regenerated_c = prepare_range(800, 2000);
+    require(regenerated_c == key_c && parse_ffmpeg_counts(log_path).video_encodes == 2,
+            "Second cleared entry must regenerate on demand.");
+
+    // Inspect and clear via the JSON editor-native operation boundary while protecting key_b.
+    const auto inspect_json = cli::handle_editor_prepared_media_cache_operation(
+        "inspect-prepared-media-cache",
+        jsoncons::json(jsoncons::json::object(
+                           {{"projectRoot", project_root.string()}, {"budgetBytes", 1048576}}))
+            .to_string());
+    require(inspect_json.at("ok") == true &&
+                inspect_json.at("stats").at("retainedEntries").as<std::size_t>() == 2,
+            "JSON inspect operation must report both surviving verified entries.");
+
+    const auto clear_json = cli::handle_editor_prepared_media_cache_operation(
+        "clear-prepared-media-cache",
+        jsoncons::json(jsoncons::json::object({{"projectRoot", project_root.string()},
+                                               {"protectedKeys", jsoncons::json::array({key_b})}}))
+            .to_string());
+    require(
+        clear_json.at("ok") == true &&
+            clear_json.at("stats").at("protectedLeasedEntries").as<std::size_t>() == 1 &&
+            fs::exists(cache_parent / key_b) && !fs::exists(cache_parent / key_c),
+        "JSON clear operation must protect externally leased keys and remove unleased entries.");
+
+    // Simulate restart reuse: surviving verified key_b incurs 0 encodes; cleared key_c regenerates.
+    reset_counts();
+    require(prepare_range(400, 1400) == key_b && parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Surviving verified cache entry must be reused with 0 encodes after restart.");
+    require(prepare_range(800, 2000) == key_c && parse_ffmpeg_counts(log_path).video_encodes == 1,
+            "Cleared cache entry must recreate on demand while surviving entries stay warm.");
+
+    std::cout << "Video cache storage management certification passed.\n";
+}
 #endif
 } // namespace
 
@@ -2196,6 +2455,7 @@ data:
 #if !defined(_WIN32)
         certify_shared_verified_video_encodes(fs::weakly_canonical(argv[0]),
                                               fs::path(argv[1]).parent_path());
+        certify_video_cache_storage_management(fs::path(argv[1]).parent_path());
 #endif
         std::cout << "Focused Stage preparation certification passed.\n";
         return 0;

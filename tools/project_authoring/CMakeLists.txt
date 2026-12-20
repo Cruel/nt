@@ -181,6 +181,7 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
         native_runtime_artifact.cpp
         native_runtime_physical.cpp
         native_runtime_media.cpp
+        native_runtime_media_cache.cpp
         native_runtime_materials.cpp
         pseudo_localization.cpp)
     target_compile_features(noveltea_native_project_compiler PUBLIC cxx_std_20)

@@ -66,6 +66,21 @@ Focused preview, editor Play, and saved CLI export consult and populate this ver
 in-process request joining (where cancelling one consumer does not terminate work still needed by
 another), per-key cross-process locking, and atomic staging publication, while isolated working
 callers reuse verified entries read-only without publishing into saved outputs.
+Local cache storage is bounded by a configurable disk budget (default `2048 MiB` / `2 GiB`,
+configurable from `64 MiB` to `65536 MiB` in **Settings → Workspace → Video preparation cache** via
+`preferences.videoCache.maxBytes` in `~/.noveltea/config.json`, or overridden with
+`NOVELTEA_PREPARED_MEDIA_CACHE_MAX_BYTES`), keeping generated cache data and preferences separate
+from authored Project sources. When total cache bytes exceed the budget, eviction removes orphaned
+non-active temporary directories, corrupt entries, and obsolete representation/tool entries first,
+then unreferenced verified entries least-recently-used first, and finally remaining unleased
+verified entries least-recently-used first. Active consumer leases (cross-process `.leases/` locks
+and active editor preview/Play generations) and in-flight writes (`.locks/` and active staging
+directories) are never deleted during budget eviction or manual **Clear Video Cache**; if protected
+entries alone exceed the budget, the cache reports explicit overshoot (`overshoot` / `overshootBytes`),
+and entries protected during a manual clear are marked in `.reclaim/` for safe deferred deletion
+once active work ends. Clearing or evicting the cache never alters source videos, project records,
+or exported packages; missing entries regenerate on demand while surviving verified entries are
+reused after restart.
 Runtime-package assembly deduplicates identical outputs into
 `assets/.prepared-media/<contentHash>/opaque.webm` (and colocated `alpha.webp`) with per-motion
 references and private timestamp metadata in `assets/.prepared-media/manifest.json`. PQ/HLG BT.2020

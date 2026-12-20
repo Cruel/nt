@@ -118,6 +118,8 @@ export const IPC_CHANNELS = {
   CANCEL_IMAGE_THUMBNAIL_PREWARM: 'noveltea:cancel-image-thumbnail-prewarm',
   CLEAR_EDITOR_CACHE: 'noveltea:clear-editor-cache',
   EDITOR_CACHE_EPOCH_EVENT: 'noveltea:editor-cache-epoch-event',
+  INSPECT_VIDEO_CACHE: 'noveltea:inspect-video-cache',
+  CLEAR_VIDEO_CACHE: 'noveltea:clear-video-cache',
   LIST_PROJECT_SOURCE_FILES: 'noveltea:list-project-source-files',
   PROJECT_SOURCE_USAGES: 'noveltea:project-source-usages',
   MUTATE_PROJECT_SOURCES: 'noveltea:mutate-project-sources',

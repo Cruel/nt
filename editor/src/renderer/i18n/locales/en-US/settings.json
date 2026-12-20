@@ -534,6 +534,24 @@
       "success": "Editor cache cleared.",
       "title": "Cache"
     },
+    "videoCache": {
+      "action": "Clear Video Cache",
+      "budgetDescription": "Maximum local disk budget in MiB ({{min}}–{{max}}). Obsolete versions are evicted first; active previews and exports are never interrupted.",
+      "budgetLabel": "Video cache disk budget (MiB)",
+      "clearing": "Clearing…",
+      "description": "Disposable local storage for prepared video encodes. Source videos, project records, and exported packages are never altered.",
+      "dialog": {
+        "confirm": "Clear Video Cache",
+        "description": "This removes unused prepared video files for the active project. Source videos, project records, and exported packages are untouched. Files currently used by an active preview or export stay protected until work ends.",
+        "title": "Clear video cache?"
+      },
+      "failure": "The video cache could not be cleared.",
+      "overshoot": "{{overshoot}} over budget while active previews or exports finish",
+      "success": "Video cache cleared.",
+      "successProtected": "Video cache cleared. {{count}} active item(s) remain protected until their preview or export ends.",
+      "title": "Video preparation cache",
+      "usage": "{{used}} of {{budget}} used ({{entries}} cached)"
+    },
     "changeDefaultProjectDirectory": "Change…",
     "defaultProjectDirectory": "Default project directory",
     "defaultProjectDirectoryDescription": "New projects are created in their own folder under this directory.",

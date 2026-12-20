@@ -431,6 +431,8 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.on(IPC_CHANNELS.EDITOR_CACHE_EPOCH_EVENT, listener);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.EDITOR_CACHE_EPOCH_EVENT, listener);
   },
+  inspectVideoCache: () => ipcRenderer.invoke(IPC_CHANNELS.INSPECT_VIDEO_CACHE),
+  clearVideoCache: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_VIDEO_CACHE),
   listProjectSourceFiles: (request) =>
     invokeGuarded(IPC_CHANNELS.LIST_PROJECT_SOURCE_FILES, request),
   projectSourceUsages: (request) => invokeGuarded(IPC_CHANNELS.PROJECT_SOURCE_USAGES, request),
