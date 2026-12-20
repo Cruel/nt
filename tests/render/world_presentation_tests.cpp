@@ -6479,27 +6479,23 @@ TEST_CASE("prepared video motions decouple ranges, canvases, alpha, playheads, a
         localized_id,
         fr_hash,
         PreparedBrowserVideo{"assets/.prepared-media/" + fr_hash + "/opaque.webm", 80, 160},
-        {{100}, {100}}};
+        {{75}, {50}}};
 
     const auto anim_wide_id = id<AnimationId>("anim-wide");
     const auto anim_tall_id = id<AnimationId>("anim-tall");
     const auto m_short = id<AnimationMotionId>("short");
     const auto m_late = id<AnimationMotionId>("late");
-    const compiled::AnimationResource anim_wide{anim_wide_id,
-                                                {160, 80},
-                                                m_short,
-                                                {{m_short,
-                                                  {},
-                                                  {},
-                                                  compiled::AnimationMotionKind::Video,
-                                                  source_id,
-                                                  compiled::VideoAnimationSourceRange{0, 100}},
-                                                 {m_late,
-                                                  {},
-                                                  {},
-                                                  compiled::AnimationMotionKind::Video,
-                                                  source_id,
-                                                  compiled::VideoAnimationSourceRange{100, 200}}}};
+    const compiled::AnimationResource anim_wide{
+        anim_wide_id,
+        {160, 80},
+        m_short,
+        {{m_short, {}, {}, compiled::AnimationMotionKind::Video, source_id, std::nullopt},
+         {m_late,
+          {},
+          {},
+          compiled::AnimationMotionKind::Video,
+          source_id,
+          compiled::VideoAnimationSourceRange{100, 200}}}};
     const compiled::AnimationResource anim_tall{anim_tall_id,
                                                 {160, 160},
                                                 m_short,
@@ -6560,7 +6556,8 @@ TEST_CASE("prepared video motions decouple ranges, canvases, alpha, playheads, a
     REQUIRE(late);
     REQUIRE(tall);
     CHECK(first.value().video_stream != second.value().video_stream);
-    CHECK(first.value().animation_frames.size() == 2);
+    REQUIRE(first.value().animation_frames.size() == 3);
+    CHECK(first.value().animation_frames.back().duration_ms == 100);
     CHECK(late.value().animation_frames.size() == 1);
     REQUIRE(tall.value().video_content_rect.has_value());
     CHECK(tall.value().video_content_rect->y == Catch::Approx(0.25f));
@@ -6578,6 +6575,10 @@ TEST_CASE("prepared video motions decouple ranges, canvases, alpha, playheads, a
     const auto fr = resolver.resolve_visual(
         compiled::Visual{compiled::AnimationVisual{anim_wide_id, m_short}}, std::nullopt, "fr");
     REQUIRE(fr);
+    REQUIRE(fr.value().animation_frames.size() == 2);
+    CHECK(fr.value().animation_frames.front().duration_ms == 75);
+    CHECK(fr.value().animation_frames.back().duration_ms == 50);
+    CHECK_FALSE(fr.value().video_stream->has_alpha_mask());
     CHECK(fr.value().animation_key.find(":video:" + fr_hash) != std::string::npos);
     CHECK(fr.value().animation_key.find(":alpha:") == std::string::npos);
     REQUIRE(fr.value().video_content_rect.has_value());

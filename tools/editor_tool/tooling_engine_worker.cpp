@@ -387,6 +387,8 @@ make_running_game_input(Json gameplay, std::optional<Json> shader_materials,
     Json entries = Json::array({Json::object({{"path", "game"}, {"size", 0}})});
     std::vector<RuntimePackageFile> files{{"game", 0, std::nullopt}};
     for (const auto& asset : decoded_project.value_if()->assets()) {
+        if (asset.kind == compiled::AssetKind::Video)
+            continue;
         const auto package_path = runtime_package_entry_path(asset.path);
         entries.push_back(Json::object({{"path", package_path}, {"size", 0}}));
         files.push_back({package_path, 0, std::nullopt});

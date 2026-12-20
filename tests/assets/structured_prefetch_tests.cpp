@@ -415,7 +415,8 @@ jsoncons::json package_manifest_for(const core::CompiledProject& project)
     jsoncons::json entries =
         jsoncons::json::array({jsoncons::json::object({{"path", "game"}, {"size", 10}})});
     for (const auto& asset : project.assets())
-        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 10}}));
+        if (asset.kind != core::compiled::AssetKind::Video)
+            entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 10}}));
     entries.push_back(jsoncons::json::object({{"path", "shader-materials.json"}, {"size", 10}}));
     entries.push_back(
         jsoncons::json::object({{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}}));
@@ -772,6 +773,16 @@ core::LoadedCompiledPackage video_animation_collector_package()
                                 {"id", "video-source"},
                                 {"kind", "video"},
                                 {"path", "assets/video/source.mov"}}));
+    auto& videos = document["resources"]["assets"];
+    videos[videos.size() - 1]["localized"] = core::json_access::parse(R"([
+        {"locale":"en","state":"variant","asset":{"kind":"asset","id":"video-en"}},
+        {"locale":"es","state":"source"}
+    ])")
+                                                 .value();
+    videos.push_back(jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                             {"id", "video-en"},
+                                             {"kind", "video"},
+                                             {"path", "assets/video/en.mov"}}));
     jsoncons::json video_motion = jsoncons::json::object({
         {"id", "idle"},
         {"kind", "video"},
@@ -795,12 +806,19 @@ core::LoadedCompiledPackage video_animation_collector_package()
         "opaque.webm";
     manifest_json["entries"].push_back(
         jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+    const auto fallback_path = "assets/.prepared-media/" + std::string(64, 'b') + "/opaque.webm";
+    manifest_json["entries"].push_back(
+        jsoncons::json::object({{"path", fallback_path}, {"size", 10}}));
     auto manifest = core::decode_runtime_package_manifest(manifest_json);
     REQUIRE(manifest);
     auto shader_materials = core::decode_shader_material_manifest(shader_material_manifest());
     REQUIRE(shader_materials);
     core::PreparedMediaCatalog prepared{
         {core::PreparedVideo{id<core::AssetId>("video-source"),
+                             std::string(64, 'b'),
+                             core::PreparedBrowserVideo{fallback_path, 64, 32},
+                             {{80}, {120}}},
+         core::PreparedVideo{id<core::AssetId>("video-en"),
                              std::string(64, 'a'),
                              core::PreparedBrowserVideo{std::string(video_path), 64, 32},
                              {{50}, {100}}}}};
@@ -1605,6 +1623,15 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
+    const auto fallback_index =
+        assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation, "es");
+    const auto fallback =
+        assets::MandatoryAssetDependencyCollector(fallback_index).collect(context);
+    REQUIRE(find_request<assets::TextureAssetRequest>(fallback.requests, [](const auto& request) {
+        return request.path ==
+                   "project:/assets/.prepared-media/" + std::string(64, 'b') + "/opaque.webm" &&
+               request.video_sample && request.video_sample->time_ms == 40.0;
+    }));
     constexpr std::string_view frame_a =
         "project:/assets/.prepared-media/"
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/opaque.webm";
@@ -1805,8 +1832,10 @@ TEST_CASE("finite video motion prepares only its initial sample before causal st
     auto initial = gate.take_ready_transaction_on_owner();
     REQUIRE(initial);
     REQUIRE(initial->commit_on_owner(false));
+    const auto* selected = package.prepared_media().find_video(id<core::AssetId>("video-en"));
+    REQUIRE(selected);
     const auto resolved_video = core::resolve_prepared_video_motion(
-        package.prepared_media().videos.front(), core::compiled::VideoAnimationSourceRange{0, 150});
+        *selected, core::compiled::VideoAnimationSourceRange{0, 150});
     REQUIRE(resolved_video);
     const auto final_request = assets::prepared_video_texture_request(*resolved_video, 1);
     CHECK(fixture.manager.leased_texture_on_owner(final_request) == nullptr);

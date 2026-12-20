@@ -1016,6 +1016,8 @@ StructuredAssetDependencyIndex StructuredAssetDependencyIndex::build(
     impl->package = &package;
     impl->source_generation = source_generation;
     impl->renderer_variant = active_renderer_variant;
+    if (active_locale.empty())
+        active_locale = package.project().localization().default_locale;
     impl->active_locale = active_locale;
     if (voice_locale)
         impl->voice_locale = std::string(*voice_locale);

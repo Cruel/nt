@@ -365,6 +365,8 @@ private:
 void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledProject& project,
                                                           std::string_view active_locale)
 {
+    if (active_locale.empty())
+        active_locale = project.localization().default_locale;
     WorldPresentationResourceCatalog catalog;
     for (const auto& asset : project.assets()) {
         if (asset.kind == core::compiled::AssetKind::Video) {
@@ -392,8 +394,7 @@ void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledPr
     catalog.localization =
         std::make_shared<const core::compiled::Localization>(project.localization());
     bind_catalog(std::move(catalog));
-    m_text_locale =
-        active_locale.empty() ? project.localization().default_locale : std::string(active_locale);
+    m_text_locale = active_locale;
 }
 
 void AssetWorldPresentationResourceResolver::bind_package(

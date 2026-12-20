@@ -167,9 +167,10 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
         animation->motions, [&](const auto& candidate) { return candidate.id == request.motion; });
     if (motion == animation->motions.end())
         return reject("The requested Animation motion does not exist");
-    const auto prepared_duration = m_motion_duration_lookup
-                                       ? m_motion_duration_lookup(visual->animation, request.motion)
-                                       : std::nullopt;
+    const auto prepared_duration =
+        m_motion_duration_lookup
+            ? m_motion_duration_lookup(visual->animation, request.motion, m_runtime_locale)
+            : std::nullopt;
     const auto initial =
         core::compiled::motion_initial_time(*motion, request.playback, prepared_duration);
     const auto endpoint = core::compiled::motion_duration_ms(*motion, prepared_duration);

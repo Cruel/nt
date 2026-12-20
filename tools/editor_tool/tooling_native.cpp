@@ -390,7 +390,8 @@ void strip_shader_material_sources(Json& metadata)
 
 Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
     Json gameplay, std::optional<Json> shader_materials, std::string runtime_locale,
-    std::vector<std::string> shader_variants = {}, PreparedMediaCatalog prepared_media = {})
+    std::vector<std::string> shader_variants = {}, PreparedMediaCatalog prepared_media = {},
+    const std::set<std::string>* export_paths = nullptr)
 {
     auto decoded_project = decode_compiled_project(gameplay, "game");
     if (!decoded_project) {
@@ -398,10 +399,15 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
             std::move(decoded_project).error());
     }
 
+    if (runtime_locale.empty())
+        runtime_locale = decoded_project.value_if()->localization().default_locale;
     Json entries = Json::array({Json::object({{"path", "game"}, {"size", 0}})});
     std::vector<RuntimePackageFile> files{{"game", 0, std::nullopt}};
     for (const auto& asset : decoded_project.value_if()->assets()) {
         const auto package_path = runtime_package_entry_path(asset.path);
+        if (asset.kind == compiled::AssetKind::Video &&
+            (!export_paths || !export_paths->contains(package_path)))
+            continue;
         entries.push_back(Json::object({{"path", package_path}, {"size", 0}}));
         files.push_back({package_path, 0, std::nullopt});
     }
@@ -426,6 +432,11 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
         if (video.alpha_webp)
             add_prepared_media(video.alpha_webp->path);
     }
+
+    if (export_paths)
+        for (const auto& path : *export_paths)
+            if (path.starts_with("assets/.prepared-media/"))
+                add_prepared_media(path);
 
     Json manifest = Json::object({
         {"format", "noveltea.runtime-package"},
@@ -849,27 +860,30 @@ Result<void, Diagnostics> certify_compiled_export(const Json& project,
             return Result<void, Diagnostics>::failure(std::move(decoded).error());
         prepared_media = std::move(decoded).value();
     }
+    std::set<std::string> export_paths;
+    for (const auto& entry : options.file_entries)
+        export_paths.insert(entry.package_path);
     for (const auto& video : prepared_media.videos) {
         const auto& path = video.browser_video.path;
-        if (std::none_of(options.file_entries.begin(), options.file_entries.end(),
-                         [&](const auto& entry) { return entry.package_path == path; }))
+        if (!export_paths.contains(path))
             return Result<void, Diagnostics>::failure(
                 {{.code = "export.missing_prepared_media",
                   .message = "Prepared video file is absent from export inventory.",
                   .source_path = path}});
         if (video.alpha_webp) {
             const auto& alpha_path = video.alpha_webp->path;
-            if (std::none_of(options.file_entries.begin(), options.file_entries.end(),
-                             [&](const auto& entry) { return entry.package_path == alpha_path; }))
+            if (!export_paths.contains(alpha_path))
                 return Result<void, Diagnostics>::failure(
                     {{.code = "export.missing_prepared_media",
                       .message = "Prepared video alpha file is absent from export inventory.",
                       .source_path = alpha_path}});
         }
     }
-    auto input =
-        make_headless_running_game_input(project, std::move(shader_material_metadata), "en",
-                                         options.shader_variants, std::move(prepared_media));
+    for (const auto& entry : options.text_entries)
+        export_paths.insert(entry.package_path);
+    auto input = make_headless_running_game_input(
+        project, std::move(shader_material_metadata), {}, options.shader_variants,
+        std::move(prepared_media), &export_paths);
     if (!input)
         return Result<void, Diagnostics>::failure(std::move(input).error());
     auto runtime = load_headless_running_game(std::move(*input.value_if()), scripts, presentation,

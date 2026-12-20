@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
         new_video_entry = json.loads(archive.read("assets/.prepared-media/manifest.json"))["videos"][0]
         assert new_video_entry["contentHash"] != old_video_entry["contentHash"]
         assert archive.read(new_video_entry["browserVideo"]["path"]) != old_video
-        assert archive.read("assets/video/opaque-colors.mp4") == video.read_bytes()
+        assert "assets/video/opaque-colors.mp4" not in archive.namelist()
 
     def corrupt_prepared_media():
         cache_root = package_cold_project / ".noveltea/cache/runtime"

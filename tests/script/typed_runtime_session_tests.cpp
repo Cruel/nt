@@ -7449,11 +7449,11 @@ TEST_CASE("runtime finite video motion uses prepared media endpoint instead of s
                 R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})")
                 .value();
     };
-    const auto media_duration =
-        [](const core::AnimationId& animation,
-           const core::AnimationMotionId& motion) -> std::optional<std::uint64_t> {
+    const auto media_duration = [](const core::AnimationId& animation,
+                                   const core::AnimationMotionId& motion,
+                                   std::string_view locale) -> std::optional<std::uint64_t> {
         if (animation.text() == "key-motion" && motion.text() == "idle")
-            return 167;
+            return locale == "es" ? 301 : 167;
         return std::nullopt;
     };
     Fixture fixture("comprehensive.json", {}, prepare_project, media_duration);
@@ -7468,6 +7468,9 @@ TEST_CASE("runtime finite video motion uses prepared media endpoint instead of s
                                         std::nullopt,
                                         false,
                                         true};
+    const bool translated = GENERATE(false, true);
+    if (translated)
+        REQUIRE(fixture.session->commit_locale("es").diagnostics.empty());
     const auto requested = fixture.session->gateway().request_motion(motion);
     const std::string request_error = requested ? "" : requested.error().front().message;
     INFO(request_error);
@@ -7479,7 +7482,7 @@ TEST_CASE("runtime finite video motion uses prepared media endpoint instead of s
     const auto* operation = std::get_if<core::PlayMotionOperation>(
         &fixture.presentation.presentation_operations.back());
     REQUIRE(operation);
-    CHECK(operation->common.duration == std::chrono::milliseconds{117});
+    CHECK(operation->common.duration == std::chrono::milliseconds{translated ? 251 : 117});
     CHECK(operation->motion == motion.motion);
 
     Fixture unavailable("comprehensive.json", {}, prepare_project);
@@ -7531,6 +7534,8 @@ TEST_CASE("rejected host publication of an awaited Lua motion cancels the suspen
             noveltea::core::json_access::parse(
                 R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})")
                 .value();
+        // Cancellation advances to closing. Keep its background to one Visual attachment.
+        document["definitions"]["scenes"][0]["stage"]["background"]["color"] = nullptr;
         auto& opening = document["definitions"]["scenes"][1];
         opening["stage"] = jsoncons::json::object(
             {{"kind", "staged-room"},
@@ -7551,9 +7556,9 @@ TEST_CASE("rejected host publication of an awaited Lua motion cancels the suspen
                    "Game.set_prop('count', 99)"}}),
              set_global_property_instruction("after-motion", "count", 42)}));
     };
-    const auto media_duration =
-        [](const core::AnimationId& animation,
-           const core::AnimationMotionId& motion) -> std::optional<std::uint64_t> {
+    const auto media_duration = [](const core::AnimationId& animation,
+                                   const core::AnimationMotionId& motion,
+                                   std::string_view) -> std::optional<std::uint64_t> {
         if (animation.text() == "key-motion" && motion.text() == "idle")
             return 167;
         return std::nullopt;
@@ -7582,6 +7587,8 @@ TEST_CASE("rejected host publication of an awaited Lua motion cancels the suspen
 
     auto resumed = fixture.session->dispatch(
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
+    for (const auto& diagnostic : resumed.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
     REQUIRE(resumed.diagnostics.empty());
     CHECK(
         fixture.session->gateway().global_property(make_id<core::PropertyIdTag>("count")).value() ==

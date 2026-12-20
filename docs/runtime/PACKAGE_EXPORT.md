@@ -123,7 +123,19 @@ entry inventory and rejects any required-seekable path that is missing or ZIP-co
 paths such as `assets/audio/theme.wav`, FLAC, and M4A remain directly seekable when runtime semantics
 select streaming.
 
-Opaque-video runtime-artifact preparation preserves the creator Video Asset and generates private
+For Animation video, export resolves every motion against the selected locales, including inherited
+variants and source fallback. A translated-only selection can omit the base picture. Multiple locales
+using the same physical Asset share its catalog entry. The authoring Project keeps the originals,
+and warm exports verify their revisions separately from the package inventory. Play and package
+loading reject missing or unselected representations, orphan picture or mask files, and original
+video payloads. Run `node scripts/check-localized-video-package.mjs` with the built CLI, pinned
+FFmpeg and Feature Lab models to decode the localized archive fixtures. The #879 check produced
+a red source (90 samples, 3000 ms) for missing Japanese mappings and a cyan picture with a
+transparent left half (45 samples, 1500 ms) for French and inherited Canadian French. Each WebM
+had one video stream and no audio. The single-locale exports contained only the selected picture
+and its mask when applicable.
+
+Video preparation generates private
 semantic frame metadata and opaque VP9/WebM through the pinned authoring FFmpeg. Embedded audio is
 omitted and yields an authoring warning because generic Animation is visual-only. Native players use
 libwebm plus persistent hardware-preferred/libvpx fallback decoding of that same prepared WebM;

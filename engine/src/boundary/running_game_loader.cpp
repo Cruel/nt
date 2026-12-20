@@ -447,7 +447,8 @@ make_loose_project_load_input(core::CompiledProject project,
         files.push_back({std::move(package_path), 0, std::nullopt});
     };
     for (const auto& asset : project.assets())
-        add_file(loose_runtime_package_path(asset.path));
+        if (asset.kind != core::compiled::AssetKind::Video)
+            add_file(loose_runtime_package_path(asset.path));
     for (const auto& locale : project.localization().locales) {
         if (locale.catalog_path)
             add_file(loose_runtime_package_path(*locale.catalog_path));

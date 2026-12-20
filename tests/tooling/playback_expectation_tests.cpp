@@ -1476,8 +1476,7 @@ TEST_CASE("package export certifies prepared video through the normal media inve
                {"browserVideo",
                 jsoncons::json::object({{"path", browser}, {"width", 96}, {"height", 64}})}})})}});
     jsoncons::json files = jsoncons::json::array();
-    for (const auto& path :
-         {std::string{"scripts/bootstrap.lua"}, std::string{"assets/video/source.mov"}, browser})
+    for (const auto& path : {std::string{"scripts/bootstrap.lua"}, browser})
         files.push_back(
             jsoncons::json::object({{"source", (root.root() / "scripts/bootstrap.lua").string()},
                                     {"packagePath", path},
@@ -1509,8 +1508,16 @@ TEST_CASE("package export certifies prepared video through the normal media inve
     auto result = noveltea::tooling::export_package(noveltea::core::json_access::dump(request));
     INFO(result.response_json);
     CHECK(result.exit_code == 0);
+    auto leaked = request;
+    auto original = files.at(0);
+    original["packagePath"] = "assets/video/source.mov";
+    leaked["options"]["fileEntries"].push_back(original);
+    result = noveltea::tooling::export_package(noveltea::core::json_access::dump(leaked));
+    CHECK(result.exit_code != 0);
+    CHECK(result.response_json.find("runtime_package.unexpected_video_source") !=
+          std::string::npos);
     request["options"]["fileEntries"].erase(
-        request["options"]["fileEntries"].array_range().begin() + 2);
+        request["options"]["fileEntries"].array_range().begin() + 1);
     result = noveltea::tooling::export_package(noveltea::core::json_access::dump(request));
     CHECK(result.exit_code != 0);
     CHECK(result.response_json.find("export.missing_prepared_media") != std::string::npos);

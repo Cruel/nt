@@ -28,7 +28,7 @@ class RuntimeExecutor;
 class RuntimeSession final : private RuntimeCommandGatewayServices {
 public:
     using MotionDurationLookup = std::function<std::optional<std::uint64_t>(
-        const core::AnimationId&, const core::AnimationMotionId&)>;
+        const core::AnimationId&, const core::AnimationMotionId&, std::string_view)>;
     // RuntimeSession is confined to the thread that constructs it. Platform/backend work returns
     // through later typed inputs; callbacks must never mutate the session directly.
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>

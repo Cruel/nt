@@ -1287,6 +1287,15 @@ InFlightRegistry& in_flight_registry()
             throw VideoError("Video source changed while preparing media.",
                              MediaFailureKind::SourceDrift);
     };
+    // Warm exports must recheck the original even though it is absent from the ZIP.
+    if (artifact.contains("compiledProject")) {
+        if (!artifact.contains("videoInputs"))
+            artifact["videoInputs"] = Json::array();
+        artifact["videoInputs"].push_back(
+            Json::object({{"assetId", asset_id},
+                          {"source", runtime_path_to_utf8(input)},
+                          {"expectedSha256", "sha256:" + digest(source)}}));
+    }
     // Physical cache identity depends only on verified source bytes and the
     // picture-preparation recipe; motion trims, sampling policies, and logical
     // canvases are mapped at runtime without re-encoding.
@@ -1547,7 +1556,21 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     const auto& assets = project.contains("assets") ? project.at("assets") : Json(Json::object());
     const auto animations =
         project.contains("animations") ? project.at("animations") : Json(Json::object());
-    std::set<std::string> base_video_ids;
+    // Export projects have already flattened inheritance and source fallback for
+    // each selected locale. Focused preview instead pins one source per logical ID.
+    std::map<std::string, std::set<std::string>> realizations;
+    if (artifact.contains("compiledProject")) {
+        for (const auto& asset :
+             artifact.at("compiledProject").at("resources").at("assets").array_range()) {
+            if (asset.at("kind") != "video" || !asset.contains("localized"))
+                continue;
+            const auto logical = asset.at("id").as<std::string>();
+            for (const auto& mapping : asset.at("localized").array_range())
+                realizations[logical].insert(mapping.at("state") == "source"
+                                                 ? logical
+                                                 : mapping.at("asset").at("id").as<std::string>());
+        }
+    }
     for (const auto& [id, record] : animations.object_range()) {
         const auto& data = record.at("data");
         for (const auto& motion : data.at("motions").array_range()) {
@@ -1575,39 +1598,17 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                     throw VideoError("Video motion uses an unsupported frame sampling mode.",
                                      MediaFailureKind::InvalidContent);
             }
-            base_video_ids.insert(asset_id);
-            auto& demand = required_videos[asset_id];
-            demand.source_path = asset.at("source").at("path").as<std::string>();
-            demand.references.push_back({id, motion.at("id").as<std::string>()});
-        }
-    }
-    if (project.contains("localization") && project.at("localization").is_object() &&
-        project.at("localization").contains("assets") &&
-        project.at("localization").at("assets").is_object()) {
-        for (const auto& [locale, targets] :
-             project.at("localization").at("assets").object_range()) {
-            (void)locale;
-            if (!targets.is_object())
-                continue;
-            for (const auto& base_id : base_video_ids) {
-                if (!targets.contains(base_id))
-                    continue;
-                const auto& target = targets.at(base_id);
-                if (!target.is_object() || target.contains("useSource") ||
-                    !target.contains("asset") || !target.at("asset").is_object() ||
-                    !target.at("asset").contains("$ref"))
-                    continue;
-                const auto variant_id = target.at("asset").at("$ref").at("id").as<std::string>();
-                if (!assets.contains(variant_id))
-                    continue;
-                const auto& variant = assets.at(variant_id).at("data");
-                if (json_access::value_or(variant, "kind", std::string{}) != "video")
-                    continue;
-                const auto variant_path = variant.at("source").at("path").as<std::string>();
-                if (!revisions.contains(variant_path))
-                    continue;
-                auto& demand = required_videos[variant_id];
-                demand.source_path = variant_path;
+            auto& targets = realizations[asset_id];
+            if (targets.empty())
+                targets.insert(asset_id);
+            for (const auto& target : targets) {
+                if (!assets.contains(target) || assets.at(target).at("data").at("kind") != "video")
+                    throw VideoError("Missing required Video Asset '" + target + "'.",
+                                     MediaFailureKind::InvalidContent);
+                auto& demand = required_videos[target];
+                demand.source_path =
+                    assets.at(target).at("data").at("source").at("path").as<std::string>();
+                demand.references.push_back({id, motion.at("id").as<std::string>()});
             }
         }
     }

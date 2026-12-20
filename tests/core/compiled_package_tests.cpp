@@ -109,7 +109,8 @@ jsoncons::json package_manifest_for(const CompiledProject& project, bool with_ma
     jsoncons::json entries =
         jsoncons::json::array({jsoncons::json::object({{"path", "game"}, {"size", 10}})});
     for (const auto& asset : project.assets())
-        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 10}}));
+        if (asset.kind != compiled::AssetKind::Video)
+            entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 10}}));
     if (with_materials) {
         entries.push_back(
             jsoncons::json::object({{"path", "shader-materials.json"}, {"size", 10}}));
@@ -471,6 +472,17 @@ TEST_CASE("private prepared media decodes strictly and assembles independently o
     REQUIRE_FALSE(missing.has_value());
     CHECK(has_code(missing.error(), "runtime_package.missing_prepared_video"));
 
+    auto leaked = manifest_json;
+    leaked["entries"].push_back(
+        jsoncons::json::object({{"path", "assets/video/source.mov"}, {"size", 10}}));
+    auto leaked_manifest = decode_runtime_package_manifest(leaked);
+    REQUIRE(leaked_manifest);
+    auto rejected_source =
+        assemble_compiled_package(project, leaked_manifest.value(), std::nullopt,
+                                  inventory_for(leaked_manifest.value()), prepared);
+    REQUIRE_FALSE(rejected_source);
+    CHECK(has_code(rejected_source.error(), "runtime_package.unexpected_video_source"));
+
     auto out_of_bounds = prepared;
     out_of_bounds.videos.front().browser_video.width = 9000;
     auto invalid = assemble_compiled_package(project, manifest.value(), std::nullopt, inventory,
@@ -496,6 +508,11 @@ TEST_CASE("private prepared media decodes strictly and assembles independently o
         jsoncons::json::object({{"path", alpha_path}, {"size", 14}}));
     auto alpha_manifest = decode_runtime_package_manifest(alpha_manifest_json);
     REQUIRE(alpha_manifest.has_value());
+    auto orphan = assemble_compiled_package(project, alpha_manifest.value(), std::nullopt,
+                                            inventory_for(alpha_manifest.value()), prepared);
+    REQUIRE_FALSE(orphan);
+    CHECK(has_code(orphan.error(), "runtime_package.unexpected_media_file"));
+
     auto mismatched_alpha = with_alpha.value();
     mismatched_alpha.videos.front().alpha_webp->width = 320;
     invalid = assemble_compiled_package(project, alpha_manifest.value(), std::nullopt,

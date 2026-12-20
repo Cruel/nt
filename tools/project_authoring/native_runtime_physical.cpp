@@ -558,12 +558,10 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
                                    : Json(Json::array());
     for (const auto& notice : notices_array.array_range())
         add(notice);
-    for (const auto& entry : artifact.at("fileEntries").array_range()) {
-        if (entry.at("kind") == "script-source" || entry.at("kind") == "shader-source")
-            continue;
+    const auto add_asset_notices = [&](const Json& entry) {
         const auto id = entry.at("assetId").as<std::string>();
         if (!project.at("assets").contains(id))
-            continue;
+            return;
         const auto& asset = project.at("assets").at(id).at("data");
         const Json attachments =
             asset.contains("attachments") ? asset.at("attachments") : Json(Json::array());
@@ -571,7 +569,13 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
             if (json_access::value_or(attachment, "purpose", std::string("")) ==
                 "distribution-notice")
                 add(attachment);
-    }
+    };
+    for (const auto& entry : artifact.at("fileEntries").array_range())
+        if (entry.at("kind") != "script-source" && entry.at("kind") != "shader-source")
+            add_asset_notices(entry);
+    if (artifact.contains("videoInputs"))
+        for (const auto& entry : artifact.at("videoInputs").array_range())
+            add_asset_notices(entry);
     if (notices.size() > 512)
         throw PreparationError("runtime-package.distribution-notice.invalid",
                                "/settings/distributionNotices",
@@ -1088,10 +1092,6 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                                                                  : 256ull * 1024 * 1024,
                                      working);
             }
-        timer.next(RuntimePreparationMetric::runtimePhysicalNoticesMicros);
-        prepare_notices(artifact, admitted.at("project"), revisions, root);
-        if (stopped())
-            return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalShadersMicros);
         prepare_shaders(artifact, admitted, root, cancelled, working);
         if (stopped())
@@ -1110,6 +1110,10 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         prepare_native_runtime_media(artifact, admitted.at("project"), revisions, root, cancelled,
                                      media_cache_root, media_read_cache_root, {}, std::nullopt,
                                      &media_leases, working ? resolve_working_video_height() : 0);
+        if (stopped())
+            return cancelled_result();
+        timer.next(RuntimePreparationMetric::runtimePhysicalNoticesMicros);
+        prepare_notices(artifact, admitted.at("project"), revisions, root);
         if (stopped())
             return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalFileProofMicros);

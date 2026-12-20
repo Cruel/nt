@@ -355,7 +355,6 @@ TEST_CASE("loose compiled Project admits prepared video motions for Play")
     });
     auto source = std::make_shared<assets::MemoryAssetSource>();
     source->add("project:/game", json_bytes(gameplay));
-    source->add("project:/assets/video/source.mov", bytes("original"));
     source->add(std::string("project:/") + media_path, bytes("prepared"));
     assets::AssetManager manager;
     manager.mount("project", source);

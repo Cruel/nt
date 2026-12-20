@@ -332,8 +332,8 @@ RunningGame::~RunningGame() = default;
 
 RuntimeSession::MotionDurationLookup RunningGame::motion_duration_lookup() const
 {
-    return [this](const core::AnimationId& animation_id,
-                  const core::AnimationMotionId& motion_id) -> std::optional<std::uint64_t> {
+    return [this](const core::AnimationId& animation_id, const core::AnimationMotionId& motion_id,
+                  std::string_view locale) -> std::optional<std::uint64_t> {
         const auto* animation = m_package.project().find_animation(animation_id);
         if (!animation)
             return std::nullopt;
@@ -342,8 +342,7 @@ RuntimeSession::MotionDurationLookup RunningGame::motion_duration_lookup() const
         if (motion == animation->motions.end() ||
             motion->kind != core::compiled::AnimationMotionKind::Video || !motion->video)
             return std::nullopt;
-        const auto* resolved_asset =
-            m_package.project().resolve_asset(*motion->video, m_runtime_locale);
+        const auto* resolved_asset = m_package.project().resolve_asset(*motion->video, locale);
         const core::AssetId& video_asset = resolved_asset ? resolved_asset->id : *motion->video;
         const auto* prepared = m_package.prepared_media().find_video(video_asset);
         if (!prepared)

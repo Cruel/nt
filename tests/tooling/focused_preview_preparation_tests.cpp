@@ -726,18 +726,16 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
         {{"data",
           jsoncons::json::object(
               {{"kind", "video"}, {"source", jsoncons::json::object({{"path", alpha_rel}})}})}});
-    localized_project["localization"] = jsoncons::json::object(
-        {{"assets",
-          jsoncons::json::object(
-              {{"fr", jsoncons::json::object(
-                          {{"opaque-colors",
-                            jsoncons::json::object(
-                                {{"asset",
-                                  jsoncons::json::object(
-                                      {{"$ref", jsoncons::json::object(
-                                                    {{"id", "localized-variant"}})}})}})}})}})}});
     reset_counts();
     auto loc_artifact = make_empty_media_artifact();
+    loc_artifact["compiledProject"] = core::json_access::parse(R"({
+        "resources":{"assets":[{"id":"opaque-colors","kind":"video","localized":[
+            {"locale":"en","state":"source"},
+            {"locale":"fr","state":"variant","asset":{"kind":"asset","id":"localized-variant"}},
+            {"locale":"fr-CA","state":"variant","asset":{"kind":"asset","id":"localized-variant"}}
+        ]}]}
+    })")
+                                          .value();
     cli::prepare_native_runtime_media(loc_artifact, localized_project, loc_revisions, project_root,
                                       {});
     require(parse_ffmpeg_counts(log_path).video_encodes == 0,
@@ -748,6 +746,16 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     require(loc_manifest.at("videos").at(0).at("contentHash") !=
                 loc_manifest.at("videos").at(1).at("contentHash"),
             "Visibly different locale variants must map to distinct prepared content hashes.");
+    auto incomplete = make_empty_media_artifact();
+    incomplete["compiledProject"] = loc_artifact.at("compiledProject");
+    bool missing_variant = false;
+    try {
+        cli::prepare_native_runtime_media(incomplete, localized_project, changed_revisions,
+                                          project_root, {});
+    } catch (const cli::MediaPreparationError& error) {
+        missing_variant = error.kind == cli::MediaFailureKind::InvalidContent;
+    }
+    require(missing_variant, "A selected translation without a pinned source must block export.");
     std::cout << "Shared verified video encode certification passed.\n";
 }
 

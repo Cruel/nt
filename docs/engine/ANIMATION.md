@@ -88,8 +88,9 @@ samples the texture through the existing raster quad/Engine2D Material path. Sou
 do not change occurrence placement.
 
 For a video motion, runtime-artifact preparation invokes the pinned private FFmpeg tool while keeping
-the creator Video Asset intact. Delivery preparation encodes each referenced Video Asset (and admitted
-localized variant) once at display-oriented source dimensions over its full source timeline,
+the creator Video Asset intact. The active locale selects the physical Video Asset for prefetch,
+rendering, mask sampling and the endpoint of a finite motion. An omitted locale uses the package
+default. [Export](../runtime/PACKAGE_EXPORT.md) prepares each selected picture once at display-oriented source dimensions over its full source timeline,
 emitting a muted VP9/WebM stream (plus an optional decoupled lossless animated WebP alpha sidecar
 under its own `alphaContentHash`) with private prepared-media metadata in `videos[]`. Native and
 Web players consume that encoded stream and map logical `sourceRange`, `frameSampling`, and
@@ -186,7 +187,7 @@ supports VP9, and Web's certified baseline is VP9; neither currently has a produ
 so export selects only VP9 rather than packaging an unusable alternative. The editor probes the
 admitted source's presentation timestamps, including VFR gaps, and confirms Target FPS only when
 nearest-timestamp mapping duplicates samples. Range clipping retains the sample covering the
-range start and shifts subsequent timestamps to that boundary inside FFmpeg's filtergraph;
+range start and maps subsequent timestamps relative to that boundary at runtime;
 packaged WebM decoding is re-checked for authoritative timestamps and a zero-origin first frame.
 Retain % can keep only the first frame for very short clips, holding it to the full source endpoint.
 The pinned FFmpeg r3 build provides `zscale` and `tonemap` for tagged BT.2020

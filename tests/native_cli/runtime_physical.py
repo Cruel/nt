@@ -45,6 +45,7 @@ def main():
         media_path = video["browserVideo"]["path"]
         assert any(entry["packagePath"] == media_path and Path(entry["source"]).is_file()
                    for entry in artifact["fileEntries"])
+    assert all(entry["kind"] != "video" for entry in artifact["fileEntries"])
     video_source = (root / "assets/video/opaque-colors.mp4").read_bytes()
     key_data = {"representationVersion": 6, "toolRelease": "ffmpeg-r3"}
     canonical_hash = hashlib.sha256(video_source + b"\0" + json.dumps(
@@ -75,6 +76,7 @@ def main():
         assert result.get("ok") and result.get("success"), result
         with ZipFile(package) as archive:
             paths = set(archive.namelist())
+            assert "assets/video/opaque-colors.mp4" not in paths
             assert "game" in paths and "licenses/index.json" in paths
             assert "assets/.prepared-media/manifest.json" in paths
             assert json.loads(archive.read("game")) == artifact["compiledProject"]
@@ -117,15 +119,15 @@ def main():
                    for item in alpha["diagnostics"]), alpha["diagnostics"]
         alpha_manifest = next(item for item in alpha["packageOptions"]["textEntries"]
                               if item["packagePath"] == "assets/.prepared-media/manifest.json")
-        alpha_motion = json.loads(alpha_manifest["text"])["motions"][0]
-        alpha_path = alpha_motion["alphaWebp"]["path"]
+        alpha_video = json.loads(alpha_manifest["text"])["videos"][0]
+        alpha_path = alpha_video["alphaWebp"]["path"]
         assert alpha_path.endswith("/alpha.webp")
         alpha_entry = next(item for item in alpha["fileEntries"]
                            if item["packagePath"] == alpha_path)
         alpha_bytes = Path(alpha_entry["source"]).read_bytes()
         assert alpha_bytes[:4] == b"RIFF" and alpha_bytes[8:12] == b"WEBP"
         assert b"ANMF" in alpha_bytes or b"VP8L" in alpha_bytes
-        assert sum(item["durationMs"] for item in alpha_motion["frames"]) == 2000
+        assert sum(item["durationMs"] for item in alpha_video["samples"]) == 3000
 
     pure = invoke(["--assemble-admitted-stdin"], {
         "project": admitted["project"],

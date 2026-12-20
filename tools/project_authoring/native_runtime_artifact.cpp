@@ -671,6 +671,11 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             if (asset.is_string())
                 referenced.insert(asset.as<std::string>());
         const auto& compiled = *decoded.value_if();
+        // A motion may be selected dynamically even when it is not the default.
+        for (const auto& animation : compiled.animations())
+            for (const auto& motion : animation.motions)
+                if (motion.video)
+                    referenced.insert(motion.video->text());
         const auto authored_icons = compiled.active_text_icon_assets();
         if (const auto* graph = compiled.feature_contract()) {
             const auto append_resources = [&](const core::FeatureClosure& closure) {
@@ -965,6 +970,9 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             if (path.empty())
                 continue;
             const auto kind = string(data, "kind");
+            // Source Videos are preparation inputs. Only the silent picture and mask ship.
+            if (kind == "video")
+                continue;
             const auto storage = kind == "audio" ? "stored" : "auto";
             const auto package_path = string(asset, "path");
             append_entry(entries, files, physical_source_path(project_root, path), package_path,

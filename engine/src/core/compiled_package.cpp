@@ -430,7 +430,12 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                 "Gameplay asset path is unsafe or outside the runtime package layout for asset '" +
                     asset.id.text() + "'.",
                 "/resources/assets");
-        else {
+        else if (asset.kind == compiled::AssetKind::Video) {
+            if (declared.contains(path))
+                add_assembly_error(diagnostics, "runtime_package.unexpected_video_source",
+                                   "Source Video must not be distributed: " + path,
+                                   "/resources/assets");
+        } else {
             // Runtime localization may omit the authored base bytes only when every selectable
             // packaged locale resolves this logical Asset to a different physical realization.
             const bool source_path_required =
@@ -466,10 +471,34 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
                });
     };
+    std::unordered_set<AssetId> required_videos;
+    for (const auto& animation : project.animations()) {
+        for (const auto& motion : animation.motions) {
+            if (!motion.video)
+                continue;
+            bool selected = false;
+            for (const auto& locale : project.localization().locales) {
+                if (!locale.supported)
+                    continue;
+                selected = true;
+                const auto* resolved = project.resolve_asset(*motion.video, locale.locale);
+                required_videos.insert(resolved ? resolved->id : *motion.video);
+            }
+            if (!selected)
+                required_videos.insert(*motion.video);
+        }
+    }
+    std::unordered_set<std::string> media_paths;
     std::unordered_set<AssetId> prepared_video_assets;
     for (std::size_t index = 0; index < prepared_media.videos.size(); ++index) {
         const auto& prepared = prepared_media.videos[index];
         const auto pointer = "/prepared_media/videos/" + std::to_string(index);
+        if (!required_videos.contains(prepared.asset))
+            add_assembly_error(diagnostics, "runtime_package.unexpected_prepared_video",
+                               "Unselected Video Asset: " + prepared.asset.text(), pointer);
+        media_paths.insert(prepared.browser_video.path);
+        if (prepared.alpha_webp)
+            media_paths.insert(prepared.alpha_webp->path);
         if (!prepared_video_assets.insert(prepared.asset).second)
             add_assembly_error(diagnostics, "runtime_package.duplicate_prepared_video",
                                "Prepared media contains a duplicate Video Asset entry.", pointer);
@@ -521,30 +550,18 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                                    pointer + "/samples/" + std::to_string(sample_index));
         }
     }
-    for (const auto& animation : project.animations()) {
-        for (const auto& motion : animation.motions) {
-            if (motion.kind != compiled::AnimationMotionKind::Video || !motion.video)
-                continue;
-            bool checked_any_locale = false;
-            for (const auto& locale : project.localization().locales) {
-                if (!locale.supported)
-                    continue;
-                checked_any_locale = true;
-                const auto* resolved = project.resolve_asset(*motion.video, locale.locale);
-                const AssetId& target_id = resolved ? resolved->id : *motion.video;
-                if (!prepared_video_assets.contains(target_id))
-                    add_assembly_error(diagnostics, "runtime_package.missing_prepared_video",
-                                       "Video Asset '" + target_id.text() +
-                                           "' has no prepared runtime representation.",
-                                       "/resources/animations");
-            }
-            if (!checked_any_locale && !prepared_video_assets.contains(*motion.video))
-                add_assembly_error(diagnostics, "runtime_package.missing_prepared_video",
-                                   "Video Asset '" + motion.video->text() +
-                                       "' has no prepared runtime representation.",
-                                   "/resources/animations");
-        }
-    }
+    for (const auto& id : required_videos)
+        if (!prepared_video_assets.contains(id))
+            add_assembly_error(diagnostics, "runtime_package.missing_prepared_video",
+                               "Video Asset '" + id.text() +
+                                   "' has no prepared runtime representation.",
+                               "/resources/animations");
+    for (const auto& entry : manifest.entries)
+        if (entry.path.starts_with("assets/.prepared-media/") &&
+            entry.path != "assets/.prepared-media/manifest.json" &&
+            !media_paths.contains(entry.path))
+            add_assembly_error(diagnostics, "runtime_package.unexpected_media_file",
+                               "Unreferenced prepared media: " + entry.path, "/entries");
 
     if (manifest.shader_materials.has_value() != shader_materials.has_value())
         add_assembly_error(diagnostics, "runtime_package.shader_manifest_mismatch",
