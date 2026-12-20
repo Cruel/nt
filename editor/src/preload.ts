@@ -320,6 +320,26 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.invoke(IPC_CHANNELS.COMPILE_SHADERS, projectSessionId, shaderProject, options),
   videoPreparationStatus: (session, asset, demand) =>
     ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_STATUS, session, asset, demand),
+  videoPreparationSnapshot: (session = null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_SNAPSHOT, session),
+  cancelVideoPreparation: (session, asset) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_CANCEL, session, asset),
+  resumeVideoPreparation: (session, asset) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_RESUME, session, asset),
+  retryVideoPreparation: (session, asset) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_RETRY, session, asset),
+  resumeCancelledVideoPreparations: (session, assetIds) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_RESUME_CANCELLED, session, assetIds),
+  setBackgroundProcessingPaused: (paused) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_SET_PAUSED, paused),
+  onVideoPreparationEvent: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      snapshot: import('./shared/background-processing').BackgroundProcessingSnapshot,
+    ) => callback(snapshot);
+    ipcRenderer.on(IPC_CHANNELS.VIDEO_PREPARATION_EVENT, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.VIDEO_PREPARATION_EVENT, listener);
+  },
   probeVideoTimeline: (projectSessionId: string, request) =>
     ipcRenderer.invoke(IPC_CHANNELS.PROBE_VIDEO_TIMELINE, projectSessionId, request),
   loadUserExportConfig: () => ipcRenderer.invoke(IPC_CHANNELS.LOAD_USER_EXPORT_CONFIG),

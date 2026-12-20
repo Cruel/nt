@@ -1447,7 +1447,8 @@
       "previewEvents": "No Console entries yet.",
       "previewTrace": "No Trace entries yet.",
       "problems": "No validation diagnostics.",
-      "tooling": "No internal tooling calls yet."
+      "tooling": "No internal tooling calls yet.",
+      "backgroundTasks": "No background video preparation tasks."
     },
     "labels": {
       "commandHistory": "Command History",
@@ -1462,7 +1463,8 @@
       "shaderCompile": "Shader Compile",
       "testPlayback": "Test Playback",
       "terminal": "Terminal",
-      "tooling": "Tooling"
+      "tooling": "Tooling",
+      "backgroundTasks": "Background Tasks"
     },
     "console": {
       "severityLabel": "Console severity",
@@ -2106,72 +2108,127 @@
   "commandPalette": {
     "actions": {
       "togglePreview": {
-        "search": ["toggle preview", "show preview", "hide preview"],
+        "search": [
+          "toggle preview",
+          "show preview",
+          "hide preview"
+        ],
         "subtitle": "Show or hide the active editor preview",
         "title": "View: Toggle Preview"
       },
       "saveAll": {
         "title": "Save All",
         "subtitle": "Save every valid dirty project item",
-        "search": ["save all", "commit all", "project"]
+        "search": [
+          "save all",
+          "commit all",
+          "project"
+        ]
       },
       "assets": {
-        "search": ["assets", "asset browser", "images audio fonts"],
+        "search": [
+          "assets",
+          "asset browser",
+          "images audio fonts"
+        ],
         "subtitle": "Open asset browser",
         "title": "Assets"
       },
       "newProject": {
-        "search": ["new project", "create project", "create noveltea project"],
+        "search": [
+          "new project",
+          "create project",
+          "create noveltea project"
+        ],
         "subtitle": "Create a new NovelTea project",
         "title": "New Project"
       },
       "openProject": {
-        "search": ["open project", "open existing project", "browse projects"],
+        "search": [
+          "open project",
+          "open existing project",
+          "browse projects"
+        ],
         "subtitle": "Open an existing project",
         "title": "Open Project"
       },
       "comfyUiWorkflows": {
-        "search": ["comfyui workflows", "workflow manager", "manage comfyui workflows"],
+        "search": [
+          "comfyui workflows",
+          "workflow manager",
+          "manage comfyui workflows"
+        ],
         "subtitle": "Manage ComfyUI workflows",
         "title": "Manage ComfyUI Workflows"
       },
       "settings": {
-        "search": ["settings", "preferences", "editor settings"],
+        "search": [
+          "settings",
+          "preferences",
+          "editor settings"
+        ],
         "subtitle": "Open editor settings",
         "title": "Settings"
       },
       "keyboardShortcuts": {
-        "search": ["hotkeys", "keybindings", "rebind"],
+        "search": [
+          "hotkeys",
+          "keybindings",
+          "rebind"
+        ],
         "subtitle": "Customize keybindings",
         "title": "Keyboard Shortcuts"
       },
       "resetSettings": {
-        "search": ["reset settings", "restore defaults", "reset preferences"],
+        "search": [
+          "reset settings",
+          "restore defaults",
+          "reset preferences"
+        ],
         "subtitle": "Restore every editor setting after confirmation",
         "title": "Reset All Settings"
       },
       "projectSettings": {
-        "search": ["settings", "project settings", "preferences"],
+        "search": [
+          "settings",
+          "project settings",
+          "preferences"
+        ],
         "subtitle": "Open project settings",
         "title": "Project Settings"
       },
       "tests": {
-        "search": ["tests", "playback tests", "smoke tests"],
+        "search": [
+          "tests",
+          "playback tests",
+          "smoke tests"
+        ],
         "subtitle": "Open playback tests",
         "title": "Tests"
       },
       "variables": {
-        "search": ["variables", "state flags"],
+        "search": [
+          "variables",
+          "state flags"
+        ],
         "subtitle": "Open variables editor",
         "title": "Variables"
       },
       "typography": {
-        "search": ["typography", "fonts", "text styles"],
+        "search": [
+          "typography",
+          "fonts",
+          "text styles"
+        ],
         "subtitle": "Open Typography editor",
         "title": "Typography"
       },
       "traits": {
-        "search": ["traits", "reusable properties", "property contracts"],
+        "search": [
+          "traits",
+          "reusable properties",
+          "property contracts"
+        ],
         "subtitle": "Open Traits editor",
         "title": "Traits"
       }
@@ -3252,7 +3309,58 @@
     "idle": "Idle",
     "queued": "Queued",
     "preparing": "Preparing",
+    "paused": "Paused",
     "ready": "Ready",
+    "cancelled": "Preparation Cancelled",
     "failed": "Failed"
+  },
+  "backgroundTasks": {
+    "pauseProcessing": "Pause Background Processing",
+    "resumeProcessing": "Resume Background Processing",
+    "pausedBadge": "Paused",
+    "resourcePreset": "Background resource preset",
+    "presets": {
+      "low": "Low",
+      "balanced": "Balanced",
+      "maximum": "Maximum"
+    },
+    "summaryActive": "{{active}} running, {{queued}} queued",
+    "summaryIdle": "No active video preparation",
+    "operations": {
+      "prepare-import": "Import preparation",
+      "prepare-preview": "Preview preparation",
+      "prepare-export": "Export preparation"
+    },
+    "phases": {
+      "queued": "Queued",
+      "probing": "Probing",
+      "encoding": "Encoding",
+      "encoding-alpha": "Encoding alpha",
+      "verifying": "Verifying",
+      "finalizing": "Finalizing"
+    },
+    "failureKinds": {
+      "invalid-content": "Invalid media",
+      "source-drift": "Source changed",
+      "cancelled": "Cancelled",
+      "timeout": "Timed out",
+      "diagnostic-overflow": "Diagnostic limit exceeded",
+      "output-size-limit": "Output size limit exceeded",
+      "infrastructure": "Preparation error"
+    },
+    "cancel": "Cancel",
+    "resume": "Resume",
+    "retry": "Retry",
+    "replaceSource": "Replace Source",
+    "statusBarActive": "Video prep {{active}} active, {{queued}} queued ({{progress}})",
+    "statusBarPaused": "Video prep paused ({{queued}} queued)",
+    "statusBarFailed": "Video prep failed ({{count}})",
+    "statusBarCancelled": "Video prep cancelled ({{count}})",
+    "playCancelledDialog": {
+      "title": "Cancelled video preparation",
+      "description": "{{count}} video preparation job(s) were deliberately cancelled. Resume them before starting Play?",
+      "resumeAndPlay": "Resume & Play",
+      "playWithoutResuming": "Play Without Resuming"
+    }
   }
 }

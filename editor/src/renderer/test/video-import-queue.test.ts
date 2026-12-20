@@ -1,5 +1,13 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, it, vi } from 'vite-plus/test';
-import { VideoImportQueue } from '../../main/services/video-import-queue';
+import {
+  VideoImportQueue,
+  VideoPreparationEncodeError,
+  type VideoPreparationEncodeContext,
+  type VideoPreparationJob,
+} from '../../main/services/video-import-queue';
 
 it('admits a batch without waiting and lets one demanded clip overtake a held encode', async () => {
   const started: string[] = [];
@@ -10,7 +18,8 @@ it('admits a batch without waiting and lets one demanded clip overtake a held en
   const queue = new VideoImportQueue(async (job) => {
     started.push(job.sourcePath);
     if (job.sourcePath === 'a') await held;
-    if (job.sourcePath === 'bad') throw Error('output exceeds limit');
+    if (job.sourcePath === 'bad')
+      throw new VideoPreparationEncodeError('output exceeds limit', 'output-size-limit');
     return { sampleTimesMs: [0, 40], endpointMs: 80 };
   });
   const job = (sourcePath: string) => ({
@@ -18,6 +27,7 @@ it('admits a batch without waiting and lets one demanded clip overtake a held en
     session: 's',
     sourcePath,
     revision: sourcePath,
+    assetId: sourcePath,
   });
   for (const name of ['a', 'bad', 'urgent']) queue.request(job(name));
   expect(started).toEqual(['a']);
@@ -28,6 +38,7 @@ it('admits a batch without waiting and lets one demanded clip overtake a held en
   await vi.waitFor(() =>
     expect(queue.request(job('bad'))).toMatchObject({
       state: 'failed',
+      failureKind: 'output-size-limit',
       message: 'output exceeds limit',
     }),
   );
@@ -40,6 +51,7 @@ it('reports impossible dimensions without dispatching or losing the admitted thu
   const job = { projectRoot: '/project', session: 's', sourcePath: 'oversized', revision: 'hash' };
   expect(queue.request(job, false, { width: 8193, height: 90, thumbnail: 'still' })).toMatchObject({
     state: 'failed',
+    failureKind: 'invalid-content',
     thumbnail: 'still',
   });
   expect(encode).not.toHaveBeenCalled();
@@ -61,4 +73,198 @@ it('does not repopulate previously invalidated entries or accept an old revision
   await held;
   expect(queue.status(job).state).toBe('idle');
   expect(queue.timing({ ...job, revision: 'changed' })).toBeUndefined();
+});
+
+it('enforces Low, Balanced, and Maximum resource presets and global pause/resume', async () => {
+  const threadsSeen: number[] = [];
+  const started: string[] = [];
+  const gates = new Map<string, () => void>();
+  const queue = new VideoImportQueue(async (job, ctx: VideoPreparationEncodeContext) => {
+    started.push(job.sourcePath);
+    threadsSeen.push(ctx.threads);
+    await new Promise<void>((resolve) => {
+      gates.set(job.sourcePath, resolve);
+    });
+    return { sampleTimesMs: [0, 33], endpointMs: 66 };
+  });
+  const makeJob = (name: string): VideoPreparationJob => ({
+    projectRoot: '/project',
+    session: 's',
+    sourcePath: name,
+    revision: name,
+    assetId: name,
+  });
+
+  // Global pause prevents new jobs from starting.
+  queue.setPaused(true);
+  queue.request(makeJob('clip-1'));
+  queue.request(makeJob('clip-2'));
+  expect(started).toEqual([]);
+  expect(queue.snapshot('s')).toMatchObject({
+    paused: true,
+    activeCount: 0,
+    queuedCount: 2,
+  });
+
+  // Low preset runs 1 job with 1 thread even when a second clip is demanded.
+  queue.setPreferences({ resourcePreset: 'low', paused: false });
+  expect(started).toEqual(['clip-1']);
+  expect(threadsSeen).toEqual([1]);
+  queue.request(makeJob('clip-2'), true);
+  expect(started).toEqual(['clip-1']);
+
+  // Switching to Maximum allows 2 background encodes (4 total) with 4 threads.
+  queue.setPreferences({ resourcePreset: 'maximum', paused: false });
+  expect(started).toEqual(['clip-1', 'clip-2']);
+  expect(threadsSeen).toEqual([1, 4]);
+
+  gates.get('clip-1')?.();
+  gates.get('clip-2')?.();
+  await vi.waitFor(() => expect(queue.snapshot('s').readyCount).toBe(2));
+});
+
+it('cancels only the relevant consumer and stops underlying work when no consumer remains', async () => {
+  let aborted = false;
+  let release!: () => void;
+  const queue = new VideoImportQueue(async (_job, ctx) => {
+    ctx.signal.addEventListener('abort', () => {
+      aborted = true;
+    });
+    await new Promise<void>((resolve) => {
+      release = resolve;
+      ctx.signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    if (ctx.signal.aborted) {
+      throw new VideoPreparationEncodeError('Video preparation was cancelled.', 'cancelled');
+    }
+    return { sampleTimesMs: [0, 40], endpointMs: 80 };
+  });
+  const job: VideoPreparationJob = {
+    projectRoot: '/project',
+    session: 's',
+    sourcePath: 'assets/video/shared.mp4',
+    revision: 'rev-shared',
+    assetId: 'shared',
+  };
+
+  queue.request(job, false, undefined, 'stage-a');
+  queue.request(job, true, undefined, 'stage-b');
+  expect(queue.status(job).consumerCount).toBe(2);
+
+  // Cancelling only consumer A keeps the underlying encode running for consumer B.
+  const afterFirst = queue.cancelConsumer(job, 'stage-a');
+  expect(afterFirst.state).toBe('preparing');
+  expect(afterFirst.consumerCount).toBe(1);
+  expect(aborted).toBe(false);
+
+  // Cancelling consumer B stops the underlying encode and marks it cancelled.
+  const afterSecond = queue.cancelConsumer(job, 'stage-b');
+  expect(afterSecond.state).toBe('cancelled');
+  expect(aborted).toBe(true);
+  release();
+
+  // Subsequent passive or stage reopen requests do not auto-restart deliberately cancelled work.
+  expect(queue.request(job, true, undefined, 'stage-reopen').state).toBe('cancelled');
+
+  // Explicit resume restarts the clip cleanly.
+  aborted = false;
+  expect(queue.resume(job).state).toBe('preparing');
+  release();
+  await vi.waitFor(() => expect(queue.status(job).state).toBe('ready'));
+});
+
+it('persists deliberate cancellations and requeues interrupted jobs across shutdown and reopen', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'noveltea-video-queue-state-'));
+  try {
+    const startedFirstRun: string[] = [];
+    const abortedClips: string[] = [];
+    const gates = new Map<string, () => void>();
+    const makeEncode =
+      (startedLog: string[]) =>
+      async (job: VideoPreparationJob, ctx: VideoPreparationEncodeContext) => {
+        startedLog.push(job.sourcePath);
+        if (job.sourcePath === 'assets/video/done.mp4') {
+          return { sampleTimesMs: [0, 33], endpointMs: 66 };
+        }
+        await new Promise<void>((resolve) => {
+          gates.set(job.sourcePath, resolve);
+          ctx.signal.addEventListener(
+            'abort',
+            () => {
+              abortedClips.push(job.sourcePath);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        if (ctx.signal.aborted) {
+          throw new VideoPreparationEncodeError('Video preparation was cancelled.', 'cancelled');
+        }
+        return { sampleTimesMs: [0, 33], endpointMs: 66 };
+      };
+
+    const queue1 = new VideoImportQueue(makeEncode(startedFirstRun), () => true, {
+      persistState: true,
+    });
+    const assets: Record<string, { revision: string; assetId: string; clipLabel: string }> = {
+      'assets/video/done.mp4': { revision: 'rev-done', assetId: 'done', clipLabel: 'done.mp4' },
+      'assets/video/cancelled.mp4': {
+        revision: 'rev-cancel',
+        assetId: 'cancelled',
+        clipLabel: 'cancelled.mp4',
+      },
+      'assets/video/interrupted.mp4': {
+        revision: 'rev-interrupt',
+        assetId: 'interrupted',
+        clipLabel: 'interrupted.mp4',
+      },
+    };
+    const jobFor = (sourcePath: string, session: string): VideoPreparationJob => ({
+      projectRoot: root,
+      session,
+      sourcePath,
+      revision: assets[sourcePath]!.revision,
+      assetId: assets[sourcePath]!.assetId,
+      clipLabel: assets[sourcePath]!.clipLabel,
+    });
+
+    queue1.request(jobFor('assets/video/done.mp4', 'session-1'));
+    await vi.waitFor(() =>
+      expect(queue1.status(jobFor('assets/video/done.mp4', 'session-1')).state).toBe('ready'),
+    );
+
+    queue1.request(jobFor('assets/video/cancelled.mp4', 'session-1'));
+    queue1.cancel(jobFor('assets/video/cancelled.mp4', 'session-1'));
+    queue1.request(jobFor('assets/video/interrupted.mp4', 'session-1'), true);
+    expect(queue1.status(jobFor('assets/video/interrupted.mp4', 'session-1')).state).toBe(
+      'preparing',
+    );
+
+    // Shutdown promptly terminates active work and persists interrupted vs. cancelled state.
+    await queue1.shutdown();
+    expect(abortedClips).toContain('assets/video/interrupted.mp4');
+
+    // Reopen in a fresh queue instance.
+    const startedReopen: string[] = [];
+    const queue2 = new VideoImportQueue(makeEncode(startedReopen), () => true, {
+      persistState: true,
+    });
+    const restored = await queue2.restoreProjectState(
+      'session-2',
+      root,
+      (sourcePath) => assets[sourcePath] ?? null,
+    );
+    expect(restored).toEqual({ restoredCancelled: 1, requeuedInterrupted: 1 });
+    expect(queue2.status(jobFor('assets/video/cancelled.mp4', 'session-2')).state).toBe(
+      'cancelled',
+    );
+    expect(startedReopen).toEqual(['assets/video/interrupted.mp4']);
+
+    // Bulk resume (used by Play / Export) restarts cancelled jobs cleanly.
+    expect(queue2.resumeCancelled('session-2')).toBe(1);
+    expect(queue2.cancelledAssets('session-2')).toEqual([]);
+    await queue2.shutdown();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -85,6 +85,10 @@ import {
   builtinPreviewSessionArgumentsSchema,
   probeVideoTimelineArgumentsSchema,
   videoPreparationStatusArgumentsSchema,
+  videoPreparationSnapshotArgumentsSchema,
+  videoPreparationAssetActionArgumentsSchema,
+  videoPreparationResumeCancelledArgumentsSchema,
+  videoPreparationSetPausedArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
   projectAudioWaveformBytesArgumentsSchema,
   projectAssetPathsArgumentsSchema,
@@ -206,6 +210,7 @@ import {
   readProjectAudioWaveformBytes,
 } from './main/services/project-audio-waveform-service';
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
+import { normalizeBackgroundProcessingPreferences } from './shared/background-processing';
 import { VideoImportQueue } from './main/services/video-import-queue';
 import { videoPreviewFor } from './main/services/media-import-validation-service';
 import { probeProjectVideoTimeline } from './main/services/project-video-preparation-service';
@@ -508,11 +513,25 @@ const workingSourceExit = createNativeWorkingSourceExitGuard(
 const videoQueue = new VideoImportQueue(undefined, (session) =>
   activeProjectSessions.isCurrent(session),
 );
+videoQueue.subscribe((snapshot) => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send(IPC_CHANNELS.VIDEO_PREPARATION_EVENT, snapshot);
+    }
+  }
+});
 let workingHeight: number | undefined;
 function videoJob(session: string, assetId: string) {
   const { root, asset } = activeProjectSessions.requireActiveAsset(session, assetId);
   if (asset.kind !== 'video' || !asset.contentHash) return null;
-  return { session, projectRoot: root, sourcePath: asset.sourcePath, revision: asset.contentHash };
+  return {
+    session,
+    projectRoot: root,
+    sourcePath: asset.sourcePath,
+    revision: asset.contentHash,
+    assetId,
+    clipLabel: path.basename(asset.sourcePath),
+  };
 }
 
 async function refreshNativeCandidateCapabilities(projectSessionId: string): Promise<void> {
@@ -679,10 +698,27 @@ function rememberPreviewProjectRoot<
 >(result: Result): Result {
   if (result && result.success !== false && result.ok !== false && result.projectFilePath) {
     const root = activeProjectSessions.currentProjectRoot();
+    const sessionId = activeProjectSessions.currentSessionId();
     enginePreviewServer.setProjectFilePath(
       root ? path.join(root, 'project.yaml') : null,
-      activeProjectSessions.currentSessionId(),
+      sessionId,
     );
+    if (root && sessionId) {
+      void videoQueue
+        .restoreProjectState(sessionId, root, (sourcePath) => {
+          const match = activeProjectSessions.findActiveVideoAssetBySourcePath(
+            sessionId,
+            sourcePath,
+          );
+          if (!match) return null;
+          return {
+            revision: match.revision,
+            assetId: match.assetId,
+            clipLabel: path.basename(sourcePath),
+          };
+        })
+        .catch(() => undefined);
+    }
   }
   return result;
 }
@@ -1108,6 +1144,9 @@ void app.whenReady().then(async () => {
     async () => {
       const loaded = await loadNovelTeaUserPreferences();
       workingHeight = normalizeVideoCachePreferences(loaded.videoCache).workingHeight;
+      videoQueue.setPreferences(
+        normalizeBackgroundProcessingPreferences(loaded.backgroundProcessing),
+      );
       mainHotkeyOverrides = normalizeEditorHotkeyOverrides(loaded.hotkeys);
       return loaded;
     },
@@ -1119,6 +1158,11 @@ void app.whenReady().then(async () => {
     async (preferences) => {
       const saved = await saveNovelTeaUserPreferences(preferences);
       mainHotkeyOverrides = normalizeEditorHotkeyOverrides(saved.hotkeys);
+      if ('backgroundProcessing' in saved) {
+        videoQueue.setPreferences(
+          normalizeBackgroundProcessingPreferences(saved.backgroundProcessing),
+        );
+      }
       const projectRoot = activeProjectSessions.currentProjectRoot();
       if (projectRoot && 'videoCache' in saved) {
         const { maxBytes: budgetBytes, workingHeight: height } = normalizeVideoCachePreferences(
@@ -1604,6 +1648,7 @@ void app.whenReady().then(async () => {
     IPC_CHANNELS.CLOSE_ACTIVE_PROJECT,
     (arguments_) => noArgumentsSchema.parse(arguments_),
     async () => {
+      await videoQueue.shutdown();
       await nativeEditorHandoff.current()?.flushWorkingSources();
       await closeNativeEditorHandoff();
       nativeEditorAdmission = null;
@@ -2062,6 +2107,58 @@ void app.whenReady().then(async () => {
       return demand
         ? videoQueue.request(job, true, videoPreviewFor(job.revision))
         : videoQueue.status(job);
+    },
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_PREPARATION_SNAPSHOT,
+    (args) => videoPreparationSnapshotArgumentsSchema.parse(args),
+    (session?: string | null) => videoQueue.snapshot(session ?? undefined),
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_PREPARATION_CANCEL,
+    (args) => videoPreparationAssetActionArgumentsSchema.parse(args),
+    (session, assetId) => {
+      const job = videoJob(session, assetId);
+      if (!job) return { state: 'idle' };
+      return videoQueue.cancel(job);
+    },
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_PREPARATION_RESUME,
+    (args) => videoPreparationAssetActionArgumentsSchema.parse(args),
+    (session, assetId) => {
+      const job = videoJob(session, assetId);
+      if (!job) return { state: 'idle' };
+      return videoQueue.resume(job, true);
+    },
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_PREPARATION_RETRY,
+    (args) => videoPreparationAssetActionArgumentsSchema.parse(args),
+    (session, assetId) => {
+      const job = videoJob(session, assetId);
+      if (!job) return { state: 'idle' };
+      return videoQueue.retry(job);
+    },
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_PREPARATION_RESUME_CANCELLED,
+    (args) => videoPreparationResumeCancelledArgumentsSchema.parse(args),
+    (session: string, assetIds?: string[]) => ({
+      resumed: videoQueue.resumeCancelled(session, assetIds),
+    }),
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_PREPARATION_SET_PAUSED,
+    (args) => videoPreparationSetPausedArgumentsSchema.parse(args),
+    async (paused) => {
+      const updated = videoQueue.setPaused(paused);
+      const current = await loadNovelTeaUserPreferences();
+      await saveNovelTeaUserPreferences({
+        ...current,
+        backgroundProcessing: updated,
+      });
+      return updated;
     },
   );
   guardedIpc.handle(
@@ -2837,6 +2934,7 @@ void app.whenReady().then(async () => {
 const drainNativeEditorQuit = createNativeEditorQuitDrain(
   async () => {
     const results = await Promise.allSettled([
+      videoQueue.shutdown(),
       projectCandidateRepairs.revokeAll(),
       closeNativeEditorHandoff(),
     ]);

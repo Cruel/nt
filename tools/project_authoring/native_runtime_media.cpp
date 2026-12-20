@@ -150,15 +150,59 @@ struct Output {
     std::string stderr_text;
 };
 
-[[nodiscard]] bool ffmpeg_output_limit_exceeded(const fs::path& out, const fs::path& err)
+struct AbortReason {
+    MediaFailureKind kind;
+    const char* message;
+};
+
+struct ActiveProcessRegistry {
+    std::mutex mutex;
+#if defined(_WIN32)
+    std::set<HANDLE> jobs;
+#else
+    std::set<pid_t> pgids;
+#endif
+};
+
+ActiveProcessRegistry& active_process_registry()
+{
+    static ActiveProcessRegistry registry;
+    return registry;
+}
+
+[[nodiscard]] bool ffmpeg_output_limit_exceeded(const fs::path& out, const fs::path& err,
+                                                std::uint64_t limit_bytes)
 {
     for (const auto& file : {out, err}) {
         std::error_code error;
         const auto bytes = fs::file_size(file, error);
-        if (!error && bytes > 64ull * 1024 * 1024)
+        if (!error && bytes > limit_bytes)
             return true;
     }
     return false;
+}
+
+[[nodiscard]] std::optional<double> parse_ffmpeg_progress_ms(const fs::path& progress_path)
+{
+    std::ifstream file(progress_path, std::ios::binary);
+    if (!file)
+        return std::nullopt;
+    std::string line;
+    std::optional<double> latest_ms;
+    while (std::getline(file, line)) {
+        if (line.starts_with("out_time_us=")) {
+            char* end = nullptr;
+            const auto value = std::strtoll(line.c_str() + 12, &end, 10);
+            if (end && end != line.c_str() + 12 && value >= 0)
+                latest_ms = static_cast<double>(value) / 1000.0;
+        } else if (line.starts_with("out_time_ms=")) {
+            char* end = nullptr;
+            const auto value = std::strtoll(line.c_str() + 12, &end, 10);
+            if (end && end != line.c_str() + 12 && value >= 0)
+                latest_ms = static_cast<double>(value) / 1000.0;
+        }
+    }
+    return latest_ms;
 }
 
 [[nodiscard]] std::string ffmpeg_binary()
@@ -265,36 +309,51 @@ std::wstring quote(std::wstring_view input)
 
 // Invoke the existing FFmpeg host tool without a shell, so authored file names
 // and filter expressions never become executable shell input. Both outputs are
-// bounded after completion, and cancellation kills a running encoder.
+// bounded after completion, and cancellation/timeout/limits kill the FFmpeg
+// process group cleanly.
 [[nodiscard]] Output run_ffmpeg(const std::vector<std::string>& args, const fs::path& dir,
-                                const std::function<bool()>& cancelled, bool source_probe = false,
-                                const fs::path& encoded_output = {})
+                                const std::function<bool()>& cancelled,
+                                const MediaPreparationOptions& options = {},
+                                bool source_probe = false, const fs::path& encoded_output = {},
+                                const fs::path& progress_file = {}, double progress_total_ms = 0.0)
 {
     RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeMediaFfmpegMicros);
     runtime_preparation_count(RuntimePreparationMetric::runtimeMediaFfmpegCalls);
     const auto out_path = dir / "ffmpeg.stdout";
     const auto err_path = dir / "ffmpeg.stderr";
     const auto binary = ffmpeg_binary();
+    const auto diag_limit = options.max_diagnostic_bytes;
+    const auto output_limit = options.max_encoded_output_bytes;
     const auto encoded_limit_exceeded = [&] {
         if (encoded_output.empty())
             return false;
         std::error_code error;
         const auto size = fs::file_size(encoded_output, error);
-        return !error && size > 128ull * 1024 * 1024;
+        return !error && size > output_limit;
     };
-    const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(3);
-    const auto stop_reason = [&]() -> const char* {
+    const auto until = std::chrono::steady_clock::now() + options.ffmpeg_timeout;
+    const auto stop_reason = [&]() -> std::optional<AbortReason> {
         if (cancelled && cancelled())
-            return "Video preparation was cancelled.";
+            return AbortReason{MediaFailureKind::Cancelled, "Video preparation was cancelled."};
         if (std::chrono::steady_clock::now() > until)
-            return "Video preparation timed out.";
-        if (ffmpeg_output_limit_exceeded(out_path, err_path))
-            return "Video preparation exceeded its diagnostic output limit.";
+            return AbortReason{MediaFailureKind::Timeout, "Video preparation timed out."};
+        if (ffmpeg_output_limit_exceeded(out_path, err_path, diag_limit))
+            return AbortReason{MediaFailureKind::DiagnosticOverflow,
+                               "Video preparation exceeded its diagnostic output limit."};
         if (encoded_limit_exceeded())
-            return "Video exceeds the 128 MiB encoded output limit.";
-        return nullptr;
+            return AbortReason{MediaFailureKind::OutputSizeLimit,
+                               "Video exceeds the 128 MiB encoded output limit."};
+        return std::nullopt;
     };
-    const char* aborted = nullptr;
+    const auto poll_progress = [&] {
+        if (progress_file.empty() || progress_total_ms <= 0.0 || !options.on_progress)
+            return;
+        if (const auto out_ms = parse_ffmpeg_progress_ms(progress_file)) {
+            const double ratio = std::clamp(*out_ms / progress_total_ms, 0.0, 0.99);
+            options.on_progress(MediaPreparationProgress{"encoding", ratio});
+        }
+    };
+    std::optional<AbortReason> aborted;
 #if defined(_WIN32)
     HANDLE out = CreateFileW(out_path.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -313,17 +372,37 @@ std::wstring quote(std::wstring_view input)
     std::wstring command = quote(fs::path(std::u8string(binary.begin(), binary.end())).wstring());
     for (const auto& arg : args)
         command += L" " + quote(fs::path(std::u8string(arg.begin(), arg.end())).wstring());
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job != nullptr) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit_info{};
+        limit_info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit_info,
+                                sizeof(limit_info));
+    }
     PROCESS_INFORMATION process{};
-    const bool started = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
-                                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
+    const DWORD flags = CREATE_NO_WINDOW | (job != nullptr ? CREATE_SUSPENDED : 0);
+    const bool started = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, flags,
+                                        nullptr, nullptr, &startup, &process);
     CloseHandle(out);
     CloseHandle(err);
-    if (!started)
+    if (!started) {
+        if (job != nullptr)
+            CloseHandle(job);
         throw VideoError("Cannot launch FFmpeg native media tool.");
+    }
+    if (job != nullptr) {
+        AssignProcessToJobObject(job, process.hProcess);
+        ResumeThread(process.hThread);
+        std::lock_guard<std::mutex> lock(active_process_registry().mutex);
+        active_process_registry().jobs.insert(job);
+    }
 
     while (WaitForSingleObject(process.hProcess, 100) == WAIT_TIMEOUT) {
+        poll_progress();
         aborted = stop_reason();
         if (aborted) {
+            if (job != nullptr)
+                TerminateJobObject(job, 1);
             TerminateProcess(process.hProcess, 1);
             break;
         }
@@ -331,19 +410,27 @@ std::wstring quote(std::wstring_view input)
     WaitForSingleObject(process.hProcess, INFINITE);
     DWORD status = 1;
     GetExitCodeProcess(process.hProcess, &status);
+    if (job != nullptr) {
+        {
+            std::lock_guard<std::mutex> lock(active_process_registry().mutex);
+            active_process_registry().jobs.erase(job);
+        }
+        CloseHandle(job);
+    }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     if (aborted)
-        throw VideoError(aborted);
+        throw VideoError(aborted->message, aborted->kind);
     if (status != 0)
         throw VideoError("FFmpeg video preparation failed: " +
-                             read(err_path, 64 * 1024 * 1024).substr(0, 2048),
+                             read(err_path, diag_limit).substr(0, 2048),
                          ffmpeg_failure_kind(source_probe, status));
 #else
     const auto child = ::fork();
     if (child < 0)
         throw VideoError("Cannot fork FFmpeg native media tool.");
     if (child == 0) {
+        (void)::setpgid(0, 0);
         const int out = ::open(out_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
         const int err = ::open(err_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
         const int in = ::open("/dev/null", O_RDONLY);
@@ -361,6 +448,20 @@ std::wstring quote(std::wstring_view input)
         ::execvp(binary.c_str(), argv.data());
         _exit(127);
     }
+    (void)::setpgid(child, child);
+    struct ActivePgidGuard {
+        pid_t pgid;
+        ActivePgidGuard(pid_t id) : pgid(id)
+        {
+            std::lock_guard<std::mutex> lock(active_process_registry().mutex);
+            active_process_registry().pgids.insert(pgid);
+        }
+        ~ActivePgidGuard()
+        {
+            std::lock_guard<std::mutex> lock(active_process_registry().mutex);
+            active_process_registry().pgids.erase(pgid);
+        }
+    } active_pgid(child);
     int status = 0;
 
     for (;;) {
@@ -370,29 +471,32 @@ std::wstring quote(std::wstring_view input)
         if (result < 0) {
             if (errno == EINTR)
                 continue;
-            ::kill(child, SIGKILL);
+            (void)::kill(-child, SIGKILL);
+            (void)::kill(child, SIGKILL);
             (void)::waitpid(child, &status, 0);
             throw VideoError("FFmpeg process could not be reaped.");
         }
+        poll_progress();
         aborted = stop_reason();
         if (aborted) {
-            ::kill(child, SIGKILL);
-            ::waitpid(child, &status, 0);
+            (void)::kill(-child, SIGKILL);
+            (void)::kill(child, SIGKILL);
+            (void)::waitpid(child, &status, 0);
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     if (aborted)
-        throw VideoError(aborted);
+        throw VideoError(aborted->message, aborted->kind);
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw VideoError("FFmpeg video preparation failed: " +
-                             read(err_path, 64 * 1024 * 1024).substr(0, 2048),
+                             read(err_path, diag_limit).substr(0, 2048),
                          WIFEXITED(status) ? ffmpeg_failure_kind(source_probe, WEXITSTATUS(status))
                                            : MediaFailureKind::Infrastructure);
 #endif
-    if (const auto* reason = stop_reason())
-        throw VideoError(reason);
-    return {read(out_path, 64 * 1024 * 1024), read(err_path, 64 * 1024 * 1024)};
+    if (const auto reason = stop_reason())
+        throw VideoError(reason->message, reason->kind);
+    return {read(out_path, diag_limit), read(err_path, diag_limit)};
 }
 
 struct Sample {
@@ -837,7 +941,7 @@ public:
             throw VideoError("Prepared media cache lock is not a regular file.");
         for (;;) {
             if (cancelled && cancelled())
-                throw VideoError("Video preparation was cancelled.");
+                throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
             if (LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0,
                            &overlapped_) != 0) {
                 acquired_ = true;
@@ -856,7 +960,7 @@ public:
             throw VideoError("Prepared media cache lock is not a regular file.");
         for (;;) {
             if (cancelled && cancelled())
-                throw VideoError("Video preparation was cancelled.");
+                throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
             if (::flock(descriptor_, LOCK_EX | LOCK_NB) == 0) {
                 acquired_ = true;
                 return;
@@ -917,6 +1021,7 @@ struct EncodeInputs {
     fs::path destination;
     std::shared_ptr<WorkDirectoryGuard> work_guard;
     unsigned working_height = 0;
+    MediaPreparationOptions options;
 };
 
 [[nodiscard]] std::pair<Json, bool>
@@ -958,15 +1063,21 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
         }
     } cleanup{stage};
     auto stage_in_flight = register_prepared_media_in_flight(inputs.cache_root, {}, stage);
+    const auto notify_progress = [&](std::string phase,
+                                     std::optional<double> progress = std::nullopt) {
+        if (inputs.options.on_progress)
+            inputs.options.on_progress(MediaPreparationProgress{std::move(phase), progress});
+    };
+    notify_progress("probing");
     const auto snapshot = stage / "source.snapshot";
     write(snapshot, inputs.source);
-    const auto version = run_ffmpeg({"-version"}, stage, cancelled).stdout_text;
+    const auto version = run_ffmpeg({"-version"}, stage, cancelled, inputs.options).stdout_text;
     if (!version.starts_with("ffmpeg version 9.0.1"))
         throw VideoError("Video preparation requires NovelTea's pinned FFmpeg 9.0.1 (ffmpeg-r3).");
     const auto probe = run_ffmpeg(
         {"-hide_banner", "-i", runtime_path_to_utf8(snapshot), "-map", "0:v:0", "-an", "-sn", "-dn",
          "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode", "passthrough", "-f", "null", "-"},
-        stage, cancelled, true);
+        stage, cancelled, inputs.options, true);
     const auto source_samples =
         samples_from_ffmpeg(probe.stderr_text, MediaFailureKind::InvalidContent);
     const auto probed_dims =
@@ -1029,6 +1140,8 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
     }();
     if (reuse_original)
         write(stage_video, inputs.source);
+    const auto encode_threads = std::clamp(inputs.options.ffmpeg_threads, 1U, 8U);
+    const auto progress_path = stage / "ffmpeg.progress";
     std::vector<std::string> encode_arguments{"-hide_banner",
                                               "-y",
                                               "-i",
@@ -1057,7 +1170,7 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                                               "-lossless",
                                               inputs.working_height > 0 ? "0" : "1",
                                               "-threads",
-                                              "1",
+                                              std::to_string(encode_threads),
                                               "-row-mt",
                                               "0",
                                               "-lag-in-frames",
@@ -1075,17 +1188,25 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                                               "-fflags",
                                               "+bitexact",
                                               runtime_path_to_utf8(stage_video)};
+    if (inputs.options.on_progress) {
+        encode_arguments.insert(encode_arguments.end() - 1,
+                                {"-progress", runtime_path_to_utf8(progress_path), "-nostats"});
+    }
     if (inputs.working_height > 0)
         encode_arguments.insert(encode_arguments.end() - 1, {"-crf", "32", "-b:v", "0", "-deadline",
                                                              "realtime", "-cpu-used", "5"});
-    if (!reuse_original)
-        (void)run_ffmpeg(encode_arguments, stage, cancelled, false, stage_video);
+    if (!reuse_original) {
+        notify_progress("encoding", 0.0);
+        (void)run_ffmpeg(encode_arguments, stage, cancelled, inputs.options, false, stage_video,
+                         inputs.options.on_progress ? progress_path : fs::path{}, endpoint);
+    }
+    notify_progress("verifying");
     const auto verification =
         reuse_original ? probe
                        : run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(stage_video),
                                      "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "showinfo",
                                      "-fps_mode", "passthrough", "-f", "null", "-"},
-                                    stage, cancelled);
+                                    stage, cancelled, inputs.options);
     const auto verified =
         samples_from_ffmpeg(verification.stderr_text, MediaFailureKind::Infrastructure);
     const auto encoded_dims =
@@ -1130,13 +1251,15 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                         "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode", "passthrough", "-f",
                         "null", "-"});
     const auto alpha_diagnostics =
-        decoder.empty() ? probe.stderr_text : run_ffmpeg(alpha_probe, stage, cancelled).stderr_text;
+        decoder.empty() ? probe.stderr_text
+                        : run_ffmpeg(alpha_probe, stage, cancelled, inputs.options).stderr_text;
     const auto has_alpha = source_has_alpha(alpha_diagnostics);
     if (!has_alpha && std::regex_search(alpha_diagnostics, std::regex(R"(alpha_mode\s*:\s*1\b)")))
         throw VideoError("FFmpeg decoder discarded the declared source alpha channel.");
     bool encoded_alpha = false;
     const auto stage_alpha = stage / "alpha.webp";
     if (has_alpha) {
+        notify_progress("encoding-alpha");
         const auto alpha_filter =
             "setpts=PTS-STARTPTS,scale=" + std::to_string(encoded_dims.width) + ":" +
             std::to_string(encoded_dims.height) +
@@ -1182,7 +1305,8 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
             throw VideoError("Animated WebP alpha output is empty.");
     }
     if (cancelled && cancelled())
-        throw VideoError("Video preparation was cancelled.");
+        throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
+    notify_progress("finalizing");
     const auto alpha_bytes =
         encoded_alpha ? read(stage_alpha, 128ull * 1024 * 1024) : std::string{};
     const auto alpha_hash = encoded_alpha ? digest(alpha_bytes) : std::string{};
@@ -1231,6 +1355,8 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
         fs::remove(snapshot);
         fs::remove(stage / "ffmpeg.stdout");
         fs::remove(stage / "ffmpeg.stderr");
+        std::error_code ignored_progress;
+        fs::remove(progress_path, ignored_progress);
         // Do not overwrite potentially open media files. Quarantine a damaged
         // generated revision, then install a complete staged directory.
         fs::path displaced;
@@ -1386,10 +1512,14 @@ InFlightRegistry& in_flight_registry()
     const fs::path& read_cache_root,
     const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
     std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
-    std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases)
+    std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases,
+    const MediaPreparationOptions& options = {})
 {
-    if (cancelled && cancelled())
-        throw VideoError("Video preparation was cancelled.");
+    const auto is_cancelled = [&]() {
+        return (cancelled && cancelled()) || (options.cancelled && options.cancelled());
+    };
+    if (is_cancelled())
+        throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
     if (!revisions.contains(relative))
         throw VideoError("Video source is missing an admitted physical revision.",
                          MediaFailureKind::InvalidContent);
@@ -1478,12 +1608,12 @@ InFlightRegistry& in_flight_registry()
     auto stage_in_flight = register_prepared_media_in_flight(cache, {}, stage);
     const auto snapshot = stage / "source.snapshot";
     write(snapshot, source);
-    const auto version = run_ffmpeg({"-version"}, stage, cancelled).stdout_text;
+    const auto version = run_ffmpeg({"-version"}, stage, is_cancelled, options).stdout_text;
     if (!version.starts_with("ffmpeg version 9.0.1"))
         throw VideoError("Video preparation requires NovelTea's pinned FFmpeg 9.0.1 (ffmpeg-r3).");
     const auto probe = run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(snapshot), "-map",
                                    "0:v:0", "-an", "-sn", "-dn", "-f", "null", "-"},
-                                  stage, cancelled, true);
+                                  stage, is_cancelled, options, true);
     const bool has_audio = probe.stderr_text.find(" Audio:") != std::string::npos;
 
     Json metadata =
@@ -1520,11 +1650,11 @@ InFlightRegistry& in_flight_registry()
                           "-f",
                           "flac",
                           runtime_path_to_utf8(stage_audio)},
-                         stage, cancelled, false, stage_audio);
+                         stage, is_cancelled, options, false, stage_audio);
         const auto verification =
             run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(stage_audio), "-map", "0:a:0",
                         "-af", "ashowinfo", "-f", "null", "-"},
-                       stage, cancelled);
+                       stage, is_cancelled, options);
         const auto duration_ms = audio_duration_ms_from_ffmpeg(verification.stderr_text,
                                                                MediaFailureKind::Infrastructure);
         const auto audio_bytes = read(stage_audio, 128ull * 1024 * 1024);
@@ -1535,8 +1665,8 @@ InFlightRegistry& in_flight_registry()
         metadata["audioSha256"] = "sha256:" + audio_hash;
         metadata["durationMs"] = duration_ms;
     }
-    if (cancelled && cancelled())
-        throw VideoError("Video preparation was cancelled.");
+    if (is_cancelled())
+        throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
     write(stage / "focused-cache.json", json_access::dump(metadata));
     fs::remove(snapshot);
     fs::remove(stage / "ffmpeg.stdout");
@@ -1590,10 +1720,14 @@ InFlightRegistry& in_flight_registry()
     const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
     std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
     std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases,
-    unsigned working_height, bool allow_sha256 = false, bool cinematic = false)
+    unsigned working_height, const MediaPreparationOptions& options = {}, bool allow_sha256 = false,
+    bool cinematic = false)
 {
-    if (cancelled && cancelled())
-        throw VideoError("Video preparation was cancelled.");
+    const auto is_cancelled = [&]() {
+        return (cancelled && cancelled()) || (options.cancelled && options.cancelled());
+    };
+    if (is_cancelled())
+        throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
     if (!revisions.contains(relative))
         throw VideoError("Video source is missing an admitted physical revision.",
                          MediaFailureKind::InvalidContent);
@@ -1692,10 +1826,10 @@ InFlightRegistry& in_flight_registry()
             is_initiator = true;
             job = std::make_shared<InFlightEncode>();
             job->active_consumers.store(1);
-            EncodeInputs inputs{source,        key,
-                                cache,         parent,
-                                destination,   ensure_work_guard ? ensure_work_guard() : nullptr,
-                                working_height};
+            EncodeInputs inputs{source,         key,
+                                cache,          parent,
+                                destination,    ensure_work_guard ? ensure_work_guard() : nullptr,
+                                working_height, options};
             registry.jobs[map_key] = job;
             try {
                 job->worker = std::thread([job, inputs = std::move(inputs), map_key]() {
@@ -1773,10 +1907,10 @@ InFlightRegistry& in_flight_registry()
     {
         std::unique_lock<std::mutex> job_lock(job->mutex);
         while (!job->done) {
-            if (cancelled && cancelled()) {
+            if (is_cancelled()) {
                 job_lock.unlock();
                 consumer_scope.release();
-                throw VideoError("Video preparation was cancelled.");
+                throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
             }
             job->cv.wait_for(job_lock, std::chrono::milliseconds(50), [&]() { return job->done; });
         }
@@ -1787,8 +1921,8 @@ InFlightRegistry& in_flight_registry()
 
     if (job->error_kind)
         throw VideoError(job->error_message, *job->error_kind);
-    if (cancelled && cancelled())
-        throw VideoError("Video preparation was cancelled.");
+    if (is_cancelled())
+        throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
     verify_revision();
     // Acquire the consumer lease before releasing the in-flight guard so there
     // is no window where concurrent eviction or manual clear can delete the
@@ -1807,9 +1941,45 @@ InFlightRegistry& in_flight_registry()
 
 } // namespace
 
+const char* media_failure_kind_name(MediaFailureKind kind) noexcept
+{
+    switch (kind) {
+    case MediaFailureKind::InvalidContent:
+        return "invalid-content";
+    case MediaFailureKind::SourceDrift:
+        return "source-drift";
+    case MediaFailureKind::Cancelled:
+        return "cancelled";
+    case MediaFailureKind::Timeout:
+        return "timeout";
+    case MediaFailureKind::DiagnosticOverflow:
+        return "diagnostic-overflow";
+    case MediaFailureKind::OutputSizeLimit:
+        return "output-size-limit";
+    case MediaFailureKind::Infrastructure:
+        return "infrastructure";
+    }
+    return "infrastructure";
+}
+
+void terminate_active_media_processes() noexcept
+{
+    std::lock_guard<std::mutex> lock(active_process_registry().mutex);
+#if defined(_WIN32)
+    for (HANDLE job : active_process_registry().jobs)
+        TerminateJobObject(job, 1);
+#else
+    for (pid_t pgid : active_process_registry().pgids) {
+        (void)::kill(-pgid, SIGKILL);
+        (void)::kill(pgid, SIGKILL);
+    }
+#endif
+}
+
 Json prepare_import_video(const fs::path& root, const std::string& relative,
                           const std::string& revision, std::uint64_t budget,
-                          const fs::path& cache_root, unsigned height)
+                          const fs::path& cache_root, unsigned height,
+                          const MediaPreparationOptions& options)
 {
     Json artifact =
         Json::object({{"packageOptions", Json::object({{"fileEntries", Json::array()}})},
@@ -1820,7 +1990,7 @@ Json prepare_import_video(const fs::path& root, const std::string& relative,
     std::set<std::string> paths, keys;
     std::vector<PreparedMediaLease> leases;
     auto result = prepare_video("import", relative, {}, revisions, root, artifact, {}, cache_root,
-                                {}, {}, paths, budget, keys, leases, height, true);
+                                {}, {}, paths, budget, keys, leases, height, options, true);
     Json times = Json::array();
     std::uint64_t endpoint = 0;
     for (const auto& sample : result.at("samples").array_range()) {
@@ -1844,7 +2014,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                                   const fs::path& focused_private_root,
                                   std::optional<std::uint64_t> cache_budget_bytes,
                                   std::vector<PreparedMediaLease>* out_leases,
-                                  unsigned working_height)
+                                  unsigned working_height, const MediaPreparationOptions& options)
 {
     Json manifest = Json::object(
         {{"schema", "noveltea.private.prepared-media"}, {"version", 1}, {"videos", Json::array()}});
@@ -1996,12 +2166,12 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                 prepare_video(asset_id, demand.source_path, demand.references, revisions, root,
                               artifact, cancelled, cache_root, read_cache_root, ensure_work_guard,
                               added_package_paths, cache_budget_bytes, referenced_keys,
-                              active_leases, working_height, false, demand.cinematic);
+                              active_leases, working_height, options, false, demand.cinematic);
             if (demand.cinematic) {
                 if (auto audio = prepare_cinematic_audio(
                         demand.source_path, revisions, root, artifact, cancelled, cache_root,
                         read_cache_root, ensure_work_guard, added_package_paths, cache_budget_bytes,
-                        referenced_keys, active_leases)) {
+                        referenced_keys, active_leases, options)) {
                     prepared["cinematicAudio"] = std::move(*audio);
                 }
             }

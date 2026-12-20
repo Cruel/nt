@@ -3,6 +3,7 @@
 #include "native_runtime_media_cache.hpp"
 
 #include <jsoncons/json.hpp>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -16,7 +17,27 @@ namespace noveltea::cli {
 enum class MediaFailureKind {
     InvalidContent,
     SourceDrift,
+    Cancelled,
+    Timeout,
+    DiagnosticOverflow,
+    OutputSizeLimit,
     Infrastructure
+};
+
+[[nodiscard]] const char* media_failure_kind_name(MediaFailureKind kind) noexcept;
+
+struct MediaPreparationProgress {
+    std::string phase;
+    std::optional<double> progress;
+};
+
+struct MediaPreparationOptions {
+    std::function<bool()> cancelled;
+    std::function<void(const MediaPreparationProgress&)> on_progress;
+    unsigned ffmpeg_threads = 1;
+    std::chrono::milliseconds ffmpeg_timeout = std::chrono::minutes(3);
+    std::uint64_t max_diagnostic_bytes = 64ull * 1024 * 1024;
+    std::uint64_t max_encoded_output_bytes = 128ull * 1024 * 1024;
 };
 
 struct MediaPreparationError : std::runtime_error {
@@ -28,11 +49,15 @@ struct MediaPreparationError : std::runtime_error {
     }
 };
 
+// Terminate any active FFmpeg child process groups spawned by this process.
+void terminate_active_media_processes() noexcept;
+
 [[nodiscard]] jsoncons::json prepare_import_video(const std::filesystem::path& root,
                                                   const std::string& relative,
                                                   const std::string& revision, std::uint64_t budget,
                                                   const std::filesystem::path& cache_root,
-                                                  unsigned height);
+                                                  unsigned height,
+                                                  const MediaPreparationOptions& options = {});
 
 // The render supervisor owns this unique cache work directory's lifetime,
 // including termination before the media compiler can unwind its RAII.
@@ -54,6 +79,7 @@ void prepare_native_runtime_media(
     const std::filesystem::path& cache_root = {}, const std::filesystem::path& read_cache_root = {},
     const std::filesystem::path& focused_private_root = {},
     std::optional<std::uint64_t> cache_budget_bytes = std::nullopt,
-    std::vector<PreparedMediaLease>* out_leases = nullptr, unsigned working_height = 0);
+    std::vector<PreparedMediaLease>* out_leases = nullptr, unsigned working_height = 0,
+    const MediaPreparationOptions& options = {});
 
 } // namespace noveltea::cli

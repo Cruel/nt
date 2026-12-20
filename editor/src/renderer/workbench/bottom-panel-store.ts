@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 export type BottomPanelId =
   | 'problems'
+  | 'background-tasks'
   | 'output'
   | 'preview-events'
   | 'preview-trace'
@@ -56,6 +57,11 @@ const previewRelevant = (context: BottomPanelWorkbenchContext) =>
 
 export const bottomPanelDefinitions: BottomPanelDefinition[] = [
   { id: 'problems', labelKey: 'bottomPanel.labels.problems', isAvailable: problemsAvailable },
+  {
+    id: 'background-tasks',
+    labelKey: 'bottomPanel.labels.backgroundTasks',
+    isAvailable: problemsAvailable,
+  },
   { id: 'output', labelKey: 'bottomPanel.labels.output', isAvailable: globallyAvailable },
   { id: 'terminal', labelKey: 'bottomPanel.labels.terminal', isAvailable: globallyAvailable },
   { id: 'tooling', labelKey: 'bottomPanel.labels.tooling', isAvailable: developerAvailable },

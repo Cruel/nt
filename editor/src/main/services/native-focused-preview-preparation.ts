@@ -79,7 +79,11 @@ interface Options {
   captureSnapshot(): Promise<NativeFocusedWorkingPreparation>;
   isCurrent(): boolean;
   isSupersededByEdit?(): boolean;
-  invoke?: (payload: FocusedHostPreparationRequest) => Promise<unknown>;
+  signal?: AbortSignal;
+  invoke?: (
+    payload: FocusedHostPreparationRequest,
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>;
 }
 
 function focusedVideos(snapshot: NativeFocusedWorkingPreparation, options: Options) {
@@ -103,7 +107,7 @@ function focusedVideos(snapshot: NativeFocusedWorkingPreparation, options: Optio
       const physical = snapshot.localizedAssets[id] ?? id;
       const state = options.demandVideo?.(physical);
       if (!state || state === 'ready') continue;
-      const failed = state === 'failed' || state === 'idle';
+      const failed = state === 'failed' || state === 'idle' || state === 'cancelled';
       placeholders.set(id, failed ? 'failed' : 'pending');
       if (!failed) pending.add(physical);
     }
@@ -173,18 +177,45 @@ export async function prepareNativeFocusedWorking(
       assertCurrent();
       const requestId = randomUUID();
       const { videoPlaceholders, pendingVideos } = focusedVideos(snapshot, options);
-      const reply = hostResultSchema.parse(
-        await (options.invoke ?? prepareFocusedWorkingArtifact)({
-          videoPlaceholders,
-          expectedWorkingRevision,
-          snapshot,
-          request,
-          projectRoot: options.projectRoot,
-          privateRoot,
-          requestId,
-          shaderVariant: options.shaderVariant,
-        }),
-      );
+      const abortController = new AbortController();
+      const onExternalAbort = () => abortController.abort();
+      if (options.signal) {
+        if (options.signal.aborted) abortController.abort();
+        else options.signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      // Propagate supersession or project switch into the active native host
+      // operation so an in-flight FFmpeg encode stops promptly.
+      const watchCurrent = setInterval(() => {
+        if (
+          !options.isCurrent() ||
+          previewServer.captureFocusedGeneration(projectSessionId) !== generation
+        ) {
+          abortController.abort();
+        }
+      }, 100);
+      let rawReply: unknown;
+      try {
+        rawReply = await (options.invoke ?? prepareFocusedWorkingArtifact)(
+          {
+            videoPlaceholders,
+            expectedWorkingRevision,
+            snapshot,
+            request,
+            projectRoot: options.projectRoot,
+            privateRoot,
+            requestId,
+            shaderVariant: options.shaderVariant,
+          },
+          { signal: abortController.signal },
+        );
+      } catch (invokeError) {
+        assertCurrent();
+        throw invokeError;
+      } finally {
+        clearInterval(watchCurrent);
+        options.signal?.removeEventListener('abort', onExternalAbort);
+      }
+      const reply = hostResultSchema.parse(rawReply);
       assertCurrent();
       if (!reply.ok)
         return {

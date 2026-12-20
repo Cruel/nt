@@ -2660,14 +2660,29 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
              {"diagnostics", Json::array()}});
         std::vector<PreparedMediaLease> media_leases;
         try {
+            MediaPreparationOptions media_options;
+            media_options.ffmpeg_threads = resolve_background_ffmpeg_threads();
             prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
                                          cancelled, root, {}, private_dir, std::nullopt,
-                                         &media_leases, resolve_working_video_height());
+                                         &media_leases, resolve_working_video_height(),
+                                         media_options);
         } catch (const MediaPreparationError& error) {
             const auto code = error.kind == MediaFailureKind::InvalidContent ? 4
                               : error.kind == MediaFailureKind::SourceDrift  ? 5
                                                                              : 6;
-            throw Failure(code, error.what());
+            const auto diag_code =
+                error.kind == MediaFailureKind::Cancelled ? "media.preparation.cancelled"
+                : error.kind == MediaFailureKind::Timeout ? "media.preparation.timeout"
+                : error.kind == MediaFailureKind::DiagnosticOverflow
+                    ? "media.preparation.diagnostic_overflow"
+                : error.kind == MediaFailureKind::OutputSizeLimit
+                    ? "media.preparation.output_size_limit"
+                    : "focused.preparation.failed";
+            core::Diagnostic diagnostic{diag_code, error.what()};
+            diagnostic.severity = core::ErrorSeverity::Error;
+            result.exit_code = code;
+            result.diagnostics.push_back(std::move(diagnostic));
+            return result;
         } catch (const std::exception& error) {
             throw Failure(6, error.what());
         }
@@ -2923,7 +2938,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
     return result;
 }
 
-jsoncons::json prepare_editor_focused_working(std::string_view request_text)
+jsoncons::json prepare_editor_focused_working(std::string_view request_text,
+                                              const std::function<bool()>& cancelled)
 {
     try {
         const auto parsed = json_access::parse(request_text);
@@ -3142,7 +3158,26 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text)
         const auto staging_text = string(request, "privateRoot");
         const auto root = fs::path(std::u8string(root_text.begin(), root_text.end()));
         const auto staging = fs::path(std::u8string(staging_text.begin(), staging_text.end()));
-        const auto prepared = prepare_focused_stage(snapshot, root, staging, options);
+        std::optional<fs::path> cancel_marker;
+        if (request.contains("cancelMarkerPath") && !request.at("cancelMarkerPath").is_null()) {
+            const auto marker_text = string(request, "cancelMarkerPath");
+            const auto marker = fs::path(std::u8string(marker_text.begin(), marker_text.end()));
+            if (!marker.is_absolute())
+                throw Failure(4, "Focused cancel marker path must be absolute.");
+            cancel_marker = marker;
+        }
+        const auto effective_cancelled = [cancelled, cancel_marker]() {
+            if (cancelled && cancelled())
+                return true;
+            if (cancel_marker) {
+                std::error_code error;
+                if (fs::exists(*cancel_marker, error))
+                    return true;
+            }
+            return false;
+        };
+        const auto prepared =
+            prepare_focused_stage(snapshot, root, staging, options, effective_cancelled);
         Json diagnostics = Json::array();
         for (const auto& diagnostic : prepared.diagnostics) {
             const auto severity = diagnostic.severity == core::ErrorSeverity::Info      ? "info"

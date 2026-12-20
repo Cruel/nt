@@ -496,4 +496,40 @@ describe('preferences-store', () => {
     expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);
     dispose();
   });
+
+  it('normalizes and persists backgroundProcessing resource preset and pause state', async () => {
+    vi.mocked(window.noveltea.loadUserPreferences).mockResolvedValueOnce({
+      backgroundProcessing: { resourcePreset: 'low', paused: true },
+    });
+    const dispose = await initializeSharedPreferencesPersistence();
+    const save = vi.mocked(window.noveltea.saveUserPreferences);
+    save.mockClear();
+
+    expect(usePreferencesStore.getState().backgroundProcessing).toEqual({
+      resourcePreset: 'low',
+      paused: true,
+    });
+    expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(false);
+
+    usePreferencesStore
+      .getState()
+      .setBackgroundProcessingPreferences({ resourcePreset: 'maximum', paused: false });
+    expect(usePreferencesStore.getState().backgroundProcessing).toEqual({
+      resourcePreset: 'maximum',
+      paused: false,
+    });
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        backgroundProcessing: { resourcePreset: 'maximum', paused: false },
+      }),
+    );
+
+    usePreferencesStore.getState().resetToDefaults();
+    expect(usePreferencesStore.getState().backgroundProcessing).toEqual({
+      resourcePreset: 'balanced',
+      paused: false,
+    });
+    expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);
+    dispose();
+  });
 });

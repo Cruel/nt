@@ -278,16 +278,67 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
           </div>
           <p className="mt-1 font-mono text-xs text-muted-foreground">{data.source.path}</p>
           {data.kind === 'video' && preparation.status ? (
-            <p className="mt-1 text-xs" role="status">
+            <div className="mt-1 space-y-1 text-xs" role="status">
               {preparation.status.thumbnail ? (
                 <img src={preparation.status.thumbnail} alt="" width={160} height={90} />
               ) : null}
-              {preparation.status.width
-                ? `${preparation.status.width} × ${preparation.status.height} · `
-                : ''}
-              {t(`videoPreparation.${preparation.status.state}`)}
-              {preparation.status.message ? ` — ${preparation.status.message}` : ''}
-            </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  {preparation.status.width
+                    ? `${preparation.status.width} × ${preparation.status.height} · `
+                    : ''}
+                  {t(`videoPreparation.${preparation.status.state}`)}
+                  {preparation.status.phase
+                    ? ` · ${t(`backgroundTasks.phases.${preparation.status.phase}`)}`
+                    : ''}
+                  {typeof preparation.status.progress === 'number'
+                    ? ` (${Math.round(preparation.status.progress * 100)}%)`
+                    : ''}
+                  {preparation.status.message ? ` — ${preparation.status.message}` : ''}
+                </span>
+                {preparation.status.state === 'queued' ||
+                preparation.status.state === 'preparing' ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => void preparation.cancel()}
+                  >
+                    {t('backgroundTasks.cancel')}
+                  </Button>
+                ) : null}
+                {preparation.status.state === 'cancelled' ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => void preparation.resume()}
+                  >
+                    {t('backgroundTasks.resume')}
+                  </Button>
+                ) : null}
+                {preparation.status.state === 'failed' ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 px-2 text-xs"
+                      onClick={() => void preparation.retry()}
+                    >
+                      {t('backgroundTasks.retry')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 px-2 text-xs"
+                      onClick={() => void reimport()}
+                    >
+                      {t('backgroundTasks.replaceSource')}
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            </div>
           ) : null}
         </div>
         <Button size="sm" variant="outline" onClick={() => openTab(buildImageGenerationTab())}>

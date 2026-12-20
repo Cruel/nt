@@ -190,6 +190,19 @@ export class ActiveProjectSessionService {
     return this.active?.id === session && this.active.assets.has(id);
   }
 
+  findActiveVideoAssetBySourcePath(
+    session: string,
+    sourcePath: string,
+  ): { assetId: string; revision: string } | null {
+    if (!this.active || this.active.id !== session) return null;
+    for (const [assetId, asset] of this.active.assets.entries()) {
+      if (asset.kind === 'video' && asset.sourcePath === sourcePath && asset.contentHash) {
+        return { assetId, revision: asset.contentHash };
+      }
+    }
+    return null;
+  }
+
   requireActiveAsset(
     projectSessionId: string,
     assetId: string,

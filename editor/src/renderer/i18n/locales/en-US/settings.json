@@ -107,7 +107,10 @@
     "unusedAssetsExcluded": "Unused assets excluded:",
     "version": "Version:",
     "webThreading": "Enable Web threading",
-    "dialogDescription": "Export the current NovelTea project."
+    "dialogDescription": "Export the current NovelTea project.",
+    "cancelledVideosTitle": "{{count}} cancelled video preparation job(s)",
+    "cancelledVideosDescription": "Deliberately cancelled video preparations can be resumed before exporting.",
+    "resumeCancelledVideos": "Resume Cancelled Videos"
   },
   "exportSettings": {
     "addAndroid": "Add Android",
@@ -552,7 +555,16 @@
       "title": "Video preparation cache",
       "usage": "{{used}} of {{budget}} used ({{entries}} cached)",
       "workingHeightLabel": "Working video height",
-      "workingHeightDescription": "Maximum height for locally prepared video."
+      "workingHeightDescription": "Maximum height for locally prepared video.",
+      "resourcePresetLabel": "Background processing resources",
+      "resourcePresetDescription": "Controls background video preparation concurrency and CPU threads. Balanced runs one limited background encode by default.",
+      "presets": {
+        "low": "Low",
+        "balanced": "Balanced",
+        "maximum": "Maximum"
+      },
+      "pauseLabel": "Pause background processing",
+      "pauseDescription": "Temporarily pauses starting new background video preparation jobs."
     },
     "changeDefaultProjectDirectory": "Change…",
     "defaultProjectDirectory": "Default project directory",

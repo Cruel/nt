@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  backgroundProcessingPreferencesSchema,
+  normalizeBackgroundProcessingPreferences,
+} from './background-processing';
 import { normalizeCameraPreview } from './camera-preview-preferences';
 import { normalizeEditorHotkeyOverrides } from './editor-hotkeys';
 import { normalizeWorldViewportStyle } from './preview-protocol';
@@ -31,6 +35,12 @@ export const novelTeaUserPreferencesSchema = z
         .safeParse(value.videoCache).success,
     { message: 'Invalid video preferences.' },
   )
+  .refine(
+    (value) =>
+      !('backgroundProcessing' in value) ||
+      backgroundProcessingPreferencesSchema.safeParse(value.backgroundProcessing).success,
+    { message: 'Invalid background processing preferences.' },
+  )
   .transform((value) => {
     const next = { ...value };
     if ('worldViewportStyle' in next || 'canvasViewportStyle' in next) {
@@ -47,6 +57,11 @@ export const novelTeaUserPreferencesSchema = z
     }
     if ('videoCache' in next) {
       next.videoCache = normalizeVideoCachePreferences(next.videoCache);
+    }
+    if ('backgroundProcessing' in next) {
+      next.backgroundProcessing = normalizeBackgroundProcessingPreferences(
+        next.backgroundProcessing,
+      );
     }
     return next;
   });

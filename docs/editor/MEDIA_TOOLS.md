@@ -50,8 +50,17 @@ for the native `prepare-import-video` operation. The renderer requests status by
 Asset ID. It never supplies an encoder command or cache path. See the
 [working picture policy](../engine/ANIMATION.md#editor-video-preparation) for scheduling and limits.
 Import, focused preview and Play use the same working recipe. The local
-`preferences.videoCache.workingHeight` selects 480, 720, 1080, 1440 or 2160 pixels.
-The native host includes this ceiling and the VP9 compression and color settings in the working
+`preferences.videoCache.workingHeight` selects 480, 720, 1080, 1440 or 2160 pixels, while
+`preferences.backgroundProcessing` (`resourcePreset`: `low` / `balanced` / `maximum`, `paused`:
+boolean) controls background concurrency, OS priority, FFmpeg thread caps (`1` / `2` / `4`), and
+global pause. `balanced` defaults to one background encode at a time (plus one interactive demand
+slot). Deliberate per-clip cancellations are persisted in `.noveltea/editor/video-preparation-state.json`
+as `Preparation Cancelled` with explicit **Resume** across Stage and Project reopen (and optional
+restart prompts on Play and Export), whereas jobs interrupted by editor shutdown have their FFmpeg
+process groups terminated cleanly and are automatically requeued on reopen. Native media preparation
+reports `cancelled`, `timeout`, `diagnostic-overflow`, `output-size-limit`, `invalid-content`,
+`source-drift`, and `infrastructure` as distinct `MediaFailureKind` outcomes.
+The native host includes the working height ceiling and the VP9 compression and color settings in the working
 cache key. Package export retains its separate full-resolution delivery recipe.
 
  Authoring-time sample timing inspection remains in

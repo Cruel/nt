@@ -815,7 +815,7 @@ std::filesystem::path prepared_media_cache_dir(const std::filesystem::path& cach
     return cache_root / ".noveltea/build/prepared-media";
 }
 
-static Json video_preferences()
+static Json user_preferences_object()
 {
     try {
         const auto config_text =
@@ -831,13 +831,19 @@ static Json video_preferences()
         const auto* preferences = json_access::member(*parsed, "preferences");
         if (!preferences || !preferences->is_object())
             return Json::object();
-        const auto* video_cache = json_access::member(*preferences, "videoCache");
-        if (!video_cache || !valid_video_preferences(*video_cache))
-            return Json::object();
-        return *video_cache;
+        return *preferences;
     } catch (...) {
         return Json::object();
     }
+}
+
+static Json video_preferences()
+{
+    const auto preferences = user_preferences_object();
+    const auto* video_cache = json_access::member(preferences, "videoCache");
+    if (!video_cache || !valid_video_preferences(*video_cache))
+        return Json::object();
+    return *video_cache;
 }
 
 unsigned resolve_working_video_height()
@@ -845,6 +851,20 @@ unsigned resolve_working_video_height()
     const auto preferences = video_preferences();
     const auto* height = json_access::member(preferences, "workingHeight");
     return height ? height->as<unsigned>() : 720;
+}
+
+unsigned resolve_background_ffmpeg_threads()
+{
+    const auto preferences = user_preferences_object();
+    const auto* bg = json_access::member(preferences, "backgroundProcessing");
+    if (!bg || !valid_background_processing_preferences(*bg))
+        return 2;
+    const auto preset = bg->at("resourcePreset").as<std::string>();
+    if (preset == "low")
+        return 1;
+    if (preset == "maximum")
+        return 4;
+    return 2;
 }
 
 std::uint64_t resolve_prepared_media_cache_budget_bytes()

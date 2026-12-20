@@ -80,10 +80,46 @@ export function resolveNovelTeaCliPath(): string {
   return path.resolve(process.cwd(), '..', 'build', 'cli', platform, cliName());
 }
 
+export interface NovelTeaNativeOperationOptions {
+  signal?: AbortSignal;
+  priority?: 'low' | 'below-normal' | 'normal';
+  onProgress?: (update: { phase: string; progress?: number }) => void;
+}
+
+function osPriorityFor(priority: 'low' | 'below-normal' | 'normal'): number {
+  if (priority === 'low') return os.constants.priority.PRIORITY_LOW;
+  if (priority === 'below-normal') return os.constants.priority.PRIORITY_BELOW_NORMAL;
+  return os.constants.priority.PRIORITY_NORMAL;
+}
+
+function killChildProcessGroup(
+  child: ReturnType<typeof spawn>,
+  signal: NodeJS.Signals = 'SIGTERM',
+) {
+  if (!child.pid) return;
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      /* Fall back to direct child kill if process group already exited. */
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    /* Ignore already-exited processes. */
+  }
+}
+
 export async function invokeNovelTeaNativeOperation(
   command: string,
   payload: unknown,
+  options?: NovelTeaNativeOperationOptions,
 ): Promise<unknown> {
+  if (options?.signal?.aborted) {
+    throw new Error('Video preparation was cancelled.');
+  }
   const invocationId = `native-${++nativeInvocationSequence}`;
   const startedAt = Date.now();
   const report = (status: ToolingActivityRecord['status'], detail?: string) =>
@@ -96,13 +132,22 @@ export async function invokeNovelTeaNativeOperation(
       durationMs: Math.max(0, Date.now() - startedAt),
       detail: detail ?? nativeOperationDetail(command, payload),
     });
-  const input = JSON.stringify(payload ?? {});
+  const inputRoot = await mkdtemp(path.join(os.tmpdir(), 'noveltea-native-input-'));
+  const inputPath = path.join(inputRoot, 'request.json');
+  const supportsCancelMarker =
+    command === 'prepare-import-video' || command === 'prepare-focused-working';
+  const cancelMarkerPath =
+    supportsCancelMarker && options?.signal ? path.join(inputRoot, 'cancel.marker') : undefined;
+  const effectivePayload =
+    cancelMarkerPath && payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? { ...(payload as Record<string, unknown>), cancelMarkerPath }
+      : (payload ?? {});
+  const input = JSON.stringify(effectivePayload);
   if (Buffer.byteLength(input, 'utf8') > MAX_TOOL_INPUT_BYTES) {
+    await rm(inputRoot, { recursive: true, force: true });
     return Promise.reject(new Error('Editor tool payload is too large.'));
   }
 
-  const inputRoot = await mkdtemp(path.join(os.tmpdir(), 'noveltea-native-input-'));
-  const inputPath = path.join(inputRoot, 'request.json');
   let inputFile: Awaited<ReturnType<typeof open>> | undefined;
   try {
     await writeFile(inputPath, input, { encoding: 'utf8', mode: 0o600 });
@@ -136,21 +181,27 @@ export async function invokeNovelTeaNativeOperation(
     }
     inputFile = await open(inputPath, 'r');
     const result = await new Promise((resolve, reject) => {
+      const detached =
+        process.platform !== 'win32' &&
+        (command === 'prepare-import-video' || command === 'prepare-focused-working');
       // Use a private regular file so the standalone native bridge receives a seekable, portable
       // stdin payload instead of depending on child-process pipe behavior.
       const child = spawn(resolveNovelTeaCliPath(), ['__editor-native', command], {
         stdio: [inputFile!.fd, 'pipe', 'pipe'],
         windowsHide: true,
+        detached,
       });
-      if (command === 'prepare-import-video' && child.pid) {
+      const effectivePriority =
+        options?.priority ?? (command === 'prepare-import-video' ? 'below-normal' : undefined);
+      if (effectivePriority && child.pid) {
         try {
-          os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+          os.setPriority(child.pid, osPriorityFor(effectivePriority));
         } catch {
           /* Some hosts disallow changing the scheduling priority. */
         }
       }
       if (!child.stdout || !child.stderr) {
-        child.kill();
+        killChildProcessGroup(child, 'SIGKILL');
         reject(new Error('NovelTea native operation did not expose output pipes.'));
         return;
       }
@@ -158,9 +209,24 @@ export async function invokeNovelTeaNativeOperation(
       const childStderr = child.stderr;
       let stdout = '';
       let stderr = '';
+      let stderrRemainder = '';
+      let killTimer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => {
+        if (cancelMarkerPath) {
+          void writeFile(cancelMarkerPath, '1', { encoding: 'utf8', mode: 0o600 }).catch(
+            () => undefined,
+          );
+        }
+        killChildProcessGroup(child, 'SIGTERM');
+        killTimer = setTimeout(() => killChildProcessGroup(child, 'SIGKILL'), 750);
+      };
+      if (options?.signal) {
+        if (options.signal.aborted) onAbort();
+        else options.signal.addEventListener('abort', onAbort, { once: true });
+      }
       const timer = setTimeout(
         () => {
-          child.kill();
+          killChildProcessGroup(child, 'SIGKILL');
           reject(new Error('NovelTea native operation timed out.'));
         },
         command === 'alpha-encode' ||
@@ -178,21 +244,57 @@ export async function invokeNovelTeaNativeOperation(
           Buffer.byteLength(stdout, 'utf8') >
           (command === 'alpha-encode' ? 32 : 16) * 1024 * 1024
         )
-          child.kill();
+          killChildProcessGroup(child, 'SIGKILL');
       });
       childStderr.on('data', (chunk: string) => {
-        stderr += chunk;
+        if (!options?.onProgress) {
+          stderr += chunk;
+          return;
+        }
+        stderrRemainder += chunk;
+        const lines = stderrRemainder.split('\n');
+        stderrRemainder = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.startsWith('NOVELTEA_MEDIA_PROGRESS ')) {
+            try {
+              const parsed = JSON.parse(line.slice('NOVELTEA_MEDIA_PROGRESS '.length)) as {
+                phase?: unknown;
+                progress?: unknown;
+              };
+              if (typeof parsed.phase === 'string') {
+                options.onProgress({
+                  phase: parsed.phase,
+                  progress: typeof parsed.progress === 'number' ? parsed.progress : undefined,
+                });
+              }
+              continue;
+            } catch {
+              /* Ignore malformed progress lines. */
+            }
+          }
+          stderr += `${line}\n`;
+        }
       });
-      child.on('error', (error) => {
+      const cleanupListeners = () => {
         clearTimeout(timer);
+        if (killTimer) clearTimeout(killTimer);
+        options?.signal?.removeEventListener('abort', onAbort);
+      };
+      child.on('error', (error) => {
+        cleanupListeners();
         reject(error);
       });
       child.on('close', (code) => {
-        clearTimeout(timer);
+        cleanupListeners();
+        if (stderrRemainder) stderr += stderrRemainder;
         let parsed: unknown = null;
         try {
           parsed = stdout ? JSON.parse(stdout) : null;
         } catch (parseError) {
+          if (options?.signal?.aborted) {
+            reject(new Error('Video preparation was cancelled.'));
+            return;
+          }
           reject(
             new Error(
               `NovelTea native operation returned invalid JSON.${stderr ? ` stderr: ${stderr}` : ''} ${String(parseError)}`,
@@ -202,6 +304,10 @@ export async function invokeNovelTeaNativeOperation(
         }
 
         if (code !== 0 && !parsed) {
+          if (options?.signal?.aborted) {
+            reject(new Error('Video preparation was cancelled.'));
+            return;
+          }
           reject(
             new Error(
               stderr || `NovelTea native operation failed with exit code ${code ?? 'unknown'}.`,

@@ -47,6 +47,11 @@ import {
   type RepairPreferences,
 } from '../../shared/repair-harness';
 import {
+  DEFAULT_BACKGROUND_PROCESSING_PREFERENCES,
+  normalizeBackgroundProcessingPreferences,
+  type BackgroundProcessingPreferences,
+} from '../../shared/background-processing';
+import {
   DEFAULT_VIDEO_CACHE_PREFERENCES,
   normalizeVideoCachePreferences,
   type VideoCachePreferences,
@@ -170,6 +175,7 @@ function sharedPreferencesSnapshot(state: ResettableEditorPreferences): NovelTea
     repair: state.repair,
     exportPreferences: state.exportPreferences,
     videoCache: state.videoCache,
+    backgroundProcessing: state.backgroundProcessing,
   };
 }
 
@@ -241,6 +247,9 @@ function sharedPreferencesState(
       candidate.exportPreferences ?? current.exportPreferences,
     ),
     videoCache: normalizeVideoCachePreferences(candidate.videoCache ?? current.videoCache),
+    backgroundProcessing: normalizeBackgroundProcessingPreferences(
+      candidate.backgroundProcessing ?? current.backgroundProcessing,
+    ),
   };
 }
 
@@ -270,6 +279,7 @@ export interface ResettableEditorPreferences {
   repair: RepairPreferences;
   exportPreferences: ExportPreferences;
   videoCache: VideoCachePreferences;
+  backgroundProcessing: BackgroundProcessingPreferences;
 }
 
 interface PreferencesState extends ResettableEditorPreferences {
@@ -311,6 +321,7 @@ interface PreferencesState extends ResettableEditorPreferences {
   setRepairModel: (harness: RepairHarness, model: string) => void;
   setExportPreferences: (patch: Partial<ExportPreferences>) => void;
   setVideoCachePreferences: (patch: Partial<VideoCachePreferences>) => void;
+  setBackgroundProcessingPreferences: (patch: Partial<BackgroundProcessingPreferences>) => void;
   resetToDefaults: () => void;
 }
 
@@ -341,6 +352,7 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     repair: normalizeRepairPreferences(DEFAULT_REPAIR_PREFERENCES),
     exportPreferences: normalizeExportPreferences(DEFAULT_EXPORT_PREFERENCES),
     videoCache: { ...DEFAULT_VIDEO_CACHE_PREFERENCES },
+    backgroundProcessing: { ...DEFAULT_BACKGROUND_PROCESSING_PREFERENCES },
   };
 }
 
@@ -373,7 +385,8 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
     JSON.stringify(state.terminal) === JSON.stringify(defaults.terminal) &&
     JSON.stringify(state.repair) === JSON.stringify(defaults.repair) &&
     JSON.stringify(state.exportPreferences) === JSON.stringify(defaults.exportPreferences) &&
-    JSON.stringify(state.videoCache) === JSON.stringify(defaults.videoCache)
+    JSON.stringify(state.videoCache) === JSON.stringify(defaults.videoCache) &&
+    JSON.stringify(state.backgroundProcessing) === JSON.stringify(defaults.backgroundProcessing)
   );
 }
 
@@ -500,6 +513,13 @@ export const usePreferencesStore = create<PreferencesState>()(
         set((state) => ({
           videoCache: normalizeVideoCachePreferences({
             ...state.videoCache,
+            ...patch,
+          }),
+        })),
+      setBackgroundProcessingPreferences: (patch) =>
+        set((state) => ({
+          backgroundProcessing: normalizeBackgroundProcessingPreferences({
+            ...state.backgroundProcessing,
             ...patch,
           }),
         })),

@@ -279,6 +279,25 @@ Object.defineProperty(window, 'noveltea', {
       .fn()
       .mockResolvedValue({ ok: true, success: true, diagnostics: [], outputs: [] }),
     videoPreparationStatus: vi.fn().mockResolvedValue({ state: 'idle' }),
+    videoPreparationSnapshot: vi.fn().mockResolvedValue({
+      preset: 'balanced',
+      paused: false,
+      activeCount: 0,
+      queuedCount: 0,
+      cancelledCount: 0,
+      failedCount: 0,
+      readyCount: 0,
+      aggregateProgress: null,
+      tasks: [],
+    }),
+    cancelVideoPreparation: vi.fn().mockResolvedValue({ state: 'cancelled' }),
+    resumeVideoPreparation: vi.fn().mockResolvedValue({ state: 'queued' }),
+    retryVideoPreparation: vi.fn().mockResolvedValue({ state: 'queued' }),
+    resumeCancelledVideoPreparations: vi.fn().mockResolvedValue({ resumed: 0 }),
+    setBackgroundProcessingPaused: vi
+      .fn()
+      .mockImplementation(async (paused: boolean) => ({ resourcePreset: 'balanced', paused })),
+    onVideoPreparationEvent: vi.fn().mockReturnValue(() => undefined),
     probeVideoTimeline: vi.fn().mockRejectedValue(new Error('No video timeline test fixture.')),
     saveProjectContent: vi.fn().mockResolvedValue({
       ok: true,

@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { localizedDiagnosticMessage } from '@/diagnostics/diagnostic-i18n';
 import { resolveProjectDiagnosticTarget } from '@/diagnostics/diagnostic-navigation';
 import { useProjectStore } from '@/project/project-store';
+import { useBackgroundProcessingStore } from '@/video/background-processing-store';
 import { MUTATION_SURFACE_ATTRIBUTIONS } from '@/project/save-unit-registry';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { buildProjectSettingsTab, buildSettingsTab } from '@/workbench/editor-registry';
@@ -1933,6 +1934,38 @@ export function PackageExportDialog({
               {previewFailure}
             </div>
           ) : null}
+          {(() => {
+            const cancelledVideoTasks = useBackgroundProcessingStore
+              .getState()
+              .snapshot.tasks.filter((task) => task.state === 'cancelled');
+            if (cancelledVideoTasks.length === 0 || !projectSessionId) return null;
+            return (
+              <div role="status" className="rounded border p-3 text-sm">
+                <p className="font-medium">
+                  {t('settings:exportUi.cancelledVideosTitle', {
+                    count: cancelledVideoTasks.length,
+                  })}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('settings:exportUi.cancelledVideosDescription')}
+                </p>
+                <Button
+                  className="mt-2"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    void window.noveltea
+                      .resumeCancelledVideoPreparations(projectSessionId)
+                      .then(() =>
+                        useBackgroundProcessingStore.getState().refresh(projectSessionId),
+                      );
+                  }}
+                >
+                  {t('settings:exportUi.resumeCancelledVideos')}
+                </Button>
+              </div>
+            );
+          })()}
           {mode === 'runtime' && runtimeDiagnostics.length > 0 ? (
             <DiagnosticPreview
               title={

@@ -43,8 +43,10 @@ import {
   resolveAvailableBottomPanelId,
   useBottomPanelStore,
 } from './bottom-panel-store';
+import { BackgroundTasksPanel } from './BackgroundTasksPanel';
 import { ReferencesPanel } from './ReferencesPanel';
 import { PreviewDiagnosticsPanel } from './PreviewDiagnosticsPanel';
+import { useBackgroundProcessingStore } from '@/video/background-processing-store';
 import { ShaderCompilePanel } from '@/shaders/ShaderCompilePanel';
 import { PackageExportPanel } from '@/export/PackageExportPanel';
 import { usePackageExportStore } from '@/export/package-export-store';
@@ -156,6 +158,12 @@ function ProblemsPanel() {
   const projectSessionId = useProjectStore(
     (state) => state.projectSessionId ?? state.projectInstanceId,
   );
+  const activeProjectSessionId = useProjectStore((state) => state.projectSessionId);
+  const backgroundTasks = useBackgroundProcessingStore((state) => state.snapshot.tasks);
+  const failedVideoTasks = useMemo(
+    () => (filters.error ? backgroundTasks.filter((task) => task.state === 'failed') : []),
+    [backgroundTasks, filters.error],
+  );
   const requestPrompt = useRepairPromptStore((state) => state.request);
   const errors = diagnostics.some((item) => item.severity === 'error');
   const actionable = diagnostics.some((item) => item.severity !== 'info');
@@ -179,7 +187,9 @@ function ProblemsPanel() {
           </span>
         ) : null}
       </div>
-      {orderedDiagnostics.length === 0 && candidates.length === 0 ? (
+      {orderedDiagnostics.length === 0 &&
+      candidates.length === 0 &&
+      failedVideoTasks.length === 0 ? (
         <p className="text-muted-foreground">
           {t(
             diagnostics.length
@@ -187,6 +197,79 @@ function ProblemsPanel() {
               : 'bottomPanel.empty.problems',
           )}
         </p>
+      ) : null}
+      {failedVideoTasks.length > 0 ? (
+        <div className="space-y-2" data-testid="video-preparation-problems">
+          {failedVideoTasks.map((task) => (
+            <div
+              key={task.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/5 p-2"
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="destructive">{t('videoPreparation.failed')}</Badge>
+                  {task.assetId ? (
+                    <button
+                      type="button"
+                      className="truncate font-medium underline-offset-2 hover:underline"
+                      onClick={() => {
+                        if (!project) return;
+                        const target = resolveProjectDiagnosticTarget(
+                          project,
+                          `/assets/${task.assetId}`,
+                        );
+                        if (target) navigateToWorkbenchTarget(target);
+                      }}
+                    >
+                      {task.clipLabel}
+                    </button>
+                  ) : (
+                    <span className="truncate font-medium">{task.clipLabel}</span>
+                  )}
+                </div>
+                <p className="text-destructive">
+                  {task.failureKind
+                    ? `${t(`backgroundTasks.failureKinds.${task.failureKind}`)}: `
+                    : ''}
+                  {task.message ?? t('videoPreparation.failed')}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {activeProjectSessionId && task.assetId ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void window.noveltea
+                        .retryVideoPreparation(activeProjectSessionId, task.assetId!)
+                        .then(() =>
+                          useBackgroundProcessingStore.getState().refresh(activeProjectSessionId),
+                        );
+                    }}
+                  >
+                    {t('backgroundTasks.retry')}
+                  </Button>
+                ) : null}
+                {task.assetId ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (!project) return;
+                      const target = resolveProjectDiagnosticTarget(
+                        project,
+                        `/assets/${task.assetId}`,
+                      );
+                      if (target) navigateToWorkbenchTarget(target);
+                    }}
+                  >
+                    {t('backgroundTasks.replaceSource')}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
       ) : null}
       {projectSessionId && actionable ? (
         <div className="flex flex-wrap gap-1">
@@ -798,6 +881,8 @@ function PanelContent({ panelId }: { panelId: BottomPanelId }) {
   switch (panelId) {
     case 'problems':
       return <ProblemsPanel />;
+    case 'background-tasks':
+      return <BackgroundTasksPanel />;
     case 'output':
       return <OutputPanel />;
     case 'preview-events':
@@ -833,9 +918,11 @@ export function BottomPanel() {
   const setVisible = useBottomPanelStore((state) => state.setVisible);
   const toggleVisible = useBottomPanelStore((state) => state.toggleVisible);
   const diagnostics = useWorkspaceStore((state) => state.diagnostics);
+  const backgroundSnapshot = useBackgroundProcessingStore((state) => state.snapshot);
+  const backgroundPendingCount = backgroundSnapshot.activeCount + backgroundSnapshot.queuedCount;
   const actionableCount = useMemo(
-    () => selectedRepairDiagnostics(diagnostics, 'all').length,
-    [diagnostics],
+    () => selectedRepairDiagnostics(diagnostics, 'all').length + backgroundSnapshot.failedCount,
+    [diagnostics, backgroundSnapshot.failedCount],
   );
   const hasPlaybackReport = useWorkspaceStore((state) => state.lastPlaybackReport !== null);
   const hasRetainedPackageExport = useWorkspaceStore((state) => state.lastExportResult !== null);
@@ -959,6 +1046,15 @@ export function BottomPanel() {
             }`}
           >
             {actionableCount}
+          </span>
+        ) : null}
+        {panel.id === 'background-tasks' && backgroundPendingCount > 0 ? (
+          <span
+            className={`ml-1 rounded px-1 font-mono text-[10px] ${
+              selected ? 'bg-background text-foreground' : 'bg-muted text-muted-foreground'
+            }`}
+          >
+            {backgroundPendingCount}
           </span>
         ) : null}
         {panel.id === 'preview-diagnostics' && previewErrorCount > 0 ? (

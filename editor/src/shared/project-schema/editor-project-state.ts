@@ -165,6 +165,7 @@ export const editorBottomPanelStateSchema = z
     activePanelId: z
       .enum([
         'problems',
+        'background-tasks',
         'output',
         'preview-events',
         'preview-trace',

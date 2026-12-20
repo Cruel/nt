@@ -8,6 +8,10 @@ import {
 import { useAssetTrashStore } from '@/assets/asset-trash-store';
 import { ComfyUiStatusIndicator } from '@/comfyui/ComfyUiStatusIndicator';
 import {
+  subscribeBackgroundProcessingEvents,
+  useBackgroundProcessingStore,
+} from '@/video/background-processing-store';
+import {
   useComfyUiGenerationStore,
   type GeneratedImageRevision,
 } from '@/comfyui/comfyui-generation-store';
@@ -334,7 +338,12 @@ export function WorkspacePage() {
   const bottomPanelVisible = useBottomPanelStore((state) => state.visible);
   const bottomPanelSizePercent = useBottomPanelStore((state) => state.sizePercent);
   const setBottomPanelVisible = useBottomPanelStore((state) => state.setVisible);
+  const setBottomPanelActiveId = useBottomPanelStore((state) => state.setActivePanelId);
   const setBottomPanelSizePercent = useBottomPanelStore((state) => state.setSizePercent);
+  const backgroundSnapshot = useBackgroundProcessingStore((state) => state.snapshot);
+  const [playCancelledVideosDialogOpen, setPlayCancelledVideosDialogOpen] = useState(false);
+
+  useEffect(() => subscribeBackgroundProcessingEvents(), []);
   const checkComfyUiConnection = useComfyUiStore((state) => state.checkConnection);
   const comfyUiConfig = useComfyUiStore((state) => state.config);
   const setComfyUiProgress = useComfyUiStore((state) => state.setProgress);
@@ -355,6 +364,13 @@ export function WorkspacePage() {
   const projectPath = useProjectStore((state) => state.projectPath);
   const projectFilePath = useProjectStore((state) => state.projectFilePath);
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
+  useEffect(() => {
+    if (projectSessionId) {
+      void useBackgroundProcessingStore.getState().refresh(projectSessionId);
+    } else {
+      useBackgroundProcessingStore.getState().reset();
+    }
+  }, [projectSessionId]);
   const projectRevision = useProjectStore((state) => state.projectRevision);
   const mutationPublication = useProjectStore((state) => state.lastMutationPublication);
   const projectDirty = useProjectStore(selectProjectDirty);
@@ -2601,10 +2617,15 @@ export function WorkspacePage() {
           exportRuntimePackage();
           break;
         case 'play-game':
-          openWorkbenchTab(buildFullGamePreviewTab());
-          break;
         case 'preview-play':
-          openWorkbenchTab(buildFullGamePreviewTab());
+          if (
+            projectSessionId &&
+            useBackgroundProcessingStore.getState().snapshot.cancelledCount > 0
+          ) {
+            setPlayCancelledVideosDialogOpen(true);
+          } else {
+            openWorkbenchTab(buildFullGamePreviewTab());
+          }
           break;
         case 'preview-stop':
           openWorkbenchTab(buildFullGamePreviewTab());
@@ -3054,6 +3075,42 @@ export function WorkspacePage() {
         </span>
         <span className="mx-2 text-muted-foreground/30">|</span>
         <ComfyUiStatusIndicator />
+        {backgroundSnapshot.activeCount > 0 ||
+        backgroundSnapshot.queuedCount > 0 ||
+        backgroundSnapshot.paused ||
+        backgroundSnapshot.failedCount > 0 ||
+        backgroundSnapshot.cancelledCount > 0 ? (
+          <>
+            <span className="mx-2 text-muted-foreground/30">|</span>
+            <button
+              type="button"
+              data-testid="status-bar-background-tasks"
+              className="shrink-0 rounded px-1.5 font-mono text-[10px] text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              onClick={() => setBottomPanelActiveId('background-tasks')}
+            >
+              {backgroundSnapshot.paused
+                ? t('backgroundTasks.statusBarPaused', {
+                    queued: backgroundSnapshot.queuedCount,
+                  })
+                : backgroundSnapshot.activeCount > 0 || backgroundSnapshot.queuedCount > 0
+                  ? t('backgroundTasks.statusBarActive', {
+                      active: backgroundSnapshot.activeCount,
+                      queued: backgroundSnapshot.queuedCount,
+                      progress:
+                        backgroundSnapshot.aggregateProgress !== null
+                          ? `${Math.round(backgroundSnapshot.aggregateProgress * 100)}%`
+                          : '…',
+                    })
+                  : backgroundSnapshot.failedCount > 0
+                    ? t('backgroundTasks.statusBarFailed', {
+                        count: backgroundSnapshot.failedCount,
+                      })
+                    : t('backgroundTasks.statusBarCancelled', {
+                        count: backgroundSnapshot.cancelledCount,
+                      })}
+            </button>
+          </>
+        ) : null}
         <span className="truncate font-mono text-[10px] text-muted-foreground">
           {statusMessage}
         </span>
@@ -3068,6 +3125,49 @@ export function WorkspacePage() {
           </button>
         ) : null}
       </div>
+      <Dialog open={playCancelledVideosDialogOpen} onOpenChange={setPlayCancelledVideosDialogOpen}>
+        <DialogPopup>
+          <DialogTitle>{t('backgroundTasks.playCancelledDialog.title')}</DialogTitle>
+          <DialogDescription>
+            {t('backgroundTasks.playCancelledDialog.description', {
+              count: backgroundSnapshot.cancelledCount,
+            })}
+          </DialogDescription>
+          <DialogFooter>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setPlayCancelledVideosDialogOpen(false)}
+            >
+              {t('backgroundTasks.cancel')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setPlayCancelledVideosDialogOpen(false);
+                openWorkbenchTab(buildFullGamePreviewTab());
+              }}
+            >
+              {t('backgroundTasks.playCancelledDialog.playWithoutResuming')}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setPlayCancelledVideosDialogOpen(false);
+                if (projectSessionId) {
+                  void window.noveltea
+                    .resumeCancelledVideoPreparations(projectSessionId)
+                    .then(() => useBackgroundProcessingStore.getState().refresh(projectSessionId));
+                }
+                openWorkbenchTab(buildFullGamePreviewTab());
+              }}
+            >
+              {t('backgroundTasks.playCancelledDialog.resumeAndPlay')}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
       {assetDiscoveryNotification.length > 0 && !untrackedAssetDialogOpen ? (
         <div
           role="status"

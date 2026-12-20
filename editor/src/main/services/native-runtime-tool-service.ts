@@ -24,8 +24,11 @@ export function prepareMedia(args: readonly string[]) {
 
 export function prepareFocusedWorkingArtifact(
   payload: import('./native-focused-preview-preparation').FocusedHostPreparationRequest,
+  options?: { signal?: AbortSignal },
 ) {
-  return invokeNovelTeaNativeOperation('prepare-focused-working', payload);
+  return invokeNovelTeaNativeOperation('prepare-focused-working', payload, {
+    signal: options?.signal,
+  });
 }
 
 export interface PreparedMediaCacheOperationPayload {

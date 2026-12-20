@@ -4376,21 +4376,77 @@ int run_editor_native_operation(std::string_view operation)
         return std::cout ? 0 : 1;
     }
     if (operation == "prepare-import-video") {
+        static std::atomic<bool> signal_cancelled{false};
+        signal_cancelled.store(false);
+#if !defined(_WIN32)
+        const auto on_term = [](int) { signal_cancelled.store(true); };
+        std::signal(SIGTERM, on_term);
+        std::signal(SIGINT, on_term);
+#endif
         const auto input = noveltea::core::json_access::parse(request).value();
         const auto root =
             noveltea::cli::native_path_from_utf8(input.at("projectRoot").as<std::string>());
-        const auto result = noveltea::cli::prepare_import_video(
-            root, input.at("sourcePath").as<std::string>(), input.at("revision").as<std::string>(),
-            noveltea::cli::resolve_prepared_media_cache_budget_bytes(), root,
-            noveltea::cli::resolve_working_video_height());
-        std::cout << noveltea::core::json_access::dump(
-            jsoncons::json::object({{"sampleTimesMs", result.at("sampleTimesMs")},
-                                    {"endpointMs", result.at("endpointMs")}}));
-        return std::cout ? 0 : 1;
+        std::optional<std::filesystem::path> cancel_marker;
+        if (input.contains("cancelMarkerPath") && input.at("cancelMarkerPath").is_string()) {
+            const auto marker = noveltea::cli::native_path_from_utf8(
+                input.at("cancelMarkerPath").as<std::string>());
+            if (marker.is_absolute())
+                cancel_marker = marker;
+        }
+        noveltea::cli::MediaPreparationOptions options;
+        options.ffmpeg_threads = input.contains("threads") && input.at("threads").is_uint64()
+                                     ? static_cast<unsigned>(std::clamp<std::uint64_t>(
+                                           input.at("threads").as<std::uint64_t>(), 1, 8))
+                                     : noveltea::cli::resolve_background_ffmpeg_threads();
+        options.cancelled = [cancel_marker]() {
+            if (signal_cancelled.load())
+                return true;
+            if (cancel_marker) {
+                std::error_code error;
+                if (std::filesystem::exists(*cancel_marker, error))
+                    return true;
+            }
+            return false;
+        };
+        options.on_progress = [](const noveltea::cli::MediaPreparationProgress& update) {
+            jsoncons::json payload = jsoncons::json::object({{"phase", update.phase}});
+            if (update.progress)
+                payload["progress"] = *update.progress;
+            std::cerr << "NOVELTEA_MEDIA_PROGRESS " << noveltea::core::json_access::dump(payload)
+                      << '\n'
+                      << std::flush;
+        };
+        try {
+            const auto result = noveltea::cli::prepare_import_video(
+                root, input.at("sourcePath").as<std::string>(),
+                input.at("revision").as<std::string>(),
+                noveltea::cli::resolve_prepared_media_cache_budget_bytes(), root,
+                noveltea::cli::resolve_working_video_height(), options);
+            std::cout << noveltea::core::json_access::dump(
+                jsoncons::json::object({{"ok", true},
+                                        {"sampleTimesMs", result.at("sampleTimesMs")},
+                                        {"endpointMs", result.at("endpointMs")},
+                                        {"contentHash", result.at("contentHash")}}));
+            return std::cout ? 0 : 1;
+        } catch (const noveltea::cli::MediaPreparationError& error) {
+            std::cout << noveltea::core::json_access::dump(jsoncons::json::object(
+                {{"ok", false},
+                 {"failureKind", noveltea::cli::media_failure_kind_name(error.kind)},
+                 {"error", error.what()}}));
+            return 1;
+        }
     }
     if (operation == "prepare-focused-working") {
-        const auto response = noveltea::core::json_access::dump(
-            noveltea::cli::prepare_editor_focused_working(request));
+        static std::atomic<bool> focused_signal_cancelled{false};
+        focused_signal_cancelled.store(false);
+#if !defined(_WIN32)
+        const auto on_term = [](int) { focused_signal_cancelled.store(true); };
+        std::signal(SIGTERM, on_term);
+        std::signal(SIGINT, on_term);
+#endif
+        const auto response =
+            noveltea::core::json_access::dump(noveltea::cli::prepare_editor_focused_working(
+                request, []() { return focused_signal_cancelled.load(); }));
         if (response.size() > 16 * 1024 * 1024)
             throw std::runtime_error("Focused editor preparation response exceeds 16 MiB.");
         std::cout << response;

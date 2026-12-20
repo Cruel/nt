@@ -105,6 +105,8 @@ read_pinned_source_revision_if_present(const std::filesystem::path& canonical_ro
 
 // Private main-to-host operation. The caller owns the empty staging directory,
 // authenticates the working-session identity, and rechecks it before publication.
-[[nodiscard]] jsoncons::json prepare_editor_focused_working(std::string_view request_text);
+[[nodiscard]] jsoncons::json
+prepare_editor_focused_working(std::string_view request_text,
+                               const std::function<bool()>& cancelled = {});
 
 } // namespace noveltea::cli

@@ -271,6 +271,11 @@ bool valid_user_config(const Json& source)
     if (source.contains("preferences") && source.at("preferences").contains("videoCache") &&
         !noveltea::cli::valid_video_preferences(source.at("preferences").at("videoCache")))
         return false;
+    if (source.contains("preferences") &&
+        source.at("preferences").contains("backgroundProcessing") &&
+        !noveltea::cli::valid_background_processing_preferences(
+            source.at("preferences").at("backgroundProcessing")))
+        return false;
     if (!source.contains("comfyui"))
         return true;
     const auto& shared = source.at("comfyui");

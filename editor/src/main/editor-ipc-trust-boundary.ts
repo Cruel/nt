@@ -1035,6 +1035,18 @@ export const videoPreparationStatusArgumentsSchema = z.tuple([
   z.string().min(1).max(512),
   z.boolean(),
 ]);
+export const videoPreparationSnapshotArgumentsSchema = z.tuple([
+  projectSessionIdSchema.nullable().optional(),
+]);
+export const videoPreparationAssetActionArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.string().min(1).max(512),
+]);
+export const videoPreparationResumeCancelledArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.array(z.string().min(1).max(512)).max(1024).optional(),
+]);
+export const videoPreparationSetPausedArgumentsSchema = z.tuple([z.boolean()]);
 export const probeVideoTimelineArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   videoSourceTimingRequestSchema.refine((request) => isSafeProjectAssetPath(request.sourcePath), {

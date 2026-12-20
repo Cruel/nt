@@ -80,7 +80,10 @@ function hostFixture() {
   });
   const release = vi.fn(async () => undefined);
   const registration = vi.fn(async () => ({ fetchPaths: {}, release }));
-  const invoke = vi.fn(async (payload: FocusedHostPreparationRequest) => reply(payload));
+  const invoke = vi.fn(
+    async (payload: FocusedHostPreparationRequest, _options?: { signal?: AbortSignal }) =>
+      reply(payload),
+  );
   const capture = vi.fn(async () => proof);
   const isCurrent = vi.fn(() => true);
   const generation = vi.fn(() => 1);
@@ -231,6 +234,36 @@ describe('focused main-owned preparation', () => {
       return fixture.reply(payload);
     });
     await expect(prepareNativeFocusedWorking(fixture.options)).rejects.toThrow(/superseded/);
+    expect(fixture.registration).not.toHaveBeenCalled();
+  });
+
+  it('propagates cancellation signal into the active native host preparation', async () => {
+    const fixture = hostFixture();
+    const externalAbort = new AbortController();
+    let observedAborted = false;
+    fixture.invoke.mockImplementationOnce(async (_payload, invokeOptions) => {
+      const signal = invokeOptions?.signal;
+      expect(signal).toBeDefined();
+      await new Promise<void>((resolve) => {
+        signal?.addEventListener(
+          'abort',
+          () => {
+            observedAborted = true;
+            resolve();
+          },
+          { once: true },
+        );
+        externalAbort.abort();
+      });
+      throw new Error('Video preparation was cancelled.');
+    });
+    await expect(
+      prepareNativeFocusedWorking({
+        ...fixture.options,
+        signal: externalAbort.signal,
+      }),
+    ).rejects.toThrow(/cancelled/);
+    expect(observedAborted).toBe(true);
     expect(fixture.registration).not.toHaveBeenCalled();
   });
 });

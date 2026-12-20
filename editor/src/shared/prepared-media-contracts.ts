@@ -47,11 +47,18 @@ export interface OpaqueVideoPreparationResult {
   };
 }
 
+import type { MediaFailureKind, VideoPreparationPhase } from './background-processing';
+
 export interface VideoPreparationStatus {
-  state: 'idle' | 'queued' | 'preparing' | 'ready' | 'failed';
+  state: 'idle' | 'queued' | 'preparing' | 'ready' | 'cancelled' | 'failed';
+  phase?: VideoPreparationPhase;
+  progress?: number | null;
+  elapsedMs?: number;
+  failureKind?: MediaFailureKind;
   message?: string;
   thumbnail?: string;
   width?: number;
   height?: number;
   endpointMs?: number;
+  consumerCount?: number;
 }

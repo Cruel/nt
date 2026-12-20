@@ -24,6 +24,8 @@
 #include <stdexcept>
 #include <thread>
 #if !defined(_WIN32)
+#include <cerrno>
+#include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -913,14 +915,141 @@ void certify_video_cache_storage_management(const fs::path& projects_dir)
         ScopedEnv oversized_ffmpeg("NOVELTEA_FFMPEG", oversized_wrapper.string());
         const auto started = std::chrono::steady_clock::now();
         bool rejected = false;
+        cli::MediaFailureKind failure_kind = cli::MediaFailureKind::Infrastructure;
         try {
             (void)cli::prepare_import_video(project_root, video_rel, working_revision,
                                             512ULL * 1024 * 1024, working_cache, 31);
         } catch (const cli::MediaPreparationError& error) {
             rejected = std::string(error.what()).find("output limit") != std::string::npos;
+            failure_kind = error.kind;
         }
-        require(rejected && std::chrono::steady_clock::now() - started < std::chrono::seconds(8),
-                "Oversized video output must stop the encoder before it exits.");
+        require(rejected && failure_kind == cli::MediaFailureKind::OutputSizeLimit &&
+                    std::chrono::steady_clock::now() - started < std::chrono::seconds(8),
+                "Oversized video output must stop the encoder with OutputSizeLimit before exit.");
+    }
+    // Distinct MediaFailureKind coverage: Cancelled (with process-group cleanup), Timeout,
+    // and DiagnosticOverflow.
+    {
+        const auto slow_wrapper = scratch / "slow-ffmpeg.sh";
+        const auto child_pid_file = scratch / "slow-child.pid";
+        write_file_bytes(
+            slow_wrapper,
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "prev=\"\"; encode=0\n"
+            "for arg in \"$@\"; do\n"
+            "  if [[ \"$prev\" == -c:v && \"$arg\" == libvpx-vp9 ]]; then encode=1; fi\n"
+            "  prev=\"$arg\"\n"
+            "done\n"
+            "if [[ $encode == 1 ]]; then\n"
+            "  sleep 30 &\n"
+            "  echo $! > \"" +
+                child_pid_file.string() +
+                "\"\n"
+                "  wait\n"
+                "fi\n"
+                "exec \"" +
+                real_ffmpeg.string() + "\" \"$@\"\n");
+        fs::permissions(slow_wrapper, fs::perms::owner_all, fs::perm_options::replace);
+        ScopedEnv slow_ffmpeg("NOVELTEA_FFMPEG", slow_wrapper.string());
+
+        // 1. Cancellation + process-group cleanup.
+        std::atomic<bool> cancel_flag{false};
+        std::thread trigger([&]() {
+            for (int i = 0; i < 60 && !fs::exists(child_pid_file); ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            cancel_flag.store(true);
+        });
+        cli::MediaPreparationOptions cancel_opts;
+        cancel_opts.cancelled = [&]() { return cancel_flag.load(); };
+        cli::MediaFailureKind cancel_kind = cli::MediaFailureKind::Infrastructure;
+        try {
+            (void)cli::prepare_import_video(project_root, video_rel, working_revision,
+                                            512ULL * 1024 * 1024, working_cache, 29, cancel_opts);
+        } catch (const cli::MediaPreparationError& error) {
+            cancel_kind = error.kind;
+        }
+        trigger.join();
+        require(cancel_kind == cli::MediaFailureKind::Cancelled,
+                "Cancelled FFmpeg encode must report MediaFailureKind::Cancelled.");
+#if !defined(_WIN32)
+        if (fs::exists(child_pid_file)) {
+            const auto pid = static_cast<pid_t>(std::stol(read_file_bytes(child_pid_file)));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            require(::kill(pid, 0) != 0 && errno == ESRCH,
+                    "Cancelling FFmpeg must terminate its entire process group.");
+            std::error_code ignored;
+            fs::remove(child_pid_file, ignored);
+        }
+#endif
+
+        // 2. Timeout failure kind.
+        cli::MediaPreparationOptions timeout_opts;
+        timeout_opts.ffmpeg_timeout = std::chrono::milliseconds(250);
+        cli::MediaFailureKind timeout_kind = cli::MediaFailureKind::Infrastructure;
+        try {
+            (void)cli::prepare_import_video(project_root, video_rel, working_revision,
+                                            512ULL * 1024 * 1024, working_cache, 27, timeout_opts);
+        } catch (const cli::MediaPreparationError& error) {
+            timeout_kind = error.kind;
+        }
+        require(timeout_kind == cli::MediaFailureKind::Timeout,
+                "Timed-out FFmpeg encode must report MediaFailureKind::Timeout.");
+    }
+    {
+        const auto noisy_wrapper = scratch / "noisy-ffmpeg.sh";
+        write_file_bytes(
+            noisy_wrapper,
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "prev=\"\"; encode=0\n"
+            "for arg in \"$@\"; do\n"
+            "  if [[ \"$prev\" == -c:v && \"$arg\" == libvpx-vp9 ]]; then encode=1; fi\n"
+            "  prev=\"$arg\"\n"
+            "done\n"
+            "if [[ $encode == 1 ]]; then\n"
+            "  head -c 8192 /dev/zero | tr '\\0' 'x' >&2\n"
+            "  exec sleep 5\n"
+            "fi\n"
+            "exec \"" +
+                real_ffmpeg.string() + "\" \"$@\"\n");
+        fs::permissions(noisy_wrapper, fs::perms::owner_all, fs::perm_options::replace);
+        ScopedEnv noisy_ffmpeg("NOVELTEA_FFMPEG", noisy_wrapper.string());
+        cli::MediaPreparationOptions diag_opts;
+        diag_opts.max_diagnostic_bytes = 2048;
+        cli::MediaFailureKind diag_kind = cli::MediaFailureKind::Infrastructure;
+        try {
+            (void)cli::prepare_import_video(project_root, video_rel, working_revision,
+                                            512ULL * 1024 * 1024, working_cache, 25, diag_opts);
+        } catch (const cli::MediaPreparationError& error) {
+            diag_kind = error.kind;
+        }
+        require(diag_kind == cli::MediaFailureKind::DiagnosticOverflow,
+                "Oversized FFmpeg diagnostics must report MediaFailureKind::DiagnosticOverflow.");
+    }
+    {
+        // Background processing resource preset thread resolution from user config.
+        const auto preset_config_root = scratch / "bg-preset-config";
+        fs::create_directories(preset_config_root);
+        ScopedEnv user_cfg("NOVELTEA_USER_CONFIG_ROOT", preset_config_root.string());
+        write_file_bytes(
+            preset_config_root / "config.json",
+            R"({"format":"noveltea.user-config","formatVersion":1,)"
+            R"("preferences":{"backgroundProcessing":{"resourcePreset":"low","paused":false}}})");
+        require(cli::resolve_background_ffmpeg_threads() == 1,
+                "Low background preset must resolve to 1 FFmpeg thread.");
+        write_file_bytes(
+            preset_config_root / "config.json",
+            R"({"format":"noveltea.user-config","formatVersion":1,)"
+            R"("preferences":{"backgroundProcessing":{"resourcePreset":"balanced","paused":false}}})");
+        require(cli::resolve_background_ffmpeg_threads() == 2,
+                "Balanced background preset must resolve to 2 FFmpeg threads.");
+        write_file_bytes(
+            preset_config_root / "config.json",
+            R"({"format":"noveltea.user-config","formatVersion":1,)"
+            R"("preferences":{"backgroundProcessing":{"resourcePreset":"maximum","paused":true}}})");
+        require(cli::resolve_background_ffmpeg_threads() == 4,
+                "Maximum background preset must resolve to 4 FFmpeg threads.");
     }
     const std::string compatible_rel = "assets/video/compatible-working.webm";
     run_ffmpeg_direct(real_ffmpeg, {"-hide_banner",

@@ -107,7 +107,10 @@
     "unusedAssetsExcluded": "Recursos não utilizados excluídos:",
     "version": "Versão:",
     "webThreading": "Ativar threads na Web",
-    "dialogDescription": "Exportar o projeto NovelTea atual."
+    "dialogDescription": "Exportar o projeto NovelTea atual.",
+    "cancelledVideosTitle": "{{count}} tarefa(s) de preparação de vídeo cancelada(s)",
+    "cancelledVideosDescription": "Preparações de vídeo canceladas deliberadamente podem ser retomadas antes da exportação.",
+    "resumeCancelledVideos": "Retomar vídeos cancelados"
   },
   "exportSettings": {
     "addAndroid": "Adicionar Android",
@@ -552,7 +555,16 @@
       "title": "Cache de preparação de vídeo",
       "usage": "{{used}} de {{budget}} usados ({{entries}} em cache)",
       "workingHeightLabel": "Altura do vídeo de trabalho",
-      "workingHeightDescription": "Altura máxima para vídeos preparados localmente."
+      "workingHeightDescription": "Altura máxima para vídeos preparados localmente.",
+      "resourcePresetLabel": "Recursos de processamento em segundo plano",
+      "resourcePresetDescription": "Controla a concorrência e threads de CPU da preparação de vídeo em segundo plano. Equilibrado executa uma codificação limitada por padrão.",
+      "presets": {
+        "low": "Baixo",
+        "balanced": "Equilibrado",
+        "maximum": "Máximo"
+      },
+      "pauseLabel": "Pausar processamento em segundo plano",
+      "pauseDescription": "Pausa temporariamente o início de novas tarefas de preparação de vídeo em segundo plano."
     },
     "changeDefaultProjectDirectory": "Alterar…",
     "defaultProjectDirectory": "Diretório padrão de projetos",

@@ -104,7 +104,19 @@ template<class Json> [[nodiscard]] bool valid_video_preferences(const Json& pref
     return height == 480 || height == 720 || height == 1080 || height == 1440 || height == 2160;
 }
 
+template<class Json>
+[[nodiscard]] bool valid_background_processing_preferences(const Json& preferences)
+{
+    if (!preferences.is_object() || preferences.size() != 2 ||
+        !preferences.contains("resourcePreset") || !preferences.at("resourcePreset").is_string() ||
+        !preferences.contains("paused") || !preferences.at("paused").is_bool())
+        return false;
+    const auto preset = preferences.at("resourcePreset").template as<std::string>();
+    return preset == "low" || preset == "balanced" || preset == "maximum";
+}
+
 [[nodiscard]] unsigned resolve_working_video_height();
+[[nodiscard]] unsigned resolve_background_ffmpeg_threads();
 
 // Resolve the configured local disk budget from:
 // 1. NOVELTEA_PREPARED_MEDIA_CACHE_MAX_BYTES environment override (when valid)

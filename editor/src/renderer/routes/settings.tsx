@@ -44,6 +44,10 @@ import {
   type EditorLanguage,
 } from '@/i18n';
 import {
+  BACKGROUND_RESOURCE_PRESETS,
+  type BackgroundResourcePreset,
+} from '../../shared/background-processing';
+import {
   MAX_VIDEO_CACHE_MAX_MB,
   MIN_VIDEO_CACHE_MAX_MB,
   videoCacheMaxBytesToMb,
@@ -430,6 +434,7 @@ export function SettingsPage({
   const terminalPreferences = usePreferencesStore((s) => s.terminal);
   const exportPreferences = usePreferencesStore((s) => s.exportPreferences);
   const videoCachePreferences = usePreferencesStore((s) => s.videoCache);
+  const backgroundProcessingPreferences = usePreferencesStore((s) => s.backgroundProcessing);
   const preferencesAtDefaults = usePreferencesStore(selectEditorPreferencesAreDefaults);
   const setTheme = usePreferencesStore((s) => s.setTheme);
   const setLanguage = usePreferencesStore((s) => s.setLanguage);
@@ -450,6 +455,9 @@ export function SettingsPage({
   const setTerminalPreferences = usePreferencesStore((s) => s.setTerminalPreferences);
   const setExportPreferences = usePreferencesStore((s) => s.setExportPreferences);
   const setVideoCachePreferences = usePreferencesStore((s) => s.setVideoCachePreferences);
+  const setBackgroundProcessingPreferences = usePreferencesStore(
+    (s) => s.setBackgroundProcessingPreferences,
+  );
   const resetPreferencesToDefaults = usePreferencesStore((s) => s.resetToDefaults);
   const comfyUiStatus = useComfyUiStore((s) => s.status);
   const checkComfyUiConnection = useComfyUiStore((s) => s.checkConnection);
@@ -1601,6 +1609,60 @@ export function SettingsPage({
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="flex items-center justify-between gap-6">
+                  <div>
+                    <Label htmlFor="video-background-preset">
+                      {t('settings:workspace.videoCache.resourcePresetLabel')}
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t('settings:workspace.videoCache.resourcePresetDescription')}
+                    </p>
+                  </div>
+                  <Select
+                    value={backgroundProcessingPreferences.resourcePreset}
+                    onValueChange={(value) => {
+                      if (
+                        value &&
+                        (BACKGROUND_RESOURCE_PRESETS as readonly string[]).includes(value)
+                      ) {
+                        setBackgroundProcessingPreferences({
+                          resourcePreset: value as BackgroundResourcePreset,
+                        });
+                      }
+                    }}
+                  >
+                    <SelectTrigger id="video-background-preset" className="w-36">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {BACKGROUND_RESOURCE_PRESETS.map((preset) => (
+                        <SelectItem key={preset} value={preset}>
+                          {t(`settings:workspace.videoCache.presets.${preset}`)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center justify-between gap-6">
+                  <div>
+                    <Label htmlFor="video-background-paused">
+                      {t('settings:workspace.videoCache.pauseLabel')}
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t('settings:workspace.videoCache.pauseDescription')}
+                    </p>
+                  </div>
+                  <Switch
+                    id="video-background-paused"
+                    checked={backgroundProcessingPreferences.paused}
+                    onCheckedChange={(paused) => {
+                      setBackgroundProcessingPreferences({ paused });
+                      void window.noveltea
+                        .setBackgroundProcessingPaused(paused)
+                        .catch(() => undefined);
+                    }}
+                  />
                 </div>
                 {clearVideoCacheFeedback ? (
                   <p

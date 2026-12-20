@@ -1447,7 +1447,8 @@
       "previewEvents": "Ainda não há entradas no Console.",
       "previewTrace": "Ainda não há entradas no Trace.",
       "problems": "Nenhum diagnóstico de validação.",
-      "tooling": "Ainda não há chamadas internas de ferramentas."
+      "tooling": "Ainda não há chamadas internas de ferramentas.",
+      "backgroundTasks": "Nenhuma tarefa de preparação de vídeo em segundo plano."
     },
     "labels": {
       "commandHistory": "Histórico de comandos",
@@ -1462,7 +1463,8 @@
       "shaderCompile": "Compilação de shaders",
       "testPlayback": "Reprodução de testes",
       "terminal": "Terminal",
-      "tooling": "Ferramentas"
+      "tooling": "Ferramentas",
+      "backgroundTasks": "Tarefas em Segundo Plano"
     },
     "console": {
       "severityLabel": "Severidade do Console",
@@ -2106,14 +2108,22 @@
   "commandPalette": {
     "actions": {
       "togglePreview": {
-        "search": ["alternar prévia", "mostrar prévia", "ocultar prévia"],
+        "search": [
+          "alternar prévia",
+          "mostrar prévia",
+          "ocultar prévia"
+        ],
         "subtitle": "Mostrar ou ocultar a prévia do editor ativo",
         "title": "Exibir: Alternar prévia"
       },
       "saveAll": {
         "title": "Salvar tudo",
         "subtitle": "Salvar todos os itens alterados válidos do projeto",
-        "search": ["salvar tudo", "confirmar tudo", "projeto"]
+        "search": [
+          "salvar tudo",
+          "confirmar tudo",
+          "projeto"
+        ]
       },
       "assets": {
         "search": [
@@ -2128,12 +2138,20 @@
         "title": "Recursos"
       },
       "newProject": {
-        "search": ["novo projeto", "criar projeto", "criar projeto noveltea"],
+        "search": [
+          "novo projeto",
+          "criar projeto",
+          "criar projeto noveltea"
+        ],
         "subtitle": "Criar um novo projeto NovelTea",
         "title": "Novo Projeto"
       },
       "openProject": {
-        "search": ["abrir projeto", "abrir projeto existente", "projetos recentes"],
+        "search": [
+          "abrir projeto",
+          "abrir projeto existente",
+          "projetos recentes"
+        ],
         "subtitle": "Abrir um projeto existente",
         "title": "Abrir Projeto"
       },
@@ -2162,7 +2180,12 @@
         "title": "Configurações"
       },
       "keyboardShortcuts": {
-        "search": ["hotkeys", "keybindings", "teclas de atalho", "rebind"],
+        "search": [
+          "hotkeys",
+          "keybindings",
+          "teclas de atalho",
+          "rebind"
+        ],
         "subtitle": "Personalizar teclas de atalho",
         "title": "Atalhos de teclado"
       },
@@ -2201,7 +2224,12 @@
         "title": "Testes"
       },
       "variables": {
-        "search": ["variáveis", "estado flags", "variables", "state flags"],
+        "search": [
+          "variáveis",
+          "estado flags",
+          "variables",
+          "state flags"
+        ],
         "subtitle": "Abrir editor de variáveis",
         "title": "Variáveis"
       },
@@ -2218,7 +2246,11 @@
         "title": "Tipografia"
       },
       "traits": {
-        "search": ["traits", "propriedades reutilizáveis", "property contracts"],
+        "search": [
+          "traits",
+          "propriedades reutilizáveis",
+          "property contracts"
+        ],
         "subtitle": "Abrir editor de Traits",
         "title": "Traits"
       }
@@ -3296,10 +3328,61 @@
     }
   },
   "videoPreparation": {
-    "idle": "Ocioso",
+    "idle": "Inativo",
     "queued": "Na fila",
     "preparing": "Preparando",
+    "paused": "Pausado",
     "ready": "Pronto",
+    "cancelled": "Preparação cancelada",
     "failed": "Falhou"
+  },
+  "backgroundTasks": {
+    "pauseProcessing": "Pausar processamento em segundo plano",
+    "resumeProcessing": "Retomar processamento em segundo plano",
+    "pausedBadge": "Pausado",
+    "resourcePreset": "Predefinição de recursos em segundo plano",
+    "presets": {
+      "low": "Baixo",
+      "balanced": "Equilibrado",
+      "maximum": "Máximo"
+    },
+    "summaryActive": "{{active}} em execução, {{queued}} na fila",
+    "summaryIdle": "Nenhuma preparação de vídeo ativa",
+    "operations": {
+      "prepare-import": "Preparação de importação",
+      "prepare-preview": "Preparação de pré-visualização",
+      "prepare-export": "Preparação de exportação"
+    },
+    "phases": {
+      "queued": "Na fila",
+      "probing": "Analisando",
+      "encoding": "Codificando",
+      "encoding-alpha": "Codificando alfa",
+      "verifying": "Verificando",
+      "finalizing": "Finalizando"
+    },
+    "failureKinds": {
+      "invalid-content": "Mídia inválida",
+      "source-drift": "Arquivo de origem alterado",
+      "cancelled": "Cancelado",
+      "timeout": "Tempo esgotado",
+      "diagnostic-overflow": "Limite de diagnóstico excedido",
+      "output-size-limit": "Limite de tamanho de saída excedido",
+      "infrastructure": "Erro de preparação"
+    },
+    "cancel": "Cancelar",
+    "resume": "Retomar",
+    "retry": "Tentar novamente",
+    "replaceSource": "Substituir origem",
+    "statusBarActive": "Prep. vídeo {{active}} ativa(s), {{queued}} na fila ({{progress}})",
+    "statusBarPaused": "Prep. vídeo pausada ({{queued}} na fila)",
+    "statusBarFailed": "Prep. vídeo falhou ({{count}})",
+    "statusBarCancelled": "Prep. vídeo cancelada ({{count}})",
+    "playCancelledDialog": {
+      "title": "Preparação de vídeo cancelada",
+      "description": "{{count}} tarefa(s) de preparação de vídeo foram canceladas deliberadamente. Retomá-las antes de iniciar o Play?",
+      "resumeAndPlay": "Retomar e Jogar",
+      "playWithoutResuming": "Jogar sem retomar"
+    }
   }
 }

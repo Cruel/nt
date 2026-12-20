@@ -306,6 +306,31 @@ interface NovelTeaElectronApiContract {
     assetId: string,
     demand: boolean,
   ): Promise<import('./prepared-media-contracts').VideoPreparationStatus>;
+  videoPreparationSnapshot(
+    projectSessionId?: string | null,
+  ): Promise<import('./background-processing').BackgroundProcessingSnapshot>;
+  cancelVideoPreparation(
+    projectSessionId: string,
+    assetId: string,
+  ): Promise<import('./prepared-media-contracts').VideoPreparationStatus>;
+  resumeVideoPreparation(
+    projectSessionId: string,
+    assetId: string,
+  ): Promise<import('./prepared-media-contracts').VideoPreparationStatus>;
+  retryVideoPreparation(
+    projectSessionId: string,
+    assetId: string,
+  ): Promise<import('./prepared-media-contracts').VideoPreparationStatus>;
+  resumeCancelledVideoPreparations(
+    projectSessionId: string,
+    assetIds?: string[],
+  ): Promise<{ resumed: number }>;
+  setBackgroundProcessingPaused(
+    paused: boolean,
+  ): Promise<import('./background-processing').BackgroundProcessingPreferences>;
+  onVideoPreparationEvent(
+    callback: (snapshot: import('./background-processing').BackgroundProcessingSnapshot) => void,
+  ): () => void;
   probeVideoTimeline(
     projectSessionId: string,
     request: import('./prepared-media').VideoSourceTimingRequest,
