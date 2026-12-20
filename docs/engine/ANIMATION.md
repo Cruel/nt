@@ -3,10 +3,10 @@
 ## Purpose and current status
 
 Animation is immutable reusable raster content, separate from source Assets and gameplay identities.
-Phase 1 established one canonical image/Animation Visual contract across Room Environments,
-Interactable presentation, and Character visual layers. Phase-2 opaque-video playback is now
-implemented on native runtime, Web players, and focused Room preview. Interactables use current-frame
-`visual-alpha` hit testing for image/sprite realization; dynamic video alpha remains future work.
+Room Environments, Interactable presentation and Character visual layers share the image/Animation
+Visual contract. Native players, Web players and focused Room preview support opaque and transparent
+video. Interactable `visual-alpha` hit testing uses the displayed frame's coverage for images, sprite
+sequences and videos with a prepared alpha mask.
 Character semantic composition and choreography remain separate from reusable Animation content.
 
 ## Authoring and validation

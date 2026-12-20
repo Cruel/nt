@@ -141,6 +141,8 @@ When changing ComfyUI workflows, update the user-facing import doc when behavior
   relocation qualification.
 - [Video authoring audit](performance/VIDEO_AUTHORING_AUDIT.md) covers placement, preview latency,
   cache reuse, localized package discrepancies and suggested acceptance checks.
+- [Video authoring plan](plans/VIDEO_AUTHORING.md) records agreed changes to import, editing,
+  playback and export.
 
 - `docs/editor/BUILD_AND_DISTRIBUTION.md` — root workspace commands, Vite+ development, production
   staging, electron-builder packaging, package smoke, native artifacts, and signing limitations.

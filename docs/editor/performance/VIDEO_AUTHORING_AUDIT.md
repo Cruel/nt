@@ -51,6 +51,28 @@ settings are candidates. Check repeatable output bytes, decoder compatibility, s
 behavior, transparency, quality and size on real footage before choosing a shipping profile.
 Even the fastest run is too slow to block placement.
 
+### Pixel art follow-up, 2026-12-20
+
+The pinned FFmpeg encoded 600 synthetic RGB frames at 320 × 180 and 30 fps with the current
+VP9 preparation settings, including a maximum keyframe interval of 30 frames. The input was a
+ten-color tiled background and a striped 16 × 16 square. These figures describe opaque color
+only and exclude any separate alpha mask.
+
+| Input | WebM bytes | Median inter-frame packet |
+| --- | ---: | ---: |
+| Repeated first frame | 643,253 | 18 bytes |
+| Square moving horizontally one pixel per frame | 889,558 | 412 bytes |
+| Random changes in the top eight rows of the background | 2,709,524 | 3,498 bytes |
+
+For the moving square, 20 keyframes accounted for 627,848 bytes. Changing only the maximum
+interval to 120 frames reduced the file to 417,098 bytes with five keyframes. Longer intervals
+can increase decoding work for seeks. Scrub and loop latency were not measured.
+
+The decoded 4:2:0 samples matched the converted encoder input across all 600 frames. After a
+BT.709 round trip back to RGB, 5,695 of 57,600 first-frame pixels differed from the source by
+more than 10 levels in at least one 8-bit channel. This measures the FFmpeg conversion path,
+not rendered player output. Exact palette preservation needs a separate acceptance check.
+
 ## Recommended work in priority order
 
 ### 1. Fix placement and first paint together

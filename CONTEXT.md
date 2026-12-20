@@ -297,6 +297,32 @@ A spatially homogeneous presentation root owning one coordinate space (`2D Canva
 A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, models, text, cameras, lights, input regions, world-projected layouts, drop surfaces, or a Stage Controller.
 _Avoid_: VisualNode, TextNode
 
+**Video Asset**:
+An imported moving image with its own source timeline and any embedded audio. A Stage visual, an Animation motion, and Cinematic Playback can refer to the same Video Asset.
+
+**Source Video**:
+The original media for a Video Asset or one of its localized variants. It is the reference for picture quality, timing and any embedded audio.
+
+**Prepared Video**:
+A playable representation of a Source Video that meets the requirements of an editor preview or a distribution target. Several uses of the same source can share a Prepared Video.
+_See_: `docs/adr/0021-video-preparation.md`
+
+**Video Alpha Mask**:
+The per-pixel opacity of a video picture, supplied by embedded transparency or a separate image or synchronized video. It defines visible coverage and can also inform visual-alpha hit testing.
+
+**Animation**:
+A reusable raster resource with a logical canvas and named motions. Each motion describes a sequence of Image Assets or a segment of a Video Asset.
+_See_: `docs/engine/ANIMATION.md`
+
+**Cinematic Playback**:
+Playback of a Video Asset with optional synchronized subtitles and embedded or external audio. Stage visuals and Animation motions use the picture alone.
+
+**Playback Instance**:
+One independently controlled playback of a Stage visual or cinematic, with its own position and playback state. Several instances can use the same Video Asset or Animation.
+
+**Playback Marker**:
+A named position on a Video Asset's timeline or an Animation motion's timeline that authors can seek to or wait for. Video Asset markers are shared across placements.
+
 **Model Asset**:
 A reusable typed Asset describing imported three-dimensional geometry, its model-local hierarchy, material definitions, optional Humanoid Rig or secondary-motion metadata, and any animation clips (including standalone retargetable humanoid clips).
 
