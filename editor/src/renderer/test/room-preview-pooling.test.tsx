@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StageEditor } from '@/editors/stages/StageEditor';
+import { PreviewHostPoolProvider } from '@/preview/preview-host-pool';
 import { WorkbenchGroup } from '@/workbench/WorkbenchGroup';
 import { WorkbenchTabDndContext } from '@/workbench/WorkbenchTabDndContext';
 import { useCommandStore } from '@/commands/command-store';
@@ -261,6 +263,86 @@ beforeEach(async () => {
       }),
     ),
   });
+});
+
+it('keeps the Scene Tree usable and reports a slow inline Stage video preview until preparation fails', async () => {
+  const project = structuredClone(useProjectStore.getState().admittedProject!);
+  project.assets.clip = {
+    id: 'clip',
+    label: 'Clip',
+    data: {
+      kind: 'video',
+      source: { type: 'project-file', path: 'assets/video/clip.mp4' },
+      extension: '.mp4',
+      imageMetadata: null,
+      aliases: [],
+    },
+  };
+  project.animations.intro = {
+    id: 'intro',
+    label: 'Intro',
+    data: {
+      kind: 'animation',
+      canvas: { width: 1920, height: 1080 },
+      defaultMotionId: 'start',
+      motions: [
+        {
+          id: 'start',
+          kind: 'video',
+          video: { $ref: { collection: 'assets', id: 'clip' } },
+          markers: [],
+        },
+      ],
+    },
+  };
+  project.rooms['room-a']!.data.stages = [
+    {
+      inline: {
+        id: 'hall',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'screen',
+            bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+            visual: {
+              kind: 'animation',
+              animation: { $ref: { collection: 'animations', id: 'intro' } },
+              motionId: null,
+              playback: null,
+            },
+          },
+        ],
+      },
+    },
+  ];
+  useProjectStore.getState().loadProjectDocument({
+    document: project,
+    projectPath: '/mock',
+    projectFilePath: '/mock/project.yaml',
+    projectSessionId: '11111111-1111-4111-8111-111111111111',
+  });
+  await publishNativeViewGraphFixture();
+  let fail!: (error: Error) => void;
+  const prepare = vi.mocked(window.noveltea.nativeProjectPrepareFocusedWorking);
+  const pending = new Promise<never>((_, reject) => {
+    fail = reject;
+  });
+  prepare.mockReturnValue(pending);
+  render(
+    <PreviewHostPoolProvider groupId="root" activeTabId={roomATab.id}>
+      <StageEditor tab={roomATab} inlineStageId="room:room-a:hall" />
+    </PreviewHostPoolProvider>,
+  );
+  expect(screen.queryByText('Preparing preview…')).not.toBeInTheDocument();
+  await waitFor(() => expect(prepare).toHaveBeenCalled());
+  expect(await screen.findByText('Preparing preview…')).toBeVisible();
+  expect(screen.getByText(/Videos can take/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'screen' }));
+  expect(screen.getByRole('button', { name: 'Add Attachment' })).toBeEnabled();
+  expect(await screen.findByText(/^0:0[1-9]$/)).toBeVisible();
+  fail(new Error('Video preparation failed'));
+  expect(await screen.findByText('Video preparation failed')).toBeVisible();
+  expect(screen.queryByText('Preparing preview…')).not.toBeInTheDocument();
 });
 
 describe('RoomEditor persistent room preview', () => {

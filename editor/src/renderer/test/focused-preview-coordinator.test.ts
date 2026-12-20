@@ -137,6 +137,7 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
     });
     const apply = vi.fn().mockReturnValue(second);
     const lease = createLease(apply, 'previous-stage-content', first);
+    const onLoadingChange = vi.fn();
     const next = { ...first, revision: `sha256:${'1'.repeat(64)}` };
     adapterBuild.mockResolvedValueOnce({
       ...focusedDocument,
@@ -156,6 +157,7 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         root: { kind: 'stage-preview', recordId: 'hall' },
         inputs: {},
         lease,
+        onLoadingChange,
       });
     try {
       const previousKey = lease.committedContentKey();
@@ -164,8 +166,15 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
       expect(lease.committedFocusedResult()).toEqual(first);
       expect(lease.committedContentKey()).toBe(previousKey);
+      expect(onLoadingChange).toHaveBeenLastCalledWith(true);
       completeSecond(next);
       await vi.waitFor(() => expect(lease.committedFocusedResult()).toEqual(next));
+      expect(onLoadingChange).toHaveBeenLastCalledWith(false);
+      adapterBuild.mockResolvedValueOnce(null);
+      submit(3);
+      await runNextFrame();
+      expect(onLoadingChange).toHaveBeenLastCalledWith(false);
+      expect(lease.committedFocusedResult()).toEqual(next);
     } finally {
       coordinator.dispose();
     }

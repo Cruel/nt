@@ -827,6 +827,13 @@ derived preview host, not the legacy Room WebGL renderer. The Layers tree
 distinguishes nodes authored directly in the Stage from Composition-owned
 descendants, which can be inspected but not written from the Stage tab.
 
+Stage and Composition tabs show a noninteractive preparation notice after 400 ms,
+centered in an empty viewport or above a retained preview during refresh. The timer
+measures the entire wait for the focused document, including native preparation
+and application. When a layer references an Animation with video, the notice
+explains that preparation may take minutes. The editor has no per-encoder progress
+signal. The Scene Tree and Inspector remain available while the preview loads.
+
 Stage model gaze and IK target references use a searchable occurrence hierarchy
 or a temporary viewport selection mode. Picking consumes the occurrence path
 without changing the inspector selection or submitting a transform command.

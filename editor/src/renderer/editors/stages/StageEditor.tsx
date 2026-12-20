@@ -102,6 +102,7 @@ import { StageModelInspector } from './StageModelInspector';
 import { StageControllerInspector } from './StageControllerInspector';
 import { StageReactiveDriverInspector } from './StageReactiveDriverInspector';
 import { StageRootInspector } from './StageRootInspector';
+import { StagePreviewStatus } from './StagePreviewStatus';
 import { StageViewportToolbar } from './StageViewportToolbar';
 import { stageActivityContracts } from './stage-activity-contract';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
@@ -369,6 +370,17 @@ export function StageEditor({
     visit(stage?.data.nodes ?? [], [], 0, []);
     return result;
   }, [project, stage]);
+  const hasVideo = useMemo(
+    () =>
+      layers.some(
+        ({ node }) =>
+          node.visual?.kind === 'animation' &&
+          project?.animations[node.visual.animation.$ref.id]?.data.motions.some(
+            (motion) => motion.kind === 'video',
+          ),
+      ),
+    [layers, project],
+  );
   // Resident editors may observe edits to their hierarchy from another tab.
   // Never re-admit a selection whose path no longer exists.
   useEffect(() => {
@@ -1112,8 +1124,11 @@ export function StageEditor({
               onLayoutChanged={onTimelineLayoutChanged}
             >
               <Panel id="canvas" minSize="100px">
-                <div className="flex h-full min-h-0 flex-col">
+                <div className="relative flex h-full min-h-0 flex-col">
                   <DerivedPreviewPane
+                    loadingIndicator={
+                      <StagePreviewStatus hasVideo={hasVideo} refreshing={!!proof} />
+                    }
                     ownerTabId={tab.id}
                     previewMode="stage"
                     shortcutFrameMode={edit ? 'edit' : 'interactive'}

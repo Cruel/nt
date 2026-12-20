@@ -582,7 +582,10 @@ export class FocusedPreviewFreshnessCoordinator {
       try {
         const startedAt = performance.now();
         document = await this.build(state, prepared);
-        if (!document) return;
+        if (!document) {
+          if (current()) state.onLoadingChange?.(false);
+          return;
+        }
         if (state.root.kind === 'stage-preview')
           measureProjectEdit('stage-focused-build', startedAt, {
             path: `/stages/${state.root.recordId}`,

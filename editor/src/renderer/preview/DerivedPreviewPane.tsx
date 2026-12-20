@@ -9,7 +9,15 @@ import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { LoaderCircle } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   AppliedPreviewDocumentResult,
   PreviewRootKey,
@@ -46,6 +54,7 @@ type FocusedProps = {
   onFocusedDocumentFailure?: (message: string) => void;
   onLease?: (lease: PreviewHostLease | null) => void;
   revealFocusedDocument?: boolean;
+  loadingIndicator?: ReactNode;
 };
 
 type LegacyProps = {
@@ -135,7 +144,9 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   );
   const [lease, setLease] = useState<PreviewHostLease | null>(null);
   const [readyRevision, setReadyRevision] = useState(0);
-  const [focusedLoading, setFocusedLoading] = useState(props.root?.kind === 'room-preview');
+  const loadingIndicator = props.root ? props.loadingIndicator : undefined;
+  const trackLoading = props.root?.kind === 'room-preview' || loadingIndicator !== undefined;
+  const [focusedLoading, setFocusedLoading] = useState(trackLoading);
   const coordinatorRef = useRef<FocusedPreviewFreshnessCoordinator | null>(null);
   if (!coordinatorRef.current) coordinatorRef.current = new FocusedPreviewFreshnessCoordinator();
 
@@ -221,7 +232,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       root,
       inputs: effectiveInputs,
       lease,
-      onLoadingChange: root.kind === 'room-preview' ? setFocusedLoading : undefined,
+      onLoadingChange: trackLoading ? setFocusedLoading : undefined,
       onApplied: (result) => {
         if (result.disposition !== 'superseded')
           usePreviewManagerStore
@@ -252,6 +263,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     nativeWorkingRevision,
     publication,
     readyRevision,
+    trackLoading,
     root,
     onFocusedDocumentApplied,
     prepareOverlayRetirement,
@@ -304,7 +316,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     [],
   );
 
-  return (
+  const pane = (
     <PreviewPane
       ownerTabId={ownerTabId}
       paneId={paneId}
@@ -326,5 +338,11 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
         </div>
       ) : null}
     </PreviewPane>
+  );
+  return (
+    <>
+      {enabled && lease && focusedLoading ? loadingIndicator : null}
+      {pane}
+    </>
   );
 }
