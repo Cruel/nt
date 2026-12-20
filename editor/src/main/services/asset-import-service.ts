@@ -52,6 +52,8 @@ function mimeForExtension(extension: string): string | undefined {
       return 'image/webp';
     case '.gif':
       return 'image/gif';
+    case '.bmp':
+      return 'image/bmp';
     case '.svg':
       return 'image/svg+xml';
     case '.ttf':
@@ -68,6 +70,20 @@ function mimeForExtension(extension: string): string | undefined {
       return 'audio/ogg';
     case '.wav':
       return 'audio/wav';
+    case '.flac':
+      return 'audio/flac';
+    case '.m4a':
+      return 'audio/mp4';
+    case '.mp4':
+      return 'video/mp4';
+    case '.m4v':
+      return 'video/x-m4v';
+    case '.webm':
+      return 'video/webm';
+    case '.mkv':
+      return 'video/x-matroska';
+    case '.mov':
+      return 'video/quicktime';
     case '.lua':
       return 'text/x-lua';
     case '.json':

@@ -504,7 +504,7 @@ export function assetDataFromImportMetadata(metadata: AssetDataImportMetadata): 
     attachments: [],
     aliases: metadata.aliases ?? [],
     ...(metadata.kind === 'image' ? { sampling: metadata.sampling ?? 'linear' } : {}),
-    mimeType: metadata.mimeType,
+    ...(metadata.mimeType ? { mimeType: metadata.mimeType } : {}),
     extension: metadata.extension,
     byteSize: metadata.byteSize,
     contentHash: metadata.contentHash,
