@@ -172,13 +172,22 @@ The native preparation lock protects publication when focused preview or Play re
 picture. The verified sample timeline replaces the duration hint when preparation finishes.
 
 **Settings → Workspace → Working video height** controls the local 16:9 bounding box, initially
-1280 × 720. Working pictures fit without enlargement. The source limit is 512 MiB. Each prepared
-stream is limited to 128 MiB, with a maximum dimension of 8192 pixels. Working preparation uses
-single-threaded software VP9, CRF 32, realtime speed 5 and at most 30 frames between keyframes.
-The same fit applies to lossless alpha. A compatible WebM bypasses encoding only after color,
-orientation, timing, keyframe and native packet checks, including a single video track without
-audio. Import, focused preview and Play share the working cache. Delivery uses a distinct recipe.
-Changing the working ceiling leaves delivery settings and the source untouched.
+1280 × 720. Working pictures respect both the effective Asset maximum resolution (Project default
+from `settings.video`, defaulting to `settings.display.referenceResolution`, or Video Asset
+`videoEncoding.maxResolution` override) and the local editor ceiling, fitting without stretching
+or enlargement. Logical placement geometry and authored timing remain independent of encoded
+dimensions. The source limit is 512 MiB. Each prepared stream is limited to 128 MiB, with a
+maximum dimension of 8192 pixels. Working preparation uses single-threaded software VP9, CRF 32,
+realtime speed 5 and at most 30 frames between keyframes, even when distribution quality is set to
+`Lossless`. Distribution quality defaults to `High` (`Low`, `Medium`, `High`, `Very High`,
+`Lossless` with 120-frame max GOP; `Lossless` applies after scaling and `8-bit YUV 4:2:0` color
+conversion). The same fit applies to independent lossless alpha. Rapid settings edits coalesce
+behind a `350 ms` debounce while keeping the last valid working picture visibly distinguished from
+its pending replacement; export-only changes leave working media untouched. A compatible WebM
+bypasses encoding only after color, orientation, timing, keyframe and native packet checks,
+including a single video track without audio. Import, focused preview and Play share the working
+cache. Delivery uses a distinct recipe. Changing the working ceiling leaves delivery settings and
+the source untouched.
 
 ## Editor behavior and known gaps
 

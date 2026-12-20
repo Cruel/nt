@@ -18,10 +18,12 @@ import {
 } from '../../shared/background-processing';
 import type {
   VideoPreparationStatus,
+  VideoPreparedPictureSummary,
   VideoSourceTimingResult,
 } from '../../shared/prepared-media-contracts';
 import { invokeNovelTeaNativeOperation } from '../../shared/noveltea-cli-subprocess';
 import { videoSourceTimingResultSchema } from '../../shared/prepared-media';
+import { VIDEO_SETTINGS_DEBOUNCE_MS } from '../../shared/project-schema/authoring-video';
 
 export interface VideoPreparationJob {
   projectRoot: string;
@@ -31,7 +33,11 @@ export interface VideoPreparationJob {
   assetId?: string;
   clipLabel?: string;
   operation?: BackgroundTaskOperation;
+  maxWidth?: number;
+  maxHeight?: number;
 }
+
+export type VideoImportJob = VideoPreparationJob;
 
 export interface VideoPreparationEncodeContext {
   signal: AbortSignal;
@@ -52,17 +58,26 @@ export class VideoPreparationEncodeError extends Error {
 
 interface Entry {
   job: VideoPreparationJob;
+  recipeKey: string;
+  generation: number;
   status: VideoPreparationStatus;
   operation: BackgroundTaskOperation;
   demanded: boolean;
   visibleUntil?: number;
   timing?: VideoSourceTimingResult;
+  lastValidPicture?: VideoPreparedPictureSummary;
+  debounceTimer?: ReturnType<typeof setTimeout>;
+  pendingDebounce: boolean;
   consumers: Set<string>;
   abortController?: AbortController;
   startedAtMs: number | null;
   finishedElapsedMs: number;
   deliberatelyCancelled: boolean;
   shuttingDown: boolean;
+}
+
+function recipeKeyForJob(job: VideoPreparationJob): string {
+  return `${job.revision}:${job.maxWidth ?? 0}x${job.maxHeight ?? 0}`;
 }
 
 function isMediaFailureKind(value: unknown): value is MediaFailureKind {
@@ -86,6 +101,8 @@ async function prepareNativeImportVideo(
       sourcePath: job.sourcePath,
       revision: job.revision,
       threads: context.threads,
+      ...(job.maxWidth ? { maxWidth: job.maxWidth } : {}),
+      ...(job.maxHeight ? { maxHeight: job.maxHeight } : {}),
     },
     {
       signal: context.signal,
@@ -103,13 +120,16 @@ async function prepareNativeImportVideo(
     const kind = isMediaFailureKind(failed.failureKind) ? failed.failureKind : 'infrastructure';
     throw new VideoPreparationEncodeError(message, kind);
   }
-  const normalized =
-    raw && typeof raw === 'object'
-      ? {
-          sampleTimesMs: (raw as Record<string, unknown>).sampleTimesMs,
-          endpointMs: (raw as Record<string, unknown>).endpointMs,
-        }
-      : raw;
+  const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  const normalized = record
+    ? {
+        sampleTimesMs: record.sampleTimesMs,
+        endpointMs: record.endpointMs,
+        ...(record.width !== undefined ? { width: record.width } : {}),
+        ...(record.height !== undefined ? { height: record.height } : {}),
+        ...(record.contentHash !== undefined ? { contentHash: record.contentHash } : {}),
+      }
+    : raw;
   return videoSourceTimingResultSchema.parse(normalized);
 }
 
@@ -148,9 +168,11 @@ export class VideoImportQueue {
   };
   private runningBackground = 0;
   private runningDemanded = 0;
+  private generationCounter = 0;
   private session?: string;
   private projectRoot?: string;
   private persistStateEnabled: boolean;
+  private readonly debounceMs: number;
   private persistChain: Promise<void> = Promise.resolve();
 
   constructor(
@@ -159,9 +181,15 @@ export class VideoImportQueue {
       context: VideoPreparationEncodeContext,
     ) => Promise<VideoSourceTimingResult> = prepareNativeImportVideo,
     private readonly current: (session: string) => boolean = () => true,
-    options?: { persistState?: boolean },
+    options?: { persistState?: boolean; debounceMs?: number } | number,
   ) {
-    this.persistStateEnabled = options?.persistState ?? encode === prepareNativeImportVideo;
+    if (typeof options === 'number') {
+      this.persistStateEnabled = encode === prepareNativeImportVideo;
+      this.debounceMs = options;
+    } else {
+      this.persistStateEnabled = options?.persistState ?? encode === prepareNativeImportVideo;
+      this.debounceMs = options?.debounceMs ?? VIDEO_SETTINGS_DEBOUNCE_MS;
+    }
   }
 
   getPreferences(): BackgroundProcessingPreferences {
@@ -194,6 +222,7 @@ export class VideoImportQueue {
 
   invalidate() {
     for (const entry of this.entries.values()) {
+      if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
       entry.shuttingDown = true;
       entry.abortController?.abort();
     }
@@ -286,55 +315,130 @@ export class VideoImportQueue {
     };
   }
 
+  /**
+   * Request preparation for a video job. When `options.debounce` is true (used
+   * for settings edits), rapid changes coalesce behind `debounceMs` while
+   * retaining the last valid prepared picture visibly marked as
+   * `pendingReplacement`. If the effective working recipe key is unchanged
+   * (e.g. an export-only quality or resolution change above the working
+   * ceiling), existing working media is left untouched with zero new encodes.
+   */
   request(
     job: VideoPreparationJob,
     demanded = false,
     preview?: Partial<VideoPreparationStatus>,
-    consumerId = demanded ? 'interactive' : 'import',
+    consumerIdOrOptions?: string | { consumerId?: string; debounce?: boolean },
   ): VideoPreparationStatus {
+    const consumerId =
+      typeof consumerIdOrOptions === 'string'
+        ? consumerIdOrOptions
+        : (consumerIdOrOptions?.consumerId ?? (demanded ? 'interactive' : 'import'));
+    const debounce =
+      typeof consumerIdOrOptions === 'object' ? Boolean(consumerIdOrOptions.debounce) : false;
+
     this.ensureSession(job.session, job.projectRoot);
-    let entry = this.lookup(job);
-    if (!entry) {
-      const tooLarge = (preview?.width ?? 0) > 8192 || (preview?.height ?? 0) > 8192;
-      entry = {
-        job,
-        operation: job.operation ?? (demanded ? 'prepare-preview' : 'prepare-import'),
-        demanded,
-        consumers: new Set([consumerId]),
-        startedAtMs: null,
-        finishedElapsedMs: 0,
-        deliberatelyCancelled: false,
-        shuttingDown: false,
-        status: tooLarge
-          ? {
-              ...preview,
-              state: 'failed',
-              failureKind: 'invalid-content',
-              message: 'Video dimensions exceed the 8192 × 8192 playback limit.',
-            }
-          : { ...preview, state: 'queued', phase: 'queued', progress: null },
-      };
-      this.entries.set(job.sourcePath, entry);
-      this.emit();
-    } else {
-      if (job.assetId && !entry.job.assetId) entry.job.assetId = job.assetId;
-      if (job.clipLabel && !entry.job.clipLabel) entry.job.clipLabel = job.clipLabel;
+    const nextRecipeKey = recipeKeyForJob(job);
+    const existing = this.lookup(job);
+    if (existing && existing.recipeKey === nextRecipeKey) {
+      if (job.assetId && !existing.job.assetId) existing.job.assetId = job.assetId;
+      if (job.clipLabel && !existing.job.clipLabel) existing.job.clipLabel = job.clipLabel;
       if (preview) {
-        if (preview.thumbnail && !entry.status.thumbnail)
-          entry.status.thumbnail = preview.thumbnail;
-        if (preview.width && !entry.status.width) entry.status.width = preview.width;
-        if (preview.height && !entry.status.height) entry.status.height = preview.height;
+        if (preview.thumbnail && !existing.status.thumbnail)
+          existing.status.thumbnail = preview.thumbnail;
+        if (preview.width && !existing.status.width) existing.status.width = preview.width;
+        if (preview.height && !existing.status.height) existing.status.height = preview.height;
       }
       // Deliberate cancellation survives Stage/Project reopen until explicitly resumed.
-      if (entry.status.state === 'cancelled') {
-        return this.projectStatus(entry);
+      if (existing.status.state === 'cancelled') {
+        return this.projectStatus(existing);
       }
-      entry.consumers.add(consumerId);
+      existing.consumers.add(consumerId);
       if (demanded) {
-        entry.demanded = true;
-        if (entry.operation === 'prepare-import') entry.operation = 'prepare-preview';
+        existing.demanded = true;
+        if (existing.operation === 'prepare-import') existing.operation = 'prepare-preview';
       }
+      if (existing.pendingDebounce && demanded && !debounce) {
+        if (existing.debounceTimer) clearTimeout(existing.debounceTimer);
+        existing.debounceTimer = undefined;
+        existing.pendingDebounce = false;
+      }
+      this.pump();
+      return this.projectStatus(existing);
     }
+
+    // Preserve the last valid prepared picture when replacing due to a settings edit.
+    const preservedValid: VideoPreparedPictureSummary | undefined =
+      existing && existing.job.revision === job.revision
+        ? (existing.lastValidPicture ??
+          (existing.status.state === 'ready'
+            ? {
+                contentHash: existing.status.contentHash,
+                width: existing.status.width,
+                height: existing.status.height,
+                endpointMs: existing.status.endpointMs,
+                recipeKey: existing.recipeKey,
+              }
+            : undefined))
+        : undefined;
+
+    if (existing?.debounceTimer) clearTimeout(existing.debounceTimer);
+
+    const tooLarge = (preview?.width ?? 0) > 8192 || (preview?.height ?? 0) > 8192;
+    const generation = ++this.generationCounter;
+    const shouldDebounce = Boolean(debounce && this.debounceMs > 0 && !tooLarge);
+    const status: VideoPreparationStatus = tooLarge
+      ? {
+          ...preview,
+          state: 'failed',
+          failureKind: 'invalid-content',
+          message: 'Video dimensions exceed the 8192 × 8192 playback limit.',
+          recipeKey: nextRecipeKey,
+        }
+      : {
+          ...preview,
+          thumbnail: preview?.thumbnail ?? existing?.status.thumbnail,
+          width: preview?.width ?? existing?.status.width,
+          height: preview?.height ?? existing?.status.height,
+          state: 'queued',
+          phase: 'queued',
+          progress: null,
+          recipeKey: nextRecipeKey,
+          ...(preservedValid ? { pendingReplacement: true, lastValidPicture: preservedValid } : {}),
+        };
+
+    const consumers = existing ? new Set(existing.consumers) : new Set<string>();
+    consumers.add(consumerId);
+
+    const entry: Entry = {
+      job,
+      recipeKey: nextRecipeKey,
+      generation,
+      operation: job.operation ?? (demanded ? 'prepare-preview' : 'prepare-import'),
+      demanded,
+      consumers,
+      startedAtMs: null,
+      finishedElapsedMs: 0,
+      deliberatelyCancelled: false,
+      shuttingDown: false,
+      status,
+      timing: preservedValid ? existing?.timing : undefined,
+      lastValidPicture: preservedValid,
+      pendingDebounce: shouldDebounce,
+    };
+    this.entries.set(job.sourcePath, entry);
+
+    if (shouldDebounce) {
+      entry.debounceTimer = setTimeout(() => {
+        if (this.entries.get(job.sourcePath) !== entry || entry.generation !== generation) return;
+        entry.debounceTimer = undefined;
+        entry.pendingDebounce = false;
+        this.pump();
+      }, this.debounceMs);
+      this.emit();
+      return this.projectStatus(entry);
+    }
+
+    this.emit();
     this.pump();
     return this.projectStatus(entry);
   }
@@ -356,6 +460,11 @@ export class VideoImportQueue {
     const entry = this.lookup(job);
     if (!entry) return { state: 'idle' };
     if (entry.status.state === 'ready') return this.projectStatus(entry);
+    if (entry.debounceTimer) {
+      clearTimeout(entry.debounceTimer);
+      entry.debounceTimer = undefined;
+      entry.pendingDebounce = false;
+    }
     entry.consumers.clear();
     entry.deliberatelyCancelled = true;
     entry.demanded = false;
@@ -401,6 +510,10 @@ export class VideoImportQueue {
       thumbnail: entry.status.thumbnail,
       width: entry.status.width,
       height: entry.status.height,
+      recipeKey: entry.recipeKey,
+      ...(entry.lastValidPicture
+        ? { pendingReplacement: true, lastValidPicture: entry.lastValidPicture }
+        : {}),
       state: 'queued',
       phase: 'queued',
       progress: null,
@@ -432,6 +545,7 @@ export class VideoImportQueue {
         thumbnail: entry.status.thumbnail,
         width: entry.status.width,
         height: entry.status.height,
+        recipeKey: entry.recipeKey,
         state: 'queued',
         phase: 'queued',
         progress: null,
@@ -475,8 +589,11 @@ export class VideoImportQueue {
         assetId: current.assetId ?? record.assetId,
         clipLabel: current.clipLabel ?? record.clipLabel,
       };
+      const recipeKey = recipeKeyForJob(job);
       this.entries.set(sourcePath, {
         job,
+        recipeKey,
+        generation: ++this.generationCounter,
         operation: 'prepare-import',
         demanded: false,
         consumers: new Set(),
@@ -484,9 +601,11 @@ export class VideoImportQueue {
         finishedElapsedMs: 0,
         deliberatelyCancelled: true,
         shuttingDown: false,
+        pendingDebounce: false,
         status: {
           state: 'cancelled',
           failureKind: 'cancelled',
+          recipeKey,
         },
       });
       restoredCancelled++;
@@ -504,8 +623,11 @@ export class VideoImportQueue {
         assetId: current.assetId ?? record.assetId,
         clipLabel: current.clipLabel ?? record.clipLabel,
       };
+      const recipeKey = recipeKeyForJob(job);
       this.entries.set(sourcePath, {
         job,
+        recipeKey,
+        generation: ++this.generationCounter,
         operation: record.demanded ? 'prepare-preview' : 'prepare-import',
         demanded: Boolean(record.demanded),
         consumers: new Set(['requeue-after-shutdown']),
@@ -513,10 +635,12 @@ export class VideoImportQueue {
         finishedElapsedMs: 0,
         deliberatelyCancelled: false,
         shuttingDown: false,
+        pendingDebounce: false,
         status: {
           state: 'queued',
           phase: 'queued',
           progress: null,
+          recipeKey,
         },
       });
       requeuedInterrupted++;
@@ -544,6 +668,7 @@ export class VideoImportQueue {
     const root = this.projectRoot;
     const finalState = root && this.persistStateEnabled ? this.buildPersistedState(true) : null;
     for (const entry of this.entries.values()) {
+      if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
       entry.shuttingDown = true;
       entry.abortController?.abort();
     }
@@ -561,6 +686,7 @@ export class VideoImportQueue {
   private ensureSession(session: string, projectRoot: string) {
     if (this.session !== session) {
       for (const entry of this.entries.values()) {
+        if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
         entry.shuttingDown = true;
         entry.abortController?.abort();
       }
@@ -672,7 +798,7 @@ export class VideoImportQueue {
     while (this.runningBackground + this.runningDemanded < limits.maxTotalJobs) {
       let next: Entry | undefined;
       for (const entry of this.entries.values()) {
-        if (entry.status.state !== 'queued') continue;
+        if (entry.status.state !== 'queued' || entry.pendingDebounce) continue;
         if (entry.demanded) {
           next = entry;
           break;
@@ -698,6 +824,8 @@ export class VideoImportQueue {
     if (isDemandedSlot) this.runningDemanded++;
     else this.runningBackground++;
 
+    const generation = entry.generation;
+    const recipeKey = entry.recipeKey;
     const abortController = new AbortController();
     entry.abortController = abortController;
     entry.startedAtMs = Date.now();
@@ -708,13 +836,24 @@ export class VideoImportQueue {
     entry.status.message = undefined;
     this.emit();
 
+    const isStillCurrent = () => {
+      const current = this.entries.get(entry.job.sourcePath);
+      return Boolean(
+        current &&
+        current === entry &&
+        current.generation === generation &&
+        current.recipeKey === recipeKey &&
+        this.current(entry.job.session),
+      );
+    };
+
     try {
-      entry.timing = await this.encode(entry.job, {
+      const result = await this.encode(entry.job, {
         signal: abortController.signal,
         threads: limits.ffmpegThreads,
         priority: limits.processPriority,
         onProgress: (update) => {
-          if (entry.status.state !== 'preparing') return;
+          if (!isStillCurrent() || entry.status.state !== 'preparing') return;
           entry.status.phase = update.phase;
           if (update.progress !== undefined) {
             entry.status.progress = Math.max(0, Math.min(1, update.progress));
@@ -722,19 +861,37 @@ export class VideoImportQueue {
           this.emit();
         },
       });
-      if (entry.deliberatelyCancelled || entry.shuttingDown) return;
+      if (entry.deliberatelyCancelled || entry.shuttingDown || !isStillCurrent()) return;
       if (entry.startedAtMs !== null) {
         entry.finishedElapsedMs = Math.max(0, Date.now() - entry.startedAtMs);
         entry.startedAtMs = null;
       }
-      entry.status.endpointMs = entry.timing.endpointMs;
-      entry.status.state = 'ready';
-      entry.status.phase = undefined;
-      entry.status.progress = 1;
-      entry.status.failureKind = undefined;
-      entry.status.message = undefined;
+      entry.timing = result;
+      const picture: VideoPreparedPictureSummary = {
+        contentHash: result.contentHash,
+        width: result.width ?? entry.status.width,
+        height: result.height ?? entry.status.height,
+        endpointMs: result.endpointMs,
+        recipeKey,
+      };
+      entry.lastValidPicture = picture;
+      entry.status = {
+        ...entry.status,
+        state: 'ready',
+        phase: undefined,
+        progress: 1,
+        failureKind: undefined,
+        message: undefined,
+        endpointMs: result.endpointMs,
+        width: picture.width,
+        height: picture.height,
+        contentHash: result.contentHash,
+        recipeKey,
+        pendingReplacement: false,
+        lastValidPicture: picture,
+      };
     } catch (error) {
-      if (entry.deliberatelyCancelled || entry.shuttingDown) return;
+      if (entry.deliberatelyCancelled || entry.shuttingDown || !isStillCurrent()) return;
       if (entry.startedAtMs !== null) {
         entry.finishedElapsedMs = Math.max(0, Date.now() - entry.startedAtMs);
         entry.startedAtMs = null;
@@ -746,18 +903,25 @@ export class VideoImportQueue {
             ? 'cancelled'
             : 'infrastructure';
       if (failureKind === 'cancelled') {
-        entry.status.state = 'cancelled';
-        entry.status.phase = undefined;
-        entry.status.progress = null;
-        entry.status.failureKind = 'cancelled';
-        entry.status.message = undefined;
+        entry.status = {
+          ...entry.status,
+          state: 'cancelled',
+          phase: undefined,
+          progress: null,
+          failureKind: 'cancelled',
+          message: undefined,
+          pendingReplacement: false,
+        };
       } else {
-        entry.status.state = 'failed';
-        entry.status.phase = undefined;
-        entry.status.progress = null;
-        entry.status.failureKind = failureKind;
-        entry.status.message =
-          error instanceof Error ? error.message.slice(0, 1024) : String(error);
+        entry.status = {
+          ...entry.status,
+          state: 'failed',
+          phase: undefined,
+          progress: null,
+          failureKind,
+          message: error instanceof Error ? error.message.slice(0, 1024) : String(error),
+          pendingReplacement: false,
+        };
       }
     } finally {
       if (entry.abortController === abortController) {

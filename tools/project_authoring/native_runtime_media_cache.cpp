@@ -434,9 +434,10 @@ ProcessCacheRegistry& cache_registry()
             const auto audio_size = fs::file_size(audio_path, error);
             return !error && audio_size > 0;
         }
-        if (metadata.size() != 13 || !metadata.contains("schema") ||
+        if (metadata.size() != 14 || !metadata.contains("schema") ||
             !metadata.contains("version") || !metadata.contains("contentHash") ||
             !metadata.contains("representationVersion") || !metadata.contains("toolRelease") ||
+            !metadata.contains("recipe") || !metadata.at("recipe").is_object() ||
             !metadata.contains("width") || !metadata.contains("height") ||
             !metadata.contains("reducedPrecision") || !metadata.contains("audioIgnored") ||
             !metadata.contains("samples") || !metadata.contains("videoSha256") ||

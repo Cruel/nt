@@ -3334,7 +3334,8 @@
     "paused": "Pausado",
     "ready": "Pronto",
     "cancelled": "Preparação cancelada",
-    "failed": "Falhou"
+    "failed": "Falhou",
+    "pendingReplacement": "Exibindo imagem anterior enquanto a substituição é preparada"
   },
   "backgroundTasks": {
     "pauseProcessing": "Pausar processamento em segundo plano",
@@ -3383,6 +3384,45 @@
       "description": "{{count}} tarefa(s) de preparação de vídeo foram canceladas deliberadamente. Retomá-las antes de iniciar o Play?",
       "resumeAndPlay": "Retomar e Jogar",
       "playWithoutResuming": "Jogar sem retomar"
+    }
+  },
+  "videoEncoding": {
+    "title": "Codificação de vídeo",
+    "description": "Controle a qualidade de distribuição e o tamanho máximo codificado deste Ativo de Vídeo. As pré-visualizações de trabalho permanecem rápidas sob o limite local do editor.",
+    "projectDefaultsTitle": "Padrões de vídeo",
+    "projectDefaultsDescription": "Qualidade de distribuição padrão e tamanho máximo codificado para Ativos de Vídeo, salvo substituição no Ativo.",
+    "projectMaxResolutionHint": "Os vídeos se ajustam aos limites máximos sem esticar nem ampliar.",
+    "resetAll": "Redefinir substituições",
+    "qualityLabel": "Qualidade",
+    "maxResolutionLabel": "Resolução máxima",
+    "customWidthLabel": "Largura máxima personalizada",
+    "customHeightLabel": "Altura máxima personalizada",
+    "inheritValue": "Herdar ({{value}})",
+    "effectiveQuality": "Efetivo: {{value}} ({{origin}})",
+    "effectiveMaxResolution": "Efetivo: {{value}} ({{origin}})",
+    "losslessNote": "Sem perdas preserva a entrada do codificador após qualquer redimensionamento e conversão de cor YUV 4:2:0 de 8 bits. Pré-visualizações de trabalho continuam usando mídia rápida com perdas.",
+    "fittedDistributionDimensions": "Imagem de distribuição ajustada: {{width}} × {{height}}",
+    "fittedWorkingDimensions": "Pré-visualização de trabalho ajustada: {{width}} × {{height}} (limite local {{ceiling}}p)",
+    "workingCeilingSummary": "Limites de pré-visualização de trabalho: até {{width}} × {{height}} (limite local {{ceiling}}p)",
+    "geometryAndAlphaNote": "A geometria lógica de posicionamento e a temporização autoral nunca mudam com o tamanho codificado. O canal alfa permanece sem perdas de forma independente.",
+    "origin": {
+      "default": "Padrão",
+      "project": "Projeto",
+      "asset": "Ativo"
+    },
+    "quality": {
+      "low": "Baixa",
+      "medium": "Média",
+      "high": "Alta",
+      "very-high": "Muito alta",
+      "lossless": "Sem perdas"
+    },
+    "maxResolution": {
+      "projectWithSize": "Referência do projeto ({{width}} × {{height}})",
+      "source": "Tamanho original",
+      "presetWithSize": "{{preset}} ({{width}} × {{height}})",
+      "custom": "Limites personalizados",
+      "customWithSize": "Personalizado ({{width}} × {{height}})"
     }
   }
 }

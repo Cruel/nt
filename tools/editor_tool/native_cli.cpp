@@ -4416,16 +4416,22 @@ int run_editor_native_operation(std::string_view operation)
                       << '\n'
                       << std::flush;
         };
+        const auto max_width =
+            noveltea::core::json_access::value_or<unsigned>(input, "maxWidth", 0);
+        const auto max_height =
+            noveltea::core::json_access::value_or<unsigned>(input, "maxHeight", 0);
         try {
             const auto result = noveltea::cli::prepare_import_video(
                 root, input.at("sourcePath").as<std::string>(),
                 input.at("revision").as<std::string>(),
                 noveltea::cli::resolve_prepared_media_cache_budget_bytes(), root,
-                noveltea::cli::resolve_working_video_height(), options);
+                noveltea::cli::resolve_working_video_height(), options, max_width, max_height);
             std::cout << noveltea::core::json_access::dump(
                 jsoncons::json::object({{"ok", true},
                                         {"sampleTimesMs", result.at("sampleTimesMs")},
                                         {"endpointMs", result.at("endpointMs")},
+                                        {"width", result.at("browserVideo").at("width")},
+                                        {"height", result.at("browserVideo").at("height")},
                                         {"contentHash", result.at("contentHash")}}));
             return std::cout ? 0 : 1;
         } catch (const noveltea::cli::MediaPreparationError& error) {

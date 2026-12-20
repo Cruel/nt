@@ -7,6 +7,12 @@ import {
   type AssetData,
   type AssetKind,
 } from '../../shared/project-schema/authoring-assets';
+import { DEFAULT_PROJECT_DISPLAY_SETTINGS } from '../../shared/project-schema/authoring-project-settings';
+import type {
+  ProjectVideoSettings,
+  VideoBounds,
+  VideoEncodingSettings,
+} from '../../shared/project-schema/authoring-video';
 import { type AuthoringProject } from '../../shared/project-schema/authoring-project';
 import type {
   ListProjectSourceFilesRequest,
@@ -40,6 +46,7 @@ interface ActiveProjectAssetAuthorization {
   sourcePath: string;
   byteSize?: number;
   contentHash?: string;
+  videoEncoding?: VideoEncodingSettings;
 }
 
 interface ActiveProjectSession {
@@ -47,6 +54,8 @@ interface ActiveProjectSession {
   root: string;
   projectIdentity: { id: string; name: string } | null;
   assets: ReadonlyMap<string, ActiveProjectAssetAuthorization>;
+  referenceResolution: VideoBounds;
+  videoSettings?: ProjectVideoSettings;
   nativeLayoutIds?: ReadonlySet<string>;
   nativeRawRecordPaths?: ReadonlySet<string>;
 }
@@ -72,6 +81,7 @@ function admittedAssetsFromProject(
         sourcePath: data.source.path,
         byteSize: data.byteSize,
         contentHash: data.contentHash,
+        videoEncoding: data.videoEncoding,
       });
   }
   return assets;
@@ -126,7 +136,13 @@ export class ActiveProjectSessionService {
     // an invalid or conflicted recovery cannot discard its unsaved state.
     const id = randomUUID();
     this.stagedNative = {
-      session: { id, root, projectIdentity: null, assets: new Map() },
+      session: {
+        id,
+        root,
+        projectIdentity: null,
+        assets: new Map(),
+        referenceResolution: { ...DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution },
+      },
       generation: expectedActivationGeneration,
       previousActiveSessionId: this.active?.id ?? null,
     };
@@ -206,14 +222,34 @@ export class ActiveProjectSessionService {
   requireActiveAsset(
     projectSessionId: string,
     assetId: string,
-  ): { root: string; asset: ActiveProjectAssetAuthorization } {
+  ): {
+    root: string;
+    asset: ActiveProjectAssetAuthorization;
+    referenceResolution: VideoBounds;
+    videoSettings?: ProjectVideoSettings;
+  } {
     const active = this.active;
     if (!active || projectSessionId !== active.id) {
       throw new Error('Project session is stale or unknown.');
     }
     const asset = active.assets.get(assetId);
     if (!asset) throw new Error('Asset is not admitted by the active Project session.');
-    return { root: active.root, asset };
+    return {
+      root: active.root,
+      asset,
+      referenceResolution: active.referenceResolution,
+      videoSettings: active.videoSettings,
+    };
+  }
+
+  activeVideoAssetIds(projectSessionId: string): string[] {
+    const active = this.active;
+    if (!active || projectSessionId !== active.id) return [];
+    const ids: string[] = [];
+    for (const [id, asset] of active.assets) {
+      if (asset.kind === 'video') ids.push(id);
+    }
+    return ids;
   }
 
   /** Publish a complete native-admitted Project identity and Asset capability
@@ -248,9 +284,23 @@ export class ActiveProjectSessionService {
     }
     if ((staged ? this.stagedNative?.session : this.active) !== active)
       throw new Error('Project session changed during native Asset authorization.');
+    const rawDisplay = (
+      nativeProject.settings as { display?: { referenceResolution?: VideoBounds } }
+    )?.display;
+    const referenceResolution: VideoBounds = {
+      width:
+        rawDisplay?.referenceResolution?.width ??
+        DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution.width,
+      height:
+        rawDisplay?.referenceResolution?.height ??
+        DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution.height,
+    };
+    const videoSettings = (nativeProject.settings as { video?: ProjectVideoSettings })?.video;
     const accepted = {
       ...active,
       assets,
+      referenceResolution,
+      videoSettings,
       nativeLayoutIds: new Set(Object.keys(nativeProject.layouts)),
       nativeRawRecordPaths: rawRecords,
       projectIdentity: { id: nativeProject.project.id, name: nativeProject.project.name },

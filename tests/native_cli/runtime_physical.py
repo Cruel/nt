@@ -47,7 +47,20 @@ def main():
                    for entry in artifact["fileEntries"])
     assert all(entry["kind"] != "video" for entry in artifact["fileEntries"])
     video_source = (root / "assets/video/opaque-colors.mp4").read_bytes()
-    key_data = {"representationVersion": 6, "toolRelease": "ffmpeg-r3"}
+    ref_res = prepared["admitted"]["project"]["settings"]["display"]["referenceResolution"]
+    key_data = {
+        "recipe": {
+            "colorConversion": "bt709-yuv420p-8bit-tv",
+            "encoder": "libvpx-vp9",
+            "gop": 120,
+            "maxHeight": ref_res["height"],
+            "maxWidth": ref_res["width"],
+            "mode": "distribution",
+            "profile": "high-crf24-good2",
+        },
+        "representationVersion": 7,
+        "toolRelease": "ffmpeg-r3",
+    }
     canonical_hash = hashlib.sha256(video_source + b"\0" + json.dumps(
         key_data, separators=(",", ":"), ensure_ascii=False,
     ).encode()).hexdigest()

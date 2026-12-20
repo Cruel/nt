@@ -4,6 +4,7 @@ import type { AuthoringRecordBase } from './authoring-project';
 import { withSchemaDocumentation } from './schema-documentation';
 import { entityIdSchema } from './authoring-common';
 import { materialRefSchema } from './authoring-flow';
+import { videoEncodingSettingsSchema } from './authoring-video';
 
 export const assetKindValues = [
   'image',
@@ -220,6 +221,7 @@ export const assetDataSchema = withSchemaDocumentation(
         originalPath: z.string().optional(),
         imageMetadata: imageAssetMetadataSchema.nullable(),
         audioLoop: audioLoopRangeSchema.optional(),
+        videoEncoding: videoEncodingSettingsSchema.optional(),
         modelBindings: z.array(modelBindingSchema).optional(),
         modelDependencies: z
           .array(
@@ -290,6 +292,12 @@ export const assetDataSchema = withSchemaDocumentation(
               message: 'Audio loop end exceeds cached duration.',
             });
         }
+        if (asset.videoEncoding !== undefined && asset.kind !== 'video')
+          context.addIssue({
+            code: 'custom',
+            path: ['videoEncoding'],
+            message: 'Only video Assets may have video encoding settings.',
+          });
         if (asset.kind === 'model' && !/\.(glb|gltf|vrm|vrma)$/iu.test(asset.source.path))
           context.addIssue({
             code: 'custom',
@@ -354,6 +362,7 @@ export const assetDataSchema = withSchemaDocumentation(
       'Every non-image Asset requires imageMetadata to be null.',
       'Model Assets use .glb, .gltf, .vrm or .vrma sources; modelBindings are model-only and ordinal selectors require a pinned sourceRevision.',
       'Optional audioLoop is audio-only: integer milliseconds, 0 <= startMs < endMs, within cached preview.durationSeconds when present.',
+      'Optional videoEncoding is video-only: quality override (low, medium, high, very-high, lossless) and maxResolution override (project, source, preset, or custom 1..8192).',
       'attachments is an optional collection of explicit Project-relative file relationships, not registered Assets.',
       'Each attachment has one purpose: distribution-notice, authoring-source, reference, or other; displayName is optional.',
       'Each Asset may associate a physical attachment path only once; paths must exclude local, generated, and VCS directories.',

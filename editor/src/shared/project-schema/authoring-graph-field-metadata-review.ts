@@ -282,6 +282,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/bootstrapModule\//, OWNER],
   [/^\/assets\/\*\/data\/imageMetadata\//, OWNER],
   [/^\/assets\/\*\/data\/audioLoop\//, OWNER],
+  [/^\/assets\/\*\/data\/videoEncoding(?:\/|$)/, OWNER],
   // Model bindings and declared physical dependencies change the owning
   // Asset's preparation contract and its typed Image reference edges.
   [/^\/assets\/\*\/data\/(?:modelBindings|modelDependencies)(?:\/|$)/, OWNER],
@@ -319,6 +320,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/settings\/ui\/systemLayouts\/dialogue\//, OWNER],
   [/^\/settings\/dialogueLineMetaShape(?:\/|$)/, OWNER],
   [/^\/settings\/rollback(?:\/|$)/, OWNER],
+  [/^\/settings\/video(?:\/|$)/, OWNER],
   // #417 adds the Licenses shell Layout as a new authoring dependency at the same schema version.
   [/^\/settings\/ui\/systemLayouts\/licenses\//, OWNER],
   // Inventory presentation settings contribute to runtime dependency and preview invalidation.
@@ -1912,7 +1914,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
   Object.freeze({
     animations: 'bd5627ba',
     archetypes: '20458452',
-    assets: '244afd1e',
+    assets: 'a9806bdd',
     bootstrapModule: 'd01eb484',
     characters: 'f9d27ba7',
     compositions: '255deeba',
@@ -1938,7 +1940,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',
-    settings: 'e60a1a59',
+    settings: '9abfe215',
     stages: 'c162f329',
     tests: 'e24b04c2',
     traits: '371bbceb',

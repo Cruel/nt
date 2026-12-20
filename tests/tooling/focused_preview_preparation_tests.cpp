@@ -1532,6 +1532,232 @@ void certify_cinematic_video_audio_preparation(const fs::path& projects_dir)
 
     std::cout << "Cinematic video audio preparation certification passed.\n";
 }
+
+void certify_video_quality_and_resolution(const fs::path& projects_dir)
+{
+    const auto feature_lab = projects_dir / "feature-lab";
+    const auto video_fixture = feature_lab / "assets/video/opaque-colors.mp4";
+    if (!fs::is_regular_file(video_fixture))
+        return;
+    fs::path real_ffmpeg;
+    if (const auto* env_ffmpeg = std::getenv("NOVELTEA_FFMPEG"); env_ffmpeg && *env_ffmpeg)
+        real_ffmpeg = env_ffmpeg;
+    else
+        real_ffmpeg =
+            projects_dir.parent_path().parent_path() / "build/cli/linux/tools/ffmpeg/bin/ffmpeg";
+    if (!fs::is_regular_file(real_ffmpeg)) {
+        std::cout << "Skipping video quality/resolution certification: pinned FFmpeg not staged.\n";
+        return;
+    }
+
+    const auto scratch =
+        fs::temp_directory_path() /
+        ("noveltea-video-quality-certify-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Guard {
+        fs::path path;
+        ~Guard()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } guard{scratch};
+    fs::create_directories(scratch);
+    const auto project_root = scratch / "project";
+    fs::copy(feature_lab, project_root, fs::copy_options::recursive);
+    fs::remove_all(project_root / ".noveltea");
+
+    const std::string video_rel = "assets/video/opaque-colors.mp4";
+    const auto source_bytes = read_file_bytes(project_root / video_rel);
+    const auto revisions =
+        jsoncons::json::object({{video_rel, authoring::exact_source_revision(source_bytes)}});
+
+    // 1. Precedence: Built-in default -> Project default -> Video Asset override + working ceiling.
+    auto project = make_video_project(
+        video_rel, jsoncons::json::object(
+                       {{"anim-a", make_animation_record(
+                                       "Quality Test", 1920, 1080,
+                                       jsoncons::json::array({make_video_motion("m", 0, 800)}))}}));
+    project["settings"] = jsoncons::json::object(
+        {{"display",
+          jsoncons::json::object({{"referenceResolution",
+                                   jsoncons::json::object({{"width", 64}, {"height", 48}})}})}});
+
+    const auto default_recipe =
+        cli::resolve_effective_video_picture_recipe(project, "opaque-colors", 0);
+    require(!default_recipe.working && default_recipe.quality == cli::VideoPictureQuality::High &&
+                default_recipe.max_width == 64 && default_recipe.max_height == 48,
+            "Default distribution recipe must be High quality bounded by Project reference "
+            "resolution.");
+
+    project["settings"]["video"] = jsoncons::json::object(
+        {{"quality", "medium"},
+         {"maxResolution",
+          jsoncons::json::object({{"kind", "custom"}, {"width", 80}, {"height", 60}})}});
+    const auto project_recipe =
+        cli::resolve_effective_video_picture_recipe(project, "opaque-colors", 0);
+    require(project_recipe.quality == cli::VideoPictureQuality::Medium &&
+                project_recipe.max_width == 80 && project_recipe.max_height == 60,
+            "Project video defaults must override built-in defaults.");
+
+    project["assets"]["opaque-colors"]["data"]["videoEncoding"] = jsoncons::json::object(
+        {{"quality", "lossless"},
+         {"maxResolution",
+          jsoncons::json::object({{"kind", "custom"}, {"width", 48}, {"height", 48}})}});
+    const auto asset_recipe =
+        cli::resolve_effective_video_picture_recipe(project, "opaque-colors", 0);
+    require(asset_recipe.quality == cli::VideoPictureQuality::Lossless &&
+                asset_recipe.max_width == 48 && asset_recipe.max_height == 48,
+            "Video Asset encoding override must take precedence over Project defaults.");
+
+    const auto working_capped =
+        cli::resolve_effective_video_picture_recipe(project, "opaque-colors", 720);
+    require(working_capped.working && working_capped.max_width == 48 &&
+                working_capped.max_height == 48,
+            "Working preview recipe must respect the smaller Asset maxResolution limit.");
+
+    project["assets"]["opaque-colors"]["data"]["videoEncoding"] = jsoncons::json::object(
+        {{"quality", "lossless"}, {"maxResolution", jsoncons::json::object({{"kind", "source"}})}});
+    const auto working_ceiling =
+        cli::resolve_effective_video_picture_recipe(project, "opaque-colors", 32);
+    require(working_ceiling.working && working_ceiling.max_width == 56 &&
+                working_ceiling.max_height == 32,
+            "Working preview recipe must clamp source-size Assets to the local editor ceiling.");
+
+    // 2. Actual output inspection across lossy presets, lossless, fitted bounds, smaller inputs,
+    //    and working preview (fast lossy even when distribution quality is lossless).
+    ScopedEnv env_ffmpeg("NOVELTEA_FFMPEG", real_ffmpeg.string());
+    const auto run_prepare = [&](const jsoncons::json& encoding, unsigned working_height) {
+        auto copy = project;
+        copy["assets"]["opaque-colors"]["data"]["videoEncoding"] = encoding;
+        auto artifact = make_empty_media_artifact();
+        cli::prepare_native_runtime_media(artifact, copy, revisions, project_root, {}, {}, {}, {},
+                                          std::nullopt, nullptr, working_height);
+        return extract_prepared_manifest(artifact).at("videos").at(0);
+    };
+
+    const auto low_out = run_prepare(
+        jsoncons::json::object(
+            {{"quality", "low"}, {"maxResolution", jsoncons::json::object({{"kind", "source"}})}}),
+        0);
+    const auto high_out = run_prepare(
+        jsoncons::json::object(
+            {{"quality", "high"}, {"maxResolution", jsoncons::json::object({{"kind", "source"}})}}),
+        0);
+    const auto lossless_out = run_prepare(
+        jsoncons::json::object({{"quality", "lossless"},
+                                {"maxResolution", jsoncons::json::object({{"kind", "source"}})}}),
+        0);
+    require(low_out.at("contentHash") != high_out.at("contentHash") &&
+                high_out.at("contentHash") != lossless_out.at("contentHash") &&
+                low_out.at("contentHash") != lossless_out.at("contentHash"),
+            "Distinct quality presets must produce distinct prepared-media cache keys.");
+    require(low_out.at("browserVideo").at("width") == 96 &&
+                low_out.at("browserVideo").at("height") == 64 &&
+                lossless_out.at("browserVideo").at("width") == 96 &&
+                lossless_out.at("browserVideo").at("height") == 64,
+            "Source maxResolution must preserve native 96x64 dimensions.");
+    require(low_out.at("samples") == lossless_out.at("samples"),
+            "Quality presets must preserve authored sample timing identically.");
+
+    // Verify actual encoded file bytes, WebM headers, and canonical recipe metadata in
+    // focused-cache.json across lossy and lossless profiles.
+    const auto cache_dir = cli::prepared_media_cache_dir(project_root);
+    const auto low_dir = cache_dir / low_out.at("contentHash").as<std::string>();
+    const auto lossless_dir = cache_dir / lossless_out.at("contentHash").as<std::string>();
+    const auto low_bytes = read_file_bytes(low_dir / "opaque.webm");
+    const auto lossless_bytes = read_file_bytes(lossless_dir / "opaque.webm");
+    require(low_bytes.starts_with("\x1a\x45\xdf\xa3") &&
+                lossless_bytes.starts_with("\x1a\x45\xdf\xa3") && low_bytes != lossless_bytes,
+            "Low and Lossless profiles must emit distinct valid VP9 WebM streams.");
+    const auto low_meta =
+        noveltea::core::json_access::parse(read_file_bytes(low_dir / "focused-cache.json")).value();
+    const auto lossless_meta =
+        noveltea::core::json_access::parse(read_file_bytes(lossless_dir / "focused-cache.json"))
+            .value();
+    require(low_meta.at("recipe").at("profile") == "low-crf38-good4" &&
+                low_meta.at("recipe").at("gop") == 120 &&
+                low_meta.at("recipe").at("mode") == "distribution" &&
+                lossless_meta.at("recipe").at("profile") == "lossless-good2" &&
+                lossless_meta.at("recipe").at("gop") == 120 &&
+                lossless_meta.at("recipe").at("colorConversion") == "bt709-yuv420p-8bit-tv",
+            "focused-cache.json must record the canonical distribution picture recipe.");
+
+    // On textured footage (deterministic spatial/temporal pattern), Lossless must be strictly
+    // larger than Low lossy.
+    const std::string textured_rel = "assets/video/textured-quality.mp4";
+    run_ffmpeg_direct(
+        real_ffmpeg, {"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i",
+                      (project_root / video_rel).string(), "-an", "-vf",
+                      "format=yuv420p,geq=lum='mod(X*13+Y*7+N*29,256)':cb='mod(X*5+Y*11+N*17,256)':"
+                      "cr='mod(X*17+Y*3+N*23,256)'",
+                      "-c:v", "mpeg4", "-q:v", "2", (project_root / textured_rel).string()});
+    const auto textured_revisions = jsoncons::json::object(
+        {{textured_rel,
+          authoring::exact_source_revision(read_file_bytes(project_root / textured_rel))}});
+    auto textured_project = make_video_project(
+        textured_rel,
+        jsoncons::json::object(
+            {{"anim-a",
+              make_animation_record("Textured Quality", 96, 64,
+                                    jsoncons::json::array({make_video_motion("m", 0, 500)}))}}));
+    const auto prepare_textured = [&](const std::string& quality) {
+        auto copy = textured_project;
+        copy["assets"]["opaque-colors"]["data"]["videoEncoding"] = jsoncons::json::object(
+            {{"quality", quality},
+             {"maxResolution", jsoncons::json::object({{"kind", "source"}})}});
+        auto artifact = make_empty_media_artifact();
+        cli::prepare_native_runtime_media(artifact, copy, textured_revisions, project_root, {});
+        const auto hash = extract_prepared_manifest(artifact)
+                              .at("videos")
+                              .at(0)
+                              .at("contentHash")
+                              .as<std::string>();
+        return fs::file_size(cache_dir / hash / "opaque.webm");
+    };
+    const auto textured_low_size = prepare_textured("low");
+    const auto textured_lossless_size = prepare_textured("lossless");
+    require(textured_low_size > 0 && textured_lossless_size > textured_low_size,
+            "Lossless VP9 output must be larger than Low lossy output on textured footage.");
+
+    // Smaller input must never upscale when maxResolution exceeds source dimensions.
+    const auto no_upscale = run_prepare(
+        jsoncons::json::object(
+            {{"quality", "high"},
+             {"maxResolution", jsoncons::json::object({{"kind", "preset"}, {"preset", "1080p"}})}}),
+        0);
+    require(no_upscale.at("browserVideo").at("width") == 96 &&
+                no_upscale.at("browserVideo").at("height") == 64,
+            "Max resolution larger than the 96x64 input must not upscale.");
+
+    // Aspect-preserving fit downscale without stretching.
+    const auto fitted = run_prepare(
+        jsoncons::json::object(
+            {{"quality", "high"},
+             {"maxResolution",
+              jsoncons::json::object({{"kind", "custom"}, {"width", 48}, {"height", 48}})}}),
+        0);
+    require(fitted.at("browserVideo").at("width") == 48 &&
+                fitted.at("browserVideo").at("height") == 32 &&
+                fitted.at("samples") == lossless_out.at("samples"),
+            "Custom 48x48 bound must fit 96x64 to 48x32 without stretching or altering timing.");
+
+    // Export-only quality change (High vs. Lossless) must reuse the exact same working cache entry.
+    const auto working_high = run_prepare(
+        jsoncons::json::object(
+            {{"quality", "high"}, {"maxResolution", jsoncons::json::object({{"kind", "source"}})}}),
+        32);
+    const auto working_lossless = run_prepare(
+        jsoncons::json::object({{"quality", "lossless"},
+                                {"maxResolution", jsoncons::json::object({{"kind", "source"}})}}),
+        32);
+    require(working_high.at("contentHash") == working_lossless.at("contentHash") &&
+                working_high.at("browserVideo").at("width") == 48 &&
+                working_high.at("browserVideo").at("height") == 32,
+            "Export-only quality changes (including Lossless) must reuse the same working media.");
+
+    std::cout << "Video quality and resolution certification passed.\n";
+}
 #endif
 } // namespace
 
@@ -3103,6 +3329,7 @@ data:
                                               fs::path(argv[1]).parent_path());
         certify_video_cache_storage_management(fs::path(argv[1]).parent_path());
         certify_cinematic_video_audio_preparation(fs::path(argv[1]).parent_path());
+        certify_video_quality_and_resolution(fs::path(argv[1]).parent_path());
 #endif
         std::cout << "Focused Stage preparation certification passed.\n";
         return 0;

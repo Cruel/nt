@@ -102,6 +102,17 @@ import {
   type ProjectAudioSettings,
 } from '../../../shared/project-schema/authoring-audio';
 import {
+  DEFAULT_VIDEO_MAX_RESOLUTION,
+  DEFAULT_VIDEO_QUALITY,
+  VIDEO_MAX_RESOLUTION_DIMENSION,
+  VIDEO_MAX_RESOLUTION_PRESET_BOUNDS,
+  videoMaxResolutionPresetValues,
+  videoQualityValues,
+  type ProjectVideoSettings,
+  type VideoMaxResolution,
+  type VideoQuality,
+} from '../../../shared/project-schema/authoring-video';
+import {
   defaultInteractableInstanceData,
   parseInteractableData,
   type InteractableInstanceData,
@@ -1395,6 +1406,13 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
       audio,
     })),
   });
+  const videoDraft = useProjectField({
+    tabId: tab.id,
+    saveUnitId: PROJECT_SETTINGS_SAVE_UNIT_ID,
+    path: '/settings/video',
+    label: 'Update project video defaults',
+    value: toJsonValue(nativeSettings?.video ?? {}),
+  });
   const cursorDraft = useProjectField({
     tabId: tab.id,
     saveUnitId: PROJECT_SETTINGS_SAVE_UNIT_ID,
@@ -1423,6 +1441,7 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
           textScale: textScaleDraft.value as ProjectAccessibilityScalePolicy,
         },
         audio: audioDraft.value as ProjectAudioSettings,
+        video: (videoDraft.value as ProjectVideoSettings | null) ?? {},
         cursors: cursorDraft.value as ProjectCursorSettings,
         distributionNotices:
           distributionNoticesDraft.value as typeof nativeSettings.distributionNotices,
@@ -1705,6 +1724,14 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
   function setAudio(audio: ProjectAudioSettings) {
     audioDraft.change(toJsonValue(audio));
     return audioDraft.flush();
+  }
+
+  function setVideoDefaults(next: ProjectVideoSettings) {
+    const cleaned: ProjectVideoSettings = {};
+    if (next.quality !== undefined) cleaned.quality = next.quality;
+    if (next.maxResolution !== undefined) cleaned.maxResolution = next.maxResolution;
+    videoDraft.change(toJsonValue(cleaned));
+    return videoDraft.flush();
   }
 
   function setAudioPurpose(
@@ -2369,6 +2396,186 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 </div>
               );
             })}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {activeCategory === 'display' ? (
+        <Card data-workbench-anchor="projectSettings.video">
+          <CardHeader>
+            <CardTitle>{t('videoEncoding.projectDefaultsTitle')}</CardTitle>
+            <CardDescription>{t('videoEncoding.projectDefaultsDescription')}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <ProjectFieldError field={videoDraft} />
+            <div className="grid gap-3 @3xl:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="project-video-quality">{t('videoEncoding.qualityLabel')}</Label>
+                <select
+                  id="project-video-quality"
+                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                  value={settings.video.quality ?? DEFAULT_VIDEO_QUALITY}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value as VideoQuality;
+                    void setVideoDefaults({
+                      ...settings.video,
+                      quality: value === DEFAULT_VIDEO_QUALITY ? undefined : value,
+                    });
+                  }}
+                >
+                  {videoQualityValues.map((quality) => (
+                    <option key={quality} value={quality}>
+                      {t(`videoEncoding.quality.${quality}`)}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {t('videoEncoding.effectiveQuality', {
+                    value: t(
+                      `videoEncoding.quality.${settings.video.quality ?? DEFAULT_VIDEO_QUALITY}`,
+                    ),
+                    origin: t(
+                      `videoEncoding.origin.${settings.video.quality ? 'project' : 'default'}`,
+                    ),
+                  })}
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="project-video-max-resolution">
+                  {t('videoEncoding.maxResolutionLabel')}
+                </Label>
+                <select
+                  id="project-video-max-resolution"
+                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                  value={(() => {
+                    const current = settings.video.maxResolution ?? DEFAULT_VIDEO_MAX_RESOLUTION;
+                    if (current.kind === 'preset') return `preset:${current.preset}`;
+                    return current.kind;
+                  })()}
+                  onChange={(event) => {
+                    const key = event.currentTarget.value;
+                    let nextMax: VideoMaxResolution | undefined;
+                    if (key === 'project') nextMax = undefined;
+                    else if (key === 'source') nextMax = { kind: 'source' };
+                    else if (key === 'custom') {
+                      const prev = settings.video.maxResolution;
+                      nextMax =
+                        prev?.kind === 'custom'
+                          ? prev
+                          : {
+                              kind: 'custom',
+                              width: settings.display.referenceResolution.width,
+                              height: settings.display.referenceResolution.height,
+                            };
+                    } else if (key.startsWith('preset:')) {
+                      nextMax = {
+                        kind: 'preset',
+                        preset: key.slice(
+                          'preset:'.length,
+                        ) as (typeof videoMaxResolutionPresetValues)[number],
+                      };
+                    }
+                    void setVideoDefaults({ ...settings.video, maxResolution: nextMax });
+                  }}
+                >
+                  <option value="project">
+                    {t('videoEncoding.maxResolution.projectWithSize', {
+                      width: settings.display.referenceResolution.width,
+                      height: settings.display.referenceResolution.height,
+                    })}
+                  </option>
+                  <option value="source">{t('videoEncoding.maxResolution.source')}</option>
+                  {videoMaxResolutionPresetValues.map((preset) => {
+                    const bounds = VIDEO_MAX_RESOLUTION_PRESET_BOUNDS[preset];
+                    return (
+                      <option key={preset} value={`preset:${preset}`}>
+                        {t('videoEncoding.maxResolution.presetWithSize', {
+                          preset,
+                          width: bounds.width,
+                          height: bounds.height,
+                        })}
+                      </option>
+                    );
+                  })}
+                  <option value="custom">{t('videoEncoding.maxResolution.custom')}</option>
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {t('videoEncoding.projectMaxResolutionHint')}
+                </p>
+              </div>
+            </div>
+
+            {settings.video.maxResolution?.kind === 'custom' ? (
+              <div className="grid gap-3 rounded-md border bg-muted/20 p-3 @3xl:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="project-video-custom-width">
+                    {t('videoEncoding.customWidthLabel')}
+                  </Label>
+                  <Input
+                    id="project-video-custom-width"
+                    type="number"
+                    min={1}
+                    max={VIDEO_MAX_RESOLUTION_DIMENSION}
+                    value={settings.video.maxResolution.width}
+                    onChange={(event) => {
+                      const width = Number(event.currentTarget.value);
+                      if (
+                        !Number.isInteger(width) ||
+                        width < 1 ||
+                        width > VIDEO_MAX_RESOLUTION_DIMENSION ||
+                        settings.video.maxResolution?.kind !== 'custom'
+                      )
+                        return;
+                      void setVideoDefaults({
+                        ...settings.video,
+                        maxResolution: {
+                          kind: 'custom',
+                          width,
+                          height: settings.video.maxResolution.height,
+                        },
+                      });
+                    }}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="project-video-custom-height">
+                    {t('videoEncoding.customHeightLabel')}
+                  </Label>
+                  <Input
+                    id="project-video-custom-height"
+                    type="number"
+                    min={1}
+                    max={VIDEO_MAX_RESOLUTION_DIMENSION}
+                    value={settings.video.maxResolution.height}
+                    onChange={(event) => {
+                      const height = Number(event.currentTarget.value);
+                      if (
+                        !Number.isInteger(height) ||
+                        height < 1 ||
+                        height > VIDEO_MAX_RESOLUTION_DIMENSION ||
+                        settings.video.maxResolution?.kind !== 'custom'
+                      )
+                        return;
+                      void setVideoDefaults({
+                        ...settings.video,
+                        maxResolution: {
+                          kind: 'custom',
+                          width: settings.video.maxResolution.width,
+                          height,
+                        },
+                      });
+                    }}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {(settings.video.quality ?? DEFAULT_VIDEO_QUALITY) === 'lossless' ? (
+              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-foreground">
+                {t('videoEncoding.losslessNote')}
+              </p>
+            ) : null}
           </CardContent>
         </Card>
       ) : null}

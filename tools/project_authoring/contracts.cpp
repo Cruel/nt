@@ -1090,6 +1090,9 @@ class Validator {
                     issue(errors, path + "/audioLoop/endMs", "semantic." + id,
                           "Audio loop end exceeds cached duration.");
             }
+            if (data.contains("videoEncoding") && data.at("kind") != "video")
+                issue(errors, path + "/videoEncoding", "semantic." + id,
+                      "Only video Assets may have video encoding settings.");
         } else if (id == "hotspot.bounds") {
             if (!value || !value->is_object())
                 return;

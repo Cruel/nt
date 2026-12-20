@@ -52,12 +52,32 @@ struct MediaPreparationError : std::runtime_error {
 // Terminate any active FFmpeg child process groups spawned by this process.
 void terminate_active_media_processes() noexcept;
 
+enum class VideoPictureQuality {
+    Low,
+    Medium,
+    High,
+    VeryHigh,
+    Lossless
+};
+
+struct EffectiveVideoPictureRecipe {
+    bool working = false;
+    VideoPictureQuality quality = VideoPictureQuality::High;
+    unsigned max_width = 0;  // 0 means unbounded (source dimensions, capped at decoder limit)
+    unsigned max_height = 0; // 0 means unbounded (source dimensions, capped at decoder limit)
+};
+
+[[nodiscard]] EffectiveVideoPictureRecipe
+resolve_effective_video_picture_recipe(const jsoncons::json& project, const std::string& asset_id,
+                                       unsigned working_height = 0);
+
 [[nodiscard]] jsoncons::json prepare_import_video(const std::filesystem::path& root,
                                                   const std::string& relative,
                                                   const std::string& revision, std::uint64_t budget,
                                                   const std::filesystem::path& cache_root,
                                                   unsigned height,
-                                                  const MediaPreparationOptions& options = {});
+                                                  const MediaPreparationOptions& options = {},
+                                                  unsigned max_width = 0, unsigned max_height = 0);
 
 // The render supervisor owns this unique cache work directory's lifetime,
 // including termination before the media compiler can unwind its RAII.

@@ -19,7 +19,7 @@ inline constexpr std::uint64_t kDefaultPreparedMediaCacheBudgetBytes =
 inline constexpr std::uint64_t kMinPreparedMediaCacheBudgetBytes = 64ULL * 1024 * 1024; // 64 MiB
 inline constexpr std::uint64_t kMaxPreparedMediaCacheBudgetBytes =
     64ULL * 1024 * 1024 * 1024; // 64 GiB
-inline constexpr int kCurrentPreparedMediaRepresentationVersion = 6;
+inline constexpr int kCurrentPreparedMediaRepresentationVersion = 7;
 inline constexpr const char* kCurrentPreparedMediaToolRelease = "ffmpeg-r3";
 
 struct PreparedMediaCacheStats {

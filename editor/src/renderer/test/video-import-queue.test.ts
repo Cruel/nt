@@ -268,3 +268,117 @@ it('persists deliberate cancellations and requeues interrupted jobs across shutd
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it('coalesces rapid settings edits, retains last valid picture, and ignores export-only edits', async () => {
+  vi.useFakeTimers();
+  try {
+    const encodes: { maxWidth?: number; maxHeight?: number }[] = [];
+    const queue = new VideoImportQueue(
+      async (job) => {
+        encodes.push({ maxWidth: job.maxWidth, maxHeight: job.maxHeight });
+        return {
+          sampleTimesMs: [0, 40],
+          endpointMs: 80,
+          width: job.maxWidth ?? 1280,
+          height: job.maxHeight ?? 720,
+          contentHash: `${job.maxWidth ?? 1280}`.padEnd(64, 'a'),
+        };
+      },
+      () => true,
+      200,
+    );
+    const baseJob = {
+      projectRoot: '/project',
+      session: 's',
+      sourcePath: 'assets/video/shot.mp4',
+      revision: 'rev1',
+      maxWidth: 1280,
+      maxHeight: 720,
+    };
+
+    queue.request(baseJob, true);
+    await vi.runAllTimersAsync();
+    const initial = queue.status(baseJob);
+    expect(initial.state).toBe('ready');
+    expect(initial.pendingReplacement).toBe(false);
+    expect(encodes).toHaveLength(1);
+
+    // Export-only change (identical working bounds) must leave working media alone.
+    const sameWorking = queue.request({ ...baseJob }, false, undefined, { debounce: true });
+    expect(sameWorking.state).toBe('ready');
+    expect(sameWorking.pendingReplacement).toBe(false);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(encodes).toHaveLength(1);
+
+    // Rapid working-bound edits coalesce into a single replacement while retaining lastValidPicture.
+    const edit1 = queue.request({ ...baseJob, maxWidth: 854, maxHeight: 480 }, false, undefined, {
+      debounce: true,
+    });
+    expect(edit1.state).toBe('queued');
+    expect(edit1.pendingReplacement).toBe(true);
+    expect(edit1.lastValidPicture?.width).toBe(1280);
+
+    await vi.advanceTimersByTimeAsync(100);
+    const edit2 = queue.request({ ...baseJob, maxWidth: 640, maxHeight: 360 }, false, undefined, {
+      debounce: true,
+    });
+    expect(edit2.pendingReplacement).toBe(true);
+    expect(edit2.lastValidPicture?.width).toBe(1280);
+    expect(encodes).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(encodes).toEqual([
+      { maxWidth: 1280, maxHeight: 720 },
+      { maxWidth: 640, maxHeight: 360 },
+    ]);
+    const settled = queue.status({ ...baseJob, maxWidth: 640, maxHeight: 360 });
+    expect(settled.state).toBe('ready');
+    expect(settled.pendingReplacement).toBe(false);
+    expect(settled.width).toBe(640);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('prevents an outdated in-flight encode from overwriting a newer replacement', async () => {
+  const resolvers: Array<() => void> = [];
+  const queue = new VideoImportQueue(
+    (job) =>
+      new Promise((resolve) => {
+        resolvers.push(() =>
+          resolve({
+            sampleTimesMs: [0],
+            endpointMs: 40,
+            width: job.maxWidth ?? 1280,
+            height: job.maxHeight ?? 720,
+            contentHash: `${job.maxWidth ?? 1280}`.padEnd(64, 'b'),
+          }),
+        );
+      }),
+    () => true,
+    0,
+  );
+  const jobA = {
+    projectRoot: '/project',
+    session: 's',
+    sourcePath: 'assets/video/race.mp4',
+    revision: 'rev1',
+    maxWidth: 854,
+    maxHeight: 480,
+  };
+  const jobB = { ...jobA, maxWidth: 640, maxHeight: 360 };
+
+  queue.request(jobA, true);
+  queue.request(jobB, true);
+  expect(resolvers).toHaveLength(2);
+
+  // Newer replacement finishes first, then older encode finishes late.
+  resolvers[1]!();
+  await vi.waitFor(() => expect(queue.status(jobB).state).toBe('ready'));
+  expect(queue.status(jobB).width).toBe(640);
+
+  resolvers[0]!();
+  await Promise.resolve();
+  expect(queue.status(jobB).state).toBe('ready');
+  expect(queue.status(jobB).width).toBe(640);
+});

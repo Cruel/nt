@@ -39,8 +39,14 @@ import {
 } from '@/workbench/workbench-tab-state';
 import { AssetPreview } from './AssetPreview';
 import { ModelAssetInspector } from './ModelAssetInspector';
+import { VideoEncodingInspector } from './VideoEncodingInspector';
 import { AssetAttachments } from './AssetAttachments';
 import type { AssetEmbeddedMetadataHandle } from './AssetEmbeddedMetadata';
+import {
+  DEFAULT_PROJECT_DISPLAY_SETTINGS,
+  projectSettingsForEditing,
+} from '../../../shared/project-schema/authoring-project-settings';
+import type { VideoEncodingSettings } from '../../../shared/project-schema/authoring-video';
 
 function lookupAsset(project: unknown, assetId: string | undefined) {
   if (!assetId || !isAuthoringProjectView(project)) return null;
@@ -58,12 +64,33 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
   const assetId = tab.resource?.entityId;
   const record = lookupAsset(project, assetId);
   const data = parseAssetData(record?.data);
+  const projectSettings = useMemo(
+    () => (isAuthoringProjectView(project) ? projectSettingsForEditing(project) : null),
+    [project],
+  );
+  const videoSettingsKey = useMemo(
+    () =>
+      data?.kind === 'video'
+        ? JSON.stringify({
+            asset: data.videoEncoding ?? null,
+            project: projectSettings?.video ?? null,
+            ref: projectSettings?.display.referenceResolution ?? null,
+          })
+        : undefined,
+    [
+      data?.kind,
+      data?.videoEncoding,
+      projectSettings?.video,
+      projectSettings?.display.referenceResolution,
+    ],
+  );
   const preparation = useVideoPreparation(
     projectSessionId,
     assetId,
     data?.kind === 'video',
     true,
     data?.contentHash,
+    videoSettingsKey,
   );
   const [aliasDraft, setAliasDraft] = useState('');
   const [renameFrom, setRenameFrom] = useState('');
@@ -280,7 +307,17 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
           {data.kind === 'video' && preparation.status ? (
             <div className="mt-1 space-y-1 text-xs" role="status">
               {preparation.status.thumbnail ? (
-                <img src={preparation.status.thumbnail} alt="" width={160} height={90} />
+                <img
+                  src={preparation.status.thumbnail}
+                  alt=""
+                  width={160}
+                  height={90}
+                  className={
+                    preparation.status.pendingReplacement
+                      ? 'rounded border border-amber-500/60 opacity-75'
+                      : 'rounded border'
+                  }
+                />
               ) : null}
               <div className="flex flex-wrap items-center gap-2">
                 <span>
@@ -296,6 +333,11 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
                     : ''}
                   {preparation.status.message ? ` — ${preparation.status.message}` : ''}
                 </span>
+                {preparation.status.pendingReplacement ? (
+                  <Badge variant="outline" data-testid="video-pending-replacement-badge">
+                    {t('videoPreparation.pendingReplacement')}
+                  </Badge>
+                ) : null}
                 {preparation.status.state === 'queued' ||
                 preparation.status.state === 'preparing' ? (
                   <Button
@@ -430,6 +472,34 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
               graphRevision={graphSnapshot?.graphRevision ?? null}
             />
           )}
+          {data.kind === 'video' ? (
+            <VideoEncodingInspector
+              assetId={assetId}
+              assetEncoding={data.videoEncoding}
+              projectVideoSettings={projectSettings?.video}
+              referenceResolution={
+                projectSettings?.display.referenceResolution ??
+                DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution
+              }
+              sourceDimensions={
+                preparation.status?.width && preparation.status?.height
+                  ? { width: preparation.status.width, height: preparation.status.height }
+                  : null
+              }
+              onCommit={(next: VideoEncodingSettings | undefined) => {
+                const path = `/assets/${assetId.replaceAll('~', '~0').replaceAll('/', '~1')}/data/videoEncoding`;
+                return run({
+                  type: 'project.applyPatch',
+                  label: `Update ${assetId} video encoding settings`,
+                  payload: next
+                    ? [{ op: data.videoEncoding ? 'replace' : 'add', path, value: next }]
+                    : data.videoEncoding
+                      ? [{ op: 'remove', path }]
+                      : [],
+                });
+              }}
+            />
+          ) : null}
           {data.kind === 'image' ? (
             <section className="rounded border p-3" data-workbench-anchor="asset.sampling">
               <h3 className="text-sm font-medium">Image sampling</h3>

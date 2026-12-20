@@ -8,6 +8,11 @@ import {
   systemCursorNames,
 } from './authoring-cursor-vocabulary';
 import { DEFAULT_PROJECT_AUDIO_SETTINGS, projectAudioSettingsSchema } from './authoring-audio';
+import {
+  DEFAULT_PROJECT_VIDEO_SETTINGS,
+  videoEncodingSettingsSchema,
+  type ProjectVideoSettings,
+} from './authoring-video';
 import type { AuthoringProject, ProjectEntrypoint } from './authoring-project';
 import {
   layoutRecordRefSchema,
@@ -342,6 +347,7 @@ export const typedProjectSettingsSchema = z
       DEFAULT_PROJECT_ACCESSIBILITY_SETTINGS,
     ),
     audio: projectAudioSettingsSchema.default(DEFAULT_PROJECT_AUDIO_SETTINGS),
+    video: videoEncodingSettingsSchema.optional(),
     cursors: projectCursorSettingsSchema.default(DEFAULT_PROJECT_CURSOR_SETTINGS),
     presentation: z
       .object({
@@ -359,6 +365,7 @@ export type ProjectTitleScreenSettings = z.infer<typeof projectTitleScreenSettin
 export type ProjectAppSettings = z.infer<typeof projectAppSettingsSchema>;
 export type TypedProjectSettings = z.infer<typeof typedProjectSettingsSchema> & {
   app: ProjectAppSettings;
+  video: ProjectVideoSettings;
 };
 
 export type ProjectSettingsDiagnostic = ProjectValidationDiagnostic;
@@ -420,6 +427,7 @@ export function projectSettingsFromProject(project: AuthoringProject): TypedProj
   return {
     ...project.settings,
     app: project.settings.app ?? defaultProjectAppIdentity(project),
+    video: project.settings.video ?? { ...DEFAULT_PROJECT_VIDEO_SETTINGS },
   } as TypedProjectSettings;
 }
 
@@ -449,6 +457,7 @@ export function projectSettingsForEditing(project: AuthoringProject): TypedProje
   const rawCursors = objectValue(raw.cursors);
   const rawCursorDefaults = objectValue(rawCursors.defaults);
   const rawAudio = objectValue(raw.audio);
+  const rawVideo = objectValue(raw.video);
   const rawAudioPurposes = objectValue(rawAudio.purposes);
   const rawVoiceDucking = objectValue(rawAudio.voiceDucking);
   const rawTransition = objectValue(rawPresentation.roomNavigationTransition);
@@ -543,6 +552,7 @@ export function projectSettingsForEditing(project: AuthoringProject): TypedProje
       },
       voiceDucking: { ...DEFAULT_PROJECT_AUDIO_SETTINGS.voiceDucking, ...rawVoiceDucking },
     },
+    video: { ...DEFAULT_PROJECT_VIDEO_SETTINGS, ...rawVideo },
     presentation: {
       ...rawPresentation,
       roomNavigationTransition: {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBackgroundProcessingStore } from './background-processing-store';
 
 type Status = import('../../shared/prepared-media-contracts').VideoPreparationStatus;
@@ -9,9 +9,11 @@ export function useVideoPreparation(
   enabled: boolean,
   demand = false,
   revision?: string,
+  settingsKey?: string,
 ) {
   const [status, setStatus] = useState<Status | null>(null);
   const [requested, setRequested] = useState(false);
+  const previousIdentityRef = useRef<string>('');
   const request = useCallback(() => setRequested(true), []);
   const backgroundTask = useBackgroundProcessingStore((state) =>
     assetId ? state.snapshot.tasks.find((task) => task.assetId === assetId) : undefined,
@@ -22,8 +24,17 @@ export function useVideoPreparation(
   }, [sessionId, assetId]);
 
   useEffect(() => {
-    setStatus(null);
-    if (!enabled || !sessionId || !assetId) return;
+    const identity = `${sessionId ?? ''}:${assetId ?? ''}:${revision ?? ''}`;
+    if (previousIdentityRef.current !== identity) {
+      // Clear status on asset/session/source change, but keep the last valid picture
+      // visible when only encoding settings changed for the same source revision.
+      setStatus(null);
+      previousIdentityRef.current = identity;
+    }
+    if (!enabled || !sessionId || !assetId) {
+      setStatus(null);
+      return;
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const update = async () => {
@@ -35,7 +46,9 @@ export function useVideoPreparation(
         );
         if (cancelled) return;
         setStatus(next);
-        if (next.state === 'queued' || next.state === 'preparing') timer = setTimeout(update, 1000);
+        if (next.state === 'queued' || next.state === 'preparing') {
+          timer = setTimeout(update, 1000);
+        }
       } catch {
         if (!cancelled) setStatus({ state: 'failed' });
       }
@@ -45,7 +58,7 @@ export function useVideoPreparation(
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [sessionId, assetId, enabled, demand, requested, revision]);
+  }, [sessionId, assetId, enabled, demand, requested, revision, settingsKey]);
 
   useEffect(() => {
     if (!enabled || !backgroundTask) return;

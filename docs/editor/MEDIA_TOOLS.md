@@ -72,12 +72,44 @@ not the Electron executable location. It returns sample timestamps and endpoint,
 not prepared runtime media. Independent media encoding/decoder qualification
 helpers are test-only (`editor/src/test-support/media-qualification/`) and
 production closure forbids them.
-The native compiler hashes the verified source bytes plus the picture-preparation recipe (`representationVersion` 6
-and pinned tool release — excluding Animation IDs, motion IDs, `sourceRange`, `frameSampling`, and
-logical canvas dimensions), selects only the first video stream, disables audio/subtitle/data
-output, and emits a deterministic full-timeline source-timed VP9 WebM at the fitted working dimensions or display-oriented source
-dimensions for export (plus an optional decoupled lossless animated WebP alpha sidecar stored under its own
-`alphaContentHash`) beneath `.noveltea/build/prepared-media/<contentHash>/`. Motion trims,
+The native compiler hashes the verified source bytes plus the effective picture-preparation recipe
+(`representationVersion` 7, pinned tool release `ffmpeg-r3`, `mode` [`working` or `distribution`],
+`encoder` [`libvpx-vp9`], `colorConversion` [`bt709-yuv420p-8bit-tv`], `profile`, `gop`,
+`maxWidth`, and `maxHeight` — excluding Animation IDs, motion IDs, `sourceRange`, `frameSampling`,
+and logical canvas dimensions), selects only the first video stream, disables audio/subtitle/data
+output, and emits a deterministic full-timeline source-timed VP9 WebM fitted aspect-preserving
+without stretching or upscaling (plus an optional decoupled lossless animated WebP alpha sidecar
+stored under its own `alphaContentHash`) beneath `.noveltea/build/prepared-media/<contentHash>/`.
+The `focused-cache.json` metadata records the canonical `recipe` object alongside the verified
+hashes and sample durations.
+
+### Effective picture recipe and calibrated VP9 profiles
+
+Distribution defaults live under Project `settings.video` (`quality` defaults to `high`;
+`maxResolution` defaults to `{ kind: "project" }`, matching `settings.display.referenceResolution`)
+and may be overridden per Video Asset under `asset.data.videoEncoding`. Resolution presets offer
+`project`, `source`, `2160p` (3840 × 2160), `1440p` (2560 × 1440), `1080p` (1920 × 1080),
+`720p` (1280 × 720), `480p` (854 × 480), and `custom` bounds (`1..8192`). Working previews apply
+the stricter of the effective Asset bound and the local editor `workingHeight` 16:9 box, and
+always use fast lossy compression even when distribution quality is `lossless`.
+
+| Mode / Quality | Profile ID | Lossless | CRF (`-b:v 0`) | Deadline | `-cpu-used` | Max GOP (`-g`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Working preview | `working-crf32-realtime5` | Off (`0`) | 32 | `realtime` | 5 | 30 |
+| Distribution — Low | `low-crf38-good4` | Off (`0`) | 38 | `good` | 4 | 120 |
+| Distribution — Medium | `medium-crf31-good3` | Off (`0`) | 31 | `good` | 3 | 120 |
+| Distribution — High *(default)* | `high-crf24-good2` | Off (`0`) | 24 | `good` | 2 | 120 |
+| Distribution — Very High | `very-high-crf16-good1` | Off (`0`) | 16 | `good` | 1 | 120 |
+| Distribution — Lossless | `lossless-good2` | On (`1`) | — | `good` | 2 | 120 |
+
+`Lossless` is lossless relative to the encoder input **after** aspect-preserving scaling and
+`8-bit YUV 4:2:0` (`bt709`, TV range) color conversion. Rapid settings edits in the editor
+coalesce behind a `350 ms` debounce window (`VIDEO_SETTINGS_DEBOUNCE_MS`), retain the last valid
+working picture visibly marked as pending replacement, discard stale completions via generation
+fencing, and leave working media untouched on export-only changes (such as quality edits or
+resolution bounds above the local working ceiling).
+
+Motion trims,
 `frameSampling` (`source`, rational `target-fps`, or `retain-percent`), and aspect-preserving
 logical canvas fitting are applied at runtime against the shared `samples[]` timeline without
 re-encoding.

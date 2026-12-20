@@ -12,6 +12,9 @@ export interface VideoSourceTimingRequest {
 export interface VideoSourceTimingResult {
   sampleTimesMs: number[];
   endpointMs: number;
+  width?: number;
+  height?: number;
+  contentHash?: string;
 }
 
 export interface OpaqueVideoPreparationRequest {
@@ -49,6 +52,14 @@ export interface OpaqueVideoPreparationResult {
 
 import type { MediaFailureKind, VideoPreparationPhase } from './background-processing';
 
+export interface VideoPreparedPictureSummary {
+  contentHash?: string;
+  width?: number;
+  height?: number;
+  endpointMs?: number;
+  recipeKey?: string;
+}
+
 export interface VideoPreparationStatus {
   state: 'idle' | 'queued' | 'preparing' | 'ready' | 'cancelled' | 'failed';
   phase?: VideoPreparationPhase;
@@ -61,4 +72,10 @@ export interface VideoPreparationStatus {
   height?: number;
   endpointMs?: number;
   consumerCount?: number;
+  contentHash?: string;
+  recipeKey?: string;
+  /** True when a previously ready picture is still displayed while a replacement is pending. */
+  pendingReplacement?: boolean;
+  /** Last valid prepared picture retained while settings changes prepare a replacement. */
+  lastValidPicture?: VideoPreparedPictureSummary;
 }

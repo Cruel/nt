@@ -86,6 +86,44 @@ describe('AssetEditor', () => {
     expect(status).toHaveBeenCalledWith(expect.any(String), 'logo', true);
     expect(screen.getByText('assets/video/shot.mov', { selector: 'p' })).toBeVisible();
   });
+
+  it('shows effective video encoding settings, origin, lossless caveat, and pending replacement state', async () => {
+    const document = project();
+    document.settings.video = { quality: 'medium' };
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'video',
+      source: { type: 'project-file', path: 'assets/video/shot.mov' },
+      imageMetadata: null,
+      videoEncoding: { quality: 'lossless', maxResolution: { kind: 'preset', preset: '720p' } },
+    };
+    const status = vi.mocked(window.noveltea.videoPreparationStatus);
+    status.mockResolvedValue({
+      state: 'preparing',
+      width: 1920,
+      height: 1080,
+      pendingReplacement: true,
+      lastValidPicture: { width: 1280, height: 720 },
+    });
+    admitNativeRendererCommandFixture(document);
+    render(<AssetEditor tab={tab} />);
+    expect(await screen.findByTestId('video-pending-replacement-badge')).toBeVisible();
+    expect(screen.getByTestId('video-lossless-note')).toHaveTextContent(/8-bit YUV 4:2:0/);
+    expect(screen.getByText(/Effective: Lossless \(Asset\)/)).toBeVisible();
+    expect(screen.getByText(/Effective: 720p \(1280 × 720\) \(Asset\)/)).toBeVisible();
+    expect(screen.getByText(/Fitted distribution picture: 1280 × 720/)).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset overrides' }));
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as typeof document).assets.logo.data.videoEncoding,
+      ).toBeUndefined(),
+    );
+    expect(screen.getByText(/Effective: Medium \(Project\)/)).toBeVisible();
+    expect(
+      screen.getByText(/Effective: Project reference \(1920 × 1080\) \(Default\)/),
+    ).toBeVisible();
+  });
   it('keeps numeric loop edits undoable when waveform admission is refused', async () => {
     const document = project();
     document.assets.logo!.data = {

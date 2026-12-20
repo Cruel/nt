@@ -212,6 +212,8 @@ import {
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
 import { normalizeBackgroundProcessingPreferences } from './shared/background-processing';
 import { VideoImportQueue } from './main/services/video-import-queue';
+import { resolveEffectiveVideoEncoding } from './shared/project-schema/authoring-video';
+import { DEFAULT_VIDEO_CACHE_PREFERENCES } from './shared/video-cache-preferences';
 import { videoPreviewFor } from './main/services/media-import-validation-service';
 import { probeProjectVideoTimeline } from './main/services/project-video-preparation-service';
 import { downloadPlayerTemplateForRelease } from './main/services/template-download-service';
@@ -522,8 +524,15 @@ videoQueue.subscribe((snapshot) => {
 });
 let workingHeight: number | undefined;
 function videoJob(session: string, assetId: string) {
-  const { root, asset } = activeProjectSessions.requireActiveAsset(session, assetId);
+  const { root, asset, referenceResolution, videoSettings } =
+    activeProjectSessions.requireActiveAsset(session, assetId);
   if (asset.kind !== 'video' || !asset.contentHash) return null;
+  const effective = resolveEffectiveVideoEncoding({
+    projectSettings: videoSettings,
+    assetEncoding: asset.videoEncoding,
+    referenceResolution,
+    workingHeight: workingHeight ?? DEFAULT_VIDEO_CACHE_PREFERENCES.workingHeight,
+  });
   return {
     session,
     projectRoot: root,
@@ -531,7 +540,35 @@ function videoJob(session: string, assetId: string) {
     revision: asset.contentHash,
     assetId,
     clipLabel: path.basename(asset.sourcePath),
+    maxWidth: effective.workingBounds.width,
+    maxHeight: effective.workingBounds.height,
   };
+}
+
+function videoSettingsPatchTargets(patches: readonly { path: string }[]): {
+  allVideos: boolean;
+  assetIds: Set<string>;
+} {
+  let allVideos = false;
+  const assetIds = new Set<string>();
+  for (const patch of patches) {
+    if (
+      patch.path === '/settings' ||
+      patch.path === '/settings/video' ||
+      patch.path.startsWith('/settings/video/') ||
+      patch.path === '/settings/display' ||
+      patch.path === '/settings/display/referenceResolution' ||
+      patch.path.startsWith('/settings/display/referenceResolution/')
+    ) {
+      allVideos = true;
+      continue;
+    }
+    const match = /^\/assets\/([^/]+)\/data(?:\/videoEncoding(?:\/.*)?|$)/u.exec(patch.path);
+    if (match?.[1]) {
+      assetIds.add(match[1].replaceAll('~1', '/').replaceAll('~0', '~'));
+    }
+  }
+  return { allVideos, assetIds };
 }
 
 async function refreshNativeCandidateCapabilities(projectSessionId: string): Promise<void> {
@@ -1677,12 +1714,37 @@ void app.whenReady().then(async () => {
           : patches,
         layoutCopySources,
       );
-      if (!benchmarking) return patch;
+      const targets = reject
+        ? { allVideos: false, assetIds: new Set<string>() }
+        : videoSettingsPatchTargets(patches);
+      const finalizeVideoSettings = async <T extends { accepted?: boolean }>(
+        result: T,
+      ): Promise<T> => {
+        if (result?.accepted && (targets.allVideos || targets.assetIds.size > 0)) {
+          try {
+            await refreshNativeCandidateCapabilities(projectSessionId);
+            const ids = targets.allVideos
+              ? activeProjectSessions.activeVideoAssetIds(projectSessionId)
+              : [...targets.assetIds];
+            for (const id of ids) {
+              if (!activeProjectSessions.hasActiveAsset(projectSessionId, id)) continue;
+              const job = videoJob(projectSessionId, id);
+              if (job) {
+                videoQueue.request(job, false, videoPreviewFor(job.revision), { debounce: true });
+              }
+            }
+          } catch (error) {
+            console.warn('Video settings preparation refresh unavailable', error);
+          }
+        }
+        return result;
+      };
+      if (!benchmarking) return patch.then(finalizeVideoSettings);
       fieldBenchmarkNativePatchCalls++;
       const delayMs = fieldBenchmarkAcknowledgmentDelayMs;
       return (async () => {
         try {
-          return await patch;
+          return await finalizeVideoSettings(await patch);
         } finally {
           // Test acknowledgment queueing without delaying local paint.
           if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));

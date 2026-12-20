@@ -830,9 +830,10 @@ struct PreparedVideoReference {
         if (!parsed)
             return std::nullopt;
         auto& metadata = *parsed;
-        if (!metadata.is_object() || metadata.size() != 13 || !metadata.contains("schema") ||
+        if (!metadata.is_object() || metadata.size() != 14 || !metadata.contains("schema") ||
             !metadata.contains("version") || !metadata.contains("contentHash") ||
             !metadata.contains("representationVersion") || !metadata.contains("toolRelease") ||
+            !metadata.contains("recipe") || !metadata.at("recipe").is_object() ||
             !metadata.contains("width") || !metadata.contains("height") ||
             !metadata.contains("reducedPrecision") || !metadata.contains("audioIgnored") ||
             !metadata.contains("samples") || !metadata.contains("videoSha256") ||
@@ -1020,9 +1021,126 @@ struct EncodeInputs {
     fs::path parent;
     fs::path destination;
     std::shared_ptr<WorkDirectoryGuard> work_guard;
-    unsigned working_height = 0;
+    EffectiveVideoPictureRecipe recipe;
+    OrderedJson recipe_json;
     MediaPreparationOptions options;
 };
+
+struct Vp9ProfileSpec {
+    const char* profile_id;
+    bool lossless;
+    const char* crf;
+    const char* deadline;
+    const char* cpu_used;
+    unsigned gop;
+};
+
+[[nodiscard]] Vp9ProfileSpec vp9_profile_for_recipe(const EffectiveVideoPictureRecipe& recipe)
+{
+    if (recipe.working)
+        return {"working-crf32-realtime5", false, "32", "realtime", "5", 30};
+    switch (recipe.quality) {
+    case VideoPictureQuality::Low:
+        return {"low-crf38-good4", false, "38", "good", "4", 120};
+    case VideoPictureQuality::Medium:
+        return {"medium-crf31-good3", false, "31", "good", "3", 120};
+    case VideoPictureQuality::High:
+        return {"high-crf24-good2", false, "24", "good", "2", 120};
+    case VideoPictureQuality::VeryHigh:
+        return {"very-high-crf16-good1", false, "16", "good", "1", 120};
+    case VideoPictureQuality::Lossless:
+        return {"lossless-good2", true, nullptr, "good", "2", 120};
+    }
+    return {"high-crf24-good2", false, "24", "good", "2", 120};
+}
+
+[[nodiscard]] OrderedJson recipe_key_json(const EffectiveVideoPictureRecipe& recipe)
+{
+    const auto spec = vp9_profile_for_recipe(recipe);
+    return OrderedJson::object({{"colorConversion", "bt709-yuv420p-8bit-tv"},
+                                {"encoder", "libvpx-vp9"},
+                                {"gop", spec.gop},
+                                {"maxHeight", recipe.max_height},
+                                {"maxWidth", recipe.max_width},
+                                {"mode", recipe.working ? "working" : "distribution"},
+                                {"profile", spec.profile_id}});
+}
+
+[[nodiscard]] VideoPictureQuality parse_quality_string(const std::string& value)
+{
+    if (value == "low")
+        return VideoPictureQuality::Low;
+    if (value == "medium")
+        return VideoPictureQuality::Medium;
+    if (value == "high")
+        return VideoPictureQuality::High;
+    if (value == "very-high")
+        return VideoPictureQuality::VeryHigh;
+    if (value == "lossless")
+        return VideoPictureQuality::Lossless;
+    throw VideoError("Unsupported video quality preset '" + value + "'.",
+                     MediaFailureKind::InvalidContent);
+}
+
+[[nodiscard]] std::pair<unsigned, unsigned>
+resolve_max_resolution_bounds_json(const Json& spec, unsigned ref_width, unsigned ref_height)
+{
+    if (!spec.is_object() || !spec.contains("kind") || !spec.at("kind").is_string())
+        throw VideoError("Video maxResolution must specify a valid kind.",
+                         MediaFailureKind::InvalidContent);
+    const auto kind = spec.at("kind").as<std::string>();
+    if (kind == "project")
+        return {std::clamp(ref_width, 1u, 8192u), std::clamp(ref_height, 1u, 8192u)};
+    if (kind == "source")
+        return {0u, 0u};
+    if (kind == "preset") {
+        if (!spec.contains("preset") || !spec.at("preset").is_string())
+            throw VideoError("Video maxResolution preset is missing.",
+                             MediaFailureKind::InvalidContent);
+        const auto preset = spec.at("preset").as<std::string>();
+        if (preset == "2160p")
+            return {3840u, 2160u};
+        if (preset == "1440p")
+            return {2560u, 1440u};
+        if (preset == "1080p")
+            return {1920u, 1080u};
+        if (preset == "720p")
+            return {1280u, 720u};
+        if (preset == "480p")
+            return {854u, 480u};
+        throw VideoError("Unsupported video maxResolution preset '" + preset + "'.",
+                         MediaFailureKind::InvalidContent);
+    }
+    if (kind == "custom") {
+        if (!spec.contains("width") || !spec.contains("height") || !spec.at("width").is_uint64() ||
+            !spec.at("height").is_uint64())
+            throw VideoError("Custom video maxResolution requires positive integer bounds.",
+                             MediaFailureKind::InvalidContent);
+        const auto w = spec.at("width").as<std::uint64_t>();
+        const auto h = spec.at("height").as<std::uint64_t>();
+        if (w < 1 || w > 8192 || h < 1 || h > 8192)
+            throw VideoError("Custom video maxResolution must be within 1..8192.",
+                             MediaFailureKind::InvalidContent);
+        return {static_cast<unsigned>(w), static_cast<unsigned>(h)};
+    }
+    throw VideoError("Unsupported video maxResolution kind '" + kind + "'.",
+                     MediaFailureKind::InvalidContent);
+}
+
+[[nodiscard]] EffectiveVideoPictureRecipe apply_working_ceiling(EffectiveVideoPictureRecipe recipe,
+                                                                unsigned working_height)
+{
+    if (working_height == 0)
+        return recipe;
+    if (working_height < 2 || working_height > 8192)
+        throw VideoError("Invalid working video height.");
+    recipe.working = true;
+    const unsigned ceiling_w = std::clamp(working_height * 16u / 9u, 2u, 8192u);
+    const unsigned ceiling_h = std::clamp(working_height, 2u, 8192u);
+    recipe.max_width = recipe.max_width > 0 ? std::min(recipe.max_width, ceiling_w) : ceiling_w;
+    recipe.max_height = recipe.max_height > 0 ? std::min(recipe.max_height, ceiling_h) : ceiling_h;
+    return recipe;
+}
 
 [[nodiscard]] std::pair<Json, bool>
 encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool()>& cancelled)
@@ -1093,25 +1211,28 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
     for (const auto& color_filter : color.filters)
         filter += "," + color_filter;
     // A private prepared video always has an opaque BT.709 YUV420P color stream at
-    // display orientation. The editor bounds the picture independently of the logical canvas.
+    // display orientation. Fit within the effective bounds without stretching or upscaling.
     auto fitted = probed_dims;
-    if (inputs.working_height > 0) {
+    if (inputs.recipe.max_width > 0 && inputs.recipe.max_height > 0) {
         const auto ratio =
-            std::min({1.0, static_cast<double>(inputs.working_height) / probed_dims.height,
-                      static_cast<double>(inputs.working_height * 16 / 9) / probed_dims.width});
+            std::min({1.0, static_cast<double>(inputs.recipe.max_width) / probed_dims.width,
+                      static_cast<double>(inputs.recipe.max_height) / probed_dims.height});
         fitted.width = std::max(1, static_cast<int>(std::round(probed_dims.width * ratio)));
         fitted.height = std::max(1, static_cast<int>(std::round(probed_dims.height * ratio)));
-        filter += ",scale=" + std::to_string(fitted.width) + ":" + std::to_string(fitted.height);
+        if (fitted.width != probed_dims.width || fitted.height != probed_dims.height)
+            filter +=
+                ",scale=" + std::to_string(fitted.width) + ":" + std::to_string(fitted.height);
     }
-    filter += ",scale=out_color_matrix=bt709,format=yuv420p";
-    if (inputs.working_height > 0)
-        filter += ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
-    filter += ",showinfo";
+    filter += ",scale=out_color_matrix=bt709,format=yuv420p"
+              ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,showinfo";
+    const auto spec = vp9_profile_for_recipe(inputs.recipe);
     const auto stage_video = stage / "opaque.webm";
     const auto reuse_original = [&] {
-        if (!inputs.working_height ||
-            probed_dims.height > static_cast<int>(inputs.working_height) ||
-            probed_dims.width > static_cast<int>(inputs.working_height * 16 / 9))
+        if (!inputs.recipe.working ||
+            (inputs.recipe.max_width > 0 &&
+             probed_dims.width > static_cast<int>(inputs.recipe.max_width)) ||
+            (inputs.recipe.max_height > 0 &&
+             probed_dims.height > static_cast<int>(inputs.recipe.max_height)))
             return false;
         const auto& log = probe.stderr_text;
         if (log.find("yuv420p(tv, bt709") == std::string::npos ||
@@ -1132,8 +1253,9 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
             const auto& packet = packets.value()[i];
             if (packet.keyframe)
                 last_key = i;
-            if (i - last_key >= 30 || std::round(source_samples[i].time_ms) !=
-                                          std::round(static_cast<double>(packet.time_ns) / 1e6))
+            if (i - last_key >= spec.gop ||
+                std::round(source_samples[i].time_ms) !=
+                    std::round(static_cast<double>(packet.time_ns) / 1e6))
                 return false;
         }
         return true;
@@ -1168,7 +1290,7 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                                               "-color_range",
                                               "tv",
                                               "-lossless",
-                                              inputs.working_height > 0 ? "0" : "1",
+                                              spec.lossless ? "1" : "0",
                                               "-threads",
                                               std::to_string(encode_threads),
                                               "-row-mt",
@@ -1178,7 +1300,11 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                                               "-auto-alt-ref",
                                               "0",
                                               "-g",
-                                              "30",
+                                              std::to_string(spec.gop),
+                                              "-deadline",
+                                              spec.deadline,
+                                              "-cpu-used",
+                                              spec.cpu_used,
                                               "-fps_mode",
                                               "vfr",
                                               "-enc_time_base",
@@ -1192,9 +1318,8 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
         encode_arguments.insert(encode_arguments.end() - 1,
                                 {"-progress", runtime_path_to_utf8(progress_path), "-nostats"});
     }
-    if (inputs.working_height > 0)
-        encode_arguments.insert(encode_arguments.end() - 1, {"-crf", "32", "-b:v", "0", "-deadline",
-                                                             "realtime", "-cpu-used", "5"});
+    if (!spec.lossless && spec.crf)
+        encode_arguments.insert(encode_arguments.end() - 1, {"-crf", spec.crf, "-b:v", "0"});
     if (!reuse_original) {
         notify_progress("encoding", 0.0);
         (void)run_ffmpeg(encode_arguments, stage, cancelled, inputs.options, false, stage_video,
@@ -1317,6 +1442,7 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                       {"contentHash", inputs.key},
                       {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
                       {"toolRelease", kCurrentPreparedMediaToolRelease},
+                      {"recipe", json_access::parse(json_access::dump(inputs.recipe_json)).value()},
                       {"width", encoded_dims.width},
                       {"height", encoded_dims.height},
                       {"samples", std::move(samples)},
@@ -1720,8 +1846,8 @@ InFlightRegistry& in_flight_registry()
     const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
     std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
     std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases,
-    unsigned working_height, const MediaPreparationOptions& options = {}, bool allow_sha256 = false,
-    bool cinematic = false)
+    const EffectiveVideoPictureRecipe& recipe, const MediaPreparationOptions& options = {},
+    bool allow_sha256 = false, bool cinematic = false)
 {
     const auto is_cancelled = [&]() {
         return (cancelled && cancelled()) || (options.cancelled && options.cancelled());
@@ -1756,17 +1882,13 @@ InFlightRegistry& in_flight_registry()
                           {"expectedSha256", "sha256:" + digest(source)}}));
     }
     // Physical cache identity depends only on verified source bytes and the
-    // picture-preparation recipe; motion trims, sampling policies, and logical
-    // canvases are mapped at runtime without re-encoding.
+    // effective picture-preparation recipe; motion trims, sampling policies,
+    // and logical canvases are mapped at runtime without re-encoding.
+    const OrderedJson recipe_json = recipe_key_json(recipe);
     OrderedJson key_data =
-        OrderedJson::object({{"representationVersion", kCurrentPreparedMediaRepresentationVersion},
+        OrderedJson::object({{"recipe", recipe_json},
+                             {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
                              {"toolRelease", kCurrentPreparedMediaToolRelease}});
-    if (working_height > 0) {
-        if (working_height < 2 || working_height > 8192)
-            throw VideoError("Invalid working video height.");
-        key_data["workingHeight"] = working_height;
-        key_data["workingRecipe"] = "libvpx-vp9:bt709-yuv420p:crf32:realtime5:gop30:fit16x9";
-    }
     const auto key = digest(source + std::string(1, '\0') + json_access::dump(key_data));
     const auto& cache = cache_root.empty() ? root : cache_root;
     const auto parent = cache / ".noveltea/build/prepared-media";
@@ -1826,10 +1948,11 @@ InFlightRegistry& in_flight_registry()
             is_initiator = true;
             job = std::make_shared<InFlightEncode>();
             job->active_consumers.store(1);
-            EncodeInputs inputs{source,         key,
-                                cache,          parent,
-                                destination,    ensure_work_guard ? ensure_work_guard() : nullptr,
-                                working_height, options};
+            EncodeInputs inputs{source,      key,
+                                cache,       parent,
+                                destination, ensure_work_guard ? ensure_work_guard() : nullptr,
+                                recipe,      recipe_json,
+                                options};
             registry.jobs[map_key] = job;
             try {
                 job->worker = std::thread([job, inputs = std::move(inputs), map_key]() {
@@ -1976,10 +2099,67 @@ void terminate_active_media_processes() noexcept
 #endif
 }
 
+EffectiveVideoPictureRecipe resolve_effective_video_picture_recipe(const Json& project,
+                                                                   const std::string& asset_id,
+                                                                   unsigned working_height)
+{
+    unsigned ref_width = 1920;
+    unsigned ref_height = 1080;
+    if (project.contains("settings") && project.at("settings").is_object()) {
+        const auto& settings = project.at("settings");
+        if (settings.contains("display") && settings.at("display").is_object()) {
+            const auto& display = settings.at("display");
+            if (display.contains("referenceResolution") &&
+                display.at("referenceResolution").is_object()) {
+                const auto& ref = display.at("referenceResolution");
+                if (ref.contains("width") && ref.at("width").is_uint64())
+                    ref_width = static_cast<unsigned>(
+                        std::clamp<std::uint64_t>(ref.at("width").as<std::uint64_t>(), 1, 8192));
+                if (ref.contains("height") && ref.at("height").is_uint64())
+                    ref_height = static_cast<unsigned>(
+                        std::clamp<std::uint64_t>(ref.at("height").as<std::uint64_t>(), 1, 8192));
+            }
+        }
+    }
+
+    EffectiveVideoPictureRecipe recipe;
+    recipe.quality = VideoPictureQuality::High;
+    recipe.max_width = ref_width;
+    recipe.max_height = ref_height;
+
+    const auto apply_encoding = [&](const Json& encoding) {
+        if (!encoding.is_object())
+            return;
+        if (encoding.contains("quality") && !encoding.at("quality").is_null())
+            recipe.quality = parse_quality_string(encoding.at("quality").as<std::string>());
+        if (encoding.contains("maxResolution") && !encoding.at("maxResolution").is_null()) {
+            const auto [max_w, max_h] = resolve_max_resolution_bounds_json(
+                encoding.at("maxResolution"), ref_width, ref_height);
+            recipe.max_width = max_w;
+            recipe.max_height = max_h;
+        }
+    };
+
+    if (project.contains("settings") && project.at("settings").is_object() &&
+        project.at("settings").contains("video"))
+        apply_encoding(project.at("settings").at("video"));
+
+    if (project.contains("assets") && project.at("assets").is_object() &&
+        project.at("assets").contains(asset_id)) {
+        const auto& record = project.at("assets").at(asset_id);
+        if (record.is_object() && record.contains("data") && record.at("data").is_object() &&
+            record.at("data").contains("videoEncoding"))
+            apply_encoding(record.at("data").at("videoEncoding"));
+    }
+
+    return apply_working_ceiling(recipe, working_height);
+}
+
 Json prepare_import_video(const fs::path& root, const std::string& relative,
                           const std::string& revision, std::uint64_t budget,
                           const fs::path& cache_root, unsigned height,
-                          const MediaPreparationOptions& options)
+                          const MediaPreparationOptions& options, unsigned max_width,
+                          unsigned max_height)
 {
     Json artifact =
         Json::object({{"packageOptions", Json::object({{"fileEntries", Json::array()}})},
@@ -1989,8 +2169,12 @@ Json prepare_import_video(const fs::path& root, const std::string& relative,
     revisions[relative] = revision;
     std::set<std::string> paths, keys;
     std::vector<PreparedMediaLease> leases;
+    EffectiveVideoPictureRecipe recipe;
+    recipe.max_width = max_width > 0 ? std::clamp(max_width, 1u, 8192u) : 0u;
+    recipe.max_height = max_height > 0 ? std::clamp(max_height, 1u, 8192u) : 0u;
+    recipe = apply_working_ceiling(recipe, height);
     auto result = prepare_video("import", relative, {}, revisions, root, artifact, {}, cache_root,
-                                {}, {}, paths, budget, keys, leases, height, options, true);
+                                {}, {}, paths, budget, keys, leases, recipe, options, true);
     Json times = Json::array();
     std::uint64_t endpoint = 0;
     for (const auto& sample : result.at("samples").array_range()) {
@@ -2162,11 +2346,13 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     }
     for (const auto& [asset_id, demand] : required_videos) {
         try {
+            const auto recipe =
+                resolve_effective_video_picture_recipe(project, asset_id, working_height);
             auto prepared =
                 prepare_video(asset_id, demand.source_path, demand.references, revisions, root,
                               artifact, cancelled, cache_root, read_cache_root, ensure_work_guard,
                               added_package_paths, cache_budget_bytes, referenced_keys,
-                              active_leases, working_height, options, false, demand.cinematic);
+                              active_leases, recipe, options, false, demand.cinematic);
             if (demand.cinematic) {
                 if (auto audio = prepare_cinematic_audio(
                         demand.source_path, revisions, root, artifact, cancelled, cache_root,

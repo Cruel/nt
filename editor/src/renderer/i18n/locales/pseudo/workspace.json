@@ -3312,7 +3312,8 @@
     "paused": "⟦Paused⟧",
     "ready": "⟦Ready⟧",
     "cancelled": "⟦Preparation Cancelled⟧",
-    "failed": "⟦Failed⟧"
+    "failed": "⟦Failed⟧",
+    "pendingReplacement": "⟦Showing previous picture while replacement prepares⟧"
   },
   "backgroundTasks": {
     "pauseProcessing": "⟦Pause Background Processing⟧",
@@ -3361,6 +3362,45 @@
       "description": "⟦{{count}} video preparation job(s) were deliberately cancelled. Resume them before starting Play?⟧",
       "resumeAndPlay": "⟦Resume & Play⟧",
       "playWithoutResuming": "⟦Play Without Resuming⟧"
+    }
+  },
+  "videoEncoding": {
+    "title": "[Video encoding]",
+    "description": "[Control distribution quality and maximum encoded size for this Video Asset. Working previews stay fast under the local editor ceiling.]",
+    "projectDefaultsTitle": "[Video defaults]",
+    "projectDefaultsDescription": "[Default distribution quality and maximum encoded size for Video Assets unless overridden on an Asset.]",
+    "projectMaxResolutionHint": "[Videos fit within the maximum bounds without stretching or upscaling.]",
+    "resetAll": "[Reset overrides]",
+    "qualityLabel": "[Quality]",
+    "maxResolutionLabel": "[Maximum resolution]",
+    "customWidthLabel": "[Custom max width]",
+    "customHeightLabel": "[Custom max height]",
+    "inheritValue": "[Inherit ({{value}})]",
+    "effectiveQuality": "[Effective: {{value}} ({{origin}})]",
+    "effectiveMaxResolution": "[Effective: {{value}} ({{origin}})]",
+    "losslessNote": "[Lossless preserves the encoder input after any resizing and 8-bit YUV 4:2:0 color conversion. Working previews still use fast lossy media.]",
+    "fittedDistributionDimensions": "[Fitted distribution picture: {{width}} × {{height}}]",
+    "fittedWorkingDimensions": "[Fitted working preview: {{width}} × {{height}} (local {{ceiling}}p ceiling)]",
+    "workingCeilingSummary": "[Working preview bounds: up to {{width}} × {{height}} (local {{ceiling}}p ceiling)]",
+    "geometryAndAlphaNote": "[Logical placement geometry and authored timing never change with encoded size. Alpha stays lossless independently.]",
+    "origin": {
+      "default": "[Default]",
+      "project": "[Project]",
+      "asset": "[Asset]"
+    },
+    "quality": {
+      "low": "[Low]",
+      "medium": "[Medium]",
+      "high": "[High]",
+      "very-high": "[Very High]",
+      "lossless": "[Lossless]"
+    },
+    "maxResolution": {
+      "projectWithSize": "[Project reference ({{width}} × {{height}})]",
+      "source": "[Source size]",
+      "presetWithSize": "[{{preset}} ({{width}} × {{height}})]",
+      "custom": "[Custom bounds]",
+      "customWithSize": "[Custom ({{width}} × {{height}})]"
     }
   }
 }

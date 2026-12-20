@@ -1344,4 +1344,31 @@ describe('ProjectSettingsEditor', () => {
       editorType: 'comfyui-workflows',
     });
   });
+
+  it('configures Project-level video quality and maximum resolution defaults', async () => {
+    admitNativeRendererCommandFixture(project());
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Display');
+
+    const qualitySelect = screen.getByLabelText('Quality');
+    const maxResSelect = screen.getByLabelText('Maximum resolution');
+    expect(qualitySelect).toHaveValue('high');
+    expect(maxResSelect).toHaveValue('project');
+
+    fireEvent.change(qualitySelect, { target: { value: 'lossless' } });
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as ReturnType<typeof project>).settings.video?.quality,
+      ).toBe('lossless'),
+    );
+    expect(screen.getByText(/8-bit YUV 4:2:0/)).toBeVisible();
+
+    fireEvent.change(maxResSelect, { target: { value: 'preset:1080p' } });
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as ReturnType<typeof project>).settings.video
+          ?.maxResolution,
+      ).toEqual({ kind: 'preset', preset: '1080p' }),
+    );
+  });
 });

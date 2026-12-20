@@ -51,6 +51,12 @@ export const videoSourceTimingRequestSchema = opaqueVideoPreparationRequestSchem
 export const videoSourceTimingResultSchema = strict({
   sampleTimesMs: z.array(z.number().finite().nonnegative()).min(1).max(65_536),
   endpointMs: z.number().int().positive(),
+  width: z.number().int().positive().max(8192).optional(),
+  height: z.number().int().positive().max(8192).optional(),
+  contentHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
 });
 
 export const opaqueVideoPreparationResultSchema = strict({
