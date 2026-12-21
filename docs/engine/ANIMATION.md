@@ -24,6 +24,26 @@ looping and 1× speed. Disabling autoplay holds the first selected picture. Disa
 the final selected picture after completion. Trimming or transforming a placement reuses the
 prepared media.
 
+## Video Asset Playback Markers and Source Replacement
+
+Video Assets may declare named `videoMarkers` (`{ id, timeMs }`) on the source timeline and optional
+per-locale `videoMarkerOverrides` (`{ locale, markers }`) in the Video Asset Inspector. Shared
+marker names resolve through the locale inheritance chain (`locale` → `parentLocale` → base timing),
+project into trimmed placements (`sourceTimeMs - startMs`), and coexist with additional
+motion-local `markers` on Video Animations (which take precedence over shared Video Asset markers).
+Export resolves the inherited timings before omitting unselected parent locales. The export default
+becomes the package base, and other selected locales retain only their timing differences.
+Leaving a time field unchanged preserves inheritance. Removing a shared cue keeps its overrides
+visible in their respective variants so authors can reset them or restore the shared cue.
+
+**Replace Source** updates a Video Asset's physical source file while preserving its Asset identity,
+aliases, attachments, placements, playback settings, `videoEncoding`, `videoSubtitles`,
+`videoMarkers`, and `videoMarkerOverrides`. Replacement supersedes in-flight preparation for the
+previous source revision so late completions cannot publish over newer media while leaving
+unaffected cached videos intact. Out-of-range markers, missing-base or out-of-range overrides, and
+out-of-range direct Stage trims or Animation `sourceRange` values remain repairable during editing
+and are diagnosed in the Video Asset Inspector, while invalid required outputs block runtime export.
+
 ## Authoring and validation
 
 Records live in the `animations` collection and segmented workspace `records/animations/` directory.

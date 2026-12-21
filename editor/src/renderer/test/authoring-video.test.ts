@@ -2,16 +2,24 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   DEFAULT_VIDEO_MAX_RESOLUTION,
   DEFAULT_VIDEO_QUALITY,
+  diagnoseVideoAssetTimelines,
   estimateVideoEncodedSizeRangeBytes,
   fitVideoDimensions,
   playVideoQualityModeSchema,
+  projectSourceMarkerToClipTime,
   resolveEffectiveVideoEncoding,
+  resolveVideoMarkersForLocale,
   resolveVideoMaxResolutionBounds,
   resolveWorkingVideoBounds,
   videoEncodingSettingsSchema,
   videoMaxResolutionSchema,
   videoQualityValues,
 } from '../../shared/project-schema/authoring-video';
+import {
+  animationMarkerTime,
+  validateAnimationData,
+} from '../../shared/project-schema/authoring-animations';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { assetDataSchema } from '../../shared/project-schema/authoring-assets';
 import { typedProjectSettingsSchema } from '../../shared/project-schema/authoring-project-settings';
 import {
@@ -243,5 +251,190 @@ describe('authoring-video settings and precedence', () => {
     expect(low.maxBytes).toBeGreaterThan(low.minBytes * 3);
     expect(high.minBytes).toBeGreaterThan(low.minBytes);
     expect(lossless.maxBytes).toBeGreaterThan(high.maxBytes);
+  });
+
+  it('validates Video Asset Playback Markers and per-variant overrides', () => {
+    const valid = assetDataSchema.safeParse({
+      kind: 'video',
+      source: { type: 'project-file', path: 'assets/video/intro.mp4' },
+      imageMetadata: null,
+      videoMarkers: [
+        { id: 'cue-a', timeMs: 1000 },
+        { id: 'cue-b', timeMs: 2500 },
+      ],
+      videoMarkerOverrides: [{ locale: 'pt', markers: [{ id: 'cue-b', timeMs: 2200 }] }],
+    });
+    expect(valid.success).toBe(true);
+
+    expect(
+      assetDataSchema.safeParse({
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/images/logo.png' },
+        imageMetadata: { width: 64, height: 64, hasAlpha: false, orientation: 1 },
+        videoMarkers: [{ id: 'cue-a', timeMs: 100 }],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      assetDataSchema.safeParse({
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/intro.mp4' },
+        imageMetadata: null,
+        videoMarkers: [{ id: 'start', timeMs: 0 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      assetDataSchema.safeParse({
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/intro.mp4' },
+        imageMetadata: null,
+        videoMarkers: [
+          { id: 'cue-a', timeMs: 100 },
+          { id: 'cue-a', timeMs: 200 },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('resolves shared Playback Markers with locale inheritance, base fallback, and clip projection', () => {
+    const baseMarkers = [
+      { id: 'intro', timeMs: 500 },
+      { id: 'beat', timeMs: 2000 },
+    ];
+    const overrides = [
+      { locale: 'pt', markers: [{ id: 'beat', timeMs: 1800 }] },
+      { locale: 'pt-BR', markers: [{ id: 'intro', timeMs: 650 }] },
+    ];
+    const localization = {
+      sourceLocale: 'en',
+      locales: {
+        en: { parentLocale: null },
+        pt: { parentLocale: null },
+        'pt-BR': { parentLocale: 'pt' },
+        ja: { parentLocale: null },
+      },
+    };
+
+    expect(resolveVideoMarkersForLocale(baseMarkers, overrides, 'pt-BR', localization)).toEqual([
+      { id: 'intro', timeMs: 650, baseTimeMs: 500, overridden: true, overrideLocale: 'pt-BR' },
+      { id: 'beat', timeMs: 1800, baseTimeMs: 2000, overridden: true, overrideLocale: 'pt' },
+    ]);
+
+    expect(resolveVideoMarkersForLocale(baseMarkers, overrides, 'ja', localization)).toEqual([
+      { id: 'intro', timeMs: 500, baseTimeMs: 500, overridden: false, overrideLocale: null },
+      { id: 'beat', timeMs: 2000, baseTimeMs: 2000, overridden: false, overrideLocale: null },
+    ]);
+
+    expect(projectSourceMarkerToClipTime(2000, 1000, 3000)).toBe(1000);
+    expect(projectSourceMarkerToClipTime(500, 1000, 3000)).toBeNull();
+    expect(projectSourceMarkerToClipTime(3500, 1000, 3000)).toBeNull();
+
+    // Animation motion preserves independent motion markers while inheriting shared Video Asset markers.
+    const motion = {
+      id: 'walk',
+      kind: 'video' as const,
+      video: { $ref: { collection: 'assets' as const, id: 'clip' } },
+      sourceRange: { startMs: 1000, endMs: 3000 },
+      markers: [{ id: 'local-step', timeMs: 250 }],
+    };
+    expect(animationMarkerTime(motion, 'local-step', baseMarkers)).toBe(250);
+    expect(animationMarkerTime(motion, 'beat', baseMarkers)).toBe(1000);
+    expect(animationMarkerTime(motion, 'intro', baseMarkers)).toBeNull();
+  });
+
+  it('diagnoses invalid timelines after shorter replacement and clears after repair or longer replacement', () => {
+    const project = createAuthoringProject();
+    project.localization.locales.pt = { supported: true, parentLocale: null, fontStack: null };
+    project.assets.clip = {
+      id: 'clip',
+      label: 'Clip',
+      data: {
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/clip.mp4' },
+        aliases: [],
+        imageMetadata: null,
+        videoMarkers: [
+          { id: 'cue-early', timeMs: 500 },
+          { id: 'cue-late', timeMs: 4000 },
+        ],
+        videoMarkerOverrides: [
+          {
+            locale: 'pt',
+            markers: [
+              { id: 'cue-late', timeMs: 3500 },
+              { id: 'orphan-cue', timeMs: 100 },
+            ],
+          },
+        ],
+      },
+    };
+    project.stages.stage1 = {
+      id: 'stage1',
+      label: 'Stage 1',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'hero-video',
+            visual: {
+              kind: 'video',
+              video: { $ref: { collection: 'assets', id: 'clip' } },
+              startMs: 500,
+              endMs: 4500,
+              autoplay: true,
+              speed: 1,
+              loop: true,
+            },
+          },
+        ],
+      },
+    } as never;
+    project.animations.anim1 = {
+      id: 'anim1',
+      label: 'Anim 1',
+      data: {
+        kind: 'animation',
+        canvas: { width: 1280, height: 720 },
+        defaultMotionId: 'play',
+        motions: [
+          {
+            id: 'play',
+            kind: 'video',
+            video: { $ref: { collection: 'assets', id: 'clip' } },
+            sourceRange: { startMs: 0, endMs: 4200 },
+            markers: [{ id: 'motion-cue', timeMs: 1500 }],
+          },
+        ],
+      },
+    };
+
+    const shorter = diagnoseVideoAssetTimelines(project as never, 'clip', { clip: 2000 });
+    expect(shorter.map((d) => d.code)).toEqual(
+      expect.arrayContaining([
+        'video.marker.out_of_range',
+        'video.marker_override.missing_base',
+        'video.marker_override.out_of_range',
+        'video.trim.out_of_range',
+        'animation.video.source_range_out_of_range',
+      ]),
+    );
+
+    project.assets.clip.data.videoMarkers = [
+      { id: 'cue-early', timeMs: 500 },
+      { id: 'cue-late', timeMs: 1800 },
+    ];
+    project.assets.clip.data.videoMarkerOverrides = [
+      { locale: 'pt', markers: [{ id: 'cue-late', timeMs: 1700 }] },
+    ];
+    (
+      project.stages.stage1.data as { nodes: { visual: { endMs: number } }[] }
+    ).nodes[0]!.visual.endMs = 2000;
+    (
+      project.animations.anim1.data.motions[0] as { sourceRange: { endMs: number } }
+    ).sourceRange.endMs = 2000;
+    expect(diagnoseVideoAssetTimelines(project as never, 'clip', { clip: 2000 })).toEqual([]);
+    expect(diagnoseVideoAssetTimelines(project as never, 'clip', { clip: 10000 })).toEqual([]);
+    expect(validateAnimationData(project, 'anim1', project.animations.anim1.data)).toEqual([]);
   });
 });

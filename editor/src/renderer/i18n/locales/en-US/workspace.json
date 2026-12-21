@@ -3320,6 +3320,26 @@
     "failed": "Failed",
     "pendingReplacement": "Showing previous picture while replacement prepares"
   },
+  "videoMarkers": {
+    "title": "Playback Markers",
+    "description": "Named cues on the source timeline shared across placements and localized variants.",
+    "sourceDuration": "Source: {{durationMs}} ms",
+    "localeLabel": "Timeline variant",
+    "baseLocale": "Base source",
+    "diagnosticsHeading": "Timeline issues to repair before export",
+    "empty": "No Playback Markers yet.",
+    "markerIdLabel": "Marker name",
+    "timeMsLabel": "Time (ms)",
+    "addMarker": "Add Marker",
+    "remove": "Remove",
+    "overridden": "Overridden",
+    "inheritedFrom": "Inherited ({{locale}})",
+    "inheritedBase": "Base timing",
+    "resetOverride": "Reset",
+    "invalidId": "Marker name must be lowercase kebab-case (e.g. beat-1).",
+    "duplicateOrReservedId": "Marker name '{{id}}' is already used or reserved.",
+    "invalidTime": "Marker time must be a non-negative integer in milliseconds."
+  },
   "backgroundTasks": {
     "pauseProcessing": "Pause Background Processing",
     "resumeProcessing": "Resume Background Processing",

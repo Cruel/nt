@@ -124,6 +124,83 @@ describe('AssetEditor', () => {
       screen.getByText(/Effective: Project reference \(1920 × 1080\) \(Default\)/),
     ).toBeVisible();
   });
+
+  it('authors Video Playback Markers, per-variant overrides, and surfaces timeline diagnostics', async () => {
+    const document = project();
+    document.localization.locales.pt = { supported: true, parentLocale: null, fontStack: null };
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'video',
+      source: { type: 'project-file', path: 'assets/video/shot.mov' },
+      imageMetadata: null,
+      videoMarkers: [{ id: 'late-cue', timeMs: 5000 }],
+    };
+    const status = vi.mocked(window.noveltea.videoPreparationStatus);
+    status.mockResolvedValue({
+      state: 'ready',
+      width: 1280,
+      height: 720,
+      endpointMs: 2000,
+    });
+    admitNativeRendererCommandFixture(document);
+    render(<AssetEditor tab={tab} />);
+
+    expect(screen.getByRole('button', { name: 'Replace Source' })).toBeVisible();
+    expect(await screen.findByTestId('video-timeline-diagnostics')).toHaveTextContent(
+      /late-cue.*exceeds Video Asset 'logo' duration \(2000 ms\)/,
+    );
+
+    fireEvent.change(screen.getByLabelText('Marker name'), { target: { value: 'beat-1' } });
+    fireEvent.change(screen.getByLabelText('Time (ms)'), { target: { value: '750' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Marker' }));
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as typeof document).assets.logo.data.videoMarkers,
+      ).toEqual([
+        { id: 'beat-1', timeMs: 750 },
+        { id: 'late-cue', timeMs: 5000 },
+      ]),
+    );
+
+    const user = userEvent.setup();
+    const variant = within(screen.getByTestId('video-markers-inspector')).getByRole('combobox');
+    await user.click(variant);
+    await user.click(await screen.findByRole('option', { name: 'pt' }));
+    const inherited = await screen.findByLabelText('pt beat-1 Time (ms)');
+    await user.click(inherited);
+    await user.tab();
+    const overrides = () =>
+      (useProjectStore.getState().document as typeof document).assets.logo.data
+        .videoMarkerOverrides;
+    expect(overrides()).toBeUndefined();
+    fireEvent.change(inherited, { target: { value: '625' } });
+    fireEvent.blur(inherited);
+    await waitFor(() =>
+      expect(overrides()).toEqual([{ locale: 'pt', markers: [{ id: 'beat-1', timeMs: 625 }] }]),
+    );
+    await user.click(variant);
+    await user.click(await screen.findByRole('option', { name: 'Base source' }));
+    const lateRow = screen.getByTestId('video-marker-row-late-cue');
+    fireEvent.click(within(lateRow).getByRole('button', { name: 'Remove' }));
+    await waitFor(() =>
+      expect(screen.queryByTestId('video-timeline-diagnostics')).not.toBeInTheDocument(),
+    );
+    await user.click(
+      within(screen.getByTestId('video-marker-row-beat-1')).getByRole('button', { name: 'Remove' }),
+    );
+    expect(await screen.findByTestId('video-timeline-diagnostics')).toHaveTextContent(
+      /no matching base/,
+    );
+    await user.click(variant);
+    await user.click(await screen.findByRole('option', { name: 'pt' }));
+    await user.click(
+      within(await screen.findByTestId('video-marker-overrides-pt')).getByRole('button', {
+        name: 'Reset',
+      }),
+    );
+    await waitFor(() => expect(overrides()).toBeUndefined());
+    expect(screen.queryByTestId('video-timeline-diagnostics')).not.toBeInTheDocument();
+  });
   it('keeps numeric loop edits undoable when waveform admission is refused', async () => {
     const document = project();
     document.assets.logo!.data = {

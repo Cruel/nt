@@ -1110,6 +1110,53 @@ class Validator {
                     }
                 }
             }
+            if (data.contains("videoMarkers")) {
+                if (data.at("kind") != "video") {
+                    issue(errors, path + "/videoMarkers", "semantic." + id,
+                          "Only video Assets may declare Playback Markers.");
+                } else {
+                    std::set<std::string> seen_ids{"start", "end"};
+                    const auto& markers = data.at("videoMarkers");
+                    for (std::size_t i = 0; i < markers.size(); ++i) {
+                        const auto marker_id = markers.at(i).at("id").as<std::string>();
+                        if (!seen_ids.insert(marker_id).second)
+                            issue(errors, path + "/videoMarkers/" + std::to_string(i) + "/id",
+                                  "semantic." + id,
+                                  "Playback Marker ID '" + marker_id +
+                                      "' must be unique and non-reserved.");
+                    }
+                }
+            }
+            if (data.contains("videoMarkerOverrides")) {
+                if (data.at("kind") != "video") {
+                    issue(errors, path + "/videoMarkerOverrides", "semantic." + id,
+                          "Only video Assets may declare Playback Marker overrides.");
+                } else {
+                    std::set<std::string> seen_locales;
+                    const auto& overrides = data.at("videoMarkerOverrides");
+                    for (std::size_t i = 0; i < overrides.size(); ++i) {
+                        const auto& entry = overrides.at(i);
+                        const auto locale = entry.at("locale").as<std::string>();
+                        if (!seen_locales.insert(locale).second)
+                            issue(errors,
+                                  path + "/videoMarkerOverrides/" + std::to_string(i) + "/locale",
+                                  "semantic." + id,
+                                  "Duplicate Playback Marker override locale '" + locale + "'.");
+                        std::set<std::string> seen_ids{"start", "end"};
+                        const auto& markers = entry.at("markers");
+                        for (std::size_t j = 0; j < markers.size(); ++j) {
+                            const auto marker_id = markers.at(j).at("id").as<std::string>();
+                            if (!seen_ids.insert(marker_id).second)
+                                issue(errors,
+                                      path + "/videoMarkerOverrides/" + std::to_string(i) +
+                                          "/markers/" + std::to_string(j) + "/id",
+                                      "semantic." + id,
+                                      "Playback Marker override ID '" + marker_id +
+                                          "' must be unique and non-reserved.");
+                        }
+                    }
+                }
+            }
         } else if (id == "hotspot.bounds") {
             if (!value || !value->is_object())
                 return;

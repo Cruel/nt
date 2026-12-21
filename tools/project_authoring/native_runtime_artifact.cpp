@@ -974,6 +974,34 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                 } else {
                     entry.erase("subtitles");
                 }
+                // Export drops parent locales and promotes its default locale to source.
+                // Resolve before that projection, including parents omitted from the package.
+                if (entry.contains("markers")) {
+                    const auto video_id = core::AssetId::create(id).value();
+                    const auto base = compiled.resolve_video_markers(video_id, default_locale);
+                    auto& markers = entry["markers"];
+                    for (std::size_t i = 0; i < base.size(); ++i)
+                        markers[i]["timeMs"] = base[i].time_ms;
+                    Json overrides = Json::array();
+                    for (const auto& locale : selected.array_range()) {
+                        if (locale == default_locale)
+                            continue;
+                        const auto resolved =
+                            compiled.resolve_video_markers(video_id, locale.as<std::string>());
+                        Json changed = Json::array();
+                        for (std::size_t i = 0; i < resolved.size(); ++i)
+                            if (resolved[i].time_ms != base[i].time_ms)
+                                changed.push_back(Json::object(
+                                    {{"id", resolved[i].id}, {"timeMs", resolved[i].time_ms}}));
+                        if (!changed.empty())
+                            overrides.push_back(Json::object(
+                                {{"locale", locale}, {"markers", std::move(changed)}}));
+                    }
+                    if (overrides.empty())
+                        entry.erase("markerOverrides");
+                    else
+                        entry["markerOverrides"] = std::move(overrides);
+                }
             }
             if (has_mappings)
                 entry["localized"] = std::move(mappings);

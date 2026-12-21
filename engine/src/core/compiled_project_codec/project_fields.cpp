@@ -1610,8 +1610,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
         decoder.object(value, pointer, {"aliases", "audioLoop", "id", "kind", "localized", "path"});
     } else if (*kind == AssetKind::Video) {
         decoder.object(value, pointer,
-                       {"aliases", "cinematic", "directVideo", "id", "kind", "localized", "path",
-                        "subtitles"});
+                       {"aliases", "cinematic", "directVideo", "id", "kind", "localized",
+                        "markerOverrides", "markers", "path", "subtitles"});
     } else if (*kind == AssetKind::Model) {
         decoder.object(value, pointer,
                        {"aliases", "id", "kind", "localized", "path", "modelSpawn", "modelVrm"});
@@ -1754,6 +1754,63 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
             return std::nullopt;
         subtitles = std::move(*parsed);
     }
+    const auto decode_marker_array =
+        [&](const jsoncons::json& arr,
+            const std::string& arr_pointer) -> std::optional<std::vector<AnimationMarker>> {
+        return decoder.array<AnimationMarker>(
+            arr, arr_pointer,
+            [&](const jsoncons::json& item,
+                const std::string& item_pointer) -> std::optional<AnimationMarker> {
+                if (!decoder.object(item, item_pointer, {"id", "timeMs"}))
+                    return std::nullopt;
+                const auto* id_val = decoder.member(item, "id", item_pointer);
+                const auto* time_val = decoder.member(item, "timeMs", item_pointer);
+                auto marker_id =
+                    id_val ? decoder.string(*id_val, pointer_child(item_pointer, "id"), true)
+                           : std::nullopt;
+                auto marker_time = time_val ? decoder.unsigned_integer<std::uint64_t>(
+                                                  *time_val, pointer_child(item_pointer, "timeMs"))
+                                            : std::nullopt;
+                if (!marker_id || !marker_time)
+                    return std::nullopt;
+                return AnimationMarker{std::move(*marker_id), *marker_time};
+            });
+    };
+    std::vector<AnimationMarker> video_markers;
+    if (const auto* markers_value = json_access::member(value, "markers");
+        *kind == AssetKind::Video && markers_value) {
+        auto parsed = decode_marker_array(*markers_value, pointer_child(pointer, "markers"));
+        if (!parsed)
+            return std::nullopt;
+        video_markers = std::move(*parsed);
+    }
+    std::vector<VideoMarkerLocaleOverride> video_marker_overrides;
+    if (const auto* overrides_value = json_access::member(value, "markerOverrides");
+        *kind == AssetKind::Video && overrides_value) {
+        auto parsed = decoder.array<VideoMarkerLocaleOverride>(
+            *overrides_value, pointer_child(pointer, "markerOverrides"),
+            [&](const jsoncons::json& item,
+                const std::string& item_pointer) -> std::optional<VideoMarkerLocaleOverride> {
+                if (!decoder.object(item, item_pointer, {"locale", "markers"}))
+                    return std::nullopt;
+                const auto* locale_value = decoder.member(item, "locale", item_pointer);
+                const auto* item_markers_value = decoder.member(item, "markers", item_pointer);
+                auto locale =
+                    locale_value
+                        ? decoder.string(*locale_value, pointer_child(item_pointer, "locale"), true)
+                        : std::nullopt;
+                auto item_markers =
+                    item_markers_value ? decode_marker_array(*item_markers_value,
+                                                             pointer_child(item_pointer, "markers"))
+                                       : std::nullopt;
+                if (!locale || !item_markers)
+                    return std::nullopt;
+                return VideoMarkerLocaleOverride{std::move(*locale), std::move(*item_markers)};
+            });
+        if (!parsed)
+            return std::nullopt;
+        video_marker_overrides = std::move(*parsed);
+    }
     if (!id || !path || !aliases || !localized ||
         (*kind == AssetKind::Image &&
          (!sampling || !width || !height || *width == 0 || *height == 0)))
@@ -1797,7 +1854,9 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
                          vrm,
                          cinematic,
                          direct_video,
-                         std::move(subtitles)};
+                         std::move(subtitles),
+                         std::move(video_markers),
+                         std::move(video_marker_overrides)};
 }
 
 std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& value,

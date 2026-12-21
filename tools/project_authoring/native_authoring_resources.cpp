@@ -62,6 +62,15 @@ Json assets(const Json& project)
         }
         if (kind == "audio" && data.contains("audioLoop"))
             item["audioLoop"] = data.at("audioLoop");
+        if (kind == "video") {
+            if (data.contains("videoMarkers") && data.at("videoMarkers").is_array() &&
+                !data.at("videoMarkers").empty())
+                item["markers"] = data.at("videoMarkers");
+            if (data.contains("videoMarkerOverrides") &&
+                data.at("videoMarkerOverrides").is_array() &&
+                !data.at("videoMarkerOverrides").empty())
+                item["markerOverrides"] = data.at("videoMarkerOverrides");
+        }
         Json localized = Json::array();
         const auto& locales = object(object(project, "localization"), "assets");
         for (const auto& [locale, targets] : locales.object_range()) {

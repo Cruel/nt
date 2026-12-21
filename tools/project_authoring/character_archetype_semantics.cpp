@@ -361,6 +361,28 @@ void check_visual(ValidationResult& result, const Json* visual, const std::strin
                     for (const auto& entry : markers->array_range())
                         if (text(&entry, "id") == marker)
                             return member(&entry, "timeMs")->as<double>();
+                if (text(&candidate, "kind") == "video") {
+                    const auto video_id = ref_id(member(&candidate, "video"));
+                    const auto video_asset = fetched(resolve, "assets", video_id);
+                    const auto* video_markers =
+                        video_asset ? member(member(&*video_asset, "data"), "videoMarkers")
+                                    : nullptr;
+                    if (video_markers && video_markers->is_array()) {
+                        const auto* range = member(&candidate, "sourceRange");
+                        for (const auto& entry : video_markers->array_range()) {
+                            if (text(&entry, "id") != marker)
+                                continue;
+                            const double t = member(&entry, "timeMs")->as<double>();
+                            if (!range || range->is_null())
+                                return t;
+                            const double start_ms = member(range, "startMs")->as<double>();
+                            const double end_ms = member(range, "endMs")->as<double>();
+                            if (t >= start_ms && t <= end_ms)
+                                return t - start_ms;
+                            return std::nullopt;
+                        }
+                    }
+                }
                 return std::nullopt;
             };
             const auto* playback = member(visual, "playback");

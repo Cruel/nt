@@ -1542,3 +1542,92 @@ TEST_CASE("prepared cinematic subtitles validate, resolve independently, and pre
               assembled_v2.value().prepared_media().videos[0].find_subtitle("en")->content_hash);
     }
 }
+
+TEST_CASE("Compiled Video Asset Playback Markers resolve locale overrides with base fallback")
+{
+    auto document = read_json("minimal");
+    auto pt_locale = document["localization"]["locales"][0];
+    pt_locale["locale"] = "pt";
+    pt_locale["displayName"] = "Portuguese";
+    pt_locale["nativeName"] = "Português";
+    pt_locale["parentLocale"] = "en";
+    auto pt_br_locale = pt_locale;
+    pt_br_locale["locale"] = "pt-BR";
+    pt_br_locale["displayName"] = "Brazilian Portuguese";
+    pt_br_locale["parentLocale"] = "pt";
+    document["localization"]["locales"].push_back(pt_locale);
+    document["localization"]["locales"].push_back(pt_br_locale);
+    auto pt_catalog = document["localization"]["catalogs"][0];
+    pt_catalog["locale"] = "pt";
+    auto pt_br_catalog = pt_catalog;
+    pt_br_catalog["locale"] = "pt-BR";
+    document["localization"]["catalogs"].push_back(pt_catalog);
+    document["localization"]["catalogs"].push_back(pt_br_catalog);
+    document["resources"]["assets"].push_back(jsoncons::json::object(
+        {{"id", "video-marked"},
+         {"kind", "video"},
+         {"path", "assets/video/marked.mov"},
+         {"aliases", jsoncons::json::array()},
+         {"directVideo", true},
+         {"markers",
+          jsoncons::json::array({jsoncons::json::object({{"id", "intro"}, {"timeMs", 500}}),
+                                 jsoncons::json::object({{"id", "beat"}, {"timeMs", 2000}})})},
+         {"markerOverrides",
+          jsoncons::json::array(
+              {jsoncons::json::object({{"locale", "pt"},
+                                       {"markers", jsoncons::json::array({jsoncons::json::object(
+                                                       {{"id", "beat"}, {"timeMs", 1800}})})}}),
+               jsoncons::json::object(
+                   {{"locale", "pt-BR"},
+                    {"markers", jsoncons::json::array({jsoncons::json::object(
+                                    {{"id", "intro"}, {"timeMs", 650}})})}})})}}));
+
+    auto project = decode_compiled_project(document, "video-markers.json");
+    REQUIRE(project.has_value());
+    const auto video_id = AssetId::create("video-marked").value();
+
+    // pt-BR overrides intro directly and inherits beat from pt.
+    CHECK(project.value().resolve_video_marker_time(video_id, "intro", "pt-BR") == 650u);
+    CHECK(project.value().resolve_video_marker_time(video_id, "beat", "pt-BR") == 1800u);
+    // pt overrides beat and falls back to base for intro.
+    CHECK(project.value().resolve_video_marker_time(video_id, "intro", "pt") == 500u);
+    CHECK(project.value().resolve_video_marker_time(video_id, "beat", "pt") == 1800u);
+    // en (sourceLocale) and unknown locales use base timings.
+    CHECK(project.value().resolve_video_marker_time(video_id, "beat", "en") == 2000u);
+    CHECK(project.value().resolve_video_marker_time(video_id, "beat", "ja") == 2000u);
+    CHECK_FALSE(project.value().resolve_video_marker_time(video_id, "missing", "en").has_value());
+
+    const auto resolved_br = project.value().resolve_video_markers(video_id, "pt-BR");
+    REQUIRE(resolved_br.size() == 2u);
+    CHECK(resolved_br[0].id == "intro");
+    CHECK(resolved_br[0].time_ms == 650u);
+    CHECK(resolved_br[1].id == "beat");
+    CHECK(resolved_br[1].time_ms == 1800u);
+
+    // Motion-local markers are preserved while shared Video Asset markers project into
+    // source_range.
+    compiled::SpriteAnimationMotion video_motion{
+        .id = AnimationMotionId::create("play").value(),
+        .frames = {},
+        .markers = {compiled::AnimationMarker{"local-cue", 250}},
+        .kind = compiled::AnimationMotionKind::Video,
+        .video = video_id,
+        .source_range = compiled::VideoAnimationSourceRange{1000, 3000},
+    };
+    CHECK(compiled::motion_marker_time(video_motion, "local-cue", std::nullopt, &resolved_br) ==
+          250u);
+    CHECK(compiled::motion_marker_time(video_motion, "beat", std::nullopt, &resolved_br) == 800u);
+    CHECK_FALSE(compiled::motion_marker_time(video_motion, "intro", std::nullopt, &resolved_br)
+                    .has_value());
+
+    // Missing base marker for an override is rejected by compiled project validation.
+    auto invalid_doc = document;
+    auto& invalid_assets = invalid_doc["resources"]["assets"];
+    invalid_assets[invalid_assets.size() - 1]["markerOverrides"].push_back(jsoncons::json::object(
+        {{"locale", "ja"},
+         {"markers",
+          jsoncons::json::array({jsoncons::json::object({{"id", "orphan"}, {"timeMs", 100}})})}}));
+    auto invalid = decode_compiled_project(invalid_doc, "video-markers-invalid.json");
+    REQUIRE_FALSE(invalid.has_value());
+    CHECK(has_code(invalid.error(), "compiled_project.missing_video_marker_base"));
+}

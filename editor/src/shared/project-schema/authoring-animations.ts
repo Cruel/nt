@@ -238,6 +238,18 @@ export function validateAnimationData(
           category: 'Animations',
           code: 'animation.video.asset-kind',
         });
+      else if (
+        motion.sourceRange &&
+        assetData.preview?.durationSeconds !== undefined &&
+        motion.sourceRange.endMs > Math.round(assetData.preview.durationSeconds * 1000)
+      )
+        diagnostics.push({
+          severity: 'error',
+          path: `${base}/motions/${motionIndex}/sourceRange`,
+          message: `Video motion source range end (${motion.sourceRange.endMs} ms) exceeds Video Asset '${assetId}' duration.`,
+          category: 'Animations',
+          code: 'animation.video.source-range-out-of-range',
+        });
     }
   });
   if (!motionIds.has(data.defaultMotionId))
@@ -254,10 +266,21 @@ export function validateAnimationData(
 export function animationMarkerTime(
   motion: z.infer<typeof animationMotionSchema>,
   id: string,
+  videoMarkers?: readonly { id: string; timeMs: number }[],
 ): number | null {
   if (id === 'start') return 0;
   if (id === 'end') return animationMotionDurationMs(motion);
-  return motion.markers.find((marker) => marker.id === id)?.timeMs ?? null;
+  const local = motion.markers.find((marker) => marker.id === id);
+  if (local) return local.timeMs;
+  if (motion.kind === 'video' && videoMarkers) {
+    const shared = videoMarkers.find((marker) => marker.id === id);
+    if (shared) {
+      if (!motion.sourceRange) return shared.timeMs;
+      if (shared.timeMs >= motion.sourceRange.startMs && shared.timeMs <= motion.sourceRange.endMs)
+        return shared.timeMs - motion.sourceRange.startMs;
+    }
+  }
+  return null;
 }
 
 export function animationMotionDurationMs(
@@ -333,10 +356,14 @@ export function validateVisualData(
         message: 'An empty Animation motion cannot be used as a Visual.',
       },
     ];
+  const motionVideoMarkers =
+    motion?.kind === 'video'
+      ? (parseAssetData(project.assets[motion.video.$ref.id]?.data)?.videoMarkers ?? undefined)
+      : undefined;
   const range = visual.playback?.loopRange;
   if (motion && range) {
-    const start = animationMarkerTime(motion, range.start);
-    const end = animationMarkerTime(motion, range.end);
+    const start = animationMarkerTime(motion, range.start, motionVideoMarkers);
+    const end = animationMarkerTime(motion, range.end, motionVideoMarkers);
     const unresolvedPreparedEnd =
       motion.kind === 'video' && !motion.sourceRange && range.end === 'end' && end === null;
     if (start === null || (!unresolvedPreparedEnd && (end === null || start >= end)))
@@ -355,7 +382,7 @@ export function validateVisualData(
     marker &&
     marker !== 'start' &&
     marker !== 'end' &&
-    !motion.markers.some((entry) => entry.id === marker)
+    animationMarkerTime(motion, marker, motionVideoMarkers) === null
   )
     return [
       {

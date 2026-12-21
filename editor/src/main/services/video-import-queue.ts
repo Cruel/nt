@@ -337,6 +337,14 @@ export class VideoImportQueue {
       typeof consumerIdOrOptions === 'object' ? Boolean(consumerIdOrOptions.debounce) : false;
 
     this.ensureSession(job.session, job.projectRoot);
+    // A replacement may change the path or overwrite the current source in place.
+    for (const [path, prior] of this.entries) {
+      const samePath = path === job.sourcePath;
+      const sameAsset = job.assetId && prior.job.assetId === job.assetId;
+      if ((samePath && prior.job.revision !== job.revision) || (sameAsset && !samePath)) {
+        this.removeEntry(path, prior);
+      }
+    }
     const nextRecipeKey = recipeKeyForJob(job);
     const existing = this.lookup(job);
     if (existing && existing.recipeKey === nextRecipeKey) {
@@ -702,6 +710,14 @@ export class VideoImportQueue {
       this.session = session;
       this.projectRoot = projectRoot;
     }
+  }
+
+  private removeEntry(key: string, entry: Entry) {
+    if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
+    entry.shuttingDown = true;
+    entry.abortController?.abort();
+    this.entries.delete(key);
+    void this.persistCurrentState();
   }
 
   private lookup(job: VideoPreparationJob): Entry | undefined {

@@ -8,6 +8,7 @@ import { authoringLocalizationSchema } from '../../shared/project-schema/authori
 import { compileNativeFixture, invokeNativeCompiler, nativeIt } from './native-compiler-fixture';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultExportProfile } from '../../shared/project-schema/authoring-export';
+import { diagnoseVideoAssetTimelines } from '../../shared/project-schema/authoring-video';
 import { parseCompiledProjectWire } from '../../shared/project-schema/compiled-project';
 
 function addImage(project: ReturnType<typeof createAuthoringProject>, id: string, hash: string) {
@@ -25,6 +26,70 @@ function addImage(project: ReturnType<typeof createAuthoringProject>, id: string
 }
 
 describe('localized Assets', () => {
+  nativeIt(
+    'exports inherited video timing when the parent locale is omitted and the default changes',
+    () => {
+      const project = createAuthoringProject();
+      project.rooms.start = { id: 'start', label: 'Start', data: defaultRoomData('Start') };
+      project.entrypoint = { kind: 'room', id: 'start' };
+      project.localization.locales.fr = { supported: true, parentLocale: null, fontStack: null };
+      project.localization.locales['fr-CA'] = {
+        supported: true,
+        parentLocale: 'fr',
+        fontStack: null,
+      };
+      for (const id of ['clip', 'dub']) {
+        project.assets[id] = {
+          id,
+          label: id,
+          data: {
+            kind: 'video',
+            source: { type: 'project-file', path: `assets/video/${id}.mp4` },
+            aliases: [],
+            imageMetadata: null,
+            contentHash: `sha256:${id}`,
+          },
+        };
+      }
+      const clip = project.assets.clip!.data;
+      clip.videoMarkers = [{ id: 'beat', timeMs: 500 }];
+      clip.videoMarkerOverrides = [{ locale: 'fr', markers: [{ id: 'beat', timeMs: 950 }] }];
+      project.localization.assets['fr-CA'] = {
+        clip: createLocalizedAssetVariant(project, 'clip', 'dub')!,
+      };
+      expect(diagnoseVideoAssetTimelines(project, 'clip', { clip: 1200, dub: 800 })).toContainEqual(
+        expect.objectContaining({ code: 'video.marker.variant_out_of_range' }),
+      );
+      expect(diagnoseVideoAssetTimelines(project, 'clip', { clip: 1200, dub: 1100 })).toEqual([]);
+      const result = invokeNativeCompiler<{
+        status: string;
+        diagnostics: unknown[];
+        artifact: { compiledProject: unknown };
+      }>('--assemble-admitted-stdin', {
+        project,
+        compiledProject: compileNativeFixture(project),
+        referencedAssetIds: ['clip'],
+        materialEffectiveInputs: {},
+        profile: {
+          ...defaultExportProfile(project),
+          localization: {
+            locales: ['fr-CA', project.localization.sourceLocale],
+            defaultLocale: 'fr-CA',
+            quality: 'development',
+          },
+        },
+      });
+      expect(result.status, JSON.stringify(result.diagnostics)).toBe('prepared');
+      const wire = parseCompiledProjectWire(result.artifact.compiledProject);
+      expect(wire.resources.assets.find((asset) => asset.id === 'clip')).toMatchObject({
+        markers: [{ id: 'beat', timeMs: 950 }],
+        markerOverrides: [
+          { locale: project.localization.sourceLocale, markers: [{ id: 'beat', timeMs: 500 }] },
+        ],
+      });
+    },
+  );
+
   nativeIt(
     'exports voice-only audio and preserves explicit source versus missing realizations',
     () => {

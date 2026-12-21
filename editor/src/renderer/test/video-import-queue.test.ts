@@ -400,3 +400,78 @@ it('prevents an outdated in-flight encode from overwriting a newer replacement',
   expect(queue.status(jobB).state).toBe('ready');
   expect(queue.status(jobB).width).toBe(640);
 });
+
+it('supersedes outdated work on source replacement without invalidating unaffected cached videos', async () => {
+  const aborted: string[] = [];
+  const gates = new Map<string, () => void>();
+  const queue = new VideoImportQueue(
+    async (job, ctx) => {
+      if (job.assetId === 'untouched') {
+        return { sampleTimesMs: [0], endpointMs: 1000, width: 1280, height: 720 };
+      }
+      await new Promise<void>((resolve) => {
+        gates.set(`${job.sourcePath}:${job.revision}`, resolve);
+        ctx.signal.addEventListener(
+          'abort',
+          () => {
+            aborted.push(`${job.sourcePath}:${job.revision}`);
+          },
+          { once: true },
+        );
+      });
+      return {
+        sampleTimesMs: [0],
+        endpointMs: job.revision === 'rev-v2' ? 2000 : 5000,
+        width: job.revision === 'rev-v2' ? 640 : 1920,
+        height: job.revision === 'rev-v2' ? 360 : 1080,
+      };
+    },
+    () => true,
+    0,
+  );
+
+  const untouched: VideoPreparationJob = {
+    projectRoot: '/project',
+    session: 's',
+    assetId: 'untouched',
+    sourcePath: 'assets/video/untouched.mp4',
+    revision: 'rev-keep',
+  };
+  const v1: VideoPreparationJob = {
+    projectRoot: '/project',
+    session: 's',
+    assetId: 'hero',
+    sourcePath: 'assets/video/hero-v1.mp4',
+    revision: 'rev-v1',
+  };
+  const v2: VideoPreparationJob = {
+    projectRoot: '/project',
+    session: 's',
+    assetId: 'hero',
+    sourcePath: 'assets/video/hero-v2.mp4',
+    revision: 'rev-v2',
+  };
+
+  queue.request(untouched, false);
+  await vi.waitFor(() => expect(queue.status(untouched).state).toBe('ready'));
+
+  queue.request(v1, true);
+  expect(queue.status(v1).state).toBe('preparing');
+
+  // Replace Source with a new path & revision: v1 is aborted and superseded, untouched stays ready.
+  queue.request(v2, true);
+  expect(aborted).toEqual(['assets/video/hero-v1.mp4:rev-v1']);
+  expect(queue.status(untouched).state).toBe('ready');
+
+  gates.get('assets/video/hero-v2.mp4:rev-v2')!();
+  await vi.waitFor(() => expect(queue.status(v2).state).toBe('ready'));
+  expect(queue.status(v2).endpointMs).toBe(2000);
+
+  // Prior work finishing late must not publish or disturb v2 or untouched.
+  gates.get('assets/video/hero-v1.mp4:rev-v1')!();
+  await Promise.resolve();
+  expect(queue.status(v1).state).toBe('idle');
+  expect(queue.status(v2).state).toBe('ready');
+  expect(queue.status(v2).endpointMs).toBe(2000);
+  expect(queue.status(untouched).state).toBe('ready');
+});

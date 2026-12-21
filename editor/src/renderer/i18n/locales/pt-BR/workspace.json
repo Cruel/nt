@@ -3342,6 +3342,26 @@
     "failed": "Falhou",
     "pendingReplacement": "Exibindo imagem anterior enquanto a substituição é preparada"
   },
+  "videoMarkers": {
+    "title": "Marcadores de reprodução",
+    "description": "Marcações nomeadas na linha do tempo de origem compartilhadas entre posicionamentos e variantes localizadas.",
+    "sourceDuration": "Origem: {{durationMs}} ms",
+    "localeLabel": "Variante da linha do tempo",
+    "baseLocale": "Origem base",
+    "diagnosticsHeading": "Problemas na linha do tempo para reparar antes de exportar",
+    "empty": "Nenhum marcador de reprodução ainda.",
+    "markerIdLabel": "Nome do marcador",
+    "timeMsLabel": "Tempo (ms)",
+    "addMarker": "Adicionar marcador",
+    "remove": "Remover",
+    "overridden": "Substituído",
+    "inheritedFrom": "Herdado ({{locale}})",
+    "inheritedBase": "Tempo base",
+    "resetOverride": "Redefinir",
+    "invalidId": "O nome do marcador deve usar kebab-case em minúsculas (ex.: beat-1).",
+    "duplicateOrReservedId": "O nome do marcador '{{id}}' já está em uso ou é reservado.",
+    "invalidTime": "O tempo do marcador deve ser um número inteiro não negativo em milissegundos."
+  },
   "backgroundTasks": {
     "pauseProcessing": "Pausar processamento em segundo plano",
     "resumeProcessing": "Retomar processamento em segundo plano",

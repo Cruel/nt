@@ -1,4 +1,5 @@
 #include "compiled_project_validation.hpp"
+#include "noveltea/core/video_motion_markers.hpp"
 
 #include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/data_asset.hpp"
@@ -590,7 +591,8 @@ private:
                             return candidate.id == motion;
                         });
                     if (selected != resource->motions.end() && value.playback) {
-                        if (!motion_policy_valid_for_selection(*selected, *value.playback))
+                        if (!valid_selection(*selected, *value.playback,
+                                             selected->video ? asset(*selected->video) : nullptr))
                             error("compiled_project.invalid_motion_policy",
                                   "Invalid playback policy or initial marker.", path + "/playback");
                     }
@@ -2863,6 +2865,64 @@ private:
         if (m_input.settings.title_screen.title_image)
             require(m_assets, *m_input.settings.title_screen.title_image, "asset",
                     "/settings/titleScreen/titleImage");
+        for (std::size_t asset_index = 0; asset_index < m_input.assets.size(); ++asset_index) {
+            const auto& resource = m_input.assets[asset_index];
+            const auto asset_path = item("/resources/assets", asset_index);
+            if (!resource.markers.empty() && resource.kind != AssetKind::Video) {
+                error("compiled_project.invalid_video_markers_owner",
+                      "Only Video Assets may declare Playback Markers.", asset_path + "/markers");
+            }
+            std::unordered_set<std::string> base_marker_ids;
+            if (resource.kind == AssetKind::Video && !resource.markers.empty()) {
+                std::unordered_set<std::string> seen{"start", "end"};
+                for (std::size_t m = 0; m < resource.markers.size(); ++m) {
+                    const auto& marker = resource.markers[m];
+                    if (!valid_strong_id(marker.id, StrongIdSyntax::KebabCase) ||
+                        !seen.insert(marker.id).second) {
+                        error("compiled_project.invalid_video_marker",
+                              "Video Playback Marker IDs must be unique, non-reserved kebab-case.",
+                              item(asset_path + "/markers", m) + "/id");
+                    } else {
+                        base_marker_ids.insert(marker.id);
+                    }
+                }
+            }
+            if (!resource.marker_overrides.empty()) {
+                const auto overrides_path = asset_path + "/markerOverrides";
+                if (resource.kind != AssetKind::Video) {
+                    error("compiled_project.invalid_video_markers_owner",
+                          "Only Video Assets may declare Playback Marker overrides.",
+                          overrides_path);
+                } else {
+                    std::unordered_set<std::string> seen_locales;
+                    for (std::size_t o = 0; o < resource.marker_overrides.size(); ++o) {
+                        const auto& entry = resource.marker_overrides[o];
+                        const auto entry_path = item(overrides_path, o);
+                        if (entry.locale.empty() || !seen_locales.insert(entry.locale).second)
+                            error("compiled_project.duplicate_video_marker_override_locale",
+                                  "Playback Marker override locale must be non-empty and unique.",
+                                  entry_path + "/locale");
+                        std::unordered_set<std::string> seen_ids{"start", "end"};
+                        for (std::size_t m = 0; m < entry.markers.size(); ++m) {
+                            const auto& marker = entry.markers[m];
+                            const auto marker_path = item(entry_path + "/markers", m);
+                            if (!valid_strong_id(marker.id, StrongIdSyntax::KebabCase) ||
+                                !seen_ids.insert(marker.id).second) {
+                                error("compiled_project.invalid_video_marker_override",
+                                      "Playback Marker override IDs must be unique, non-reserved "
+                                      "kebab-case.",
+                                      marker_path + "/id");
+                            } else if (!base_marker_ids.contains(marker.id)) {
+                                error("compiled_project.missing_video_marker_base",
+                                      "Playback Marker override '" + marker.id +
+                                          "' must name an existing base Video Playback Marker.",
+                                      marker_path + "/id");
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for (std::size_t animation_index = 0; animation_index < m_input.animations.size();
              ++animation_index) {
             const auto& resource = m_input.animations[animation_index];

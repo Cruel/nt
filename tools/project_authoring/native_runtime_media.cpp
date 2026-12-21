@@ -2496,6 +2496,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
         artifact.at("profile").contains("video") && artifact.at("profile").at("video").is_object())
         platform_video_override = &artifact.at("profile").at("video");
     std::size_t extra_text_entries = 0;
+    std::map<std::string, std::uint64_t> verified_durations_ms;
     for (const auto& [asset_id, demand] : required_videos) {
         try {
             const auto recipe = resolve_effective_video_picture_recipe(
@@ -2571,12 +2572,170 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                     prepared["cinematicSubtitles"] = std::move(prepared_subs);
                 }
             }
+            std::uint64_t prepared_duration_ms = 0;
+            if (prepared.contains("samples") && prepared.at("samples").is_array()) {
+                for (const auto& sample : prepared.at("samples").array_range())
+                    prepared_duration_ms += sample.at("durationMs").as<std::uint64_t>();
+            }
+            verified_durations_ms[asset_id] = prepared_duration_ms;
             manifest["videos"].push_back(std::move(prepared));
         } catch (const MediaPreparationError& error) {
             throw VideoError("Cannot prepare Video Asset '" + asset_id + "': " + error.what(),
                              error.kind);
         } catch (const std::exception& error) {
             throw VideoError("Cannot prepare Video Asset '" + asset_id + "': " + error.what());
+        }
+    }
+    // Validate required video timelines (Playback Markers, per-variant overrides,
+    // Animation sourceRange/markers, and direct Stage trims) against verified
+    // durations so invalid required outputs fail export cleanly while authored
+    // sources remain repairable.
+    if (artifact.contains("compiledProject") && !verified_durations_ms.empty()) {
+        const auto& compiled = artifact.at("compiledProject");
+        // The runtime artifact has already flattened marker and footage inheritance.
+        for (const auto& asset : compiled.at("resources").at("assets").array_range()) {
+            if (asset.at("kind") != "video" || !asset.contains("markers"))
+                continue;
+            const auto id = asset.at("id").as<std::string>();
+            const auto check_markers = [&](const std::string& locale, const std::string& target) {
+                const auto duration = verified_durations_ms.find(target);
+                if (duration == verified_durations_ms.end())
+                    return;
+                std::map<std::string, std::uint64_t> times;
+                for (const auto& marker : asset.at("markers").array_range())
+                    times.emplace(marker.at("id").as<std::string>(),
+                                  marker.at("timeMs").as<std::uint64_t>());
+                if (asset.contains("markerOverrides"))
+                    for (const auto& entry : asset.at("markerOverrides").array_range())
+                        if (entry.at("locale") == locale)
+                            for (const auto& marker : entry.at("markers").array_range())
+                                times.at(marker.at("id").as<std::string>()) =
+                                    marker.at("timeMs").as<std::uint64_t>();
+                for (const auto& [name, time] : times)
+                    if (time > duration->second)
+                        throw VideoError("Playback Marker '" + name + "' (" + std::to_string(time) +
+                                             " ms) on '" + id + "' exceeds Video Asset '" + target +
+                                             "' (" + locale + ") duration (" +
+                                             std::to_string(duration->second) + " ms).",
+                                         MediaFailureKind::InvalidContent);
+            };
+            if (!asset.contains("localized") || asset.at("localized").empty())
+                check_markers("", id);
+            else
+                for (const auto& mapping : asset.at("localized").array_range())
+                    check_markers(mapping.at("locale").as<std::string>(),
+                                  mapping.at("state") == "source"
+                                      ? id
+                                      : mapping.at("asset").at("id").as<std::string>());
+        }
+        // Validate Animation video motions' sourceRange and markers against verified durations.
+        for (const auto& [anim_id, record] : animations.object_range()) {
+            const auto& data = record.at("data");
+            for (const auto& motion : data.at("motions").array_range()) {
+                if (json_access::value_or(motion, "kind", std::string{}) != "video")
+                    continue;
+                const auto asset_id = motion.at("video").at("$ref").at("id").as<std::string>();
+                const auto motion_id = motion.at("id").as<std::string>();
+                const auto& targets = realizations[asset_id];
+                std::vector<std::string> check_ids;
+                if (targets.empty())
+                    check_ids.push_back(asset_id);
+                else
+                    check_ids.assign(targets.begin(), targets.end());
+                for (const auto& target_id : check_ids) {
+                    const auto dur_it = verified_durations_ms.find(target_id);
+                    if (dur_it == verified_durations_ms.end())
+                        continue;
+                    const auto dur_ms = dur_it->second;
+                    std::uint64_t clip_dur = dur_ms;
+                    if (motion.contains("sourceRange") && !motion.at("sourceRange").is_null()) {
+                        const auto start_ms =
+                            motion.at("sourceRange").at("startMs").as<std::uint64_t>();
+                        const auto end_ms =
+                            motion.at("sourceRange").at("endMs").as<std::uint64_t>();
+                        if (start_ms >= dur_ms || end_ms > dur_ms) {
+                            throw VideoError("Animation '" + anim_id + "' motion '" + motion_id +
+                                                 "' sourceRange (" + std::to_string(start_ms) +
+                                                 "-" + std::to_string(end_ms) +
+                                                 " ms) exceeds Video Asset '" + target_id +
+                                                 "' duration (" + std::to_string(dur_ms) + " ms).",
+                                             MediaFailureKind::InvalidContent);
+                        }
+                        clip_dur = end_ms - start_ms;
+                    }
+                    if (motion.contains("markers") && motion.at("markers").is_array()) {
+                        for (const auto& marker : motion.at("markers").array_range()) {
+                            const auto time_ms = marker.at("timeMs").as<std::uint64_t>();
+                            if (time_ms > clip_dur) {
+                                throw VideoError(
+                                    "Animation '" + anim_id + "' motion '" + motion_id +
+                                        "' marker '" + marker.at("id").as<std::string>() + "' (" +
+                                        std::to_string(time_ms) + " ms) exceeds clip duration (" +
+                                        std::to_string(clip_dur) + " ms).",
+                                    MediaFailureKind::InvalidContent);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Validate direct Stage/Composition/Room video placement trims against verified durations.
+        const auto check_stage_nodes = [&](const auto& self, const Json& nodes,
+                                           const std::string& owner_label) -> void {
+            if (!nodes.is_array())
+                return;
+            for (const auto& node : nodes.array_range()) {
+                if (node.contains("visual") && node.at("visual").is_object()) {
+                    const auto& visual = node.at("visual");
+                    if (json_access::value_or(visual, "kind", std::string{}) == "video" &&
+                        visual.contains("video") && visual.at("video").contains("id")) {
+                        const auto asset_id = visual.at("video").at("id").as<std::string>();
+                        const auto start_ms =
+                            json_access::value_or(visual, "startMs", std::uint64_t{0});
+                        const bool has_end =
+                            visual.contains("endMs") && !visual.at("endMs").is_null();
+                        const auto end_ms =
+                            has_end ? visual.at("endMs").as<std::uint64_t>() : std::uint64_t{0};
+                        const auto& targets = realizations[asset_id];
+                        std::vector<std::string> check_ids;
+                        if (targets.empty())
+                            check_ids.push_back(asset_id);
+                        else
+                            check_ids.assign(targets.begin(), targets.end());
+                        for (const auto& target_id : check_ids) {
+                            const auto dur_it = verified_durations_ms.find(target_id);
+                            if (dur_it == verified_durations_ms.end())
+                                continue;
+                            const auto dur_ms = dur_it->second;
+                            if (start_ms >= dur_ms || (has_end && end_ms > dur_ms)) {
+                                throw VideoError("Direct video placement on " + owner_label +
+                                                     " trims (" + std::to_string(start_ms) + "-" +
+                                                     std::to_string(has_end ? end_ms : dur_ms) +
+                                                     " ms) exceed Video Asset '" + target_id +
+                                                     "' duration (" + std::to_string(dur_ms) +
+                                                     " ms).",
+                                                 MediaFailureKind::InvalidContent);
+                            }
+                        }
+                    }
+                }
+                if (node.contains("children"))
+                    self(self, node.at("children"), owner_label);
+            }
+        };
+        if (compiled.contains("stages") && compiled.at("stages").is_array()) {
+            for (const auto& stage : compiled.at("stages").array_range()) {
+                if (stage.contains("nodes"))
+                    check_stage_nodes(check_stage_nodes, stage.at("nodes"),
+                                      "stage '" + stage.at("id").as<std::string>() + "'");
+            }
+        }
+        if (compiled.contains("compositions") && compiled.at("compositions").is_array()) {
+            for (const auto& comp : compiled.at("compositions").array_range()) {
+                if (comp.contains("nodes"))
+                    check_stage_nodes(check_stage_nodes, comp.at("nodes"),
+                                      "composition '" + comp.at("id").as<std::string>() + "'");
+            }
         }
     }
     if (!manifest["videos"].empty()) {

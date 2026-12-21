@@ -1,4 +1,5 @@
 #include "noveltea/presentation/runtime_presentation.hpp"
+#include "noveltea/core/video_motion_markers.hpp"
 
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
@@ -2055,8 +2056,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             if (animation == nullptr ||
                 std::ranges::none_of(animation->motions, [&](const auto& motion) {
                     return motion.id == selected_motion->motion &&
-                           compiled::motion_policy_valid_for_selection(motion,
-                                                                       selected_motion->policy);
+                           compiled::valid_selection(project, motion, selected_motion->policy);
                 }))
                 diagnostics.push_back(
                     unresolved("desired Interactable motion", selected_motion->motion.text()));

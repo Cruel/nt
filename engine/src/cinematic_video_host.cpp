@@ -278,6 +278,10 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .markers = {},
     };
 
+    for (const auto& marker :
+         context.package->project().resolve_video_markers(effect->video, context.locale))
+        config.markers.push_back({marker.id, marker.time_ms});
+
     Instance instance{
         .metadata = delivery.metadata,
         .operation = effect->id,

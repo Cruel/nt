@@ -284,6 +284,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/assets\/\*\/data\/audioLoop\//, OWNER],
   [/^\/assets\/\*\/data\/videoEncoding(?:\/|$)/, OWNER],
   [/^\/assets\/\*\/data\/videoSubtitles(?:\/|$)/, OWNER],
+  [/^\/assets\/\*\/data\/videoMarkers(?:\/|$)/, OWNER],
+  [/^\/assets\/\*\/data\/videoMarkerOverrides(?:\/|$)/, OWNER],
   // Model bindings and declared physical dependencies change the owning
   // Asset's preparation contract and its typed Image reference edges.
   [/^\/assets\/\*\/data\/(?:modelBindings|modelDependencies)(?:\/|$)/, OWNER],
@@ -1924,7 +1926,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
   Object.freeze({
     animations: 'bd5627ba',
     archetypes: '20458452',
-    assets: '100e8e51',
+    assets: '7f7bef8e',
     bootstrapModule: 'd01eb484',
     characters: 'f9d27ba7',
     compositions: 'ff633c89',

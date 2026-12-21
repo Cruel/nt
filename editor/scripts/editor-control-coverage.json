@@ -51,7 +51,7 @@
       "evidence": "src/renderer/test/archetype-editor.test.tsx"
     },
     "assets": {
-      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits; read-only humanoid metadata; local Model inspection, scene selection, revision-qualified clip/VRMA/expression/spring audition and binding/import drafts; manual-save Model binding edits; atomic auto-commit texture extraction and Stage import",
+      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits; read-only humanoid metadata; local Model inspection, scene selection, revision-qualified clip/VRMA/expression/spring audition and binding/import drafts; manual-save Model binding edits; atomic auto-commit texture extraction and Stage import; explicit source replacement, video encoding, marker and locale override commands",
       "evidence": "src/renderer/test/asset-editor.test.tsx, src/renderer/test/model-asset-inspector.test.tsx, src/renderer/test/model-stage-import-dialog.test.tsx, src/renderer/test/native-command-store.test.ts"
     },
     "characters": {
@@ -183,7 +183,10 @@
     "assets/AssetEditor.tsx": {
       "onAudioLoopCommit": 1,
       "onChange": 4,
-      "onClick": 9,
+      "onClick": 13,
+      "onCommit": 1,
+      "onCommitMarkers": 1,
+      "onCommitOverrides": 1,
       "onKeyDownCapture": 1,
       "onMetadataLayoutReady": 1,
       "onOpenChange": 1,
@@ -245,6 +248,18 @@
       "onChange": 5,
       "onClick": 4,
       "onOpenChange": 1,
+      "onValueChange": 1
+    },
+    "assets/VideoEncodingInspector.tsx": {
+      "onBlur": 2,
+      "onChange": 2,
+      "onClick": 2,
+      "onValueChange": 3
+    },
+    "assets/VideoMarkersInspector.tsx": {
+      "onBlur": 2,
+      "onChange": 2,
+      "onClick": 3,
       "onValueChange": 1
     },
     "characters/CharacterEditor.tsx": {

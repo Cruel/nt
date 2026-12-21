@@ -1,4 +1,5 @@
 #include "noveltea/world_presentation.hpp"
+#include "noveltea/core/video_motion_markers.hpp"
 #include "noveltea/assets/structured_prefetch.hpp"
 #include "noveltea/core/prepared_model_paths.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
@@ -401,6 +402,11 @@ void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledPr
                                   .height = resolved->height});
     }
     catalog.animations = project.animations();
+    for (auto& animation : catalog.animations)
+        for (auto& motion : animation.motions)
+            if (motion.video)
+                core::compiled::project_video_markers(
+                    motion, project.resolve_video_markers(*motion.video, active_locale));
     catalog.localization =
         std::make_shared<const core::compiled::Localization>(project.localization());
     bind_catalog(std::move(catalog));

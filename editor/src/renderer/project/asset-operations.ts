@@ -366,6 +366,16 @@ export function reimportAssetPatches(
       patches: [],
       diagnostics: [error('Asset record has invalid asset data.', assetDataPath(payload.assetId))],
     };
+  if (current.kind === 'video' && payload.asset.kind !== 'video')
+    return {
+      patches: [],
+      diagnostics: [
+        error(
+          `Replacement for Video Asset '${payload.assetId}' must be a video file.`,
+          assetDataPath(payload.assetId),
+        ),
+      ],
+    };
   const next = {
     ...assetDataFromImportMetadata(payload.asset),
     aliases: current.aliases,
@@ -381,6 +391,16 @@ export function reimportAssetPatches(
     ...(current.kind === 'image' ? { sampling: current.sampling ?? 'linear' } : {}),
     ...(current.kind === 'audio' && payload.asset.kind === 'audio' && current.audioLoop
       ? { audioLoop: current.audioLoop }
+      : {}),
+    ...(current.kind === 'video' && payload.asset.kind === 'video'
+      ? {
+          ...(current.videoEncoding ? { videoEncoding: current.videoEncoding } : {}),
+          ...(current.videoSubtitles ? { videoSubtitles: current.videoSubtitles } : {}),
+          ...(current.videoMarkers ? { videoMarkers: current.videoMarkers } : {}),
+          ...(current.videoMarkerOverrides
+            ? { videoMarkerOverrides: current.videoMarkerOverrides }
+            : {}),
+        }
       : {}),
   };
   return {

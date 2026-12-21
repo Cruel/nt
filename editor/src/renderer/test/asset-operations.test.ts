@@ -231,6 +231,88 @@ describe('asset operations', () => {
     expect(data?.audioLoop).toEqual({ startMs: 100, endMs: 500 });
   });
 
+  it('replaces a Video Asset source while preserving identity, encoding, subtitles, markers, and overrides', () => {
+    const project = projectWithAsset();
+    project.assets.intro = {
+      id: 'intro',
+      label: 'Intro Video',
+      data: {
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/intro-v1.mp4' },
+        aliases: ['cinematic.intro'],
+        attachments: [],
+        imageMetadata: null,
+        contentHash: `sha256:${'1'.repeat(64)}`,
+        videoEncoding: { quality: 'very-high', maxResolution: { kind: 'preset', preset: '1080p' } },
+        videoSubtitles: [{ locale: 'en', asset: { $ref: { collection: 'assets', id: 'click' } } }],
+        videoMarkers: [{ id: 'beat', timeMs: 1200 }],
+        videoMarkerOverrides: [{ locale: 'pt', markers: [{ id: 'beat', timeMs: 1100 }] }],
+      },
+    };
+    project.animations.entrance = {
+      id: 'entrance',
+      label: 'Entrance',
+      data: {
+        kind: 'animation',
+        canvas: { width: 640, height: 480 },
+        defaultMotionId: 'enter',
+        motions: [
+          {
+            kind: 'video',
+            id: 'enter',
+            video: { $ref: { collection: 'assets', id: 'intro' } },
+            sourceRange: { startMs: 500, endMs: 2000 },
+            markers: [{ id: 'local', timeMs: 110 }],
+          },
+        ],
+      },
+    };
+    const state = createInitialCommandBusState(toJsonValue(project));
+
+    // Reject replacing a Video Asset with a non-video file.
+    const wrongKind = executeCommand(state, {
+      type: 'asset.reimportFile',
+      payload: { assetId: 'intro', asset: metadata('wrong.mp3') },
+    });
+    expect(wrongKind.ok).toBe(false);
+
+    const replacement = {
+      kind: 'video' as const,
+      projectRelativePath: 'assets/video/intro-v2.mp4',
+      mimeType: 'video/mp4',
+      extension: '.mp4',
+      byteSize: 4096,
+      contentHash: `sha256:${'2'.repeat(64)}`,
+      importedAt: '2026-01-02T00:00:00.000Z',
+      originalName: 'intro-v2.mp4',
+      originalPath: '/tmp/intro-v2.mp4',
+      imageMetadata: null,
+    };
+    const replaced = executeCommand(state, {
+      type: 'asset.reimportFile',
+      payload: { assetId: 'intro', asset: replacement },
+    });
+    expect(replaced.ok).toBe(true);
+    const data = parseAssetData((replaced.state.document as typeof project).assets.intro.data);
+    expect((replaced.state.document as typeof project).animations.entrance).toEqual(
+      project.animations.entrance,
+    );
+    expect(data?.source.path).toBe('assets/video/intro-v2.mp4');
+    expect(data?.contentHash).toBe(replacement.contentHash);
+    expect(data?.aliases).toEqual(['cinematic.intro']);
+    expect(data?.videoEncoding).toEqual({
+      quality: 'very-high',
+      maxResolution: { kind: 'preset', preset: '1080p' },
+    });
+    expect(data?.videoSubtitles).toEqual([
+      { locale: 'en', asset: { $ref: { collection: 'assets', id: 'click' } } },
+    ]);
+    expect(data?.videoMarkers).toEqual([{ id: 'beat', timeMs: 1200 }]);
+    expect(data?.videoMarkerOverrides).toEqual([
+      { locale: 'pt', markers: [{ id: 'beat', timeMs: 1100 }] },
+    ]);
+  });
+
   it('advances only the reimported Asset association revisions', () => {
     const project = projectWithAsset();
     const source = `sha256:${'a'.repeat(64)}`;

@@ -40,6 +40,7 @@ import {
 import { AssetPreview } from './AssetPreview';
 import { ModelAssetInspector } from './ModelAssetInspector';
 import { VideoEncodingInspector } from './VideoEncodingInspector';
+import { VideoMarkersInspector } from './VideoMarkersInspector';
 import { AssetAttachments } from './AssetAttachments';
 import type { AssetEmbeddedMetadataHandle } from './AssetEmbeddedMetadata';
 import {
@@ -403,7 +404,7 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
           </Button>
         ) : null}
         <Button size="sm" variant="outline" onClick={() => void reimport()}>
-          Reimport
+          {data.kind === 'video' ? t('backgroundTasks.replaceSource') : 'Reimport'}
         </Button>
         <Button size="sm" variant="destructive" onClick={() => setDeleteDialogOpen(true)}>
           Delete
@@ -473,35 +474,68 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
             />
           )}
           {data.kind === 'video' ? (
-            <VideoEncodingInspector
-              assetId={assetId}
-              projectSessionId={projectSessionId}
-              assetEncoding={data.videoEncoding}
-              projectVideoSettings={projectSettings?.video}
-              platformProfiles={isAuthoringProjectView(project) ? project.export.profiles : []}
-              referenceResolution={
-                projectSettings?.display.referenceResolution ??
-                DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution
-              }
-              sourceDimensions={
-                preparation.status?.width && preparation.status?.height
-                  ? { width: preparation.status.width, height: preparation.status.height }
-                  : null
-              }
-              durationMs={preparation.status?.endpointMs ?? null}
-              onCommit={(next: VideoEncodingSettings | undefined) => {
-                const path = `/assets/${assetId.replaceAll('~', '~0').replaceAll('/', '~1')}/data/videoEncoding`;
-                return run({
-                  type: 'project.applyPatch',
-                  label: `Update ${assetId} video encoding settings`,
-                  payload: next
-                    ? [{ op: data.videoEncoding ? 'replace' : 'add', path, value: next }]
-                    : data.videoEncoding
-                      ? [{ op: 'remove', path }]
-                      : [],
-                });
-              }}
-            />
+            <>
+              <VideoEncodingInspector
+                assetId={assetId}
+                projectSessionId={projectSessionId}
+                assetEncoding={data.videoEncoding}
+                projectVideoSettings={projectSettings?.video}
+                platformProfiles={isAuthoringProjectView(project) ? project.export.profiles : []}
+                referenceResolution={
+                  projectSettings?.display.referenceResolution ??
+                  DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution
+                }
+                sourceDimensions={
+                  preparation.status?.width && preparation.status?.height
+                    ? { width: preparation.status.width, height: preparation.status.height }
+                    : null
+                }
+                durationMs={preparation.status?.endpointMs ?? null}
+                onCommit={(next: VideoEncodingSettings | undefined) => {
+                  const path = `/assets/${assetId.replaceAll('~', '~0').replaceAll('/', '~1')}/data/videoEncoding`;
+                  return run({
+                    type: 'project.applyPatch',
+                    label: `Update ${assetId} video encoding settings`,
+                    payload: next
+                      ? [{ op: data.videoEncoding ? 'replace' : 'add', path, value: next }]
+                      : data.videoEncoding
+                        ? [{ op: 'remove', path }]
+                        : [],
+                  });
+                }}
+              />
+              <VideoMarkersInspector
+                assetId={assetId}
+                project={isAuthoringProjectView(project) ? project : null}
+                markers={data.videoMarkers}
+                markerOverrides={data.videoMarkerOverrides}
+                durationMs={preparation.status?.endpointMs ?? null}
+                onCommitMarkers={(next) => {
+                  const path = `/assets/${assetId.replaceAll('~', '~0').replaceAll('/', '~1')}/data/videoMarkers`;
+                  return run({
+                    type: 'project.applyPatch',
+                    label: `Update ${assetId} video playback markers`,
+                    payload: next
+                      ? [{ op: data.videoMarkers ? 'replace' : 'add', path, value: next }]
+                      : data.videoMarkers
+                        ? [{ op: 'remove', path }]
+                        : [],
+                  });
+                }}
+                onCommitOverrides={(next) => {
+                  const path = `/assets/${assetId.replaceAll('~', '~0').replaceAll('/', '~1')}/data/videoMarkerOverrides`;
+                  return run({
+                    type: 'project.applyPatch',
+                    label: `Update ${assetId} video marker overrides`,
+                    payload: next
+                      ? [{ op: data.videoMarkerOverrides ? 'replace' : 'add', path, value: next }]
+                      : data.videoMarkerOverrides
+                        ? [{ op: 'remove', path }]
+                        : [],
+                  });
+                }}
+              />
+            </>
           ) : null}
           {data.kind === 'image' ? (
             <section className="rounded border p-3" data-workbench-anchor="asset.sampling">

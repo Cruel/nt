@@ -1,4 +1,5 @@
 #include "noveltea/runtime/runtime_session.hpp"
+#include "noveltea/core/video_motion_markers.hpp"
 
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -171,8 +172,10 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
         m_motion_duration_lookup
             ? m_motion_duration_lookup(visual->animation, request.motion, m_runtime_locale)
             : std::nullopt;
-    const auto initial =
-        core::compiled::motion_initial_time(*motion, request.playback, prepared_duration);
+    const auto initial = core::compiled::motion_initial_time(
+        motion->video ? core::compiled::localized_video_motion(m_project, *motion, m_runtime_locale)
+                      : *motion,
+        request.playback, prepared_duration);
     const auto endpoint = core::compiled::motion_duration_ms(*motion, prepared_duration);
     if (!initial || !endpoint || *initial >= *endpoint)
         return reject("Invalid finite motion policy, marker, or unresolved endpoint");

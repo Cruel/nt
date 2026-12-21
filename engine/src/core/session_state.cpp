@@ -1,4 +1,5 @@
 #include "noveltea/core/session_state.hpp"
+#include "noveltea/core/video_motion_markers.hpp"
 #include "noveltea/core/session_random.hpp"
 #include "noveltea/core/layout_policies.hpp"
 #include "noveltea/core/property_resolver.hpp"
@@ -1973,7 +1974,7 @@ Result<void, Diagnostics> SessionState::upsert_motion_selection(const CompiledPr
     const auto motion = std::ranges::find_if(
         animation->motions, [&](const auto& candidate) { return candidate.id == value.motion; });
     if (motion == animation->motions.end() ||
-        !compiled::motion_policy_valid_for_selection(*motion, value.policy))
+        !compiled::valid_selection(project, *motion, value.policy))
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.motion_selection_invalid_policy",
                           "Motion, playback policy, or initial marker is invalid"));

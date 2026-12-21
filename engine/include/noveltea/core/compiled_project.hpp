@@ -305,6 +305,16 @@ struct VideoSubtitleTrack {
     AssetId asset;
     bool operator==(const VideoSubtitleTrack&) const = default;
 };
+struct AnimationMarker {
+    std::string id;
+    std::uint64_t time_ms = 0;
+    bool operator==(const AnimationMarker&) const = default;
+};
+struct VideoMarkerLocaleOverride {
+    std::string locale;
+    std::vector<AnimationMarker> markers = {};
+    bool operator==(const VideoMarkerLocaleOverride&) const = default;
+};
 struct AssetResource {
     AssetId id;
     AssetKind kind;
@@ -320,6 +330,8 @@ struct AssetResource {
     bool cinematic = false;
     bool direct_video = false;
     std::vector<VideoSubtitleTrack> subtitles = {};
+    std::vector<AnimationMarker> markers = {};
+    std::vector<VideoMarkerLocaleOverride> marker_overrides = {};
 };
 [[nodiscard]] inline std::optional<AudioLoopRange>
 resolve_audio_loop_range(const AssetResource& physical_asset,
@@ -576,11 +588,6 @@ struct SpriteAnimationFrame {
     std::uint64_t duration_ms = 0;
     bool operator==(const SpriteAnimationFrame&) const = default;
 };
-struct AnimationMarker {
-    std::string id;
-    std::uint64_t time_ms = 0;
-    bool operator==(const AnimationMarker&) const = default;
-};
 enum class AnimationMotionKind : std::uint8_t {
     SpriteSequence,
     Video
@@ -641,7 +648,8 @@ motion_duration_ms(const SpriteAnimationMotion& motion,
 }
 [[nodiscard]] inline std::optional<std::uint64_t>
 motion_marker_time(const SpriteAnimationMotion& motion, std::string_view id,
-                   std::optional<std::uint64_t> prepared_video_duration = std::nullopt) noexcept
+                   std::optional<std::uint64_t> prepared_video_duration = std::nullopt,
+                   const std::vector<AnimationMarker>* shared_video_markers = nullptr) noexcept
 {
     if (id == "start")
         return 0;
@@ -650,6 +658,18 @@ motion_marker_time(const SpriteAnimationMotion& motion, std::string_view id,
     for (const auto& marker : motion.markers)
         if (marker.id == id)
             return marker.time_ms;
+    if (motion.kind == AnimationMotionKind::Video && shared_video_markers) {
+        for (const auto& marker : *shared_video_markers) {
+            if (marker.id != id)
+                continue;
+            if (!motion.source_range)
+                return marker.time_ms;
+            if (marker.time_ms >= motion.source_range->start_ms &&
+                marker.time_ms <= motion.source_range->end_ms)
+                return marker.time_ms - motion.source_range->start_ms;
+            return std::nullopt;
+        }
+    }
     return std::nullopt;
 }
 [[nodiscard]] inline std::optional<std::pair<std::uint64_t, std::uint64_t>>
@@ -3232,6 +3252,11 @@ public:
                         std::optional<std::string_view> voice_locale = std::nullopt) const noexcept;
     [[nodiscard]] std::optional<std::pair<std::string, const compiled::AssetResource*>>
     resolve_video_subtitle_asset(const AssetId& video_id, std::string_view locale) const noexcept;
+    [[nodiscard]] std::vector<compiled::AnimationMarker>
+    resolve_video_markers(const AssetId& video_id, std::string_view locale) const;
+    [[nodiscard]] std::optional<std::uint64_t>
+    resolve_video_marker_time(const AssetId& video_id, std::string_view marker_id,
+                              std::string_view locale) const noexcept;
     [[nodiscard]] const compiled::LayoutResource* find_layout(const LayoutId& id) const noexcept;
     [[nodiscard]] const compiled::MaterialInterfaceResource*
     find_material_interface(const MaterialId& id) const noexcept;

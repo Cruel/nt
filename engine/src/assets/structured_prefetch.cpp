@@ -1,4 +1,5 @@
 #include "noveltea/assets/structured_prefetch.hpp"
+#include "noveltea/core/video_motion_markers.hpp"
 #include "noveltea/assets/prepared_video_texture.hpp"
 
 #include "noveltea/assets/asset_cache_keys.hpp"
@@ -483,8 +484,9 @@ struct StructuredAssetDependencyIndex::Impl {
                 resolved ? core::prepared_video_duration_ms(*resolved) : std::nullopt;
             const auto initial =
                 duration ? core::compiled::motion_initial_time(
-                               *motion, selected.playback.value_or(core::MotionPlaybackPolicy{}),
-                               duration)
+                               core::compiled::localized_video_motion(package->project(), *motion,
+                                                                      active_locale),
+                               selected.playback.value_or(core::MotionPlaybackPolicy{}), duration)
                          : std::nullopt;
             if (!resolved || !initial || resolved->frames.empty()) {
                 add_diagnostic(collection_diagnostics, "assets.prefetch_invalid_video_policy",

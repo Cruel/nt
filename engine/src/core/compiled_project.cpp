@@ -1572,6 +1572,66 @@ CompiledProject::resolve_video_subtitle_asset(const AssetId& video_id,
     return std::nullopt;
 }
 
+std::vector<compiled::AnimationMarker>
+CompiledProject::resolve_video_markers(const AssetId& video_id, std::string_view locale) const
+{
+    const auto* base = find_asset(video_id);
+    if (!base || base->kind != compiled::AssetKind::Video || base->markers.empty())
+        return {};
+    std::vector<compiled::AnimationMarker> resolved;
+    resolved.reserve(base->markers.size());
+    for (const auto& marker : base->markers) {
+        const auto time = resolve_video_marker_time(video_id, marker.id, locale);
+        resolved.push_back(compiled::AnimationMarker{marker.id, time.value_or(marker.time_ms)});
+    }
+    return resolved;
+}
+
+std::optional<std::uint64_t>
+CompiledProject::resolve_video_marker_time(const AssetId& video_id, std::string_view marker_id,
+                                           std::string_view locale) const noexcept
+{
+    const auto* base = find_asset(video_id);
+    if (!base || base->kind != compiled::AssetKind::Video)
+        return std::nullopt;
+    const auto base_it =
+        std::ranges::find_if(base->markers, [&](const compiled::AnimationMarker& entry) {
+            return entry.id == marker_id;
+        });
+    if (base_it == base->markers.end())
+        return std::nullopt;
+
+    const auto find_override = [&](std::string_view target_locale) -> std::optional<std::uint64_t> {
+        for (const auto& entry : base->marker_overrides) {
+            if (entry.locale != target_locale)
+                continue;
+            for (const auto& marker : entry.markers)
+                if (marker.id == marker_id)
+                    return marker.time_ms;
+        }
+        return std::nullopt;
+    };
+
+    std::unordered_set<std::string> visited;
+    std::string current = locale.empty() ? m_localization.default_locale : std::string(locale);
+    while (!current.empty() && visited.insert(current).second) {
+        if (current == m_localization.source_locale)
+            break;
+        if (const auto overridden = find_override(current))
+            return overridden;
+        const auto definition = std::ranges::find_if(
+            m_localization.locales, [&](const compiled::LocaleDefinition& candidate) {
+                return candidate.locale == current;
+            });
+        if (definition != m_localization.locales.end() && definition->parent_locale) {
+            current = *definition->parent_locale;
+            continue;
+        }
+        break;
+    }
+    return base_it->time_ms;
+}
+
 const compiled::AssetResource*
 CompiledProject::find_asset_realization(const AssetId& id, std::string_view locale) const noexcept
 {

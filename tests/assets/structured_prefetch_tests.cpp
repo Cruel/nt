@@ -774,6 +774,12 @@ core::LoadedCompiledPackage video_animation_collector_package()
                                 {"kind", "video"},
                                 {"path", "assets/video/source.mov"}}));
     auto& videos = document["resources"]["assets"];
+    videos[videos.size() - 1]["markers"] =
+        core::json_access::parse(R"([{"id":"shared","timeMs":50},{"id":"middle","timeMs":10}])")
+            .value();
+    videos[videos.size() - 1]["markerOverrides"] =
+        core::json_access::parse(R"([{"locale":"es","markers":[{"id":"shared","timeMs":100}]}])")
+            .value();
     videos[videos.size() - 1]["localized"] = core::json_access::parse(R"([
         {"locale":"en","state":"variant","asset":{"kind":"asset","id":"video-en"}},
         {"locale":"es","state":"source"}
@@ -1712,9 +1718,15 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
             core::MotionPlaybackPolicy{.repeat = core::MotionRepeat::Loop,
                                        .rate = 1.0,
                                        .clock = core::LayoutClockDomain::Gameplay,
-                                       .initial_marker = "middle",
+                                       .initial_marker = "shared",
                                        .loop_range = core::MotionLoopRange{"middle", "end"}};
         mount();
+        const auto localized =
+            assets::MandatoryAssetDependencyCollector(fallback_index).collect(context);
+        REQUIRE(
+            find_request<assets::TextureAssetRequest>(localized.requests, [](const auto& request) {
+                return request.video_sample && request.video_sample->time_ms == 140.0;
+            }));
         REQUIRE(gate.begin_on_owner(snapshot).disposition ==
                 assets::MandatoryAssetGateDisposition::Pending);
         fixture.run_until_idle();

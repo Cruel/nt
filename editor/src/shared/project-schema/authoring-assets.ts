@@ -214,6 +214,22 @@ export const videoSubtitleTrackSchema = z
   .strict();
 export type VideoSubtitleTrack = z.infer<typeof videoSubtitleTrackSchema>;
 
+export const videoPlaybackMarkerSchema = z
+  .object({
+    id: entityIdSchema,
+    timeMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type VideoPlaybackMarker = z.infer<typeof videoPlaybackMarkerSchema>;
+
+export const videoMarkerLocaleOverrideSchema = z
+  .object({
+    locale: z.string().min(1).max(64),
+    markers: z.array(videoPlaybackMarkerSchema),
+  })
+  .strict();
+export type VideoMarkerLocaleOverride = z.infer<typeof videoMarkerLocaleOverrideSchema>;
+
 export const assetDataSchema = withSchemaDocumentation(
   nativeOperation(
     'asset.validate',
@@ -235,6 +251,8 @@ export const assetDataSchema = withSchemaDocumentation(
         audioLoop: audioLoopRangeSchema.optional(),
         videoEncoding: videoEncodingSettingsSchema.optional(),
         videoSubtitles: z.array(videoSubtitleTrackSchema).optional(),
+        videoMarkers: z.array(videoPlaybackMarkerSchema).optional(),
+        videoMarkerOverrides: z.array(videoMarkerLocaleOverrideSchema).optional(),
         modelBindings: z.array(modelBindingSchema).optional(),
         modelDependencies: z
           .array(
@@ -327,6 +345,48 @@ export const assetDataSchema = withSchemaDocumentation(
             });
           subtitleLocales.add(track.locale);
         }
+        if (asset.videoMarkers !== undefined && asset.kind !== 'video')
+          context.addIssue({
+            code: 'custom',
+            path: ['videoMarkers'],
+            message: 'Only video Assets may declare Playback Markers.',
+          });
+        const markerIds = new Set<string>(['start', 'end']);
+        for (const [index, marker] of (asset.videoMarkers ?? []).entries()) {
+          if (markerIds.has(marker.id))
+            context.addIssue({
+              code: 'custom',
+              path: ['videoMarkers', index, 'id'],
+              message: `Playback Marker ID '${marker.id}' must be unique and non-reserved.`,
+            });
+          markerIds.add(marker.id);
+        }
+        if (asset.videoMarkerOverrides !== undefined && asset.kind !== 'video')
+          context.addIssue({
+            code: 'custom',
+            path: ['videoMarkerOverrides'],
+            message: 'Only video Assets may declare Playback Marker overrides.',
+          });
+        const overrideLocales = new Set<string>();
+        for (const [index, entry] of (asset.videoMarkerOverrides ?? []).entries()) {
+          if (overrideLocales.has(entry.locale))
+            context.addIssue({
+              code: 'custom',
+              path: ['videoMarkerOverrides', index, 'locale'],
+              message: `Duplicate Playback Marker override locale '${entry.locale}'.`,
+            });
+          overrideLocales.add(entry.locale);
+          const localeMarkerIds = new Set<string>(['start', 'end']);
+          for (const [markerIndex, marker] of entry.markers.entries()) {
+            if (localeMarkerIds.has(marker.id))
+              context.addIssue({
+                code: 'custom',
+                path: ['videoMarkerOverrides', index, 'markers', markerIndex, 'id'],
+                message: `Playback Marker override ID '${marker.id}' must be unique and non-reserved.`,
+              });
+            localeMarkerIds.add(marker.id);
+          }
+        }
         if (asset.kind === 'model' && !/\.(glb|gltf|vrm|vrma)$/iu.test(asset.source.path))
           context.addIssue({
             code: 'custom',
@@ -393,6 +453,8 @@ export const assetDataSchema = withSchemaDocumentation(
       'Optional audioLoop is audio-only: integer milliseconds, 0 <= startMs < endMs, within cached preview.durationSeconds when present.',
       'Optional videoEncoding is video-only: quality override (low, medium, high, very-high, lossless) and maxResolution override (project, source, preset, or custom 1..8192).',
       'Optional videoSubtitles is video-only: unique locale associations referencing .srt or .vtt text Assets.',
+      'Optional videoMarkers is video-only: named Playback Markers on the source timeline with unique non-reserved IDs (cannot be start or end).',
+      'Optional videoMarkerOverrides is video-only: per-locale timing overrides for shared Playback Marker names.',
       'attachments is an optional collection of explicit Project-relative file relationships, not registered Assets.',
       'Each attachment has one purpose: distribution-notice, authoring-source, reference, or other; displayName is optional.',
       'Each Asset may associate a physical attachment path only once; paths must exclude local, generated, and VCS directories.',

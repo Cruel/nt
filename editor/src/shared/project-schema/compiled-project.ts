@@ -2806,6 +2806,10 @@ export const assetResourceSchema = z
       subtitles: z
         .array(strict({ locale: z.string().min(1), asset: assetReferenceSchema }))
         .optional(),
+      markers: z.array(animationMarkerSchema).optional(),
+      markerOverrides: z
+        .array(strict({ locale: z.string().min(1), markers: z.array(animationMarkerSchema) }))
+        .optional(),
     }),
     strict({
       aliases: z.array(z.string().min(1)),

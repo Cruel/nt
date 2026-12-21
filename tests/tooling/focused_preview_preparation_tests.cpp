@@ -750,6 +750,30 @@ void certify_shared_verified_video_encodes(const fs::path& self_exe, const fs::p
     require(loc_manifest.at("videos").at(0).at("contentHash") !=
                 loc_manifest.at("videos").at(1).at("contentHash"),
             "Visibly different locale variants must map to distinct prepared content hashes.");
+    auto marked = make_empty_media_artifact();
+    marked["compiledProject"] = loc_artifact.at("compiledProject");
+    auto& logical = marked["compiledProject"]["resources"]["assets"][0];
+    logical["markers"] = core::json_access::parse(R"([{"id":"beat","timeMs":250}])").value();
+    logical["markerOverrides"] =
+        core::json_access::parse(
+            R"([{"locale":"fr-CA","markers":[{"id":"beat","timeMs":999999}]}])")
+            .value();
+    bool rejected_marker = false;
+    try {
+        cli::prepare_native_runtime_media(marked, localized_project, loc_revisions, project_root,
+                                          {});
+    } catch (const cli::MediaPreparationError& error) {
+        rejected_marker = error.kind == cli::MediaFailureKind::InvalidContent &&
+                          std::string_view(error.what()).find("beat") != std::string_view::npos;
+    }
+    require(rejected_marker, "Export must reject an override beyond the realized footage.");
+    auto repaired = make_empty_media_artifact();
+    repaired["compiledProject"] = marked.at("compiledProject");
+    repaired["compiledProject"]["resources"]["assets"][0]["markerOverrides"][0]["markers"][0]
+            ["timeMs"] = 350;
+    cli::prepare_native_runtime_media(repaired, localized_project, loc_revisions, project_root, {});
+    require(parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Repairing a localized cue must reuse both verified encodes.");
     auto incomplete = make_empty_media_artifact();
     incomplete["compiledProject"] = loc_artifact.at("compiledProject");
     bool missing_variant = false;
