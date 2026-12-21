@@ -56,6 +56,7 @@ interface ActiveProjectSession {
   assets: ReadonlyMap<string, ActiveProjectAssetAuthorization>;
   referenceResolution: VideoBounds;
   videoSettings?: ProjectVideoSettings;
+  platformVideoOverrides: ReadonlyMap<string, VideoEncodingSettings | undefined>;
   nativeLayoutIds?: ReadonlySet<string>;
   nativeRawRecordPaths?: ReadonlySet<string>;
 }
@@ -142,6 +143,7 @@ export class ActiveProjectSessionService {
         projectIdentity: null,
         assets: new Map(),
         referenceResolution: { ...DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution },
+        platformVideoOverrides: new Map(),
       },
       generation: expectedActivationGeneration,
       previousActiveSessionId: this.active?.id ?? null,
@@ -227,6 +229,7 @@ export class ActiveProjectSessionService {
     asset: ActiveProjectAssetAuthorization;
     referenceResolution: VideoBounds;
     videoSettings?: ProjectVideoSettings;
+    platformVideoOverrides: ReadonlyMap<string, VideoEncodingSettings | undefined>;
   } {
     const active = this.active;
     if (!active || projectSessionId !== active.id) {
@@ -239,6 +242,7 @@ export class ActiveProjectSessionService {
       asset,
       referenceResolution: active.referenceResolution,
       videoSettings: active.videoSettings,
+      platformVideoOverrides: active.platformVideoOverrides,
     };
   }
 
@@ -296,11 +300,25 @@ export class ActiveProjectSessionService {
         DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution.height,
     };
     const videoSettings = (nativeProject.settings as { video?: ProjectVideoSettings })?.video;
+    const platformVideoOverrides = new Map<string, VideoEncodingSettings | undefined>();
+    const rawProfiles = (
+      nativeProject.export as {
+        profiles?: Array<{ id?: unknown; video?: VideoEncodingSettings }>;
+      }
+    )?.profiles;
+    if (Array.isArray(rawProfiles)) {
+      for (const profile of rawProfiles) {
+        if (typeof profile?.id === 'string' && profile.id.length > 0) {
+          platformVideoOverrides.set(profile.id, profile.video);
+        }
+      }
+    }
     const accepted = {
       ...active,
       assets,
       referenceResolution,
       videoSettings,
+      platformVideoOverrides,
       nativeLayoutIds: new Set(Object.keys(nativeProject.layouts)),
       nativeRawRecordPaths: rawRecords,
       projectIdentity: { id: nativeProject.project.id, name: nativeProject.project.name },

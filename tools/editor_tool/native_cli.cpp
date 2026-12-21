@@ -4442,6 +4442,138 @@ int run_editor_native_operation(std::string_view operation)
             return 1;
         }
     }
+    if (operation == "prepare-export-video") {
+        static std::atomic<bool> export_signal_cancelled{false};
+        export_signal_cancelled.store(false);
+#if !defined(_WIN32)
+        const auto on_term = [](int) { export_signal_cancelled.store(true); };
+        std::signal(SIGTERM, on_term);
+        std::signal(SIGINT, on_term);
+#endif
+        const auto input = noveltea::core::json_access::parse(request).value();
+        const auto root =
+            noveltea::cli::native_path_from_utf8(input.at("projectRoot").as<std::string>());
+        std::optional<std::filesystem::path> cancel_marker;
+        if (input.contains("cancelMarkerPath") && input.at("cancelMarkerPath").is_string()) {
+            const auto marker = noveltea::cli::native_path_from_utf8(
+                input.at("cancelMarkerPath").as<std::string>());
+            if (marker.is_absolute())
+                cancel_marker = marker;
+        }
+        noveltea::cli::MediaPreparationOptions options;
+        options.ffmpeg_threads = input.contains("threads") && input.at("threads").is_uint64()
+                                     ? static_cast<unsigned>(std::clamp<std::uint64_t>(
+                                           input.at("threads").as<std::uint64_t>(), 1, 8))
+                                     : noveltea::cli::resolve_background_ffmpeg_threads();
+        options.cancelled = [cancel_marker]() {
+            if (export_signal_cancelled.load())
+                return true;
+            if (cancel_marker) {
+                std::error_code error;
+                if (std::filesystem::exists(*cancel_marker, error))
+                    return true;
+            }
+            return false;
+        };
+        options.on_progress = [](const noveltea::cli::MediaPreparationProgress& update) {
+            jsoncons::json payload = jsoncons::json::object({{"phase", update.phase}});
+            if (update.progress)
+                payload["progress"] = *update.progress;
+            std::cerr << "NOVELTEA_MEDIA_PROGRESS " << noveltea::core::json_access::dump(payload)
+                      << '\n'
+                      << std::flush;
+        };
+        const auto quality_str = noveltea::core::json_access::value_or<std::string>(
+            input, "quality", std::string("high"));
+        noveltea::cli::EffectiveVideoPictureRecipe recipe;
+        recipe.working = false;
+        if (quality_str == "low")
+            recipe.quality = noveltea::cli::VideoPictureQuality::Low;
+        else if (quality_str == "medium")
+            recipe.quality = noveltea::cli::VideoPictureQuality::Medium;
+        else if (quality_str == "high")
+            recipe.quality = noveltea::cli::VideoPictureQuality::High;
+        else if (quality_str == "very-high")
+            recipe.quality = noveltea::cli::VideoPictureQuality::VeryHigh;
+        else if (quality_str == "lossless")
+            recipe.quality = noveltea::cli::VideoPictureQuality::Lossless;
+        else {
+            std::cout << noveltea::core::json_access::dump(
+                jsoncons::json::object({{"ok", false},
+                                        {"failureKind", "invalid-content"},
+                                        {"error", "Unsupported video quality preset."}}));
+            return 1;
+        }
+        recipe.max_width = noveltea::core::json_access::value_or<unsigned>(input, "maxWidth", 0);
+        recipe.max_height = noveltea::core::json_access::value_or<unsigned>(input, "maxHeight", 0);
+        try {
+            const auto result = noveltea::cli::prepare_export_video(
+                root, input.at("sourcePath").as<std::string>(),
+                input.at("revision").as<std::string>(),
+                noveltea::cli::resolve_prepared_media_cache_budget_bytes(), root, recipe, options);
+            std::cout << noveltea::core::json_access::dump(
+                jsoncons::json::object({{"ok", true},
+                                        {"contentHash", result.at("contentHash")},
+                                        {"videoBytes", result.at("videoBytes")},
+                                        {"alphaBytes", result.at("alphaBytes")},
+                                        {"totalBytes", result.at("totalBytes")},
+                                        {"width", result.at("browserVideo").at("width")},
+                                        {"height", result.at("browserVideo").at("height")},
+                                        {"endpointMs", result.at("endpointMs")},
+                                        {"filePath", result.at("filePath")}}));
+            return std::cout ? 0 : 1;
+        } catch (const noveltea::cli::MediaPreparationError& error) {
+            std::cout << noveltea::core::json_access::dump(jsoncons::json::object(
+                {{"ok", false},
+                 {"failureKind", noveltea::cli::media_failure_kind_name(error.kind)},
+                 {"error", error.what()}}));
+            return 1;
+        }
+    }
+    if (operation == "inspect-export-video-cache") {
+        const auto input = noveltea::core::json_access::parse(request).value();
+        const auto root =
+            noveltea::cli::native_path_from_utf8(input.at("projectRoot").as<std::string>());
+        const auto source_path = input.at("sourcePath").as<std::string>();
+        const auto revision = input.at("revision").as<std::string>();
+        jsoncons::json entries = jsoncons::json::object();
+        try {
+            for (const auto& target : input.at("targets").array_range()) {
+                const auto id = target.at("id").as<std::string>();
+                const auto quality_str = noveltea::core::json_access::value_or<std::string>(
+                    target, "quality", std::string("high"));
+                noveltea::cli::EffectiveVideoPictureRecipe recipe;
+                recipe.working = false;
+                if (quality_str == "low")
+                    recipe.quality = noveltea::cli::VideoPictureQuality::Low;
+                else if (quality_str == "medium")
+                    recipe.quality = noveltea::cli::VideoPictureQuality::Medium;
+                else if (quality_str == "high")
+                    recipe.quality = noveltea::cli::VideoPictureQuality::High;
+                else if (quality_str == "very-high")
+                    recipe.quality = noveltea::cli::VideoPictureQuality::VeryHigh;
+                else if (quality_str == "lossless")
+                    recipe.quality = noveltea::cli::VideoPictureQuality::Lossless;
+                else
+                    throw noveltea::cli::MediaPreparationError(
+                        "Unsupported video quality preset.",
+                        noveltea::cli::MediaFailureKind::InvalidContent);
+                recipe.max_width =
+                    noveltea::core::json_access::value_or<unsigned>(target, "maxWidth", 0);
+                recipe.max_height =
+                    noveltea::core::json_access::value_or<unsigned>(target, "maxHeight", 0);
+                entries[id] = noveltea::cli::inspect_prepared_video_cache_entry(
+                    root, source_path, revision, root, recipe);
+            }
+            std::cout << noveltea::core::json_access::dump(
+                jsoncons::json::object({{"ok", true}, {"entries", std::move(entries)}}));
+            return std::cout ? 0 : 1;
+        } catch (const std::exception& error) {
+            std::cout << noveltea::core::json_access::dump(
+                jsoncons::json::object({{"ok", false}, {"error", error.what()}}));
+            return 1;
+        }
+    }
     if (operation == "prepare-focused-working") {
         static std::atomic<bool> focused_signal_cancelled{false};
         focused_signal_cancelled.store(false);

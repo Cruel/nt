@@ -896,6 +896,8 @@ export const nativeProjectPrepareRuntimeArgumentsSchema = z.tuple([
   z.number().int().nonnegative(),
   shaderVariantSchema,
   z.string().max(128).nullable(),
+  z.enum(['editor', 'export']).optional(),
+  z.string().min(1).max(128).nullable().optional(),
 ]);
 export const nativeProjectReleaseRuntimeArgumentsSchema = z.tuple([
   projectSessionIdSchema,
@@ -1047,6 +1049,16 @@ export const videoPreparationResumeCancelledArgumentsSchema = z.tuple([
   z.array(z.string().min(1).max(512)).max(1024).optional(),
 ]);
 export const videoPreparationSetPausedArgumentsSchema = z.tuple([z.boolean()]);
+export const videoPrepareForExportArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.string().min(1).max(512),
+  z.string().min(1).max(128).nullable().optional(),
+]);
+export const videoInspectExportCacheArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.string().min(1).max(512),
+  z.array(z.string().min(1).max(128).nullable()).max(64).optional(),
+]);
 export const probeVideoTimelineArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   videoSourceTimingRequestSchema.refine((request) => isSafeProjectAssetPath(request.sourcePath), {

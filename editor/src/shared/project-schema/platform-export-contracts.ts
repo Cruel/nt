@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { nativeCheck, nativeOperation } from './native-schema-operations';
 import { exportLocalizationPolicySchema } from './authoring-export';
+import { videoEncodingSettingsSchema } from './authoring-video';
 import { COMPILED_PROJECT_FORMAT_VERSION } from './compiled-project';
 import type { ProjectValidationDiagnostic } from './project-diagnostic-projection';
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
@@ -710,6 +711,7 @@ const platformProfileBase = z.object({
   excludeUnusedAssets: z.boolean().default(true),
   includeShaderSources: z.boolean().default(false),
   assetMemory: assetMemoryProfileSchema.default({ kind: 'builtin', preset: 'balanced' }),
+  video: videoEncodingSettingsSchema.optional(),
   localization: exportLocalizationPolicySchema.default({
     locales: ['en'],
     defaultLocale: 'en',

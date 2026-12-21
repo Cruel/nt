@@ -5,12 +5,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
+import { formatFileSize } from '@/i18n/formatting';
 import { usePreferencesStore } from '@/stores/preferences-store';
+import type { ExportVideoCacheEntry } from '../../../shared/prepared-media-contracts';
+import type { PlatformExportProfile } from '../../../shared/project-schema/platform-export-contracts';
 import {
   DEFAULT_VIDEO_MAX_RESOLUTION,
   DEFAULT_VIDEO_QUALITY,
   VIDEO_MAX_RESOLUTION_DIMENSION,
   VIDEO_MAX_RESOLUTION_PRESET_BOUNDS,
+  estimateVideoEncodedSizeRangeBytes,
   resolveEffectiveVideoEncoding,
   videoMaxResolutionPresetValues,
   videoQualityValues,
@@ -24,14 +28,18 @@ import {
 
 interface VideoEncodingInspectorProps {
   assetId: string;
+  projectSessionId?: string | null;
   assetEncoding?: VideoEncodingSettings;
   projectVideoSettings?: ProjectVideoSettings;
+  platformProfiles?: readonly PlatformExportProfile[];
   referenceResolution: VideoBounds;
   sourceDimensions?: VideoBounds | null;
+  durationMs?: number | null;
   onCommit: (next: VideoEncodingSettings | undefined) => Promise<boolean> | boolean;
 }
 
 const INHERIT_VALUE = '__inherit__';
+const RUNTIME_TARGET_VALUE = '__runtime__';
 
 function maxResolutionSelectKey(value: VideoMaxResolution | undefined): string {
   if (!value) return INHERIT_VALUE;
@@ -82,29 +90,122 @@ function cleanEncoding(next: VideoEncodingSettings): VideoEncodingSettings | und
 }
 
 function originVariant(origin: VideoSettingOrigin): 'default' | 'secondary' | 'outline' {
-  if (origin === 'asset') return 'default';
+  if (origin === 'platform' || origin === 'asset') return 'default';
   if (origin === 'project') return 'secondary';
   return 'outline';
 }
 
 export function VideoEncodingInspector({
   assetId,
+  projectSessionId,
   assetEncoding,
   projectVideoSettings,
+  platformProfiles = [],
   referenceResolution,
   sourceDimensions,
+  durationMs,
   onCommit,
 }: VideoEncodingInspectorProps) {
-  const { t } = useTranslation('workspace');
+  const { t, i18n } = useTranslation('workspace');
   const workingHeight = usePreferencesStore((state) => state.videoCache.workingHeight);
+  const [selectedTarget, setSelectedTarget] = useState<string>(RUNTIME_TARGET_VALUE);
+  const [cachedEntry, setCachedEntry] = useState<ExportVideoCacheEntry | null>(null);
+  const [preparingExport, setPreparingExport] = useState(false);
+  const [exportPreviewUrl, setExportPreviewUrl] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const selectedProfile =
+    selectedTarget === RUNTIME_TARGET_VALUE
+      ? undefined
+      : platformProfiles.find((profile) => profile.id === selectedTarget);
+  const activeProfileId = selectedProfile ? selectedProfile.id : null;
+  const activeCacheKey = activeProfileId ?? 'runtime';
 
   const effective = resolveEffectiveVideoEncoding({
     projectSettings: projectVideoSettings,
     assetEncoding,
+    platformEncoding: selectedProfile?.video,
     referenceResolution,
     workingHeight,
     sourceDimensions,
   });
+
+  const effectiveDistributionKey = JSON.stringify({
+    quality: effective.quality.value,
+    bounds: effective.distributionBounds,
+    profileId: activeProfileId,
+  });
+
+  useEffect(() => {
+    setExportPreviewUrl(null);
+    setExportError(null);
+    if (!projectSessionId || !window.noveltea?.inspectExportVideoCache) {
+      setCachedEntry(null);
+      return;
+    }
+    let cancelled = false;
+    void window.noveltea
+      .inspectExportVideoCache(projectSessionId, assetId, [activeProfileId])
+      .then((result) => {
+        if (cancelled) return;
+        if (result.ok) {
+          setCachedEntry(result.entries[activeCacheKey] ?? null);
+        } else {
+          setCachedEntry(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCachedEntry(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCacheKey, activeProfileId, assetId, effectiveDistributionKey, projectSessionId]);
+
+  const effectiveDurationMs = cachedEntry?.endpointMs ?? durationMs ?? null;
+  const estimatedRange = estimateVideoEncodedSizeRangeBytes({
+    dimensions:
+      effective.distributionDimensions ??
+      (cachedEntry?.width && cachedEntry?.height
+        ? { width: cachedEntry.width, height: cachedEntry.height }
+        : null),
+    durationMs: effectiveDurationMs,
+    quality: effective.quality.value,
+  });
+
+  const handlePrepareForExport = async () => {
+    if (!projectSessionId || !window.noveltea?.prepareVideoForExport) return;
+    setPreparingExport(true);
+    setExportError(null);
+    try {
+      const result = await window.noveltea.prepareVideoForExport(
+        projectSessionId,
+        assetId,
+        activeProfileId,
+      );
+      if (!result.ok) {
+        setExportError(result.error ?? 'Unknown error');
+        return;
+      }
+      if (result.contentHash) {
+        setCachedEntry({
+          cached: true,
+          contentHash: result.contentHash,
+          videoBytes: result.videoBytes,
+          alphaBytes: result.alphaBytes,
+          totalBytes: result.totalBytes,
+          width: result.width,
+          height: result.height,
+          endpointMs: result.endpointMs,
+        });
+      }
+      if (result.previewUrl) setExportPreviewUrl(result.previewUrl);
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPreparingExport(false);
+    }
+  };
 
   const customOverride =
     assetEncoding?.maxResolution?.kind === 'custom' ? assetEncoding.maxResolution : undefined;
@@ -194,6 +295,32 @@ export function VideoEncodingInspector({
           <Button type="button" size="sm" variant="ghost" onClick={() => void onCommit(undefined)}>
             {t('videoEncoding.resetAll')}
           </Button>
+        ) : null}
+      </div>
+
+      <div className="mt-3 space-y-1.5">
+        <Label htmlFor={`video-export-target-${assetId}`}>{t('videoEncoding.targetLabel')}</Label>
+        <Select
+          id={`video-export-target-${assetId}`}
+          value={selectedProfile ? selectedProfile.id : RUNTIME_TARGET_VALUE}
+          onValueChange={(value) => {
+            if (value) setSelectedTarget(value);
+          }}
+        >
+          <SelectItem value={RUNTIME_TARGET_VALUE}>
+            {t('videoEncoding.targetRuntimePackage')}
+          </SelectItem>
+          {platformProfiles.map((profile) => (
+            <SelectItem key={profile.id} value={profile.id}>
+              {profile.label}
+            </SelectItem>
+          ))}
+        </Select>
+        {selectedProfile?.video &&
+        (selectedProfile.video.quality || selectedProfile.video.maxResolution) ? (
+          <p className="text-xs text-muted-foreground" data-testid="video-platform-override-note">
+            {t('videoEncoding.platformOverrideActive', { profile: selectedProfile.label })}
+          </p>
         ) : null}
       </div>
 
@@ -337,6 +464,71 @@ export function VideoEncodingInspector({
               })}
         </div>
         <div>{t('videoEncoding.geometryAndAlphaNote')}</div>
+      </div>
+
+      <div className="mt-3 space-y-2 rounded-md border bg-muted/10 p-2.5 text-xs">
+        <div className="grid gap-2 @3xl:grid-cols-2">
+          <div data-testid="video-estimated-size-range">
+            <div className="font-medium text-foreground">
+              {t('videoEncoding.estimatedRangeLabel')}
+            </div>
+            <div className="mt-0.5 text-muted-foreground">
+              {estimatedRange
+                ? t('videoEncoding.estimatedRangeValue', {
+                    min: formatFileSize(estimatedRange.minBytes, i18n.language),
+                    max: formatFileSize(estimatedRange.maxBytes, i18n.language),
+                  })
+                : t('videoEncoding.estimatedRangeUnavailable')}
+            </div>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {t('videoEncoding.estimatedRangeDisclaimer')}
+            </p>
+          </div>
+          <div data-testid="video-actual-cached-size">
+            <div className="font-medium text-foreground">
+              {t('videoEncoding.actualCachedSizeLabel')}
+            </div>
+            <div className="mt-0.5 text-muted-foreground">
+              {cachedEntry?.cached && typeof cachedEntry.totalBytes === 'number'
+                ? t('videoEncoding.actualCachedSizeValue', {
+                    size: formatFileSize(cachedEntry.totalBytes, i18n.language),
+                  })
+                : t('videoEncoding.actualCachedSizeNotBuilt')}
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!projectSessionId || preparingExport}
+            data-testid="video-prepare-for-export-button"
+            onClick={() => void handlePrepareForExport()}
+          >
+            {preparingExport
+              ? t('videoEncoding.preparingForExport')
+              : t('videoEncoding.prepareForExport')}
+          </Button>
+          {exportError ? (
+            <span className="text-destructive" role="alert">
+              {t('videoEncoding.prepareForExportFailed', { error: exportError })}
+            </span>
+          ) : null}
+        </div>
+        {exportPreviewUrl ? (
+          <div className="space-y-1 pt-2" data-testid="video-export-quality-preview">
+            <div className="font-medium text-foreground">
+              {t('videoEncoding.exportPreviewTitle')}
+            </div>
+            <video
+              controls
+              muted
+              src={exportPreviewUrl}
+              className="max-h-56 w-full rounded border bg-black"
+            />
+          </div>
+        ) : null}
       </div>
     </section>
   );

@@ -38,7 +38,19 @@ import {
   type ExportProfileData,
 } from '../../shared/project-schema/authoring-export';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
-import { projectSettingsForEditing } from '../../shared/project-schema/authoring-project-settings';
+import {
+  DEFAULT_PROJECT_DISPLAY_SETTINGS,
+  projectSettingsForEditing,
+} from '../../shared/project-schema/authoring-project-settings';
+import {
+  VIDEO_MAX_RESOLUTION_DIMENSION,
+  VIDEO_MAX_RESOLUTION_PRESET_BOUNDS,
+  videoMaxResolutionPresetValues,
+  videoQualityValues,
+  type VideoEncodingSettings,
+  type VideoMaxResolution,
+  type VideoQuality,
+} from '../../shared/project-schema/authoring-video';
 import { COMPILED_PROJECT_FORMAT_VERSION } from '../../shared/project-schema/compiled-project';
 import { derivedPlatformCapabilities } from '../../shared/project-schema/platform-deployment';
 import {
@@ -1433,6 +1445,203 @@ export function PackageExportDialog({
                 <div className="font-medium">
                   {formatMemoryMiB(draftResolvedAssetMemory.warmAudioBytes)}
                 </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="grid gap-3 rounded border p-3" data-testid="profile-video-overrides">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <Label>{t('workspace:videoEncoding.platformProfileTitle')}</Label>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t('workspace:videoEncoding.platformProfileDescription')}
+              </p>
+            </div>
+            {profileDraft.video &&
+            (profileDraft.video.quality || profileDraft.video.maxResolution) ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  const next = { ...profileDraft };
+                  delete next.video;
+                  setProfileDraft(next);
+                }}
+              >
+                {t('workspace:videoEncoding.resetAll')}
+              </Button>
+            ) : null}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label htmlFor="profile-video-quality">
+                {t('workspace:videoEncoding.qualityLabel')}
+              </Label>
+              <select
+                id="profile-video-quality"
+                className="h-9 rounded border bg-background px-2 text-sm"
+                value={profileDraft.video?.quality ?? '__inherit__'}
+                onChange={(event) => {
+                  const raw = event.currentTarget.value;
+                  const nextVideo: VideoEncodingSettings = { ...profileDraft.video };
+                  if (raw === '__inherit__') delete nextVideo.quality;
+                  else nextVideo.quality = raw as VideoQuality;
+                  const next = { ...profileDraft };
+                  if (Object.keys(nextVideo).length > 0) next.video = nextVideo;
+                  else delete next.video;
+                  setProfileDraft(next);
+                }}
+              >
+                <option value="__inherit__">
+                  {t('workspace:videoEncoding.platformInheritAsset')}
+                </option>
+                {videoQualityValues.map((quality) => (
+                  <option key={quality} value={quality}>
+                    {t(`workspace:videoEncoding.quality.${quality}`)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="profile-video-max-res">
+                {t('workspace:videoEncoding.maxResolutionLabel')}
+              </Label>
+              <select
+                id="profile-video-max-res"
+                className="h-9 rounded border bg-background px-2 text-sm"
+                value={
+                  !profileDraft.video?.maxResolution
+                    ? '__inherit__'
+                    : profileDraft.video.maxResolution.kind === 'preset'
+                      ? `preset:${profileDraft.video.maxResolution.preset}`
+                      : profileDraft.video.maxResolution.kind
+                }
+                onChange={(event) => {
+                  const raw = event.currentTarget.value;
+                  const nextVideo: VideoEncodingSettings = { ...profileDraft.video };
+                  const refRes =
+                    (currentProject
+                      ? projectSettingsForEditing(currentProject).display.referenceResolution
+                      : undefined) ?? DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution;
+                  if (raw === '__inherit__') {
+                    delete nextVideo.maxResolution;
+                  } else if (raw === 'project') {
+                    nextVideo.maxResolution = { kind: 'project' };
+                  } else if (raw === 'source') {
+                    nextVideo.maxResolution = { kind: 'source' };
+                  } else if (raw === 'custom') {
+                    nextVideo.maxResolution = {
+                      kind: 'custom',
+                      width: refRes.width,
+                      height: refRes.height,
+                    };
+                  } else if (raw.startsWith('preset:')) {
+                    nextVideo.maxResolution = {
+                      kind: 'preset',
+                      preset: raw.slice('preset:'.length) as Extract<
+                        VideoMaxResolution,
+                        { kind: 'preset' }
+                      >['preset'],
+                    };
+                  }
+                  const next = { ...profileDraft };
+                  if (Object.keys(nextVideo).length > 0) next.video = nextVideo;
+                  else delete next.video;
+                  setProfileDraft(next);
+                }}
+              >
+                <option value="__inherit__">
+                  {t('workspace:videoEncoding.platformInheritAsset')}
+                </option>
+                <option value="project">
+                  {t('workspace:videoEncoding.maxResolution.projectWithSize', {
+                    width:
+                      (currentProject
+                        ? projectSettingsForEditing(currentProject).display.referenceResolution
+                            .width
+                        : undefined) ?? DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution.width,
+                    height:
+                      (currentProject
+                        ? projectSettingsForEditing(currentProject).display.referenceResolution
+                            .height
+                        : undefined) ?? DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution.height,
+                  })}
+                </option>
+                <option value="source">{t('workspace:videoEncoding.maxResolution.source')}</option>
+                {videoMaxResolutionPresetValues.map((preset) => (
+                  <option key={preset} value={`preset:${preset}`}>
+                    {t('workspace:videoEncoding.maxResolution.presetWithSize', {
+                      preset,
+                      width: VIDEO_MAX_RESOLUTION_PRESET_BOUNDS[preset].width,
+                      height: VIDEO_MAX_RESOLUTION_PRESET_BOUNDS[preset].height,
+                    })}
+                  </option>
+                ))}
+                <option value="custom">{t('workspace:videoEncoding.maxResolution.custom')}</option>
+              </select>
+            </div>
+          </div>
+          {profileDraft.video?.maxResolution?.kind === 'custom' ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1">
+                <Label htmlFor="profile-video-custom-width">
+                  {t('workspace:videoEncoding.customWidthLabel')}
+                </Label>
+                <Input
+                  id="profile-video-custom-width"
+                  type="number"
+                  min={1}
+                  max={VIDEO_MAX_RESOLUTION_DIMENSION}
+                  value={profileDraft.video.maxResolution.width}
+                  onChange={(event) => {
+                    const width = Number(event.currentTarget.value);
+                    if (
+                      !Number.isInteger(width) ||
+                      width < 1 ||
+                      width > VIDEO_MAX_RESOLUTION_DIMENSION ||
+                      profileDraft.video?.maxResolution?.kind !== 'custom'
+                    )
+                      return;
+                    setProfileDraft({
+                      ...profileDraft,
+                      video: {
+                        ...profileDraft.video,
+                        maxResolution: { ...profileDraft.video.maxResolution, width },
+                      },
+                    });
+                  }}
+                />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="profile-video-custom-height">
+                  {t('workspace:videoEncoding.customHeightLabel')}
+                </Label>
+                <Input
+                  id="profile-video-custom-height"
+                  type="number"
+                  min={1}
+                  max={VIDEO_MAX_RESOLUTION_DIMENSION}
+                  value={profileDraft.video.maxResolution.height}
+                  onChange={(event) => {
+                    const height = Number(event.currentTarget.value);
+                    if (
+                      !Number.isInteger(height) ||
+                      height < 1 ||
+                      height > VIDEO_MAX_RESOLUTION_DIMENSION ||
+                      profileDraft.video?.maxResolution?.kind !== 'custom'
+                    )
+                      return;
+                    setProfileDraft({
+                      ...profileDraft,
+                      video: {
+                        ...profileDraft.video,
+                        maxResolution: { ...profileDraft.video.maxResolution, height },
+                      },
+                    });
+                  }}
+                />
               </div>
             </div>
           ) : null}

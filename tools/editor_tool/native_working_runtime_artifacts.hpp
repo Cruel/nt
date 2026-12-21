@@ -38,6 +38,7 @@ public:
         const jsoncons::json& profile;
         std::string preview_locale;
         std::uint64_t watch_epoch;
+        bool export_quality_video = false;
     };
 
     [[nodiscard]] jsoncons::json prepare(const Inputs& inputs,

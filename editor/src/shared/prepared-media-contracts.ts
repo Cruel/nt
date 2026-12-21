@@ -80,3 +80,34 @@ export interface VideoPreparationStatus {
   /** Last valid prepared picture retained while settings changes prepare a replacement. */
   lastValidPicture?: VideoPreparedPictureSummary;
 }
+
+export interface ExportVideoCacheEntry {
+  cached: boolean;
+  contentHash: string;
+  videoBytes?: number;
+  alphaBytes?: number;
+  totalBytes?: number;
+  width?: number;
+  height?: number;
+  endpointMs?: number;
+}
+
+export interface ExportVideoCacheInspectResult {
+  ok: boolean;
+  entries: Record<string, ExportVideoCacheEntry>;
+  error?: string;
+}
+
+export interface PrepareExportVideoResult {
+  ok: boolean;
+  contentHash?: string;
+  videoBytes?: number;
+  alphaBytes?: number;
+  totalBytes?: number;
+  width?: number;
+  height?: number;
+  endpointMs?: number;
+  previewUrl?: string;
+  failureKind?: MediaFailureKind;
+  error?: string;
+}

@@ -89,6 +89,8 @@ import {
   videoPreparationAssetActionArgumentsSchema,
   videoPreparationResumeCancelledArgumentsSchema,
   videoPreparationSetPausedArgumentsSchema,
+  videoPrepareForExportArgumentsSchema,
+  videoInspectExportCacheArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
   projectAudioWaveformBytesArgumentsSchema,
   projectAssetPathsArgumentsSchema,
@@ -202,9 +204,11 @@ import { saveProjectEditorMetadata } from './main/services/project-editor-metada
 import {
   createProjectOriginalAssetProtocolHandler,
   PROJECT_ORIGINAL_ASSET_SCHEME,
+  projectPreparedVideoUrl,
   resolveProjectOriginalAssetUrl,
   readProjectMaskRaster,
 } from './main/services/project-original-asset-service';
+import { invokeNovelTeaNativeOperation } from './shared/noveltea-cli-subprocess';
 import {
   inspectProjectAudioWaveform,
   readProjectAudioWaveformBytes,
@@ -1987,7 +1991,14 @@ void app.whenReady().then(async () => {
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_PREPARE_RUNTIME,
     (arguments_) => nativeProjectPrepareRuntimeArgumentsSchema.parse(arguments_),
-    async (projectSessionId, expectedRevision, shaderVariant, previewLocale) => {
+    async (
+      projectSessionId,
+      expectedRevision,
+      shaderVariant,
+      previewLocale,
+      videoQuality?,
+      profileId?,
+    ) => {
       if (!nativeEditorAdmission)
         throw new Error('Native runtime preparation is not enabled for this editor.');
       return publishNativeRuntimePreview(
@@ -1998,6 +2009,8 @@ void app.whenReady().then(async () => {
         expectedRevision,
         shaderVariant,
         previewLocale,
+        videoQuality,
+        profileId,
       );
     },
   );
@@ -2221,6 +2234,122 @@ void app.whenReady().then(async () => {
         backgroundProcessing: updated,
       });
       return updated;
+    },
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_PREPARE_FOR_EXPORT,
+    (args) => videoPrepareForExportArgumentsSchema.parse(args),
+    async (projectSessionId, assetId, profileId?) => {
+      const { root, asset, referenceResolution, videoSettings, platformVideoOverrides } =
+        activeProjectSessions.requireActiveAsset(projectSessionId, assetId);
+      if (asset.kind !== 'video' || !asset.contentHash) {
+        return {
+          ok: false,
+          failureKind: 'invalid-content' as const,
+          error: 'Asset is not a valid Video Asset.',
+        };
+      }
+      const platformEncoding =
+        profileId && platformVideoOverrides.has(profileId)
+          ? platformVideoOverrides.get(profileId)
+          : undefined;
+      const effective = resolveEffectiveVideoEncoding({
+        projectSettings: videoSettings,
+        assetEncoding: asset.videoEncoding,
+        platformEncoding,
+        referenceResolution,
+        workingHeight: workingHeight ?? DEFAULT_VIDEO_CACHE_PREFERENCES.workingHeight,
+      });
+      try {
+        const raw = (await invokeNovelTeaNativeOperation('prepare-export-video', {
+          projectRoot: root,
+          sourcePath: asset.sourcePath,
+          revision: asset.contentHash,
+          quality: effective.quality.value,
+          maxWidth: effective.distributionBounds?.width ?? 0,
+          maxHeight: effective.distributionBounds?.height ?? 0,
+        })) as {
+          ok?: boolean;
+          contentHash?: string;
+          videoBytes?: number;
+          alphaBytes?: number;
+          totalBytes?: number;
+          width?: number;
+          height?: number;
+          endpointMs?: number;
+          failureKind?: import('./shared/background-processing').MediaFailureKind;
+          error?: string;
+        };
+        if (!raw.ok || !raw.contentHash) {
+          return {
+            ok: false,
+            failureKind: raw.failureKind ?? 'infrastructure',
+            error: raw.error ?? 'Export video preparation failed.',
+          };
+        }
+        return {
+          ok: true,
+          contentHash: raw.contentHash,
+          videoBytes: raw.videoBytes ?? 0,
+          alphaBytes: raw.alphaBytes ?? 0,
+          totalBytes: raw.totalBytes ?? 0,
+          width: raw.width,
+          height: raw.height,
+          endpointMs: raw.endpointMs,
+          previewUrl: projectPreparedVideoUrl(projectSessionId, raw.contentHash),
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          failureKind: 'infrastructure' as const,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.VIDEO_INSPECT_EXPORT_CACHE,
+    (args) => videoInspectExportCacheArgumentsSchema.parse(args),
+    async (projectSessionId, assetId, profileIds?) => {
+      const { root, asset, referenceResolution, videoSettings, platformVideoOverrides } =
+        activeProjectSessions.requireActiveAsset(projectSessionId, assetId);
+      if (asset.kind !== 'video' || !asset.contentHash) {
+        return { ok: false, entries: {}, error: 'Asset is not a valid Video Asset.' };
+      }
+      const requested = profileIds && profileIds.length > 0 ? profileIds : [null];
+      const targets = requested.map((id) => {
+        const key = id ?? 'runtime';
+        const platformEncoding =
+          id && platformVideoOverrides.has(id) ? platformVideoOverrides.get(id) : undefined;
+        const effective = resolveEffectiveVideoEncoding({
+          projectSettings: videoSettings,
+          assetEncoding: asset.videoEncoding,
+          platformEncoding,
+          referenceResolution,
+          workingHeight: workingHeight ?? DEFAULT_VIDEO_CACHE_PREFERENCES.workingHeight,
+        });
+        return {
+          id: key,
+          quality: effective.quality.value,
+          maxWidth: effective.distributionBounds?.width ?? 0,
+          maxHeight: effective.distributionBounds?.height ?? 0,
+        };
+      });
+      try {
+        const raw = (await invokeNovelTeaNativeOperation('inspect-export-video-cache', {
+          projectRoot: root,
+          sourcePath: asset.sourcePath,
+          revision: asset.contentHash,
+          targets,
+        })) as import('./shared/prepared-media-contracts').ExportVideoCacheInspectResult;
+        return raw.ok ? raw : { ok: false, entries: {}, error: raw.error };
+      } catch (error) {
+        return {
+          ok: false,
+          entries: {},
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
     },
   );
   guardedIpc.handle(

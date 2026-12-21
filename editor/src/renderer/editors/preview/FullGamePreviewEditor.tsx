@@ -473,6 +473,7 @@ async function compiledProjectDiagnosticEntries(
   recoveryFingerprint: unknown,
   projectSessionId: string | null,
   activeShaderVariant: ShaderVariant,
+  videoQuality: 'editor' | 'export' = 'editor',
 ): Promise<{
   artifactHandle: string | null;
   sourceFingerprint: string | null;
@@ -518,12 +519,21 @@ async function compiledProjectDiagnosticEntries(
     }
     const nativeRevision = useCommandStore.getState().nativeWorkingRevision;
     if (nativeRevision === null) throw new Error('Native Project session is required for Play.');
-    const shared = await window.noveltea.nativeProjectPrepareRuntime(
-      projectSessionId,
-      nativeRevision,
-      activeShaderVariant,
-      project?.editor.previewLocale ?? null,
-    );
+    const shared =
+      videoQuality === 'export'
+        ? await window.noveltea.nativeProjectPrepareRuntime(
+            projectSessionId,
+            nativeRevision,
+            activeShaderVariant,
+            project?.editor.previewLocale ?? null,
+            'export',
+          )
+        : await window.noveltea.nativeProjectPrepareRuntime(
+            projectSessionId,
+            nativeRevision,
+            activeShaderVariant,
+            project?.editor.previewLocale ?? null,
+          );
     if (shared.status === 'prepared') {
       const diagnostics = classifyProjectValidationDiagnostics(shared.diagnostics, {
         producer: 'runtime-export',
@@ -2613,6 +2623,8 @@ function FullGamePreviewTransportBar({
   assetMemory,
   onAssetMemoryTargetChange,
   onAssetMemoryChange,
+  videoQuality,
+  onVideoQualityChange,
 }: {
   context: EnginePreviewControlsContext;
   playerSupported: boolean;
@@ -2630,6 +2642,8 @@ function FullGamePreviewTransportBar({
   assetMemory: AssetMemoryProfile;
   onAssetMemoryTargetChange: (target: EnginePreviewAssetMemoryTarget) => void;
   onAssetMemoryChange: (selection: AssetMemoryProfile) => void;
+  videoQuality: 'editor' | 'export';
+  onVideoQualityChange: (quality: 'editor' | 'export') => void;
 }) {
   const snapshot = useStore(snapshotStore, (state) => state.snapshot);
   const runtimeDisabled = context.connectionState !== 'ready';
@@ -2704,6 +2718,20 @@ function FullGamePreviewTransportBar({
           <RuntimeEntityButton entity={currentRoom} project={project} label="Current room" />
         ) : null}
       </div>
+      <label className="flex items-center gap-1 text-xs text-muted-foreground">
+        Video
+        <select
+          aria-label="Play video quality"
+          className="h-7 rounded border bg-background px-1.5 text-xs text-foreground"
+          value={videoQuality}
+          onChange={(event) =>
+            onVideoQualityChange(event.currentTarget.value as 'editor' | 'export')
+          }
+        >
+          <option value="editor">Editor quality</option>
+          <option value="export">Export quality</option>
+        </select>
+      </label>
       <label className="flex items-center gap-1 text-xs text-muted-foreground">
         Target
         <select
@@ -2793,6 +2821,7 @@ export function FullGamePreviewEditor({
       freshness: 'not-loaded',
     });
   const [mode, setMode] = useState<FullGamePreviewMode>('debug');
+  const [playVideoQuality, setPlayVideoQuality] = useState<'editor' | 'export'>('editor');
   const [previewCapabilities, setPreviewCapabilities] = useState<string[]>([]);
   const [devtoolsSnapshot, setDevtoolsSnapshot] = useState<DevtoolsSnapshot | null>(null);
   const [previewControls, setPreviewControls] = useState<EnginePreviewControlsContext | null>(null);
@@ -2926,6 +2955,7 @@ export function FullGamePreviewEditor({
       pendingInputEntries,
       projectSessionId,
       activeShaderVariant,
+      playVideoQuality,
     )
       .then((result) => {
         if (!current) {
@@ -2979,6 +3009,7 @@ export function FullGamePreviewEditor({
     project,
     pendingInputEntries,
     projectSessionId,
+    playVideoQuality,
     preparationAttempt,
     releaseRuntimeLease,
   ]);
@@ -3602,6 +3633,8 @@ export function FullGamePreviewEditor({
                   assetMemory={assetMemory}
                   onAssetMemoryTargetChange={setAssetMemoryTarget}
                   onAssetMemoryChange={setAssetMemory}
+                  videoQuality={playVideoQuality}
+                  onVideoQualityChange={setPlayVideoQuality}
                 />
               );
             }}

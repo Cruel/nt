@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { PlayVideoQualityMode } from '../../shared/project-schema/authoring-video';
 import type { ShaderVariant } from '../../shared/shader-variants';
 import type { EnginePreviewServer } from '../engine-preview-server';
 import type { NativeEditorSessionController } from './native-editor-session-controller';
@@ -13,6 +14,8 @@ export async function publishNativeRuntimePreview(
   expectedRevision: number,
   shaderVariant: ShaderVariant,
   previewLocale: string | null,
+  videoQuality?: PlayVideoQualityMode,
+  profileId?: string | null,
 ) {
   server.setProjectFilePath(path.join(projectRoot, 'project.yaml'), projectSessionId);
   const expectedGeneration = server.captureFocusedGeneration(projectSessionId);
@@ -21,6 +24,8 @@ export async function publishNativeRuntimePreview(
     expectedRevision,
     shaderVariant,
     previewLocale,
+    videoQuality,
+    profileId,
   );
   if (result.status !== 'prepared') return result;
   let artifactHandle: string | undefined;

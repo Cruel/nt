@@ -55,6 +55,9 @@ struct WorkingRuntimePhysicalInputs {
     // effective encode recipe. Editor Play may share the Project's disposable
     // prepared-media cache while keeping all other working outputs isolated.
     bool share_verified_media_cache = false;
+    // When true, Play uses the effective distribution recipe instead of the
+    // local working preview ceiling.
+    bool export_quality_video = false;
 };
 
 // Physical preparation is deliberately separate from pure artifact assembly.

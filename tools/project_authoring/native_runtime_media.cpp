@@ -2098,9 +2098,9 @@ void terminate_active_media_processes() noexcept
 #endif
 }
 
-EffectiveVideoPictureRecipe resolve_effective_video_picture_recipe(const Json& project,
-                                                                   const std::string& asset_id,
-                                                                   unsigned working_height)
+EffectiveVideoPictureRecipe
+resolve_effective_video_picture_recipe(const Json& project, const std::string& asset_id,
+                                       unsigned working_height, const Json* platform_video_override)
 {
     unsigned ref_width = 1920;
     unsigned ref_height = 1080;
@@ -2151,6 +2151,9 @@ EffectiveVideoPictureRecipe resolve_effective_video_picture_recipe(const Json& p
             apply_encoding(record.at("data").at("videoEncoding"));
     }
 
+    if (platform_video_override && platform_video_override->is_object())
+        apply_encoding(*platform_video_override);
+
     return apply_working_ceiling(recipe, working_height);
 }
 
@@ -2183,6 +2186,104 @@ Json prepare_import_video(const fs::path& root, const std::string& relative,
     result["sampleTimesMs"] = std::move(times);
     result["endpointMs"] = endpoint;
     return result;
+}
+
+Json prepare_export_video(const fs::path& root, const std::string& relative,
+                          const std::string& revision, std::uint64_t budget,
+                          const fs::path& cache_root, const EffectiveVideoPictureRecipe& recipe,
+                          const MediaPreparationOptions& options)
+{
+    EffectiveVideoPictureRecipe distribution_recipe = recipe;
+    distribution_recipe.working = false;
+    Json artifact =
+        Json::object({{"packageOptions", Json::object({{"fileEntries", Json::array()}})},
+                      {"fileEntries", Json::array()},
+                      {"diagnostics", Json::array()}});
+    Json revisions = Json::object();
+    revisions[relative] = revision;
+    std::set<std::string> paths, keys;
+    std::vector<PreparedMediaLease> leases;
+    auto result =
+        prepare_video("export-preview", relative, {}, revisions, root, artifact, {}, cache_root, {},
+                      {}, paths, budget, keys, leases, distribution_recipe, options, true);
+    Json times = Json::array();
+    std::uint64_t endpoint = 0;
+    for (const auto& sample : result.at("samples").array_range()) {
+        times.push_back(endpoint);
+        endpoint += sample.at("durationMs").as<std::uint64_t>();
+    }
+    const auto content_hash = result.at("contentHash").as<std::string>();
+    const auto& effective_cache = cache_root.empty() ? root : cache_root;
+    const auto destination = effective_cache / ".noveltea/build/prepared-media" / content_hash;
+    std::error_code size_error;
+    const auto video_bytes = fs::file_size(destination / "opaque.webm", size_error);
+    std::uint64_t alpha_bytes = 0;
+    if (result.contains("alphaWebp")) {
+        std::error_code alpha_error;
+        const auto bytes = fs::file_size(destination / "alpha.webp", alpha_error);
+        if (!alpha_error)
+            alpha_bytes = bytes;
+    }
+    result["sampleTimesMs"] = std::move(times);
+    result["endpointMs"] = endpoint;
+    result["videoBytes"] = size_error ? 0ULL : static_cast<std::uint64_t>(video_bytes);
+    result["alphaBytes"] = alpha_bytes;
+    result["totalBytes"] =
+        (size_error ? 0ULL : static_cast<std::uint64_t>(video_bytes)) + alpha_bytes;
+    result["filePath"] = runtime_path_to_utf8(destination / "opaque.webm");
+    return result;
+}
+
+Json inspect_prepared_video_cache_entry(const fs::path& root, const std::string& relative,
+                                        const std::string& revision, const fs::path& cache_root,
+                                        const EffectiveVideoPictureRecipe& recipe)
+{
+    EffectiveVideoPictureRecipe distribution_recipe = recipe;
+    distribution_recipe.working = false;
+    const auto input = source_path(root, relative);
+    const auto source = read(input, 512ull * 1024 * 1024);
+    if (!(authoring::source_revision_matches(source, revision) ||
+          revision == "sha256:" + digest(source)))
+        throw VideoError("Video source changed after Project admission.",
+                         MediaFailureKind::SourceDrift);
+    const OrderedJson recipe_json = recipe_key_json(distribution_recipe);
+    const OrderedJson key_data =
+        OrderedJson::object({{"recipe", recipe_json},
+                             {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
+                             {"toolRelease", kCurrentPreparedMediaToolRelease}});
+    const auto key = digest(source + std::string(1, '\0') + json_access::dump(key_data));
+    const auto& effective_cache = cache_root.empty() ? root : cache_root;
+    const auto parent = effective_cache / ".noveltea/build/prepared-media";
+    ensure_safe_cache_hierarchy(effective_cache, parent);
+    const auto destination = parent / key;
+    std::error_code exists_error;
+    const auto status = fs::symlink_status(destination, exists_error);
+    if (!exists_error && fs::is_directory(status)) {
+        if (const auto cached = verified_video_cache(destination, key)) {
+            std::error_code size_error;
+            const auto video_bytes = fs::file_size(destination / "opaque.webm", size_error);
+            std::uint64_t alpha_bytes = 0;
+            if (!cached->at("alphaSha256").is_null()) {
+                std::error_code alpha_error;
+                const auto bytes = fs::file_size(destination / "alpha.webp", alpha_error);
+                if (!alpha_error)
+                    alpha_bytes = bytes;
+            }
+            std::uint64_t endpoint = 0;
+            for (const auto& sample : cached->at("samples").array_range())
+                endpoint += sample.at("durationMs").as<std::uint64_t>();
+            const auto v_bytes = size_error ? 0ULL : static_cast<std::uint64_t>(video_bytes);
+            return Json::object({{"cached", true},
+                                 {"contentHash", key},
+                                 {"videoBytes", v_bytes},
+                                 {"alphaBytes", alpha_bytes},
+                                 {"totalBytes", v_bytes + alpha_bytes},
+                                 {"width", cached->at("width")},
+                                 {"height", cached->at("height")},
+                                 {"endpointMs", endpoint}});
+        }
+    }
+    return Json::object({{"cached", false}, {"contentHash", key}});
 }
 
 fs::path focused_media_work_directory(const fs::path& cache_root, const fs::path& private_root)
@@ -2359,10 +2460,14 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             demand.cinematic = true;
         }
     }
+    const Json* platform_video_override = nullptr;
+    if (artifact.contains("profile") && artifact.at("profile").is_object() &&
+        artifact.at("profile").contains("video") && artifact.at("profile").at("video").is_object())
+        platform_video_override = &artifact.at("profile").at("video");
     for (const auto& [asset_id, demand] : required_videos) {
         try {
-            const auto recipe =
-                resolve_effective_video_picture_recipe(project, asset_id, working_height);
+            const auto recipe = resolve_effective_video_picture_recipe(
+                project, asset_id, working_height, platform_video_override);
             auto prepared =
                 prepare_video(asset_id, demand.source_path, demand.references, revisions, root,
                               artifact, cancelled, cache_root, read_cache_root, ensure_work_guard,

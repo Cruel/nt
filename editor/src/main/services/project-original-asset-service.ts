@@ -263,6 +263,51 @@ function errorResponse(status: number, code: ProjectOriginalAssetFailureCode): R
   });
 }
 
+export function projectPreparedVideoUrl(projectSessionId: string, contentHash: string): string {
+  return `${PROJECT_ORIGINAL_ASSET_SCHEME}://prepared-video/${encodeURIComponent(projectSessionId)}/${encodeURIComponent(contentHash)}`;
+}
+
+async function resolvePreparedVideoFile(
+  sessions: ActiveProjectSessionService,
+  projectSessionId: string,
+  contentHash: string,
+): Promise<
+  { handle: fs.FileHandle; size: number; mimeType: string } | ProjectOriginalAssetFailureCode
+> {
+  if (!/^[a-f0-9]{64}$/u.test(contentHash)) return 'invalid-request';
+  let root: string;
+  try {
+    root = sessions.requireActiveProjectRoot(projectSessionId);
+  } catch {
+    return 'stale-or-unknown';
+  }
+  const filePath = path.join(
+    root,
+    '.noveltea',
+    'build',
+    'prepared-media',
+    contentHash,
+    'opaque.webm',
+  );
+  let handle: fs.FileHandle;
+  try {
+    handle = await fs.open(filePath, readOnlyNoFollowFlags);
+  } catch {
+    return 'not-found';
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      await handle.close();
+      return 'not-found';
+    }
+    return { handle, size: stat.size, mimeType: 'video/webm' };
+  } catch {
+    await handle.close().catch(() => undefined);
+    return 'not-found';
+  }
+}
+
 export function createProjectOriginalAssetProtocolHandler(sessions: ActiveProjectSessionService) {
   return async (request: Request): Promise<Response> => {
     if (request.method !== 'GET' && request.method !== 'HEAD')
@@ -275,7 +320,7 @@ export function createProjectOriginalAssetProtocolHandler(sessions: ActiveProjec
     }
     if (
       url.protocol !== `${PROJECT_ORIGINAL_ASSET_SCHEME}:` ||
-      url.hostname !== 'source' ||
+      (url.hostname !== 'source' && url.hostname !== 'prepared-video') ||
       url.search ||
       url.hash ||
       url.username ||
@@ -287,18 +332,28 @@ export function createProjectOriginalAssetProtocolHandler(sessions: ActiveProjec
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts.length !== 2) return errorResponse(400, 'invalid-request');
     let projectSessionId: string;
-    let assetId: string;
+    let identifier: string;
     try {
       projectSessionId = decodeURIComponent(parts[0]!);
-      assetId = decodeURIComponent(parts[1]!);
+      identifier = decodeURIComponent(parts[1]!);
     } catch {
       return errorResponse(400, 'invalid-request');
     }
-    const resolved = await resolveContainedOriginalAsset(sessions, projectSessionId, assetId, {
-      allowDerivedMetadata: true,
-    });
+    const resolved =
+      url.hostname === 'prepared-video'
+        ? await resolvePreparedVideoFile(sessions, projectSessionId, identifier)
+        : await resolveContainedOriginalAsset(sessions, projectSessionId, identifier, {
+            allowDerivedMetadata: true,
+          });
     if (typeof resolved === 'string') {
-      const status = resolved === 'stale-or-unknown' ? 410 : resolved === 'too-large' ? 413 : 404;
+      const status =
+        resolved === 'invalid-request'
+          ? 400
+          : resolved === 'stale-or-unknown'
+            ? 410
+            : resolved === 'too-large'
+              ? 413
+              : 404;
       return errorResponse(status, resolved);
     }
     let start = 0;

@@ -97,6 +97,8 @@ export const IPC_CHANNELS = {
   VIDEO_PREPARATION_RESUME_CANCELLED: 'noveltea:video-preparation-resume-cancelled',
   VIDEO_PREPARATION_SET_PAUSED: 'noveltea:video-preparation-set-paused',
   VIDEO_PREPARATION_EVENT: 'noveltea:video-preparation-event',
+  VIDEO_PREPARE_FOR_EXPORT: 'noveltea:video-prepare-for-export',
+  VIDEO_INSPECT_EXPORT_CACHE: 'noveltea:video-inspect-export-cache',
   PROBE_VIDEO_TIMELINE: 'noveltea:probe-video-timeline',
   SAVE_PROJECT_CONTENT: 'noveltea:save-project-content',
   SAVE_PROJECT_EDITOR_METADATA: 'noveltea:save-project-editor-metadata',

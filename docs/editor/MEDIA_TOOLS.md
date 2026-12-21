@@ -86,12 +86,24 @@ hashes and sample durations.
 ### Effective picture recipe and calibrated VP9 profiles
 
 Distribution defaults live under Project `settings.video` (`quality` defaults to `high`;
-`maxResolution` defaults to `{ kind: "project" }`, matching `settings.display.referenceResolution`)
-and may be overridden per Video Asset under `asset.data.videoEncoding`. Resolution presets offer
+`maxResolution` defaults to `{ kind: "project" }`, matching `settings.display.referenceResolution`),
+may be overridden per Video Asset under `asset.data.videoEncoding`, and may be further overridden
+per platform export profile under `export.profiles[].video` (precedence: Platform → Asset → Project
+→ Built-in default). Resolution presets offer
 `project`, `source`, `2160p` (3840 × 2160), `1440p` (2560 × 1440), `1080p` (1920 × 1080),
 `720p` (1280 × 720), `480p` (854 × 480), and `custom` bounds (`1..8192`). Working previews apply
 the stricter of the effective Asset bound and the local editor `workingHeight` 16:9 box, and
 always use fast lossy compression even when distribution quality is `lossless`.
+
+The Video Asset Inspector displays effective values and their origin (`Default`, `Project`,
+`Asset`, `Platform`) for the selected export target, keeps rough pre-encode VBR VP9 heuristic size
+ranges clearly separate from verified actual cached byte sizes (inspected via
+`inspect-export-video-cache` without invoking FFmpeg), and provides **Prepare for Export**
+(`prepare-export-video`) to build and preview a single distribution-quality clip directly from
+source into the shared content-addressed cache without running a full export. Play defaults to
+editor quality and also offers explicit **Export quality** playback alongside it. Identical
+effective recipes across platforms, sessions, Play, and repeated exports reuse the exact same
+cached output, while changing a single platform override regenerates only that affected output.
 
 | Mode / Quality | Profile ID | Lossless | CRF (`-b:v 0`) | Deadline | `-cpu-used` | Max GOP (`-g`) |
 | --- | --- | --- | --- | --- | --- | --- |

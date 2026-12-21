@@ -135,7 +135,9 @@ export async function invokeNovelTeaNativeOperation(
   const inputRoot = await mkdtemp(path.join(os.tmpdir(), 'noveltea-native-input-'));
   const inputPath = path.join(inputRoot, 'request.json');
   const supportsCancelMarker =
-    command === 'prepare-import-video' || command === 'prepare-focused-working';
+    command === 'prepare-import-video' ||
+    command === 'prepare-export-video' ||
+    command === 'prepare-focused-working';
   const cancelMarkerPath =
     supportsCancelMarker && options?.signal ? path.join(inputRoot, 'cancel.marker') : undefined;
   const effectivePayload =
@@ -183,7 +185,9 @@ export async function invokeNovelTeaNativeOperation(
     const result = await new Promise((resolve, reject) => {
       const detached =
         process.platform !== 'win32' &&
-        (command === 'prepare-import-video' || command === 'prepare-focused-working');
+        (command === 'prepare-import-video' ||
+          command === 'prepare-export-video' ||
+          command === 'prepare-focused-working');
       // Use a private regular file so the standalone native bridge receives a seekable, portable
       // stdin payload instead of depending on child-process pipe behavior.
       const child = spawn(resolveNovelTeaCliPath(), ['__editor-native', command], {
@@ -231,6 +235,7 @@ export async function invokeNovelTeaNativeOperation(
         },
         command === 'alpha-encode' ||
           command === 'prepare-import-video' ||
+          command === 'prepare-export-video' ||
           command === 'prepare-focused-working'
           ? 15 * 60_000
           : 30_000,

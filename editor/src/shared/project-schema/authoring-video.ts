@@ -55,7 +55,17 @@ export type ProjectVideoSettings = VideoEncodingSettings;
 
 export const DEFAULT_PROJECT_VIDEO_SETTINGS: ProjectVideoSettings = Object.freeze({});
 
-export type VideoSettingOrigin = 'default' | 'project' | 'asset';
+export const playVideoQualityModeValues = ['editor', 'export'] as const;
+export type PlayVideoQualityMode = (typeof playVideoQualityModeValues)[number];
+export const DEFAULT_PLAY_VIDEO_QUALITY_MODE: PlayVideoQualityMode = 'editor';
+export const playVideoQualityModeSchema = z.enum(playVideoQualityModeValues);
+
+export type VideoSettingOrigin = 'default' | 'project' | 'asset' | 'platform';
+
+export interface VideoSizeEstimateRange {
+  minBytes: number;
+  maxBytes: number;
+}
 
 export interface EffectiveVideoSetting<T> {
   value: T;
@@ -154,22 +164,27 @@ export function fitVideoDimensions(source: VideoBounds, bounds: VideoBounds | nu
 export function resolveEffectiveVideoEncoding(options: {
   projectSettings?: ProjectVideoSettings;
   assetEncoding?: VideoEncodingSettings;
+  platformEncoding?: VideoEncodingSettings;
   referenceResolution: VideoBounds;
   workingHeight: number;
   sourceDimensions?: VideoBounds | null;
 }): EffectiveVideoEncoding {
-  const quality: EffectiveVideoSetting<VideoQuality> = options.assetEncoding?.quality
-    ? { value: options.assetEncoding.quality, origin: 'asset' }
-    : options.projectSettings?.quality
-      ? { value: options.projectSettings.quality, origin: 'project' }
-      : { value: DEFAULT_VIDEO_QUALITY, origin: 'default' };
+  const quality: EffectiveVideoSetting<VideoQuality> = options.platformEncoding?.quality
+    ? { value: options.platformEncoding.quality, origin: 'platform' }
+    : options.assetEncoding?.quality
+      ? { value: options.assetEncoding.quality, origin: 'asset' }
+      : options.projectSettings?.quality
+        ? { value: options.projectSettings.quality, origin: 'project' }
+        : { value: DEFAULT_VIDEO_QUALITY, origin: 'default' };
 
-  const maxResolution: EffectiveVideoSetting<VideoMaxResolution> = options.assetEncoding
+  const maxResolution: EffectiveVideoSetting<VideoMaxResolution> = options.platformEncoding
     ?.maxResolution
-    ? { value: options.assetEncoding.maxResolution, origin: 'asset' }
-    : options.projectSettings?.maxResolution
-      ? { value: options.projectSettings.maxResolution, origin: 'project' }
-      : { value: DEFAULT_VIDEO_MAX_RESOLUTION, origin: 'default' };
+    ? { value: options.platformEncoding.maxResolution, origin: 'platform' }
+    : options.assetEncoding?.maxResolution
+      ? { value: options.assetEncoding.maxResolution, origin: 'asset' }
+      : options.projectSettings?.maxResolution
+        ? { value: options.projectSettings.maxResolution, origin: 'project' }
+        : { value: DEFAULT_VIDEO_MAX_RESOLUTION, origin: 'default' };
 
   const distributionBounds = resolveVideoMaxResolutionBounds(
     maxResolution.value,
@@ -191,6 +206,47 @@ export function resolveEffectiveVideoEncoding(options: {
     distributionDimensions,
     workingDimensions,
   };
+}
+
+// Rough heuristic pre-encode byte ranges for VBR VP9 (audit measured ~4.2x swing
+// on identical settings). Always display separately from actual cached sizes.
+const VIDEO_QUALITY_HEURISTIC_KBPS_AT_1080P: Readonly<
+  Record<VideoQuality, Readonly<{ minKbps: number; maxKbps: number }>>
+> = Object.freeze({
+  low: Object.freeze({ minKbps: 350, maxKbps: 1500 }),
+  medium: Object.freeze({ minKbps: 750, maxKbps: 3200 }),
+  high: Object.freeze({ minKbps: 1600, maxKbps: 6800 }),
+  'very-high': Object.freeze({ minKbps: 3500, maxKbps: 14700 }),
+  lossless: Object.freeze({ minKbps: 12000, maxKbps: 50400 }),
+});
+
+export function estimateVideoEncodedSizeRangeBytes(options: {
+  dimensions: VideoBounds | null | undefined;
+  durationMs: number | null | undefined;
+  quality: VideoQuality;
+}): VideoSizeEstimateRange | null {
+  const { dimensions, durationMs, quality } = options;
+  if (
+    !dimensions ||
+    !Number.isFinite(dimensions.width) ||
+    !Number.isFinite(dimensions.height) ||
+    dimensions.width <= 0 ||
+    dimensions.height <= 0 ||
+    typeof durationMs !== 'number' ||
+    !Number.isFinite(durationMs) ||
+    durationMs <= 0
+  ) {
+    return null;
+  }
+  const pixelScale = (dimensions.width * dimensions.height) / (1920 * 1080);
+  const seconds = durationMs / 1000;
+  const band = VIDEO_QUALITY_HEURISTIC_KBPS_AT_1080P[quality];
+  const minBytes = Math.max(1024, Math.round(((band.minKbps * 1000) / 8) * pixelScale * seconds));
+  const maxBytes = Math.max(
+    minBytes,
+    Math.round(((band.maxKbps * 1000) / 8) * pixelScale * seconds),
+  );
+  return { minBytes, maxBytes };
 }
 
 export function workingVideoBoundsKey(bounds: VideoBounds): string {

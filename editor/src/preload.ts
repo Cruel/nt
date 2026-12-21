@@ -199,6 +199,8 @@ const api: NovelTeaElectronApi = {
     expectedRevision,
     shaderVariant,
     previewLocale = null,
+    videoQuality,
+    profileId,
   ) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_PREPARE_RUNTIME,
@@ -206,6 +208,7 @@ const api: NovelTeaElectronApi = {
       expectedRevision,
       shaderVariant,
       previewLocale,
+      ...(videoQuality !== undefined || profileId !== undefined ? [videoQuality, profileId] : []),
     ),
   nativeProjectReleaseRuntime: (projectSessionId, artifactHandle) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME, projectSessionId, artifactHandle),
@@ -332,6 +335,20 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_RESUME_CANCELLED, session, assetIds),
   setBackgroundProcessingPaused: (paused) =>
     ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PREPARATION_SET_PAUSED, paused),
+  prepareVideoForExport: (session, assetId, profileId) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.VIDEO_PREPARE_FOR_EXPORT,
+      session,
+      assetId,
+      ...(profileId !== undefined ? [profileId] : []),
+    ),
+  inspectExportVideoCache: (session, assetId, profileIds) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.VIDEO_INSPECT_EXPORT_CACHE,
+      session,
+      assetId,
+      ...(profileIds !== undefined ? [profileIds] : []),
+    ),
   onVideoPreparationEvent: (callback) => {
     const listener = (
       _event: Electron.IpcRendererEvent,

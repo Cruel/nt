@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   DEFAULT_VIDEO_MAX_RESOLUTION,
   DEFAULT_VIDEO_QUALITY,
+  estimateVideoEncodedSizeRangeBytes,
   fitVideoDimensions,
+  playVideoQualityModeSchema,
   resolveEffectiveVideoEncoding,
   resolveVideoMaxResolutionBounds,
   resolveWorkingVideoBounds,
@@ -12,6 +14,10 @@ import {
 } from '../../shared/project-schema/authoring-video';
 import { assetDataSchema } from '../../shared/project-schema/authoring-assets';
 import { typedProjectSettingsSchema } from '../../shared/project-schema/authoring-project-settings';
+import {
+  defaultPlatformExportProfile,
+  platformExportProfileSchema,
+} from '../../shared/project-schema/platform-export-contracts';
 
 describe('authoring-video settings and precedence', () => {
   it('defaults to High lossy quality and Project reference resolution', () => {
@@ -148,5 +154,94 @@ describe('authoring-video settings and precedence', () => {
       videoEncoding: { quality: 'low' },
     });
     expect(nonVideoAsset.success).toBe(false);
+  });
+
+  it('applies platform overrides after Project and Asset settings with platform origin', () => {
+    const effective = resolveEffectiveVideoEncoding({
+      projectSettings: {
+        quality: 'medium',
+        maxResolution: { kind: 'preset', preset: '1080p' },
+      },
+      assetEncoding: {
+        quality: 'very-high',
+        maxResolution: { kind: 'preset', preset: '1440p' },
+      },
+      platformEncoding: {
+        quality: 'low',
+      },
+      referenceResolution: { width: 1920, height: 1080 },
+      workingHeight: 720,
+      sourceDimensions: { width: 3840, height: 2160 },
+    });
+
+    expect(effective.quality).toEqual({ value: 'low', origin: 'platform' });
+    expect(effective.maxResolution).toEqual({
+      value: { kind: 'preset', preset: '1440p' },
+      origin: 'asset',
+    });
+    expect(effective.distributionDimensions).toEqual({ width: 2560, height: 1440 });
+
+    const platformResolution = resolveEffectiveVideoEncoding({
+      projectSettings: { quality: 'high' },
+      assetEncoding: { maxResolution: { kind: 'source' } },
+      platformEncoding: { maxResolution: { kind: 'preset', preset: '720p' } },
+      referenceResolution: { width: 1920, height: 1080 },
+      workingHeight: 720,
+      sourceDimensions: { width: 3840, height: 2160 },
+    });
+    expect(platformResolution.quality).toEqual({ value: 'high', origin: 'project' });
+    expect(platformResolution.maxResolution).toEqual({
+      value: { kind: 'preset', preset: '720p' },
+      origin: 'platform',
+    });
+    expect(platformResolution.distributionDimensions).toEqual({ width: 1280, height: 720 });
+  });
+
+  it('round-trips platform export profile video overrides and play quality mode', () => {
+    const webProfile = defaultPlatformExportProfile('web');
+    const withVideo = platformExportProfileSchema.parse({
+      ...webProfile,
+      video: { quality: 'medium', maxResolution: { kind: 'preset', preset: '720p' } },
+    });
+    expect(withVideo.video).toEqual({
+      quality: 'medium',
+      maxResolution: { kind: 'preset', preset: '720p' },
+    });
+    expect(playVideoQualityModeSchema.parse('editor')).toBe('editor');
+    expect(playVideoQualityModeSchema.parse('export')).toBe('export');
+    expect(playVideoQualityModeSchema.safeParse('invalid').success).toBe(false);
+  });
+
+  it('produces monotonic rough heuristic size ranges and returns null for unknown inputs', () => {
+    expect(
+      estimateVideoEncodedSizeRangeBytes({ dimensions: null, durationMs: 5000, quality: 'high' }),
+    ).toBeNull();
+    expect(
+      estimateVideoEncodedSizeRangeBytes({
+        dimensions: { width: 1920, height: 1080 },
+        durationMs: 0,
+        quality: 'high',
+      }),
+    ).toBeNull();
+
+    const low = estimateVideoEncodedSizeRangeBytes({
+      dimensions: { width: 1920, height: 1080 },
+      durationMs: 10_000,
+      quality: 'low',
+    })!;
+    const high = estimateVideoEncodedSizeRangeBytes({
+      dimensions: { width: 1920, height: 1080 },
+      durationMs: 10_000,
+      quality: 'high',
+    })!;
+    const lossless = estimateVideoEncodedSizeRangeBytes({
+      dimensions: { width: 1920, height: 1080 },
+      durationMs: 10_000,
+      quality: 'lossless',
+    })!;
+    expect(low.minBytes).toBeGreaterThan(0);
+    expect(low.maxBytes).toBeGreaterThan(low.minBytes * 3);
+    expect(high.minBytes).toBeGreaterThan(low.minBytes);
+    expect(lossless.maxBytes).toBeGreaterThan(high.maxBytes);
   });
 });

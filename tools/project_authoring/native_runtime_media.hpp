@@ -70,12 +70,28 @@ struct EffectiveVideoPictureRecipe {
 
 [[nodiscard]] EffectiveVideoPictureRecipe
 resolve_effective_video_picture_recipe(const jsoncons::json& project, const std::string& asset_id,
-                                       unsigned working_height = 0);
+                                       unsigned working_height = 0,
+                                       const jsoncons::json* platform_video_override = nullptr);
 
 [[nodiscard]] jsoncons::json prepare_import_video(
     const std::filesystem::path& root, const std::string& relative, const std::string& revision,
     std::uint64_t budget, const std::filesystem::path& cache_root, unsigned height,
     const MediaPreparationOptions& options = {}, unsigned max_width = 0, unsigned max_height = 0);
+
+// Prepare a single distribution-quality video directly from source into the
+// shared content-addressed cache without running a full package export.
+[[nodiscard]] jsoncons::json prepare_export_video(const std::filesystem::path& root,
+                                                  const std::string& relative,
+                                                  const std::string& revision, std::uint64_t budget,
+                                                  const std::filesystem::path& cache_root,
+                                                  const EffectiveVideoPictureRecipe& recipe,
+                                                  const MediaPreparationOptions& options = {});
+
+// Inspect whether a verified prepared video already exists in the local cache
+// for the given source revision and distribution recipe without invoking FFmpeg.
+[[nodiscard]] jsoncons::json inspect_prepared_video_cache_entry(
+    const std::filesystem::path& root, const std::string& relative, const std::string& revision,
+    const std::filesystem::path& cache_root, const EffectiveVideoPictureRecipe& recipe);
 
 // The render supervisor owns this unique cache work directory's lifetime,
 // including termination before the media compiler can unwind its RAII.

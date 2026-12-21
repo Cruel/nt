@@ -104,7 +104,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         registrar.handle(
           IPC_CHANNELS.NATIVE_PROJECT_PREPARE_RUNTIME,
           (args) => nativeProjectPrepareRuntimeArgumentsSchema.parse(args),
-          (session, revision, variant, locale) =>
+          (session, revision, variant, locale, videoQuality?, profileId?) =>
             publishNativeRuntimePreview(
               handoff.current()!,
               server,
@@ -113,6 +113,8 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
               revision,
               variant,
               locale,
+              videoQuality,
+              profileId,
             ),
         );
         registrar.handle(
@@ -271,7 +273,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_PREPARE_RUNTIME,
         (args) => nativeProjectPrepareRuntimeArgumentsSchema.parse(args),
-        (id, revision, shaderVariant, previewLocale) =>
+        (id, revision, shaderVariant, previewLocale, videoQuality?, profileId?) =>
           publishNativeRuntimePreview(
             handoff.current()!,
             previewServer,
@@ -280,6 +282,8 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
             revision,
             shaderVariant,
             previewLocale,
+            videoQuality,
+            profileId,
           ),
       );
       registrar.handle(

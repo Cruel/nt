@@ -475,8 +475,10 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
           {data.kind === 'video' ? (
             <VideoEncodingInspector
               assetId={assetId}
+              projectSessionId={projectSessionId}
               assetEncoding={data.videoEncoding}
               projectVideoSettings={projectSettings?.video}
+              platformProfiles={isAuthoringProjectView(project) ? project.export.profiles : []}
               referenceResolution={
                 projectSettings?.display.referenceResolution ??
                 DEFAULT_PROJECT_DISPLAY_SETTINGS.referenceResolution
@@ -486,6 +488,7 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
                   ? { width: preparation.status.width, height: preparation.status.height }
                   : null
               }
+              durationMs={preparation.status?.endpointMs ?? null}
               onCommit={(next: VideoEncodingSettings | undefined) => {
                 const path = `/assets/${assetId.replaceAll('~', '~0').replaceAll('/', '~1')}/data/videoEncoding`;
                 return run({

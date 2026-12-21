@@ -297,6 +297,17 @@ Object.defineProperty(window, 'noveltea', {
     setBackgroundProcessingPaused: vi
       .fn()
       .mockImplementation(async (paused: boolean) => ({ resourcePreset: 'balanced', paused })),
+    prepareVideoForExport: vi.fn().mockResolvedValue({
+      ok: true,
+      contentHash: '0'.repeat(64),
+      videoBytes: 1024,
+      alphaBytes: 0,
+      totalBytes: 1024,
+      width: 640,
+      height: 360,
+      endpointMs: 1000,
+    }),
+    inspectExportVideoCache: vi.fn().mockResolvedValue({ ok: true, entries: {} }),
     onVideoPreparationEvent: vi.fn().mockReturnValue(() => undefined),
     probeVideoTimeline: vi.fn().mockRejectedValue(new Error('No video timeline test fixture.')),
     saveProjectContent: vi.fn().mockResolvedValue({

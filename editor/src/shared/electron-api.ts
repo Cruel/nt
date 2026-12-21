@@ -195,6 +195,8 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     shaderVariant: import('./shader-variants').ShaderVariant,
     previewLocale?: string | null,
+    videoQuality?: import('./project-schema/authoring-video').PlayVideoQualityMode,
+    profileId?: string | null,
   ): Promise<import('./editor-runtime-cache').EditorPreviewRuntimePreparationResult>;
   nativeProjectReleaseRuntime(projectSessionId: string, artifactHandle: string): Promise<boolean>;
   nativeProjectPrepareFocusedWorking(
@@ -328,6 +330,16 @@ interface NovelTeaElectronApiContract {
   setBackgroundProcessingPaused(
     paused: boolean,
   ): Promise<import('./background-processing').BackgroundProcessingPreferences>;
+  prepareVideoForExport(
+    projectSessionId: string,
+    assetId: string,
+    profileId?: string | null,
+  ): Promise<import('./prepared-media-contracts').PrepareExportVideoResult>;
+  inspectExportVideoCache(
+    projectSessionId: string,
+    assetId: string,
+    profileIds?: Array<string | null>,
+  ): Promise<import('./prepared-media-contracts').ExportVideoCacheInspectResult>;
   onVideoPreparationEvent(
     callback: (snapshot: import('./background-processing').BackgroundProcessingSnapshot) => void,
   ): () => void;

@@ -1360,4 +1360,101 @@ describe('AssetEditor', () => {
       expect(window.noveltea.inspectProjectAssetMetadata).toHaveBeenCalledTimes(2),
     );
   });
+
+  it('shows separate rough estimated range and actual cached size and prepares export preview for a platform target', async () => {
+    const videoProject = project();
+    videoProject.assets.clip = {
+      id: 'clip',
+      label: 'Clip',
+      data: {
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/clip.mp4' },
+        imageMetadata: null,
+        contentHash: `sha256:${'c'.repeat(64)}`,
+        aliases: [],
+        attachments: [],
+      },
+    };
+    videoProject.export.profiles = [
+      {
+        format: 'noveltea.platform-export-profile',
+        id: 'web-release',
+        label: 'Web Release',
+        target: 'web',
+        architecture: 'wasm32',
+        buildFlavor: 'release',
+        playerVariant: 'standard',
+        packageAccess: 'web-fetch',
+        compression: 'default',
+        includeDebugSymbols: false,
+        excludeUnusedAssets: true,
+        includeShaderSources: false,
+        assetMemory: { kind: 'builtin', preset: 'balanced' },
+        video: { quality: 'low', maxResolution: { kind: 'preset', preset: '480p' } },
+        localization: { locales: ['en'], defaultLocale: 'en', quality: 'release' },
+        web: {
+          artifact: 'directory-zip',
+          threaded: true,
+          pwa: false,
+          display: 'standalone',
+          basePath: '/',
+          serviceWorker: 'disabled',
+        },
+      },
+    ];
+    admitNativeRendererCommandFixture(videoProject, '11111111-1111-4111-8111-111111111111');
+    vi.mocked(window.noveltea.videoPreparationStatus).mockResolvedValue({
+      state: 'ready',
+      width: 1920,
+      height: 1080,
+      endpointMs: 10_000,
+    });
+    vi.mocked(window.noveltea.inspectExportVideoCache).mockResolvedValue({
+      ok: true,
+      entries: {
+        runtime: { cached: false, contentHash: '1'.repeat(64) },
+      },
+    });
+    vi.mocked(window.noveltea.prepareVideoForExport).mockResolvedValue({
+      ok: true,
+      contentHash: '2'.repeat(64),
+      videoBytes: 245_760,
+      alphaBytes: 0,
+      totalBytes: 245_760,
+      width: 1920,
+      height: 1080,
+      endpointMs: 10_000,
+      previewUrl: `noveltea-asset://prepared-video/11111111-1111-4111-8111-111111111111/${'2'.repeat(64)}`,
+    });
+
+    const videoTab = {
+      ...tab,
+      id: 'asset:clip',
+      title: 'Clip',
+      resource: {
+        ...tab.resource!,
+        collection: 'assets' as const,
+        entityId: 'clip',
+        stableId: 'assets:clip',
+      },
+    };
+    render(<AssetEditor tab={videoTab} />);
+
+    const estimated = await screen.findByTestId('video-estimated-size-range');
+    const actual = screen.getByTestId('video-actual-cached-size');
+    expect(estimated).toHaveTextContent(/Estimated size \(rough range\)/i);
+    expect(estimated).toHaveTextContent(/VBR VP9/i);
+    expect(actual).toHaveTextContent(/Not cached yet/i);
+
+    fireEvent.click(screen.getByTestId('video-prepare-for-export-button'));
+    await waitFor(() =>
+      expect(window.noveltea.prepareVideoForExport).toHaveBeenCalledWith(
+        '11111111-1111-4111-8111-111111111111',
+        'clip',
+        null,
+      ),
+    );
+    await waitFor(() => expect(actual).toHaveTextContent(/verified in cache/i));
+    expect(screen.getByTestId('video-export-quality-preview')).toBeInTheDocument();
+  });
 });

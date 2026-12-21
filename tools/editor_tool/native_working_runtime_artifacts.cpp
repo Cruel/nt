@@ -314,7 +314,8 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         // output profile, never a serialized Project or compiled payload.
         Json key = Json::object({{"dependencies", inputs.dependency_identity},
                                  {"profile", inputs.profile},
-                                 {"previewLocale", inputs.preview_locale}});
+                                 {"previewLocale", inputs.preview_locale},
+                                 {"exportQualityVideo", inputs.export_quality_video}});
         if (inputs.watch_epoch != 0) {
             for (auto it = entries_.begin(); it != entries_.end(); ++it) {
                 // Each offer has a freshly admitted source-generation
@@ -448,7 +449,8 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                 return hash;
             },
             &models_,
-            true};
+            true,
+            inputs.export_quality_video};
         timer.next(RuntimePreparationMetric::runtimeArtifactPhysicalMicros);
         auto prepared = cli::prepare_native_runtime_physical(
             assembled.at("artifact"), admitted, runtime_path_to_utf8(inputs.project_root), stopped,

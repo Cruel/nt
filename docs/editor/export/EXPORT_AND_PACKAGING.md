@@ -137,7 +137,12 @@ platform export refuse to continue unless `--allow-localization-warnings` is sup
 acknowledges only localization quality warnings and does not bypass technical export blockers.
 
 Each platform profile selects a built-in Low/Balanced/High asset-memory policy or references one
-named Project policy by stable ID. Named policies are edited only in Project Settings; the Export
+named Project policy by stable ID, and may declare optional `video` encoding overrides (`quality`
+and/or `maxResolution`) that apply after Project `settings.video` defaults and Video Asset
+`data.videoEncoding` overrides during distribution preparation. Platforms with identical effective
+video recipes reuse the same verified content-addressed `.noveltea/build/prepared-media/` outputs
+across repeated exports and sessions, while changing one platform's override regenerates only that
+target. Named policies are edited only in Project Settings; the Export
 editor shows the selected policy's base and concrete values resolved for the profile target and can
 navigate to the canonical policy editor. Those resolved values include independent absolute Warm
 prepared-CPU, GPU, and audio ceilings in addition to total residency and temporary-preparation

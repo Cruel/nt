@@ -2274,6 +2274,8 @@ export class NativeEditorSessionController {
     expectedRevision: number,
     shaderVariant: ShaderVariant,
     previewLocale: string | null = null,
+    videoQuality?: 'editor' | 'export',
+    profileId?: string | null,
   ): Promise<
     | {
         status: 'prepared';
@@ -2284,7 +2286,12 @@ export class NativeEditorSessionController {
     | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
   > {
     const result = await this.requestRetainedWorking(projectSessionId, expectedRevision, {
-      runtime: { shaderVariant, previewLocale },
+      runtime: {
+        shaderVariant,
+        previewLocale,
+        ...(videoQuality !== undefined ? { videoQuality } : {}),
+        ...(profileId !== undefined ? { profileId } : {}),
+      },
     });
     if (result.status === 'blocked') return result;
     const artifact = result.ack.runtimeArtifact;

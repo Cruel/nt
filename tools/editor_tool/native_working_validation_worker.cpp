@@ -437,11 +437,28 @@ public:
         }
         if (artifact_requested) {
             const auto& options = required_member(request, "runtimePreparation");
-            if (!options.is_object() || options.size() != 2 || !options.contains("shaderVariant") ||
-                !options.at("shaderVariant").is_string() || !options.contains("previewLocale") ||
+            if (!options.is_object() || options.size() < 2 || options.size() > 4 ||
+                !options.contains("shaderVariant") || !options.at("shaderVariant").is_string() ||
+                !options.contains("previewLocale") ||
                 (!options.at("previewLocale").is_string() &&
                  !options.at("previewLocale").is_null()))
                 throw std::runtime_error("Malformed working runtime preparation request.");
+            for (const auto& member : options.object_range()) {
+                const auto& key = member.key();
+                if (key != "shaderVariant" && key != "previewLocale" && key != "videoQuality" &&
+                    key != "profileId")
+                    throw std::runtime_error("Malformed working runtime preparation request.");
+            }
+            if (options.contains("videoQuality")) {
+                if (!options.at("videoQuality").is_string())
+                    throw std::runtime_error("Malformed working runtime videoQuality.");
+                const auto mode = options.at("videoQuality").as<std::string>();
+                if (mode != "editor" && mode != "export")
+                    throw std::runtime_error("Unknown working runtime videoQuality.");
+            }
+            if (options.contains("profileId") && !options.at("profileId").is_null() &&
+                !options.at("profileId").is_string())
+                throw std::runtime_error("Malformed working runtime profileId.");
             const auto variant = options.at("shaderVariant").as<std::string>();
             if (variant != "glsl-330" && variant != "essl-300" && variant != "metal")
                 throw std::runtime_error("Unknown working runtime shader variant.");
@@ -845,8 +862,25 @@ private:
                                  ? localization.at("defaultLocale").as<std::string>()
                                  : profile.at("localization").at("defaultLocale").as<std::string>();
         bool pseudo = false;
-        if (play)
+        bool export_quality_video = false;
+        if (play) {
             profile["shaderVariants"] = Json::array({options.at("shaderVariant")});
+            if (options.contains("videoQuality") && options.at("videoQuality").is_string() &&
+                options.at("videoQuality").as<std::string>() == "export") {
+                export_quality_video = true;
+                if (options.contains("profileId") && options.at("profileId").is_string()) {
+                    const auto& profiles = project.at("export").at("profiles");
+                    const auto selected = std::ranges::find_if(
+                        profiles.array_range().begin(), profiles.array_range().end(),
+                        [&](const auto& candidate) {
+                            return candidate.at("id") == options.at("profileId");
+                        });
+                    if (selected != profiles.array_range().end() && selected->contains("video") &&
+                        selected->at("video").is_object())
+                        profile["video"] = selected->at("video");
+                }
+            }
+        }
         if (requested.is_string()) {
             const auto value = requested.as<std::string>();
             if (value == authoring::pseudo_preview_locale) {
@@ -894,7 +928,8 @@ private:
             identity,
             profile,
             pseudo ? std::string(authoring::pseudo_preview_locale) : locale,
-            epoch};
+            epoch,
+            export_quality_video};
         return artifacts_.prepare(
             inputs, [&] { return cancelled.load(std::memory_order_relaxed); }, reused);
     }

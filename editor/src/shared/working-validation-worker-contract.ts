@@ -3,6 +3,7 @@ import type { ShaderVariant } from './shader-variants';
 
 // This contract is also loaded directly by Node's native TypeScript runner.
 const shaderVariantSchema = z.enum(['glsl-330', 'essl-300', 'metal'] satisfies ShaderVariant[]);
+const playVideoQualitySchema = z.enum(['editor', 'export']);
 
 export const WORKING_VALIDATION_PROTOCOL_VERSION = 1;
 // A logical request or response consists of one or more frames. The high bit indicates
@@ -52,7 +53,12 @@ export type AdmittedWorkingValidationOffer = Extract<WorkingValidationOffer, { s
 
 const protocol = { protocolVersion: z.literal(WORKING_VALIDATION_PROTOCOL_VERSION) };
 export const workingRuntimePreparationSchema = z
-  .object({ shaderVariant: shaderVariantSchema, previewLocale: identity.nullable() })
+  .object({
+    shaderVariant: shaderVariantSchema,
+    previewLocale: identity.nullable(),
+    videoQuality: playVideoQualitySchema.optional(),
+    profileId: identity.nullable().optional(),
+  })
   .strict();
 export type WorkingRuntimePreparation = z.infer<typeof workingRuntimePreparationSchema>;
 export const workingExportAssessmentRequestSchema = z

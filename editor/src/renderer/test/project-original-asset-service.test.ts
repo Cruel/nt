@@ -9,6 +9,7 @@ import { ActiveProjectSessionService } from '../../main/services/active-project-
 import { admitNativeTestProject } from './native-admitted-project-fixture';
 import {
   createProjectOriginalAssetProtocolHandler,
+  projectPreparedVideoUrl,
   resolveContainedOriginalAsset,
   resolveProjectOriginalAssetUrl,
   readProjectMaskRaster,
@@ -641,5 +642,43 @@ describe('session-scoped original Asset streaming', () => {
     const handler = createProjectOriginalAssetProtocolHandler(sessions);
     const response = await handler(new Request(urlA.ok ? urlA.url : 'invalid:'));
     expect(response.status).toBe(410);
+  });
+
+  it('streams verified prepared-video WebM files with Range support and rejects invalid or stale requests', async () => {
+    const project = tempProject('prepared');
+    const bytes = Buffer.from('png');
+    fs.writeFileSync(path.join(project.root, 'assets', 'images', 'logo.png'), bytes);
+    const contentHash = 'a'.repeat(64);
+    const mediaDir = path.join(project.root, '.noveltea', 'build', 'prepared-media', contentHash);
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const webmBytes = Buffer.from('0123456789abcdef');
+    fs.writeFileSync(path.join(mediaDir, 'opaque.webm'), webmBytes);
+
+    const sessions = new ActiveProjectSessionService();
+    const sessionId = await admitNativeTestProject(
+      sessions,
+      project.projectFilePath,
+      projectWithAsset('logo', 'assets/images/logo.png', bytes),
+    );
+    const handler = createProjectOriginalAssetProtocolHandler(sessions);
+    const url = projectPreparedVideoUrl(sessionId, contentHash);
+
+    const full = await handler(new Request(url));
+    expect(full.status).toBe(200);
+    expect(full.headers.get('content-type')).toBe('video/webm');
+    expect(Buffer.from(await full.arrayBuffer())).toEqual(webmBytes);
+
+    const ranged = await handler(new Request(url, { headers: { range: 'bytes=4-7' } }));
+    expect(ranged.status).toBe(206);
+    expect(ranged.headers.get('content-range')).toBe('bytes 4-7/16');
+    expect(Buffer.from(await ranged.arrayBuffer())).toEqual(Buffer.from('4567'));
+
+    const badHash = await handler(
+      new Request(`noveltea-asset://prepared-video/${encodeURIComponent(sessionId)}/not-a-hash`),
+    );
+    expect(badHash.status).toBe(400);
+
+    const missing = await handler(new Request(projectPreparedVideoUrl(sessionId, 'b'.repeat(64))));
+    expect(missing.status).toBe(404);
   });
 });

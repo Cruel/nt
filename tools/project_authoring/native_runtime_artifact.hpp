@@ -25,6 +25,10 @@ template<typename Json>
         include_shader_sources ||
         core::json_access::value_or(platform, "includeShaderSources", false);
     runtime["stripShaderSources"] = !runtime.at("includeShaderSources").template as<bool>();
+    if (platform.contains("video") && platform.at("video").is_object())
+        runtime["video"] = platform.at("video");
+    else
+        runtime.erase("video");
     return runtime;
 }
 

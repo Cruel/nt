@@ -1758,6 +1758,197 @@ void certify_video_quality_and_resolution(const fs::path& projects_dir)
 
     std::cout << "Video quality and resolution certification passed.\n";
 }
+
+void certify_platform_video_exports(const fs::path& projects_dir)
+{
+    const auto feature_lab = projects_dir / "feature-lab";
+    const auto video_fixture = feature_lab / "assets/video/opaque-colors.mp4";
+    if (!fs::is_regular_file(video_fixture))
+        return;
+    fs::path real_ffmpeg;
+    if (const auto* env_ffmpeg = std::getenv("NOVELTEA_FFMPEG"); env_ffmpeg && *env_ffmpeg)
+        real_ffmpeg = env_ffmpeg;
+    else
+        real_ffmpeg =
+            projects_dir.parent_path().parent_path() / "build/cli/linux/tools/ffmpeg/bin/ffmpeg";
+    if (!fs::is_regular_file(real_ffmpeg)) {
+        std::cout << "Skipping platform video export certification (pinned FFmpeg unavailable).\n";
+        return;
+    }
+
+    const auto scratch =
+        fs::temp_directory_path() /
+        ("noveltea-platform-video-export-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct ScratchGuard {
+        fs::path path;
+        ~ScratchGuard()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } guard{scratch};
+
+    const auto project_root = scratch / "project";
+    const auto video_rel = std::string("assets/video/opaque-colors.mp4");
+    fs::create_directories((project_root / video_rel).parent_path());
+    fs::copy_file(video_fixture, project_root / video_rel);
+    const auto source_bytes = read_file_bytes(project_root / video_rel);
+    const auto source_rev = "sha256:" + noveltea::core::sha256_hex(std::as_bytes(
+                                            std::span(source_bytes.data(), source_bytes.size())));
+    jsoncons::json revisions =
+        jsoncons::json::object({{video_rel, authoring::exact_source_revision(source_bytes)}});
+
+    const auto make_project = [&]() {
+        return jsoncons::json::object(
+            {{"settings",
+              jsoncons::json::object(
+                  {{"display",
+                    jsoncons::json::object(
+                        {{"referenceResolution",
+                          jsoncons::json::object({{"width", 1920}, {"height", 1080}})}})},
+                   {"video",
+                    jsoncons::json::object(
+                        {{"quality", "medium"},
+                         {"maxResolution",
+                          jsoncons::json::object({{"kind", "preset"}, {"preset", "1080p"}})}})}})},
+             {"assets",
+              jsoncons::json::object(
+                  {{"opaque-colors",
+                    jsoncons::json::object(
+                        {{"data",
+                          jsoncons::json::object(
+                              {{"kind", "video"},
+                               {"source", jsoncons::json::object({{"path", video_rel}})},
+                               {"videoEncoding",
+                                jsoncons::json::object(
+                                    {{"quality", "high"},
+                                     {"maxResolution",
+                                      jsoncons::json::object({{"kind", "source"}})}})}})}})}})},
+             {"animations",
+              jsoncons::json::object(
+                  {{"anim-a", make_animation_record(
+                                  "Platform Export", 96, 64,
+                                  jsoncons::json::array({make_video_motion("m", 0, 500)}))}})}});
+    };
+    const auto project = make_project();
+
+    // 1. Platform overrides apply after Project and Asset settings.
+    const jsoncons::json platform_low = jsoncons::json::object(
+        {{"quality", "low"},
+         {"maxResolution",
+          jsoncons::json::object({{"kind", "custom"}, {"width", 48}, {"height", 48}})}});
+    const auto recipe_default =
+        cli::resolve_effective_video_picture_recipe(project, "opaque-colors", 0, nullptr);
+    require(recipe_default.quality == cli::VideoPictureQuality::High &&
+                recipe_default.max_width == 0 && recipe_default.max_height == 0,
+            "Without platform override, Asset settings must win over Project defaults.");
+    const auto recipe_platform =
+        cli::resolve_effective_video_picture_recipe(project, "opaque-colors", 0, &platform_low);
+    require(recipe_platform.quality == cli::VideoPictureQuality::Low &&
+                recipe_platform.max_width == 48 && recipe_platform.max_height == 48,
+            "Platform override must win over both Project defaults and Asset overrides.");
+
+    // 2. Inspect before build reports cached=false; Prepare for Export builds directly from source
+    //    and populates verified cached bytes without a full export.
+    const auto log_path = scratch / "ffmpeg-platform.log";
+    const auto wrapper = scratch / "ffmpeg-platform-wrapper.sh";
+    {
+        std::ofstream out(wrapper, std::ios::binary | std::ios::trunc);
+        out << "#!/usr/bin/env bash\n"
+               "set -euo pipefail\n"
+               "REAL_FFMPEG=\""
+            << real_ffmpeg.string() << "\"\nLOG_PATH=\"" << log_path.string()
+            << "\"\nkind=\"other\"\nprev=\"\"\n"
+               "for arg in \"$@\"; do\n"
+               "  if [[ \"$arg\" == \"-version\" ]]; then kind=\"version\"; fi\n"
+               "  if [[ \"$prev\" == \"-c:v\" && \"$arg\" == \"libvpx-vp9\" ]]; then "
+               "kind=\"video_encode\"; fi\n"
+               "  if [[ \"$prev\" == \"-c:v\" && \"$arg\" == \"libwebp_anim\" ]]; then "
+               "kind=\"alpha_encode\"; fi\n"
+               "  if [[ \"$prev\" == \"-f\" && \"$arg\" == \"null\" && \"$kind\" == \"other\" ]]; "
+               "then kind=\"probe\"; fi\n"
+               "  prev=\"$arg\"\n"
+               "done\n"
+               "echo \"$kind\" >> \"$LOG_PATH\"\n"
+               "exec \"$REAL_FFMPEG\" \"$@\"\n";
+    }
+    fs::permissions(wrapper, fs::perms::owner_all, fs::perm_options::replace);
+    ScopedEnv ffmpeg_guard("NOVELTEA_FFMPEG", wrapper.string());
+    const auto reset_counts = [&]() {
+        std::error_code ignored;
+        fs::remove(log_path, ignored);
+    };
+
+    const jsoncons::json before_inspect = cli::inspect_prepared_video_cache_entry(
+        project_root, video_rel, source_rev, project_root, recipe_platform);
+    require(before_inspect.at("cached") == false &&
+                !before_inspect.at("contentHash").as<std::string>().empty(),
+            "Inspecting an unbuilt export recipe must report cached=false without running FFmpeg.");
+    require(parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Cache inspection must not invoke FFmpeg.");
+
+    reset_counts();
+    const jsoncons::json prepared_single = cli::prepare_export_video(
+        project_root, video_rel, source_rev, cli::kDefaultPreparedMediaCacheBudgetBytes,
+        project_root, recipe_platform);
+    require(parse_ffmpeg_counts(log_path).video_encodes == 1 &&
+                prepared_single.at("contentHash") == before_inspect.at("contentHash") &&
+                prepared_single.at("totalBytes").as<std::uint64_t>() > 0 &&
+                prepared_single.at("browserVideo").at("width") == 48 &&
+                prepared_single.at("browserVideo").at("height") == 32,
+            "Prepare for Export must build the selected platform recipe directly from source.");
+
+    const jsoncons::json after_inspect = cli::inspect_prepared_video_cache_entry(
+        project_root, video_rel, source_rev, project_root, recipe_platform);
+    require(after_inspect.at("cached") == true &&
+                after_inspect.at("totalBytes") == prepared_single.at("totalBytes") &&
+                after_inspect.at("contentHash") == prepared_single.at("contentHash"),
+            "Inspecting after Prepare for Export must report the verified cached size.");
+
+    // 3. Matching platform export reuses the prepared result (0 encodes), another platform with
+    //    identical requirements also reuses it (0 encodes), and changing only one platform
+    //    regenerates only that target while leaving the first target warm.
+    reset_counts();
+    const auto run_platform_export = [&](const jsoncons::json& platform_override) {
+        auto artifact = make_empty_media_artifact();
+        if (!platform_override.is_null())
+            artifact["profile"] = jsoncons::json::object({{"video", platform_override}});
+        cli::prepare_native_runtime_media(artifact, project, revisions, project_root, {});
+        return extract_prepared_manifest(artifact).at("videos").at(0);
+    };
+    const auto web_export = run_platform_export(platform_low);
+    const auto android_matching_export = run_platform_export(platform_low);
+    require(parse_ffmpeg_counts(log_path).video_encodes == 0 &&
+                web_export.at("contentHash") == prepared_single.at("contentHash") &&
+                android_matching_export.at("contentHash") == prepared_single.at("contentHash"),
+            "Matching platform exports must reuse the exact prepared result with 0 encodes.");
+
+    const auto desktop_high = jsoncons::json::object({{"quality", "very-high"}});
+    const auto desktop_export = run_platform_export(desktop_high);
+    require(parse_ffmpeg_counts(log_path).video_encodes == 1 &&
+                desktop_export.at("contentHash") != web_export.at("contentHash") &&
+                desktop_export.at("browserVideo").at("width") == 96 &&
+                desktop_export.at("browserVideo").at("height") == 64,
+            "Changing one platform override must encode only that distinct target.");
+    const auto web_repeat = run_platform_export(platform_low);
+    require(parse_ffmpeg_counts(log_path).video_encodes == 1 &&
+                web_repeat.at("contentHash") == web_export.at("contentHash"),
+            "Re-exporting the unchanged platform must still hit cache with 0 additional encodes.");
+
+    // 4. Stale source revision fails closed with SourceDrift.
+    bool drift_rejected = false;
+    try {
+        (void)cli::prepare_export_video(project_root, video_rel, "sha256:" + std::string(64, '0'),
+                                        cli::kDefaultPreparedMediaCacheBudgetBytes, project_root,
+                                        recipe_platform);
+    } catch (const cli::MediaPreparationError& error) {
+        drift_rejected = (error.kind == cli::MediaFailureKind::SourceDrift);
+    }
+    require(drift_rejected, "Stale source revision must fail closed with SourceDrift.");
+
+    std::cout << "Platform video export certification passed.\n";
+}
 #endif
 } // namespace
 
@@ -3330,6 +3521,7 @@ data:
         certify_video_cache_storage_management(fs::path(argv[1]).parent_path());
         certify_cinematic_video_audio_preparation(fs::path(argv[1]).parent_path());
         certify_video_quality_and_resolution(fs::path(argv[1]).parent_path());
+        certify_platform_video_exports(fs::path(argv[1]).parent_path());
 #endif
         std::cout << "Focused Stage preparation certification passed.\n";
         return 0;
