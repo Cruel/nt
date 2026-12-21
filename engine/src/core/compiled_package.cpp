@@ -502,7 +502,9 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
         for (const auto& instruction : scene.program.instructions) {
             if (const auto* play_video =
                     std::get_if<compiled::PlayVideoInstruction>(&instruction)) {
-                add_video_realizations(play_video->video, true);
+                add_video_realizations(play_video->video,
+                                       play_video->audio_source ==
+                                           compiled::CinematicAudioSource::Embedded);
             }
         }
     }

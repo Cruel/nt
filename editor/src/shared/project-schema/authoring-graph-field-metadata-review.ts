@@ -321,6 +321,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/settings\/dialogueLineMetaShape(?:\/|$)/, OWNER],
   [/^\/settings\/rollback(?:\/|$)/, OWNER],
   [/^\/settings\/video(?:\/|$)/, OWNER],
+  [/^\/export\/profiles\/\*\/video(?:\/|$)/, OWNER],
   // #417 adds the Licenses shell Layout as a new authoring dependency at the same schema version.
   [/^\/settings\/ui\/systemLayouts\/licenses\//, OWNER],
   // Inventory presentation settings contribute to runtime dependency and preview invalidation.
@@ -389,8 +390,13 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:clip|clipAsset|loopMode|rate|paused|replace|seconds|node|transform|additive|layer|weight|mask|morphTarget|morphWeight|gaze|ik|expression|expressionWeight)(?:\/|$)/,
     OWNER,
   ],
-  // #886 adds the canonical `play-video` Scene step referencing a Video Asset.
+  // #886 adds the canonical `play-video` Scene step referencing a Video Asset;
+  // #888 adds cinematic audio source, external dub, volume, mute, and background mix policy.
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/video(?:\/|$)/, OWNER],
+  [
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:audioAsset(?:\/|$)|audioSource$|muted$|backgroundAudioMix$)|^\/scenes\/\*\/data\/events\/\*\/volume$/,
+    OWNER,
+  ],
   [
     /^\/(?:stages|compositions|rooms)\/\*\/data\/(?:.*\/)?nodes\/\*\/model\/(?:clips\/\*\/(?:layer|mode|weight|mask)|morphWeights|nodeVisibility|sceneOrdinal|gazeBinding)(?:\/|$)/,
     OWNER,
@@ -837,6 +843,8 @@ function preservedReviewedPath(path: JsonPointer): JsonPointer {
     const legacy = [...segments];
     legacy[3] = 'steps';
     if (legacy.length === 6) {
+      // #888 reintroduces `volume` on `play-video`; keep it distinct from `gain`'s retired slot.
+      if (segments[5] === 'volume') return path;
       if (legacy[5] === 'purpose') legacy[5] = 'channel';
       if (legacy[5] === 'lifetime') legacy[5] = 'loop';
       if (legacy[5] === 'gain') legacy[5] = 'volume';
@@ -1920,7 +1928,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     compositions: 'ff633c89',
     dialogues: '74a49b01',
     entrypoint: 'a61673d4',
-    export: 'b86d4c62',
+    export: 'a3c1d6b3',
     inputActions: '3b0ea2c1',
     interactableInstances: '991618e4',
     interactables: '8d3f78c5',
@@ -1936,7 +1944,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: 'dfa9122a',
-    scenes: '2e5ea569',
+    scenes: '6b326b88',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',

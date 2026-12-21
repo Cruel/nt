@@ -11928,6 +11928,10 @@ TEST_CASE("blocking Scene play-video defers saves until next checkpoint, restore
                       {"kind", "play-video"},
                       {"owner", "invocation"},
                       {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "intro-video"}})},
+                      {"audioSource", "embedded"},
+                      {"volume", 1.0},
+                      {"muted", false},
+                      {"backgroundAudioMix", "pause"},
                       {"waitForCompletion", true}}),
                  set_global_property_instruction("after-movie", "count", 9),
                  jsoncons::json::object(
@@ -11960,7 +11964,7 @@ TEST_CASE("blocking Scene play-video defers saves until next checkpoint, restore
         std::get_if<core::PlayVideoOperation>(&fixture.presentation.presentation_operations.back());
     REQUIRE(op != nullptr);
     CHECK(op->video.text() == "intro-video");
-    CHECK(op->pause_existing_audio);
+    CHECK(op->background_audio_mix == core::compiled::CinematicBackgroundAudioMix::Pause);
     CHECK(op->common.duration == std::chrono::milliseconds{800});
     CHECK_FALSE(op->common.skippable);
     CHECK(std::holds_alternative<core::ScenePresentationOwner>(op->owner));
@@ -12088,7 +12092,7 @@ TEST_CASE("Lua noveltea.presentation.play_video defaults to blocking Scene Invoc
             &fixture.presentation.presentation_operations.back());
         REQUIRE(op != nullptr);
         CHECK(op->video.text() == "intro-video");
-        CHECK(op->pause_existing_audio);
+        CHECK(op->background_audio_mix == core::compiled::CinematicBackgroundAudioMix::Pause);
         CHECK(std::holds_alternative<core::ScenePresentationOwner>(op->owner));
         REQUIRE(op->completion.has_value());
         CHECK_FALSE(fixture.session->checkpoint_service().readiness().can_capture());
@@ -12119,6 +12123,69 @@ TEST_CASE("Lua noveltea.presentation.play_video defaults to blocking Scene Invoc
 
     run_lua_case(false);
     run_lua_case(true);
+}
+
+TEST_CASE("Lua play_video passes external audio, mix policy, volume, mute and queues runtime "
+          "controls",
+          "[cinematic]")
+{
+    Fixture fixture(
+        "scene-program.json", {},
+        [](jsoncons::json& document) {
+            document["resources"]["assets"].push_back(
+                jsoncons::json::object({{"id", "intro-video"},
+                                        {"kind", "video"},
+                                        {"path", "assets/video/intro.mp4"},
+                                        {"aliases", jsoncons::json::array()},
+                                        {"cinematic", true}}));
+            document["resources"]["assets"].push_back(
+                jsoncons::json::object({{"id", "intro-dub"},
+                                        {"kind", "audio"},
+                                        {"path", "assets/audio/intro-dub.flac"},
+                                        {"aliases", jsoncons::json::array()}}));
+            auto& opening = document["definitions"]["scenes"][1];
+            REQUIRE(opening["id"] == "opening");
+            opening["program"]["events"] = scene_events(jsoncons::json::array(
+                {jsoncons::json::object(
+                     {{"id", "lua-play"},
+                      {"kind", "run-lua"},
+                      {"autosaveSafePoint", false},
+                      {"mayYield", true},
+                      {"source",
+                       "local ok, err, outcome = noveltea.presentation.play_video('intro-video', "
+                       "{wait = false, audio_source = 'external', audio_asset = 'intro-dub', "
+                       "volume = 0.5, muted = true, background_audio_mix = 'duck'})\n"
+                       "assert(ok and err == nil and outcome == 'started')\n"
+                       "assert(noveltea.presentation.set_video_volume(0.85, 'intro-video'))\n"
+                       "assert(noveltea.presentation.set_video_muted(false, 'intro-video'))\n"}}),
+                 jsoncons::json::object(
+                     {{"id", "wait-end"}, {"kind", "wait-input"}, {"skippable", false}})}));
+            document["flowPrediction"] = nullptr;
+        },
+        {},
+        [](const core::AssetId& id, std::string_view) -> std::optional<std::uint64_t> {
+            return id.text() == "intro-video" ? std::optional<std::uint64_t>{600} : std::nullopt;
+        });
+
+    auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(fixture.presentation.presentation_operations.size() == 1);
+    const auto* op =
+        std::get_if<core::PlayVideoOperation>(&fixture.presentation.presentation_operations.back());
+    REQUIRE(op != nullptr);
+    CHECK(op->audio_source == core::compiled::CinematicAudioSource::External);
+    REQUIRE(op->audio_asset.has_value());
+    CHECK(op->audio_asset->text() == "intro-dub");
+    CHECK(op->volume == Catch::Approx(0.5));
+    CHECK(op->muted == true);
+    CHECK(op->background_audio_mix == core::compiled::CinematicBackgroundAudioMix::Duck);
+    const auto controls = fixture.session->take_cinematic_controls();
+    REQUIRE(controls.size() == 2);
+    CHECK(controls[0].kind == runtime::CinematicControlKind::SetVolume);
+    CHECK(controls[0].volume == Catch::Approx(0.85f));
+    CHECK(controls[0].video == core::AssetId::create("intro-video").value());
+    CHECK(controls[1].kind == runtime::CinematicControlKind::SetMuted);
+    CHECK(controls[1].muted == false);
 }
 
 } // namespace noveltea::script::test

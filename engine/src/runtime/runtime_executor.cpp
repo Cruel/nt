@@ -3165,7 +3165,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         PendingPlayVideoOperation{
                             *resolved_owner.value_if(), value.video,
                             std::chrono::milliseconds{static_cast<std::int64_t>(*duration_ms)},
-                            true, *completion.value_if(), std::nullopt},
+                            value.audio_source, value.audio_asset, value.volume, value.muted,
+                            value.background_audio_mix, *completion.value_if(), std::nullopt},
                         source_state, source_room);
                     return completion.value_if()->has_value()
                                ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{

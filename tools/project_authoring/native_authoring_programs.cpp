@@ -578,8 +578,19 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                 step.contains("playbackRate") ? step.at("playbackRate") : Json(1);
         }
     } else if (type == "play-video") {
+        const auto audio_source =
+            step.contains("audioSource") ? step.at("audioSource").as<std::string>() : "embedded";
         result["owner"] = step.contains("owner") ? step.at("owner") : Json("invocation");
         result["video"] = ref(step.at("video"), "asset");
+        result["audioSource"] = audio_source;
+        if (audio_source == "external" && step.contains("audioAsset") &&
+            !step.at("audioAsset").is_null()) {
+            result["audioAsset"] = ref(step.at("audioAsset"), "asset");
+        }
+        result["volume"] = step.contains("volume") ? step.at("volume") : Json(1);
+        result["muted"] = step.contains("muted") ? step.at("muted") : Json(false);
+        result["backgroundAudioMix"] =
+            step.contains("backgroundAudioMix") ? step.at("backgroundAudioMix") : Json("pause");
         result["waitForCompletion"] =
             step.contains("waitForCompletion") ? step.at("waitForCompletion") : Json(true);
     } else if (type == "transition-group") {

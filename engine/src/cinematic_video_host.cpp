@@ -45,8 +45,8 @@ void CinematicVideoPlaybackHost::stop_instance_media(Instance& instance) noexcep
         m_audio.stop_track(*instance.audio_track);
         instance.audio_stopped = true;
     }
-    if (instance.pause_existing_audio) {
-        m_runtime_audio.remove_cinematic_music_ambience_pause(instance.operation);
+    if (instance.background_audio_mix != core::compiled::CinematicBackgroundAudioMix::Continue) {
+        m_runtime_audio.remove_cinematic_audio_mix(instance.operation);
     }
     if (instance.stream) {
         instance.stream->suspend();
@@ -127,7 +127,35 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
 
     std::optional<assets::AssetLease<assets::AudioAsset>> audio_lease;
     std::optional<std::uint64_t> audio_duration_ms;
-    if (prepared->cinematic_audio) {
+    std::optional<core::AssetId> resolved_audio_id;
+    if (effect->audio_source == core::compiled::CinematicAudioSource::External) {
+        if (!effect->audio_asset) {
+            return fail_operation(
+                cinematic_error("presentation.cinematic_audio_failed",
+                                "External cinematic audio requires an Audio Asset."));
+        }
+        const auto* resolved_audio = context.package->project().resolve_audio_asset(
+            *effect->audio_asset, core::compiled::AudioPurpose::Voice, context.locale,
+            context.voice_locale);
+        if (!resolved_audio || resolved_audio->kind != core::compiled::AssetKind::Audio) {
+            return fail_operation(cinematic_error("presentation.cinematic_audio_failed",
+                                                  "External cinematic Audio Asset '" +
+                                                      effect->audio_asset->text() +
+                                                      "' is unavailable."));
+        }
+        resolved_audio_id = resolved_audio->id;
+        const assets::AudioAssetRequest audio_request{.path = "project:/" + resolved_audio->path,
+                                                      .mode = AudioLoadMode::Stream,
+                                                      .kind = AudioClipKind::Music};
+        const auto* leased_audio = m_assets.leased_audio_on_owner(audio_request);
+        if (!leased_audio) {
+            return fail_operation(
+                cinematic_error("presentation.cinematic_playback_failed",
+                                "External cinematic audio track is not resident for '" +
+                                    resolved_audio->id.text() + "'."));
+        }
+        audio_lease = *leased_audio;
+    } else if (prepared->cinematic_audio) {
         const assets::AudioAssetRequest audio_request{.path = "project:/" +
                                                               prepared->cinematic_audio->path,
                                                       .mode = AudioLoadMode::Stream,
@@ -151,24 +179,24 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
                                               "Unable to create cinematic video stream."));
     }
 
-    if (effect->pause_existing_audio) {
-        m_runtime_audio.add_cinematic_music_ambience_pause(effect->id);
-    }
+    m_runtime_audio.set_cinematic_audio_mix(effect->id, effect->background_audio_mix);
 
+    const float initial_volume = static_cast<float>(std::clamp(effect->volume, 0.0, 1.0));
+    const float applied_volume = effect->muted ? 0.0F : initial_volume;
     std::optional<AudioTrackId> track_id;
-    const bool autoplay_blocked = audio_lease.has_value() && m_audio.audio_output_suspended();
+    const bool autoplay_blocked =
+        audio_lease.has_value() && !effect->muted && m_audio.audio_output_suspended();
     if (audio_lease) {
         track_id = cinematic_track_id(effect->id);
         const AudioTrackDesc desc{.track_id = *track_id,
                                   .bus = AudioBus::Music,
-                                  .volume = 1.0f,
+                                  .volume = applied_volume,
                                   .pan = 0.0f,
                                   .loop = false,
                                   .start_normalized_position = std::nullopt,
-                                  .start_paused = autoplay_blocked};
+                                  .start_paused = autoplay_blocked || effect->muted};
         if (!m_audio.play_track(*track_id, *audio_lease, desc)) {
-            if (effect->pause_existing_audio)
-                m_runtime_audio.remove_cinematic_music_ambience_pause(effect->id);
+            m_runtime_audio.remove_cinematic_audio_mix(effect->id);
             return fail_operation(
                 cinematic_error("presentation.cinematic_audio_failed",
                                 "Audio backend failed to start cinematic soundtrack for '" +
@@ -181,7 +209,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .audio_duration_ms = audio_duration_ms,
         .has_audio = audio_lease.has_value(),
         .speed = 1.0,
-        .muted = false,
+        .muted = effect->muted,
         .markers = {},
     };
 
@@ -191,7 +219,8 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .owner = effect->owner,
         .logical_video = effect->video,
         .resolved_video = physical_video,
-        .pause_existing_audio = effect->pause_existing_audio,
+        .resolved_audio_asset = std::move(resolved_audio_id),
+        .background_audio_mix = effect->background_audio_mix,
         .controller = core::CinematicPlaybackController(std::move(config)),
         .stream = std::move(stream),
         .current_texture = *texture_lease,
@@ -201,8 +230,10 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .audio_track = std::move(track_id),
         .audio_voice = std::nullopt,
         .pending_seek_generation = 0,
-        .audio_paused = autoplay_blocked,
-        .audio_muted = false,
+        .volume = initial_volume,
+        .applied_audio_volume = applied_volume,
+        .audio_paused = autoplay_blocked || effect->muted,
+        .audio_muted = effect->muted,
         .audio_stopped = false,
     };
     instance.alpha_mask = instance.stream->alpha_mask();
@@ -214,6 +245,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
 
 void CinematicVideoPlaybackHost::advance(double gameplay_dt_ms, bool gameplay_paused)
 {
+    m_runtime_audio.advance_cinematic_ducking(gameplay_paused ? 0.0 : gameplay_dt_ms);
     if (m_instances.empty())
         return;
 
@@ -258,10 +290,11 @@ void CinematicVideoPlaybackHost::advance(double gameplay_dt_ms, bool gameplay_pa
                         instance.pending_seek_generation = gen;
                     }
                 }
-                if (directive.audio_should_mute != instance.audio_muted) {
-                    instance.audio_muted = directive.audio_should_mute;
-                    m_audio.set_track_volume(*instance.audio_track,
-                                             instance.audio_muted ? 0.0f : 1.0f);
+                instance.audio_muted = directive.audio_should_mute;
+                const float desired_volume = instance.audio_muted ? 0.0F : instance.volume;
+                if (desired_volume != instance.applied_audio_volume) {
+                    instance.applied_audio_volume = desired_volume;
+                    m_audio.set_track_volume(*instance.audio_track, desired_volume);
                 }
                 if (directive.audio_should_pause != instance.audio_paused) {
                     instance.audio_paused = directive.audio_should_pause;
@@ -345,7 +378,7 @@ void CinematicVideoPlaybackHost::reset([[maybe_unused]] core::PresentationCancel
     for (auto& instance : m_instances)
         stop_instance_media(instance);
     m_instances.clear();
-    m_runtime_audio.clear_cinematic_music_ambience_pauses();
+    m_runtime_audio.clear_cinematic_audio_mixes();
     m_acknowledgements.clear();
 }
 
@@ -383,10 +416,89 @@ CinematicVideoPlaybackHost::take_acknowledgements()
     return out;
 }
 
+void CinematicVideoPlaybackHost::set_volume(core::PresentationOperationId operation, float volume)
+{
+    if (!std::isfinite(volume))
+        return;
+    if (auto* instance = find_instance(operation)) {
+        instance->volume = std::clamp(volume, 0.0F, 1.0F);
+        if (instance->audio_track && !instance->audio_stopped && !instance->audio_muted) {
+            instance->applied_audio_volume = instance->volume;
+            m_audio.set_track_volume(*instance->audio_track, instance->volume);
+        }
+    }
+}
+
 void CinematicVideoPlaybackHost::set_muted(core::PresentationOperationId operation, bool muted)
 {
-    if (auto* instance = find_instance(operation))
+    if (auto* instance = find_instance(operation)) {
         instance->controller.set_muted(muted);
+        if (instance->audio_track && !instance->audio_stopped) {
+            instance->audio_muted = muted;
+            const float desired_volume = muted ? 0.0F : instance->volume;
+            if (desired_volume != instance->applied_audio_volume) {
+                instance->applied_audio_volume = desired_volume;
+                m_audio.set_track_volume(*instance->audio_track, desired_volume);
+            }
+        }
+    }
+}
+
+void CinematicVideoPlaybackHost::set_active_volume(float volume, std::optional<core::AssetId> video)
+{
+    if (!std::isfinite(volume))
+        return;
+    const float clamped = std::clamp(volume, 0.0F, 1.0F);
+    for (auto& instance : m_instances) {
+        if (video && instance.logical_video != *video && instance.resolved_video != *video)
+            continue;
+        instance.volume = clamped;
+        if (instance.audio_track && !instance.audio_stopped && !instance.audio_muted) {
+            instance.applied_audio_volume = clamped;
+            m_audio.set_track_volume(*instance.audio_track, clamped);
+        }
+    }
+}
+
+void CinematicVideoPlaybackHost::set_active_muted(bool muted, std::optional<core::AssetId> video)
+{
+    for (auto& instance : m_instances) {
+        if (video && instance.logical_video != *video && instance.resolved_video != *video)
+            continue;
+        instance.controller.set_muted(muted);
+        if (instance.audio_track && !instance.audio_stopped) {
+            instance.audio_muted = muted;
+            const float desired_volume = muted ? 0.0F : instance.volume;
+            if (desired_volume != instance.applied_audio_volume) {
+                instance.applied_audio_volume = desired_volume;
+                m_audio.set_track_volume(*instance.audio_track, desired_volume);
+            }
+        }
+    }
+}
+
+std::optional<float>
+CinematicVideoPlaybackHost::volume(core::PresentationOperationId operation) const noexcept
+{
+    if (const auto* instance = find_instance(operation))
+        return instance->volume;
+    return std::nullopt;
+}
+
+std::optional<bool>
+CinematicVideoPlaybackHost::muted(core::PresentationOperationId operation) const noexcept
+{
+    if (const auto* instance = find_instance(operation))
+        return instance->controller.muted();
+    return std::nullopt;
+}
+
+std::optional<core::AssetId> CinematicVideoPlaybackHost::resolved_audio_asset(
+    core::PresentationOperationId operation) const noexcept
+{
+    if (const auto* instance = find_instance(operation))
+        return instance->resolved_audio_asset;
+    return std::nullopt;
 }
 
 bool CinematicVideoPlaybackHost::set_speed(core::PresentationOperationId operation, double speed)

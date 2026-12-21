@@ -100,6 +100,10 @@ export const sceneStepTypeValues = [
 export type SceneStepType = (typeof sceneStepTypeValues)[number];
 
 export const sceneBackgroundFitValues = ['cover', 'contain', 'stretch', 'center'] as const;
+export const cinematicAudioSourceValues = ['embedded', 'external'] as const;
+export type CinematicAudioSource = (typeof cinematicAudioSourceValues)[number];
+export const cinematicBackgroundAudioMixValues = ['pause', 'duck', 'continue'] as const;
+export type CinematicBackgroundAudioMix = (typeof cinematicBackgroundAudioMixValues)[number];
 export const sceneBackgroundTransitionValues = ['none', 'fade', 'cut'] as const;
 export const sceneCharacterActionValues = [
   'show',
@@ -697,6 +701,11 @@ const playVideoStepSchema = strict({
   type: z.literal('play-video'),
   owner: z.enum(scenePresentationOwnerValues).default('invocation'),
   video: sceneAssetRefSchema,
+  audioSource: z.enum(cinematicAudioSourceValues).default('embedded'),
+  audioAsset: sceneAssetRefSchema.nullable().optional(),
+  volume: z.number().finite().min(0).max(1).default(1),
+  muted: z.boolean().default(false),
+  backgroundAudioMix: z.enum(cinematicBackgroundAudioMixValues).default('pause'),
   waitForCompletion: z.boolean().default(true),
 });
 const transitionGroupChildSchema = z.discriminatedUnion('type', [
@@ -1124,6 +1133,11 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         type,
         owner: 'invocation',
         video: { $ref: { collection: 'assets', id: 'video' } },
+        audioSource: 'embedded',
+        audioAsset: null,
+        volume: 1,
+        muted: false,
+        backgroundAudioMix: 'pause',
         waitForCompletion: true,
       };
     case 'stage-motion':
@@ -2022,6 +2036,34 @@ export function validateSceneData(
           diagnostics.push(
             diagnostic(`${path}/video`, 'Play Video requires a Video Asset.'),
           );
+        if (step.audioSource === 'external') {
+          if (!step.audioAsset) {
+            diagnostics.push(
+              diagnostic(
+                `${path}/audioAsset`,
+                'External cinematic audio requires an Audio Asset.',
+              ),
+            );
+          } else {
+            const audioId = step.audioAsset.$ref.id;
+            const audio = project.assets[audioId];
+            if (!audio)
+              diagnostics.push(
+                diagnostic(`${path}/audioAsset/$ref`, `Missing audio asset '${audioId}'.`),
+              );
+            else if (parseAssetData(audio.data)?.kind !== 'audio')
+              diagnostics.push(
+                diagnostic(`${path}/audioAsset`, 'External cinematic audio requires an Audio Asset.'),
+              );
+          }
+        } else if (step.audioAsset != null) {
+          diagnostics.push(
+            diagnostic(
+              `${path}/audioAsset`,
+              'Embedded cinematic audio cannot configure an external Audio Asset.',
+            ),
+          );
+        }
       }
       if (step.type === 'stage-motion') {
       if (step.mode === 'ambient') {

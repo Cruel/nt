@@ -631,14 +631,66 @@ ValidationResult validate_dialogue_scene_dependencies(
                               "scene.audio.invalid_speech_options",
                               "Speech options require Voice playback.");
                     if (str(&event, "type") == "play-video") {
+                        const auto event_path = "/data/events/" + std::to_string(i);
                         const auto video_id = ref(field(&event, "video"));
                         const auto source = resolve("assets", video_id);
                         if (source) {
                             const auto parsed = Json::parse(*source);
                             if (str(field(&parsed, "data"), "kind") != "video")
-                                issue(result, "/data/events/" + std::to_string(i) + "/video",
+                                issue(result, event_path + "/video",
                                       "scene.play-video.invalid-asset-kind",
                                       "Play Video requires a Video Asset.");
+                        }
+                        const auto audio_source =
+                            field(&event, "audioSource") ? str(&event, "audioSource") : "embedded";
+                        if (audio_source != "embedded" && audio_source != "external") {
+                            issue(result, event_path + "/audioSource",
+                                  "scene.play-video.invalid-audio-source",
+                                  "Cinematic audio source must be 'embedded' or 'external'.");
+                        }
+                        const auto* audio_asset_field = field(&event, "audioAsset");
+                        const bool has_audio_asset =
+                            audio_asset_field && !audio_asset_field->is_null();
+                        if (audio_source == "external") {
+                            if (!has_audio_asset) {
+                                issue(result, event_path + "/audioAsset",
+                                      "scene.play-video.missing-audio-asset",
+                                      "External cinematic audio requires an Audio Asset.");
+                            } else {
+                                const auto audio_id = ref(audio_asset_field);
+                                const auto audio_source_json = resolve("assets", audio_id);
+                                if (!audio_source_json) {
+                                    issue(result, event_path + "/audioAsset/$ref",
+                                          "scene.play-video.missing-audio-asset",
+                                          "Missing audio asset '" + audio_id + "'.");
+                                } else {
+                                    const auto parsed = Json::parse(*audio_source_json);
+                                    if (str(field(&parsed, "data"), "kind") != "audio")
+                                        issue(result, event_path + "/audioAsset",
+                                              "scene.play-video.invalid-audio-asset-kind",
+                                              "External cinematic audio requires an Audio Asset.");
+                                }
+                            }
+                        } else if (has_audio_asset) {
+                            issue(result, event_path + "/audioAsset",
+                                  "scene.play-video.unexpected-audio-asset",
+                                  "Embedded cinematic audio cannot configure an external Audio "
+                                  "Asset.");
+                        }
+                        if (const auto* volume = field(&event, "volume")) {
+                            if (!volume->is_number() || !std::isfinite(volume->as<double>()) ||
+                                volume->as<double>() < 0.0 || volume->as<double>() > 1.0)
+                                issue(result, event_path + "/volume",
+                                      "scene.play-video.invalid-volume",
+                                      "Cinematic volume must be between 0 and 1.");
+                        }
+                        if (const auto* mix = field(&event, "backgroundAudioMix")) {
+                            const auto mix_name = mix->is_string() ? mix->as<std::string>() : "";
+                            if (mix_name != "pause" && mix_name != "duck" && mix_name != "continue")
+                                issue(result, event_path + "/backgroundAudioMix",
+                                      "scene.play-video.invalid-background-audio-mix",
+                                      "Background audio mix must be 'pause', 'duck', or "
+                                      "'continue'.");
                         }
                     }
                     if (str(&event, "type") == "call-scene" ||

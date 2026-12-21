@@ -2279,6 +2279,11 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     kind: z.literal('play-video'),
     owner: z.enum(['invocation', 'active-room', 'runtime-session']),
     video: assetReferenceSchema,
+    audioSource: z.enum(['embedded', 'external']),
+    audioAsset: assetReferenceSchema.optional(),
+    volume: finiteNumber.min(0).max(1),
+    muted: z.boolean(),
+    backgroundAudioMix: z.enum(['pause', 'duck', 'continue']),
     waitForCompletion: z.boolean(),
   }),
   strict({
@@ -2314,6 +2319,20 @@ const sceneEventSchema = strict({
       path: ['instruction', 'duck'],
       message: 'Ducking is only supported on Voice cues.',
     });
+  if (event.instruction.kind === 'play-video') {
+    if (event.instruction.audioSource === 'external' && event.instruction.audioAsset === undefined)
+      context.addIssue({
+        code: 'custom',
+        path: ['instruction', 'audioAsset'],
+        message: 'External cinematic audio requires an Audio Asset.',
+      });
+    if (event.instruction.audioSource === 'embedded' && event.instruction.audioAsset !== undefined)
+      context.addIssue({
+        code: 'custom',
+        path: ['instruction', 'audioAsset'],
+        message: 'Embedded cinematic audio cannot configure an external Audio Asset.',
+      });
+  }
   if (event.id !== event.instruction.id)
     context.addIssue({
       code: 'custom',

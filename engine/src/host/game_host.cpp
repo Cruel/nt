@@ -502,7 +502,9 @@ GameHost::GameHost(Dependencies dependencies) noexcept
                        [this]() -> CinematicVideoPlaybackHost::PackageContext {
                            if (!m_running_game)
                                return {};
-                           return {&m_running_game->package(), m_running_game->runtime_locale()};
+                           const auto& voice = m_runtime_user_settings.preferences().voice_locale;
+                           return {&m_running_game->package(), m_running_game->runtime_locale(),
+                                   voice ? std::optional<std::string_view>{*voice} : std::nullopt};
                        }),
       m_runtime_presentation(m_runtime_audio_adapter),
       m_system_layouts(dependencies.system_layout_host)

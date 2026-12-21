@@ -2272,6 +2272,15 @@ RuntimeCommandGateway::request_play_video(PlayVideoRequest request)
     return m_services->request_play_video(std::move(request));
 }
 
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::request_cinematic_control(CinematicControlCommand command)
+{
+    auto available = require_services("Cinematic control command");
+    if (!available)
+        return available;
+    return m_services->request_cinematic_control(std::move(command));
+}
+
 std::optional<PlayVideoOutcome> RuntimeCommandGateway::take_last_play_video_outcome()
 {
     return m_services ? m_services->take_last_play_video_outcome() : std::nullopt;

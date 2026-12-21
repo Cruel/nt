@@ -2342,6 +2342,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     std::set<std::string> cinematic_logical_videos;
     std::set<std::string> direct_logical_videos(options.focused_direct_videos.begin(),
                                                 options.focused_direct_videos.end());
+    std::set<std::string> picture_only_cinematic_logical_videos;
     if (artifact.contains("compiledProject")) {
         const auto& compiled = artifact.at("compiledProject");
         for (const auto& asset : compiled.at("resources").at("assets").array_range()) {
@@ -2369,9 +2370,15 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                     const auto& instruction = event.at("instruction");
                     if (json_access::value_or(instruction, "kind", std::string{}) != "play-video")
                         continue;
-                    if (instruction.contains("video") && instruction.at("video").contains("id"))
-                        cinematic_logical_videos.insert(
-                            instruction.at("video").at("id").as<std::string>());
+                    if (instruction.contains("video") && instruction.at("video").contains("id")) {
+                        const auto id = instruction.at("video").at("id").as<std::string>();
+                        const auto audio_source = json_access::value_or(instruction, "audioSource",
+                                                                        std::string{"embedded"});
+                        if (audio_source == "external")
+                            picture_only_cinematic_logical_videos.insert(id);
+                        else
+                            cinematic_logical_videos.insert(id);
+                    }
                 }
             }
         }
@@ -2383,8 +2390,13 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                 if (json_access::value_or(step, "type", std::string{}) == "play-video" &&
                     step.contains("video") && step.at("video").contains("$ref") &&
                     step.at("video").at("$ref").contains("id")) {
-                    cinematic_logical_videos.insert(
-                        step.at("video").at("$ref").at("id").as<std::string>());
+                    const auto id = step.at("video").at("$ref").at("id").as<std::string>();
+                    const auto audio_source =
+                        json_access::value_or(step, "audioSource", std::string{"embedded"});
+                    if (audio_source == "external")
+                        picture_only_cinematic_logical_videos.insert(id);
+                    else
+                        cinematic_logical_videos.insert(id);
                 }
             }
         }
@@ -2439,6 +2451,23 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                 throw VideoError("Missing required Video Asset '" + target + "'.",
                                  MediaFailureKind::InvalidContent);
             required_videos[target].source_path =
+                assets.at(target).at("data").at("source").at("path").as<std::string>();
+        }
+    }
+    for (const auto& asset_id : picture_only_cinematic_logical_videos) {
+        if (!assets.contains(asset_id) || assets.at(asset_id).at("data").at("kind") != "video")
+            throw VideoError("Cinematic video playback references an unknown or non-Video Asset '" +
+                                 asset_id + "'.",
+                             MediaFailureKind::InvalidContent);
+        auto& targets = realizations[asset_id];
+        if (targets.empty())
+            targets.insert(asset_id);
+        for (const auto& target : targets) {
+            if (!assets.contains(target) || assets.at(target).at("data").at("kind") != "video")
+                throw VideoError("Missing required Video Asset '" + target + "'.",
+                                 MediaFailureKind::InvalidContent);
+            auto& demand = required_videos[target];
+            demand.source_path =
                 assets.at(target).at("data").at("source").at("path").as<std::string>();
         }
     }

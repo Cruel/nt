@@ -31,6 +31,8 @@ public:
     request_motion(MotionRequest request) = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_play_video(PlayVideoRequest request) = 0;
+    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    request_cinematic_control(CinematicControlCommand command) = 0;
     [[nodiscard]] virtual std::optional<PlayVideoOutcome> take_last_play_video_outcome() = 0;
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
@@ -73,6 +75,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_play_video(PlayVideoRequest request);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_cinematic_control(CinematicControlCommand command);
     [[nodiscard]] std::optional<PlayVideoOutcome> take_last_play_video_outcome();
 
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }

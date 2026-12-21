@@ -239,6 +239,21 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_play_video(PlayVid
     if (!asset || asset->kind != core::compiled::AssetKind::Video)
         return reject("runtime.invalid_video_asset",
                       "Play Video requires an existing Video Asset ID");
+    if (!std::isfinite(request.volume) || request.volume < 0.0 || request.volume > 1.0)
+        return reject("runtime.invalid_cinematic_volume",
+                      "Cinematic volume must be between 0 and 1");
+    if (request.audio_source == core::compiled::CinematicAudioSource::External) {
+        if (!request.audio_asset)
+            return reject("runtime.missing_cinematic_audio_asset",
+                          "External cinematic audio requires an Audio Asset ID");
+        const auto* audio = m_project.find_asset(*request.audio_asset);
+        if (!audio || audio->kind != core::compiled::AssetKind::Audio)
+            return reject("runtime.invalid_audio_asset",
+                          "External cinematic audio requires an existing Audio Asset ID");
+    } else if (request.audio_asset) {
+        return reject("runtime.unexpected_cinematic_audio_asset",
+                      "Embedded cinematic audio cannot configure an external Audio Asset");
+    }
     std::optional<std::uint64_t> duration_ms;
     if (m_video_duration_lookup) {
         duration_ms = m_video_duration_lookup(request.video, m_runtime_locale);
@@ -270,11 +285,29 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_play_video(PlayVid
         PendingPlayVideoOperation{
             std::move(request.owner), std::move(request.video),
             std::chrono::milliseconds{static_cast<std::int64_t>(*duration_ms)},
-            request.pause_existing_audio, completion,
+            request.audio_source, std::move(request.audio_asset), request.volume, request.muted,
+            request.background_audio_mix, completion,
             script ? std::optional{script->handle} : std::nullopt},
         source, std::move(source_room));
     record_structural_mutation();
     return Result::success();
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeSession::request_cinematic_control(CinematicControlCommand command)
+{
+    if (command.kind == CinematicControlKind::SetVolume &&
+        (!std::isfinite(command.volume) || command.volume < 0.0F || command.volume > 1.0F)) {
+        return core::Result<void, core::Diagnostics>::failure({diagnostic(
+            "runtime.invalid_cinematic_volume", "Cinematic volume must be between 0 and 1")});
+    }
+    m_pending_cinematic_controls.push_back(std::move(command));
+    return core::Result<void, core::Diagnostics>::success();
+}
+
+std::vector<CinematicControlCommand> RuntimeSession::take_cinematic_controls()
+{
+    return std::exchange(m_pending_cinematic_controls, {});
 }
 
 std::optional<PlayVideoOutcome> RuntimeSession::take_last_play_video_outcome()

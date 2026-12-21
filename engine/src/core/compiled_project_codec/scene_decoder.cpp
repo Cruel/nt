@@ -2707,9 +2707,15 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                    : std::nullopt;
     }
     if (*kind == "play-video") {
-        SCENE_FIELDS("owner", "video", "waitForCompletion");
+        SCENE_FIELDS("audioAsset", "audioSource", "backgroundAudioMix", "muted", "owner", "video",
+                     "volume", "waitForCompletion");
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* video_value = decoder.member(value, "video", pointer);
+        const auto* audio_source_value = decoder.member(value, "audioSource", pointer);
+        const auto* audio_asset_value = json_access::member(value, "audioAsset");
+        const auto* volume_value = decoder.member(value, "volume", pointer);
+        const auto* muted_value = decoder.member(value, "muted", pointer);
+        const auto* mix_value = decoder.member(value, "backgroundAudioMix", pointer);
         const auto* wait_value = decoder.member(value, "waitForCompletion", pointer);
         auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
                                                                    pointer_child(pointer, "owner"))
@@ -2718,13 +2724,56 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                          ? decode_reference<AssetId>(decoder, *video_value,
                                                      pointer_child(pointer, "video"), "asset")
                          : std::nullopt;
+        auto audio_source = audio_source_value
+                                ? decoder.enumeration<CinematicAudioSource>(
+                                      *audio_source_value, pointer_child(pointer, "audioSource"),
+                                      {{"embedded", CinematicAudioSource::Embedded},
+                                       {"external", CinematicAudioSource::External}})
+                                : std::nullopt;
+        std::optional<AssetId> audio_asset;
+        bool audio_asset_ok = true;
+        if (audio_asset_value) {
+            audio_asset = decode_reference<AssetId>(decoder, *audio_asset_value,
+                                                    pointer_child(pointer, "audioAsset"), "asset");
+            audio_asset_ok = audio_asset.has_value();
+        }
+        auto volume = volume_value
+                          ? decoder.finite_number(*volume_value, pointer_child(pointer, "volume"))
+                          : std::nullopt;
+        if (volume && (*volume < 0.0 || *volume > 1.0)) {
+            decoder.error(k_code_number, "Cinematic volume must be between zero and one.",
+                          pointer_child(pointer, "volume"));
+            volume.reset();
+        }
+        auto muted = muted_value ? decoder.boolean(*muted_value, pointer_child(pointer, "muted"))
+                                 : std::nullopt;
+        auto mix = mix_value ? decoder.enumeration<CinematicBackgroundAudioMix>(
+                                   *mix_value, pointer_child(pointer, "backgroundAudioMix"),
+                                   {{"pause", CinematicBackgroundAudioMix::Pause},
+                                    {"duck", CinematicBackgroundAudioMix::Duck},
+                                    {"continue", CinematicBackgroundAudioMix::Continue}})
+                             : std::nullopt;
         auto wait_for_completion =
             wait_value ? decoder.boolean(*wait_value, pointer_child(pointer, "waitForCompletion"))
                        : std::nullopt;
-        return owner && video && wait_for_completion
-                   ? std::optional<SceneInstruction>(
-                         PlayVideoInstruction{std::move(*id), std::move(condition), *owner,
-                                              std::move(*video), *wait_for_completion})
+        if (audio_source && audio_asset_ok) {
+            if (*audio_source == CinematicAudioSource::External && !audio_asset) {
+                decoder.error(k_code_variant, "External cinematic audio requires an Audio Asset.",
+                              pointer_child(pointer, "audioAsset"));
+                audio_asset_ok = false;
+            } else if (*audio_source == CinematicAudioSource::Embedded && audio_asset) {
+                decoder.error(k_code_variant,
+                              "Embedded cinematic audio cannot configure an external Audio Asset.",
+                              pointer_child(pointer, "audioAsset"));
+                audio_asset_ok = false;
+            }
+        }
+        return owner && video && audio_source && audio_asset_ok && volume && muted && mix &&
+                       wait_for_completion
+                   ? std::optional<SceneInstruction>(PlayVideoInstruction{
+                         std::move(*id), std::move(condition), *owner, std::move(*video),
+                         *audio_source, std::move(audio_asset), *volume, *muted, *mix,
+                         *wait_for_completion})
                    : std::nullopt;
     }
     if (*kind == "transition-group") {

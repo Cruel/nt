@@ -1530,6 +1530,51 @@ void certify_cinematic_video_audio_preparation(const fs::path& projects_dir)
                     loc_manifest.at("videos").at(1).at("cinematicAudio").at("contentHash"),
             "Localized cinematic videos must prepare distinct localized cinematicAudio artifacts.");
 
+    // 5. External-audio cinematic play-video prepares picture only (omits cinematicAudio) and
+    //    reuses the cached opaque.webm with 0 video encodes when the external dub changes.
+    reset_log();
+    auto external_dub_project = silent_anim_project;
+    external_dub_project["assets"]["dub-en"] = jsoncons::json::object(
+        {{"data",
+          jsoncons::json::object(
+              {{"kind", "audio"},
+               {"source", jsoncons::json::object({{"path", "assets/audio/dub-en.flac"}})}})}});
+    external_dub_project["assets"]["dub-fr"] = jsoncons::json::object(
+        {{"data",
+          jsoncons::json::object(
+              {{"kind", "audio"},
+               {"source", jsoncons::json::object({{"path", "assets/audio/dub-fr.flac"}})}})}});
+    auto external_dub_artifact = make_empty_media_artifact();
+    external_dub_artifact["compiledProject"] = core::json_access::parse(R"({
+        "resources":{"assets":[
+            {"id":"opaque-colors","kind":"video"},
+            {"id":"dub-en","kind":"audio","localized":[
+                {"locale":"en","state":"source"},
+                {"locale":"fr","state":"variant","asset":{"kind":"asset","id":"dub-fr"}}
+            ]},
+            {"id":"dub-fr","kind":"audio"}
+        ]},
+        "definitions":{"scenes":[{"id":"intro","program":{"events":[
+            {"id":"pv","instruction":{"id":"pv","kind":"play-video","owner":"invocation",
+             "video":{"kind":"asset","id":"opaque-colors"},"audioSource":"external",
+             "audioAsset":{"kind":"asset","id":"dub-en"},"volume":0.8,"muted":false,
+             "backgroundAudioMix":"duck","waitForCompletion":true}}
+        ]}}]}
+    })")
+                                                   .value();
+    cli::prepare_native_runtime_media(external_dub_artifact, external_dub_project, revisions,
+                                      project_root, {});
+    require(count_kind("video_encode") == 0 && count_kind("audio_encode") == 0,
+            "External-audio cinematic play-video must reuse cached picture with 0 video or "
+            "embedded audio encodes.");
+    const auto ext_manifest = extract_prepared_manifest(external_dub_artifact);
+    require(ext_manifest.at("videos").size() == 1 &&
+                !ext_manifest.at("videos").at(0).contains("cinematicAudio") &&
+                ext_manifest.at("videos").at(0).at("contentHash") ==
+                    shared_manifest.at("videos").at(0).at("contentHash"),
+            "External-audio cinematic play-video must omit embedded cinematicAudio and reuse "
+            "the exact same picture contentHash.");
+
     std::cout << "Cinematic video audio preparation certification passed.\n";
 }
 

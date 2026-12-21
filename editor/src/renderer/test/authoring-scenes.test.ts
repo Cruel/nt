@@ -632,13 +632,91 @@ describe('authoring scenes', () => {
 
     const step = defaultSceneStep('play-video');
     expect(step.owner).toBe('invocation');
+    expect(step.audioSource).toBe('embedded');
+    expect(step.audioAsset).toBeNull();
+    expect(step.volume).toBe(1);
+    expect(step.muted).toBe(false);
+    expect(step.backgroundAudioMix).toBe('pause');
     expect(step.waitForCompletion).toBe(true);
     expect(sceneStepDataSchema.safeParse(step).success).toBe(true);
+
+    project.assets['dub-en'] = {
+      id: 'dub-en',
+      label: 'English Dub',
+      data: assetDataFromImportMetadata({
+        kind: 'audio',
+        projectRelativePath: 'assets/audio/dub-en.flac',
+        extension: '.flac',
+        byteSize: 100,
+        contentHash: 'audio-hash',
+        importedAt: '2026-01-01T00:00:00.000Z',
+        originalName: 'dub-en.flac',
+        originalPath: '/tmp/dub-en.flac',
+        imageMetadata: null,
+      }),
+    };
 
     const validScene = defaultSceneData('Opening');
     validScene.events = [{ ...step, id: 'play-intro', video: sceneAssetRef('intro-video') }];
     project.scenes.opening = { id: 'opening', label: 'Opening', data: validScene };
     expect(validateSceneData(project, 'opening', project.scenes.opening)).toEqual([]);
+
+    const externalDubScene = defaultSceneData('ExternalDub');
+    externalDubScene.events = [
+      {
+        ...step,
+        id: 'play-dub',
+        video: sceneAssetRef('intro-video'),
+        audioSource: 'external',
+        audioAsset: sceneAssetRef('dub-en'),
+        volume: 0.75,
+        muted: false,
+        backgroundAudioMix: 'duck',
+      },
+    ];
+    project.scenes.externalDub = { id: 'externalDub', label: 'External Dub', data: externalDubScene };
+    expect(validateSceneData(project, 'externalDub', project.scenes.externalDub)).toEqual([]);
+
+    const missingAudioScene = defaultSceneData('MissingAudio');
+    missingAudioScene.events = [
+      {
+        ...step,
+        id: 'play-missing-audio',
+        video: sceneAssetRef('intro-video'),
+        audioSource: 'external',
+        audioAsset: null,
+      },
+    ];
+    project.scenes.missingAudio = { id: 'missingAudio', label: 'Missing Audio', data: missingAudioScene };
+    expect(validateSceneData(project, 'missingAudio', project.scenes.missingAudio)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/scenes/missingAudio/data/events/0/audioAsset' }),
+      ]),
+    );
+
+    const embeddedWithAudioScene = defaultSceneData('EmbeddedWithAudio');
+    embeddedWithAudioScene.events = [
+      {
+        ...step,
+        id: 'play-embedded-extra',
+        video: sceneAssetRef('intro-video'),
+        audioSource: 'embedded',
+        audioAsset: sceneAssetRef('dub-en'),
+      },
+    ];
+    project.scenes.embeddedExtra = {
+      id: 'embeddedExtra',
+      label: 'Embedded Extra',
+      data: embeddedWithAudioScene,
+    };
+    expect(validateSceneData(project, 'embeddedExtra', project.scenes.embeddedExtra)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/scenes/embeddedExtra/data/events/0/audioAsset' }),
+      ]),
+    );
+
+    expect(sceneStepDataSchema.safeParse({ ...step, volume: 1.5 }).success).toBe(false);
+    expect(sceneStepDataSchema.safeParse({ ...step, volume: -0.1 }).success).toBe(false);
 
     const wrongKindScene = defaultSceneData('WrongKind');
     wrongKindScene.events = [{ ...step, id: 'play-wrong', video: sceneAssetRef('bg-image') }];

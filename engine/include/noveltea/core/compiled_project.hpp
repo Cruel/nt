@@ -2301,11 +2301,25 @@ struct TransitionGroupLayoutMutation {
 using TransitionGroupMutation =
     std::variant<TransitionGroupSetBackgroundMutation, TransitionGroupClearBackgroundMutation,
                  TransitionGroupActorMutation, TransitionGroupLayoutMutation>;
+enum class CinematicAudioSource : std::uint8_t {
+    Embedded,
+    External,
+};
+enum class CinematicBackgroundAudioMix : std::uint8_t {
+    Pause,
+    Duck,
+    Continue,
+};
 struct PlayVideoInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
     ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
     AssetId video;
+    CinematicAudioSource audio_source = CinematicAudioSource::Embedded;
+    std::optional<AssetId> audio_asset = std::nullopt;
+    double volume = 1.0;
+    bool muted = false;
+    CinematicBackgroundAudioMix background_audio_mix = CinematicBackgroundAudioMix::Pause;
     bool wait_for_completion = true;
     bool operator==(const PlayVideoInstruction&) const = default;
 };

@@ -1517,6 +1517,97 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                       ))}
                   </Select>
                 </Label>
+                <Label>
+                  Audio Source
+                  <Select
+                    value={selected.audioSource ?? 'embedded'}
+                    onValueChange={(audioSource) => {
+                      if (audioSource === 'embedded') {
+                        replaceStep({ ...selected, audioSource: 'embedded', audioAsset: null });
+                      } else if (audioSource === 'external') {
+                        const firstAudio = Object.entries(project.assets)
+                          .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'audio')
+                          .sort(([left], [right]) => left.localeCompare(right))[0]?.[0];
+                        replaceStep({
+                          ...selected,
+                          audioSource: 'external',
+                          audioAsset:
+                            selected.audioAsset ??
+                            (firstAudio ? { $ref: { collection: 'assets', id: firstAudio } } : null),
+                        });
+                      }
+                    }}
+                  >
+                    <SelectItem value="embedded">Embedded</SelectItem>
+                    <SelectItem value="external">External Audio Asset</SelectItem>
+                  </Select>
+                </Label>
+                {(selected.audioSource ?? 'embedded') === 'external' && (
+                  <Label>
+                    Audio Asset
+                    <Select
+                      value={refId(selected.audioAsset ?? null)}
+                      onValueChange={(id) => {
+                        replaceStep({
+                          ...selected,
+                          audioAsset: id ? { $ref: { collection: 'assets', id } } : null,
+                        });
+                      }}
+                    >
+                      {Object.entries(project.assets)
+                        .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'audio')
+                        .sort(([left], [right]) => left.localeCompare(right))
+                        .map(([id, asset]) => (
+                          <SelectItem key={id} value={id}>
+                            {asset.label || id}
+                          </SelectItem>
+                        ))}
+                    </Select>
+                  </Label>
+                )}
+                <Label>
+                  Volume
+                  <SemanticNumberInput
+                    collection="scenes"
+                    recordId={sceneId}
+                    pathParts={['events', '@' + selected.id, 'volume']}
+                    mode="decimal"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={selected.volume ?? 1}
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
+                      if (Number.isFinite(next))
+                        replaceStep({ ...selected, volume: Math.min(1, Math.max(0, next)) });
+                    }}
+                  />
+                </Label>
+                <Label className="flex items-center gap-2">
+                  Muted
+                  <Switch
+                    checked={selected.muted ?? false}
+                    onCheckedChange={(muted) => replaceStep({ ...selected, muted })}
+                  />
+                </Label>
+                <Label>
+                  Background Audio Mix
+                  <Select
+                    value={selected.backgroundAudioMix ?? 'pause'}
+                    onValueChange={(backgroundAudioMix) => {
+                      if (
+                        backgroundAudioMix === 'pause' ||
+                        backgroundAudioMix === 'duck' ||
+                        backgroundAudioMix === 'continue'
+                      )
+                        replaceStep({ ...selected, backgroundAudioMix });
+                    }}
+                  >
+                    <SelectItem value="pause">Pause</SelectItem>
+                    <SelectItem value="duck">Duck</SelectItem>
+                    <SelectItem value="continue">Continue</SelectItem>
+                  </Select>
+                </Label>
                 <Label className="flex items-center gap-2">
                   Wait for completion
                   <Switch

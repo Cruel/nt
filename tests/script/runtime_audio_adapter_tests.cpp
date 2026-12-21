@@ -163,6 +163,7 @@ public:
             return {};
         const AudioVoiceHandle voice{next_voice++};
         active[voice.id] = true;
+        volumes[voice.id] = desc.volume;
         paused_voices[voice.id] = desc.start_paused;
         normalized_positions[voice.id] = desc.start_normalized_position.value_or(0.0);
         if (desc.bus == AudioBus::Voice && desc.speech_sync)
@@ -2762,7 +2763,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
                    .revisions = {initial.revision, snap2.revision}},
         .owner = scene_owner,
         .video = core::AssetId::create("movie-av").value(),
-        .pause_existing_audio = true,
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause,
         .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
     REQUIRE(executor.run_until_idle(32));
     auto started = bridge.flush();
@@ -2815,7 +2816,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
                    .revisions = {snap2.revision, snap3.revision}},
         .owner = scene_owner,
         .video = core::AssetId::create("movie-silent").value(),
-        .pause_existing_audio = true,
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause,
         .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
     REQUIRE(executor.run_until_idle(32));
     REQUIRE(bridge.flush().diagnostics.empty());
@@ -2845,7 +2846,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
                    .revisions = {snap3.revision, snap4.revision}},
         .owner = scene_owner,
         .video = core::AssetId::create("movie-av").value(),
-        .pause_existing_audio = true,
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause,
         .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
     REQUIRE(executor.run_until_idle(32));
     REQUIRE(bridge.flush().diagnostics.empty());
@@ -2879,7 +2880,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
                    .revisions = {after_owner_end.revision, snap6.revision}},
         .owner = session_audio_owner(),
         .video = core::AssetId::create("movie-corrupt").value(),
-        .pause_existing_audio = true,
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause,
         .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
     REQUIRE(executor.run_until_idle(32));
     auto failed_load = bridge.flush();
@@ -2893,6 +2894,279 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
         &failed_load.operation_publication->fallback_cancel_inputs.front());
     REQUIRE(cancel != nullptr);
     CHECK(cancel->failure.has_value());
+
+    // 5. External audio resolves via locale fallback (pt-BR -> pt) sharing one picture,
+    //    supports runtime volume/mute controls through pause/resume, and composes
+    //    Pause > Duck > Continue background mixing with full restoration.
+    {
+        auto mix_doc = noveltea::core::json_access::parse(source_text).value();
+        auto pt_locale = mix_doc["localization"]["locales"][0];
+        pt_locale["locale"] = "pt";
+        pt_locale["displayName"] = "Português";
+        pt_locale["nativeName"] = "Português";
+        pt_locale["parentLocale"] = "en";
+        mix_doc["localization"]["locales"].push_back(std::move(pt_locale));
+        auto pt_catalog = mix_doc["localization"]["catalogs"][0];
+        pt_catalog["locale"] = "pt";
+        mix_doc["localization"]["catalogs"].push_back(std::move(pt_catalog));
+        auto pt_br_locale = mix_doc["localization"]["locales"][0];
+        pt_br_locale["locale"] = "pt-BR";
+        pt_br_locale["displayName"] = "Português (Brasil)";
+        pt_br_locale["nativeName"] = "Português (Brasil)";
+        pt_br_locale["parentLocale"] = "pt";
+        mix_doc["localization"]["locales"].push_back(std::move(pt_br_locale));
+        auto pt_br_catalog = mix_doc["localization"]["catalogs"][0];
+        pt_br_catalog["locale"] = "pt-BR";
+        mix_doc["localization"]["catalogs"].push_back(std::move(pt_br_catalog));
+        mix_doc["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "audio-voice"},
+                                    {"kind", "audio"},
+                                    {"path", "assets/audio/voice.ogg"},
+                                    {"aliases", jsoncons::json::array()}}));
+        mix_doc["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "shared-movie"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/shared.mp4"},
+                                    {"aliases", jsoncons::json::array()},
+                                    {"cinematic", true}}));
+        mix_doc["resources"]["assets"].push_back(jsoncons::json::object(
+            {{"id", "dub-track"},
+             {"kind", "audio"},
+             {"path", "assets/audio/dub-en.flac"},
+             {"aliases", jsoncons::json::array()},
+             {"localized", jsoncons::json::array(
+                               {jsoncons::json::object({{"locale", "en"}, {"state", "source"}}),
+                                jsoncons::json::object(
+                                    {{"locale", "pt"},
+                                     {"state", "variant"},
+                                     {"asset", jsoncons::json::object(
+                                                   {{"kind", "asset"}, {"id", "dub-pt"}})}})})}}));
+        mix_doc["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "dub-pt"},
+                                    {"kind", "audio"},
+                                    {"path", "assets/audio/dub-pt.flac"},
+                                    {"aliases", jsoncons::json::array()}}));
+        auto mix_decoded = core::decode_compiled_project(mix_doc, "cinematic-mix-test.json");
+        REQUIRE(mix_decoded.has_value());
+        jsoncons::json mix_entries =
+            jsoncons::json::array({jsoncons::json::object({{"path", "game"}, {"size", 10}}),
+                                   jsoncons::json::object({{"path", video_path}, {"size", 16}})});
+        for (const auto& asset : mix_decoded.value().assets()) {
+            if (asset.kind != core::compiled::AssetKind::Video)
+                mix_entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 8}}));
+        }
+        auto mix_manifest_json = manifest_json;
+        mix_manifest_json["entries"] = std::move(mix_entries);
+        auto mix_manifest = core::decode_runtime_package_manifest(mix_manifest_json);
+        REQUIRE(mix_manifest.has_value());
+        std::vector<core::RuntimePackageFile> mix_inventory;
+        for (const auto& entry : mix_manifest.value().entries)
+            mix_inventory.push_back({entry.path, entry.size, std::nullopt});
+        const jsoncons::json mix_prepared_json = jsoncons::json::object(
+            {{"schema", "noveltea.private.prepared-media"},
+             {"version", 1},
+             {"videos",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"assetId", "shared-movie"},
+                   {"representation", "opaque-vp9-webm"},
+                   {"contentHash", video_hash},
+                   {"browserVideo", jsoncons::json::object(
+                                        {{"path", video_path}, {"width", 640}, {"height", 360}})},
+                   {"samples",
+                    jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}}),
+                                           jsoncons::json::object({{"durationMs", 500}})})}})})}});
+        auto mix_prepared = core::decode_prepared_media_catalog_json(
+            core::json_access::dump(mix_prepared_json), "prepared-media.json");
+        REQUIRE(mix_prepared.has_value());
+        auto mix_package =
+            core::assemble_compiled_package(mix_decoded.value(), mix_manifest.value(), std::nullopt,
+                                            mix_inventory, mix_prepared.value());
+        REQUIRE(mix_package.has_value());
+
+        texture_loader.fail_load = false;
+        const auto bytes = [](std::string_view text) {
+            assets::AssetBytes out;
+            out.reserve(text.size());
+            for (const char ch : text)
+                out.push_back(static_cast<std::uint8_t>(ch));
+            return out;
+        };
+        auto mix_source = std::make_shared<assets::MemoryAssetSource>();
+        mix_source->add("project:/" + video_path, bytes("webm"));
+        mix_source->add("project:/assets/audio/voice.ogg", bytes("voice"));
+        mix_source->add("project:/assets/audio/dub-en.flac", bytes("dub-en"));
+        mix_source->add("project:/assets/audio/dub-pt.flac", bytes("dub-pt"));
+
+        assets::AssetManager mix_assets;
+        mix_assets.mount("project", mix_source);
+        auto mix_backend = std::make_unique<FakeAudioBackend>();
+        auto* mix_fake = mix_backend.get();
+        AudioSystem mix_audio(std::move(mix_backend));
+        REQUIRE(mix_audio.initialize(mix_assets));
+        mix_assets.bind_audio_loader(&mix_audio);
+        mix_assets.bind_texture_loader(&texture_loader);
+        jobs::InlineJobExecutor mix_executor;
+        auto mix_residency =
+            std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+                .source_bytes = 64 * 1024 * 1024,
+                .prepared_cpu_bytes = 64 * 1024 * 1024,
+                .gpu_bytes = 64 * 1024 * 1024,
+                .audio_bytes = 64 * 1024 * 1024,
+                .temporary_bytes = 64 * 1024 * 1024,
+            });
+        REQUIRE(mix_assets.configure_async_requests(mix_executor, mix_residency));
+
+        assets::MandatoryAssetGate mix_gate(mix_assets);
+        REQUIRE(mix_gate.bind_package_on_owner(mix_package.value(), "glsl-330",
+                                               mix_assets.source_generation_on_owner(), "pt-BR"));
+        ProjectAudioAssetResolver mix_resolver;
+        mix_resolver.install(mix_package.value().project(), "pt-BR");
+        RuntimeAudioAdapter mix_runtime_audio(mix_audio, mix_resolver, mix_assets);
+        std::string active_locale = "pt-BR";
+        CinematicVideoPlaybackHost mix_host(mix_assets, mix_audio, mix_runtime_audio, [&]() {
+            return CinematicVideoPlaybackHost::PackageContext{&mix_package.value(), active_locale};
+        });
+        RuntimePresentationBridge mix_bridge(mix_runtime_audio);
+        mix_bridge.bind_mandatory_asset_gate(&mix_gate);
+        mix_bridge.bind_cinematic_video_host(&mix_host);
+
+        auto mix_state = core::SessionState::create(mix_package.value().project());
+        REQUIRE(mix_state.has_value());
+        const auto mix_flow_owner = core::flow_frame_id(mix_state.value().flow_stack().back());
+        const auto mix_blocker =
+            std::bit_cast<core::PresentationFlowBlockerHandle>(std::uint64_t{99});
+
+        // Start background Music & Ambience desired tracks through the bridge.
+        core::RuntimePresentationSnapshot mix_init;
+        mix_init.revision = core::PresentationSnapshotRevision::from_number(1);
+        mix_init.active_audio_owners = {session_audio_owner()};
+        mix_init.desired_audio = {
+            {.instance = core::DesiredAudioInstanceId::create("bgm").value(),
+             .owner = session_audio_owner(),
+             .purpose = core::compiled::AudioPurpose::Music,
+             .asset = audio_asset,
+             .gain = 1.0},
+            {.instance = core::DesiredAudioInstanceId::create("amb").value(),
+             .owner = session_audio_owner(),
+             .purpose = core::compiled::AudioPurpose::Ambience,
+             .asset = audio_asset,
+             .gain = 1.0},
+        };
+        REQUIRE(mix_bridge.reconcile_snapshot(mix_init));
+        REQUIRE(mix_executor.run_until_idle(64));
+        REQUIRE(mix_bridge.flush().diagnostics.empty());
+        const std::uint32_t bgm_v = 1;
+        const std::uint32_t amb_v = 2;
+        REQUIRE(mix_fake->volumes[bgm_v] == Catch::Approx(1.0f));
+        REQUIRE(mix_fake->volumes[amb_v] == Catch::Approx(1.0f));
+
+        std::uint64_t mix_rev = 1;
+        const auto start_mix_op = [&](std::uint64_t op_num,
+                                      core::compiled::CinematicBackgroundAudioMix mix,
+                                      double volume, bool muted) {
+            const auto op = core::PresentationOperationId::from_number(op_num);
+            auto prev = core::PresentationSnapshotRevision::from_number(mix_rev);
+            auto next = core::PresentationSnapshotRevision::from_number(++mix_rev);
+            auto snap = mix_init;
+            snap.revision = next;
+            REQUIRE(mix_bridge.reconcile_operation_snapshot(snap, op));
+            REQUIRE(mix_bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+                .common = {.id = op,
+                           .duration = std::chrono::milliseconds{1000},
+                           .skippable = false,
+                           .revisions = {prev, next}},
+                .owner = session_audio_owner(),
+                .video = core::AssetId::create("shared-movie").value(),
+                .audio_source = core::compiled::CinematicAudioSource::External,
+                .audio_asset = core::AssetId::create("dub-track").value(),
+                .volume = volume,
+                .muted = muted,
+                .background_audio_mix = mix,
+                .completion = core::PresentationFlowCompletion{mix_flow_owner, mix_blocker}}}));
+            REQUIRE(mix_executor.run_until_idle(64));
+            const auto flushed = mix_bridge.flush();
+            if (!flushed.diagnostics.empty())
+                INFO(flushed.diagnostics.front().code << ": "
+                                                      << flushed.diagnostics.front().message);
+            REQUIRE(flushed.diagnostics.empty());
+        };
+
+        // Duck + pt-BR -> pt fallback + runtime volume/mute + gameplay pause alignment.
+        const auto op_duck = core::PresentationOperationId::from_number(100);
+        start_mix_op(100, core::compiled::CinematicBackgroundAudioMix::Duck, 0.6, false);
+        CHECK(mix_host.resolved_audio_asset(op_duck) == core::AssetId::create("dub-pt").value());
+        CHECK(mix_host.volume(op_duck) == Catch::Approx(0.6f));
+        CHECK(mix_host.muted(op_duck) == false);
+        const std::uint32_t duck_v = mix_fake->next_voice - 1;
+        CHECK(mix_fake->volumes[duck_v] == Catch::Approx(0.6f));
+        CHECK_FALSE(mix_fake->paused_voices[bgm_v]);
+        CHECK_FALSE(mix_fake->paused_voices[amb_v]);
+        CHECK(mix_runtime_audio.cinematic_music_ambience_ducked());
+
+        mix_host.advance(40.0, false);
+        CHECK(mix_fake->volumes[bgm_v] == Catch::Approx(0.625f));
+        CHECK(mix_fake->volumes[amb_v] == Catch::Approx(0.675f));
+        mix_host.advance(40.0, false);
+        CHECK(mix_fake->volumes[bgm_v] == Catch::Approx(0.25f));
+        CHECK(mix_fake->volumes[amb_v] == Catch::Approx(0.35f));
+
+        mix_host.set_active_volume(0.8f);
+        CHECK(mix_fake->volumes[duck_v] == Catch::Approx(0.8f));
+        mix_host.set_active_muted(true);
+        mix_host.advance(16.0, false);
+        CHECK(mix_fake->volumes[duck_v] == Catch::Approx(0.0f));
+        CHECK(mix_fake->paused_voices[duck_v]);
+        CHECK(mix_host.master_clock(op_duck) == core::CinematicMasterClock::Gameplay);
+        mix_host.advance(50.0, true);
+        CHECK(mix_fake->paused_voices[duck_v]);
+        mix_host.set_active_muted(false);
+        mix_host.advance(16.0, false);
+        CHECK(mix_fake->volumes[duck_v] == Catch::Approx(0.8f));
+
+        // Overlapping Pause > Duck > Continue composition and restoration on the live mix
+        // coordinator.
+        const auto op_pause = core::PresentationOperationId::from_number(101);
+        const auto op_cont = core::PresentationOperationId::from_number(102);
+        mix_runtime_audio.set_cinematic_audio_mix(
+            op_pause, core::compiled::CinematicBackgroundAudioMix::Pause);
+        mix_runtime_audio.set_cinematic_audio_mix(
+            op_cont, core::compiled::CinematicBackgroundAudioMix::Continue);
+        CHECK(mix_runtime_audio.cinematic_music_ambience_paused());
+        CHECK(mix_fake->paused_voices[bgm_v]);
+        CHECK(mix_fake->paused_voices[amb_v]);
+        mix_runtime_audio.remove_cinematic_audio_mix(op_pause);
+        CHECK_FALSE(mix_runtime_audio.cinematic_music_ambience_paused());
+        CHECK(mix_runtime_audio.cinematic_music_ambience_ducked());
+        CHECK_FALSE(mix_fake->paused_voices[bgm_v]);
+        CHECK_FALSE(mix_fake->paused_voices[amb_v]);
+        CHECK(mix_fake->volumes[bgm_v] == Catch::Approx(0.25f));
+        CHECK(mix_fake->volumes[amb_v] == Catch::Approx(0.35f));
+
+        mix_host.cancel_operation(op_duck);
+        CHECK_FALSE(mix_runtime_audio.cinematic_music_ambience_ducked());
+        mix_host.advance(175.0, false);
+        CHECK(mix_fake->volumes[bgm_v] == Catch::Approx(0.625f));
+        CHECK(mix_fake->volumes[amb_v] == Catch::Approx(0.675f));
+        mix_host.advance(175.0, false);
+        CHECK(mix_fake->volumes[bgm_v] == Catch::Approx(1.0f));
+        CHECK(mix_fake->volumes[amb_v] == Catch::Approx(1.0f));
+
+        mix_runtime_audio.remove_cinematic_audio_mix(op_cont);
+        CHECK_FALSE(mix_host.active());
+        (void)mix_bridge.flush();
+
+        // Reset snaps duck envelope immediately back to 1.0.
+        start_mix_op(103, core::compiled::CinematicBackgroundAudioMix::Duck, 1.0, false);
+        mix_host.advance(80.0, false);
+        CHECK(mix_fake->volumes[bgm_v] == Catch::Approx(0.25f));
+        mix_host.reset(core::PresentationCancellationReason::OwnerEnded);
+        CHECK(mix_fake->volumes[bgm_v] == Catch::Approx(1.0f));
+        CHECK(mix_fake->volumes[amb_v] == Catch::Approx(1.0f));
+
+        mix_assets.bind_texture_loader(nullptr);
+        mix_executor.begin_shutdown();
+        (void)mix_executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+    }
 
     assets.bind_texture_loader(nullptr);
     executor.begin_shutdown();

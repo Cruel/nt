@@ -1955,7 +1955,29 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
         append_unique(StructuredAssetRequestDescriptor{
             .request = video_request,
             .cache_key = make_texture_cache_key(video_request, generation)});
-        if (prepared->cinematic_audio) {
+        if (play_video->audio_source == core::compiled::CinematicAudioSource::External) {
+            if (!play_video->audio_asset) {
+                return core::Result<void, core::Diagnostics>::failure(
+                    {group_diagnostic("presentation.cinematic_audio_failed",
+                                      "External cinematic audio requires an Audio Asset.")});
+            }
+            const auto* resolved_audio = m_impl->package->project().resolve_audio_asset(
+                *play_video->audio_asset, core::compiled::AudioPurpose::Voice,
+                m_impl->active_locale, m_impl->voice_locale);
+            if (!resolved_audio || resolved_audio->kind != core::compiled::AssetKind::Audio) {
+                return core::Result<void, core::Diagnostics>::failure(
+                    {group_diagnostic("presentation.cinematic_audio_failed",
+                                      "External cinematic Audio Asset '" +
+                                          play_video->audio_asset->text() + "' is unavailable.")});
+            }
+            const AudioAssetRequest audio_request{.path =
+                                                      logical_project_path(resolved_audio->path),
+                                                  .mode = AudioLoadMode::Stream,
+                                                  .kind = AudioClipKind::Music};
+            append_unique(StructuredAssetRequestDescriptor{
+                .request = audio_request,
+                .cache_key = make_audio_cache_key(audio_request, generation)});
+        } else if (prepared->cinematic_audio) {
             const AudioAssetRequest audio_request{
                 .path = logical_project_path(prepared->cinematic_audio->path),
                 .mode = AudioLoadMode::Stream,

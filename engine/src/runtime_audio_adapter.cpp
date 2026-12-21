@@ -118,7 +118,8 @@ void RuntimeAudioAdapter::swap_session_state(RuntimeAudioAdapter& other) noexcep
     swap(m_terminated, other.m_terminated);
     swap(m_mix_settings, other.m_mix_settings);
     swap(m_gameplay_paused, other.m_gameplay_paused);
-    swap(m_cinematic_pause_holds, other.m_cinematic_pause_holds);
+    swap(m_cinematic_mix_holds, other.m_cinematic_mix_holds);
+    swap(m_cinematic_duck_blend, other.m_cinematic_duck_blend);
     swap(m_controller_paused, other.m_controller_paused);
     swap(m_locale_transition_generation, other.m_locale_transition_generation);
     // Identity counters are never rolled back; a candidate must not replace a
@@ -195,28 +196,90 @@ void RuntimeAudioAdapter::set_gameplay_paused(bool paused) noexcept
     refresh_mix_and_pause();
 }
 
-void RuntimeAudioAdapter::add_cinematic_music_ambience_pause(
-    core::PresentationOperationId operation)
+void RuntimeAudioAdapter::set_cinematic_audio_mix(core::PresentationOperationId operation,
+                                                  core::compiled::CinematicBackgroundAudioMix mix)
 {
-    if (std::ranges::find(m_cinematic_pause_holds, operation) != m_cinematic_pause_holds.end())
+    auto found = std::ranges::find_if(
+        m_cinematic_mix_holds, [&](const auto& hold) { return hold.operation == operation; });
+    if (mix == core::compiled::CinematicBackgroundAudioMix::Continue) {
+        if (found != m_cinematic_mix_holds.end()) {
+            m_cinematic_mix_holds.erase(found);
+            refresh_mix_and_pause();
+        }
         return;
-    m_cinematic_pause_holds.push_back(operation);
+    }
+    if (found != m_cinematic_mix_holds.end()) {
+        if (found->mix == mix)
+            return;
+        found->mix = mix;
+    } else {
+        m_cinematic_mix_holds.push_back({operation, mix});
+    }
     refresh_mix_and_pause();
 }
 
-void RuntimeAudioAdapter::remove_cinematic_music_ambience_pause(
+void RuntimeAudioAdapter::remove_cinematic_audio_mix(
     core::PresentationOperationId operation) noexcept
 {
-    const auto erased = std::erase(m_cinematic_pause_holds, operation);
+    const auto erased = std::erase_if(
+        m_cinematic_mix_holds, [&](const auto& hold) { return hold.operation == operation; });
     if (erased > 0)
         refresh_mix_and_pause();
 }
 
-void RuntimeAudioAdapter::clear_cinematic_music_ambience_pauses() noexcept
+void RuntimeAudioAdapter::clear_cinematic_audio_mixes() noexcept
 {
-    if (m_cinematic_pause_holds.empty())
+    if (m_cinematic_mix_holds.empty() && m_cinematic_duck_blend == 0.0)
         return;
-    m_cinematic_pause_holds.clear();
+    m_cinematic_mix_holds.clear();
+    m_cinematic_duck_blend = 0.0;
+    refresh_mix_and_pause();
+}
+
+bool RuntimeAudioAdapter::cinematic_music_ambience_paused() const noexcept
+{
+    return std::ranges::any_of(m_cinematic_mix_holds, [](const auto& hold) {
+        return hold.mix == core::compiled::CinematicBackgroundAudioMix::Pause;
+    });
+}
+
+bool RuntimeAudioAdapter::cinematic_music_ambience_ducked() const noexcept
+{
+    return !cinematic_music_ambience_paused() &&
+           std::ranges::any_of(m_cinematic_mix_holds, [](const auto& hold) {
+               return hold.mix == core::compiled::CinematicBackgroundAudioMix::Duck;
+           });
+}
+
+float RuntimeAudioAdapter::cinematic_duck_gain(core::compiled::AudioPurpose purpose) const noexcept
+{
+    if (m_cinematic_duck_blend <= 0.0)
+        return 1.0F;
+    const auto blend = static_cast<float>(std::clamp(m_cinematic_duck_blend, 0.0, 1.0));
+    if (purpose == core::compiled::AudioPurpose::Music)
+        return std::lerp(1.0F, kCinematicDuckMusicGain, blend);
+    if (purpose == core::compiled::AudioPurpose::Ambience)
+        return std::lerp(1.0F, kCinematicDuckAmbienceGain, blend);
+    return 1.0F;
+}
+
+void RuntimeAudioAdapter::advance_cinematic_ducking(double dt_ms) noexcept
+{
+    if (!std::isfinite(dt_ms) || dt_ms <= 0.0)
+        return;
+    const bool wants_duck = std::ranges::any_of(m_cinematic_mix_holds, [](const auto& hold) {
+        return hold.mix == core::compiled::CinematicBackgroundAudioMix::Duck;
+    });
+    const double target = wants_duck ? 1.0 : 0.0;
+    if (m_cinematic_duck_blend == target)
+        return;
+    if (target > m_cinematic_duck_blend) {
+        m_cinematic_duck_blend =
+            std::min(1.0, m_cinematic_duck_blend + dt_ms / kCinematicDuckAttackMs);
+    } else {
+        m_cinematic_duck_blend =
+            std::max(0.0, m_cinematic_duck_blend - dt_ms / kCinematicDuckReleaseMs);
+    }
     refresh_mix_and_pause();
 }
 
@@ -243,7 +306,8 @@ float RuntimeAudioAdapter::effective_gain(core::compiled::AudioPurpose purpose,
     }
     if (mix == nullptr || mix->muted)
         return 0.0F;
-    return static_cast<float>(std::clamp(gain * mix->volume, 0.0, 1.0));
+    return static_cast<float>(
+        std::clamp(gain * mix->volume * cinematic_duck_gain(purpose), 0.0, 1.0));
 }
 
 bool RuntimeAudioAdapter::should_pause(core::compiled::AudioPausePolicy policy,
@@ -268,11 +332,12 @@ void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
             m_retained_predecessor || m_controller_paused ||
                 (m_gameplay_paused && voice.clock == core::LayoutClockDomain::Gameplay));
     }
-    const auto suppressed_by_cinematic = [this](core::compiled::AudioPurpose purpose) noexcept {
-        return !m_cinematic_pause_holds.empty() &&
-               (purpose == core::compiled::AudioPurpose::Music ||
-                purpose == core::compiled::AudioPurpose::Ambience);
-    };
+    const bool paused_by_cinematic = cinematic_music_ambience_paused();
+    const auto suppressed_by_cinematic =
+        [paused_by_cinematic](core::compiled::AudioPurpose purpose) noexcept {
+            return paused_by_cinematic && (purpose == core::compiled::AudioPurpose::Music ||
+                                           purpose == core::compiled::AudioPurpose::Ambience);
+        };
     for (const auto& active : m_active) {
         m_audio.set_track_volume(active.track, active.locale_suspended
                                                    ? 0.0F
@@ -1678,7 +1743,8 @@ void RuntimeAudioAdapter::reset(
 {
     m_speech_resets = {};
     m_speech_resets.reset_all = true;
-    m_cinematic_pause_holds.clear();
+    m_cinematic_mix_holds.clear();
+    m_cinematic_duck_blend = 0.0;
     discard_prepared_desired();
     if (owns_shared_bus_state() && m_has_filter_state) {
         for (const auto bus :

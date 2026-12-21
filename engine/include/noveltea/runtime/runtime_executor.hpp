@@ -130,7 +130,13 @@ struct PendingPlayVideoOperation {
     core::PresentationOwner owner;
     core::AssetId video;
     std::chrono::milliseconds duration{0};
-    bool pause_existing_audio = true;
+    core::compiled::CinematicAudioSource audio_source =
+        core::compiled::CinematicAudioSource::Embedded;
+    std::optional<core::AssetId> audio_asset = std::nullopt;
+    double volume = 1.0;
+    bool muted = false;
+    core::compiled::CinematicBackgroundAudioMix background_audio_mix =
+        core::compiled::CinematicBackgroundAudioMix::Pause;
     std::optional<core::PresentationFlowCompletion> completion = std::nullopt;
     std::optional<core::ScriptInvocationHandle> script = std::nullopt;
     bool skippable = false;

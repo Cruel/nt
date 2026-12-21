@@ -75,13 +75,21 @@ public:
     [[nodiscard]] core::Diagnostics take_async_diagnostics();
     void set_mix_settings(core::compiled::AudioMixSettings settings) noexcept;
     void set_gameplay_paused(bool paused) noexcept;
-    void add_cinematic_music_ambience_pause(core::PresentationOperationId operation);
-    void remove_cinematic_music_ambience_pause(core::PresentationOperationId operation) noexcept;
-    void clear_cinematic_music_ambience_pauses() noexcept;
-    [[nodiscard]] bool cinematic_music_ambience_paused() const noexcept
-    {
-        return !m_cinematic_pause_holds.empty();
-    }
+    // Cinematic background audio mix holds compose across concurrent cinematics
+    // with precedence Pause > Duck > Continue.
+    static constexpr float kCinematicDuckMusicGain = 0.25F;
+    static constexpr float kCinematicDuckAmbienceGain = 0.35F;
+    static constexpr double kCinematicDuckAttackMs = 80.0;
+    static constexpr double kCinematicDuckReleaseMs = 350.0;
+
+    void set_cinematic_audio_mix(core::PresentationOperationId operation,
+                                 core::compiled::CinematicBackgroundAudioMix mix);
+    void remove_cinematic_audio_mix(core::PresentationOperationId operation) noexcept;
+    void clear_cinematic_audio_mixes() noexcept;
+    void advance_cinematic_ducking(double dt_ms) noexcept;
+    [[nodiscard]] bool cinematic_music_ambience_paused() const noexcept;
+    [[nodiscard]] bool cinematic_music_ambience_ducked() const noexcept;
+    [[nodiscard]] float cinematic_duck_gain(core::compiled::AudioPurpose purpose) const noexcept;
     // Owner-thread aggregation once per presentation frame.
     [[nodiscard]] core::SpeechSignalFrame take_speech_frame();
     // A detached preview pause freezes even unscaled Controller voices.
@@ -240,9 +248,15 @@ private:
     std::vector<RuntimeAudioPreparationFailure> m_preparation_failures;
     core::Diagnostics m_async_diagnostics;
     std::vector<core::AcknowledgeAudioTerminationInput> m_terminated;
+    struct CinematicAudioMixHold {
+        core::PresentationOperationId operation;
+        core::compiled::CinematicBackgroundAudioMix mix =
+            core::compiled::CinematicBackgroundAudioMix::Pause;
+    };
     core::compiled::AudioMixSettings m_mix_settings;
     bool m_gameplay_paused = false;
-    std::vector<core::PresentationOperationId> m_cinematic_pause_holds;
+    std::vector<CinematicAudioMixHold> m_cinematic_mix_holds;
+    double m_cinematic_duck_blend = 0.0;
     core::SpeechSignalFrame m_speech_resets;
     std::uint64_t m_locale_transition_generation = 0;
     std::uint64_t m_next_desired_track = 1;

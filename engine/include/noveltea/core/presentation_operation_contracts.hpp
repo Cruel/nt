@@ -297,7 +297,12 @@ struct PlayVideoOperation {
     FinitePresentationOperationCommon common;
     PresentationOwner owner;
     AssetId video;
-    bool pause_existing_audio = true;
+    compiled::CinematicAudioSource audio_source = compiled::CinematicAudioSource::Embedded;
+    std::optional<AssetId> audio_asset = std::nullopt;
+    double volume = 1.0;
+    bool muted = false;
+    compiled::CinematicBackgroundAudioMix background_audio_mix =
+        compiled::CinematicBackgroundAudioMix::Pause;
     std::optional<PresentationFlowCompletion> completion;
     bool operator==(const PlayVideoOperation&) const = default;
 };
@@ -404,7 +409,12 @@ struct CinematicVideoFiniteEffect {
     PresentationOperationId id;
     PresentationOwner owner;
     AssetId video;
-    bool pause_existing_audio = true;
+    compiled::CinematicAudioSource audio_source = compiled::CinematicAudioSource::Embedded;
+    std::optional<AssetId> audio_asset = std::nullopt;
+    double volume = 1.0;
+    bool muted = false;
+    compiled::CinematicBackgroundAudioMix background_audio_mix =
+        compiled::CinematicBackgroundAudioMix::Pause;
     bool operator==(const CinematicVideoFiniteEffect&) const = default;
 };
 

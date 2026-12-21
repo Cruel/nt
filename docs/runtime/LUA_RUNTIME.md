@@ -413,11 +413,13 @@ The current capability surface includes:
   failure cancels the invocation with a typed diagnostic.
 - `noveltea.presentation.play_video(asset, options)` and `play_video_and_wait(asset, options)` play
   a synchronized fullscreen Fit cinematic Video Asset once, defaulting to blocking completion
-  (`wait=true`), initiating Scene Invocation ownership (`owner='scene'`), and pausing prior Music
-  and Ambience (`pause_existing_audio=true`). Returns `(ok, err, outcome)` with
-  `outcome='completed'|'failed'|'started'`; playback failure surfaces a warning diagnostic and
-  resolves the Lua caller safely without faulting the session. See
-  `docs/runtime/CINEMATIC_PLAYBACK.md`.
+  (`wait=true`), initiating Scene Invocation ownership (`owner='scene'`), embedded audio
+  (`audio_source='embedded'`, or `'external'` with `audio_asset`), `volume=1.0`, `muted=false`,
+  and pausing prior Music and Ambience (`background_audio_mix='pause'|'duck'|'continue'`).
+  Returns `(ok, err, outcome)` with `outcome='completed'|'failed'|'started'`; playback failure
+  surfaces a warning diagnostic and resolves the Lua caller safely without faulting the session.
+  Runtime volume and mute updates use `noveltea.presentation.set_video_volume(volume, video?)` and
+  `noveltea.presentation.set_video_muted(muted, video?)`. See `docs/runtime/CINEMATIC_PLAYBACK.md`.
 - `noveltea.presentation.set_material_selection`, `clear_material_selection`, and
   `material_selection` for temporary runtime Interactable Material-selection overrides. Selection
   targets are `{kind='interactable-definition', id='...'}` or `{kind='interactable', id='...'}`;

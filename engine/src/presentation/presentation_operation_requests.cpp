@@ -88,9 +88,10 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
             else if constexpr (std::is_same_v<T, LayoutFinitePresentationOperation>)
                 return {value.common, LayoutFiniteEffect{value.target}};
             else if constexpr (std::is_same_v<T, PlayVideoOperation>)
-                return {value.common,
-                        CinematicVideoFiniteEffect{value.common.id, value.owner, value.video,
-                                                   value.pause_existing_audio}};
+                return {value.common, CinematicVideoFiniteEffect{
+                                          value.common.id, value.owner, value.video,
+                                          value.audio_source, value.audio_asset, value.volume,
+                                          value.muted, value.background_audio_mix}};
             else
                 return {value.common, MaterialParameterFiniteEffect{
                                           value.target, value.source_value, value.target_value}};

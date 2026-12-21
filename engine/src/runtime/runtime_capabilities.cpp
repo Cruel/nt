@@ -1208,6 +1208,16 @@ RuntimeCapabilitySet::request_play_video(PlayVideoRequest request) const
         });
 }
 
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::request_cinematic_control(CinematicControlCommand command) const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "cinematic video control"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->request_cinematic_control(std::move(command));
+        });
+}
+
 core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>
 RuntimeCapabilitySet::take_last_play_video_outcome() const
 {

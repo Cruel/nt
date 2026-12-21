@@ -4167,15 +4167,152 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!owner)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view, with_presentation_command(
-                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
-                                      owner.value_if()->scope, std::move(owner.value_if()->room),
-                                      [&](const runtime::RuntimeCapabilitySet& caps,
-                                          core::PresentationOwner resolved_owner) {
-                                          return caps.request_play_video(runtime::PlayVideoRequest{
-                                              std::move(*video.value_if()),
-                                              std::move(resolved_owner), await_completion, true});
-                                      }));
+            auto audio_source = core::compiled::CinematicAudioSource::Embedded;
+            std::optional<core::AssetId> audio_asset;
+            double volume = 1.0;
+            bool muted = false;
+            auto background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause;
+            if (options) {
+                if (const sol::object raw_source = (*options)["audio_source"];
+                    !filter_nil(raw_source)) {
+                    if (!raw_source.is<std::string>())
+                        return mutation(
+                            view, core::Result<void, core::Diagnostics>::failure(
+                                      invalid("runtime.invalid_play_video_options",
+                                              "audio_source must be 'embedded' or 'external'")));
+                    const auto source_name = raw_source.as<std::string>();
+                    if (source_name == "embedded")
+                        audio_source = core::compiled::CinematicAudioSource::Embedded;
+                    else if (source_name == "external")
+                        audio_source = core::compiled::CinematicAudioSource::External;
+                    else
+                        return mutation(
+                            view, core::Result<void, core::Diagnostics>::failure(
+                                      invalid("runtime.invalid_play_video_options",
+                                              "audio_source must be 'embedded' or 'external'")));
+                }
+                if (const sol::object raw_audio_asset = (*options)["audio_asset"];
+                    !filter_nil(raw_audio_asset)) {
+                    if (!raw_audio_asset.is<std::string>())
+                        return mutation(
+                            view, core::Result<void, core::Diagnostics>::failure(
+                                      invalid("runtime.invalid_play_video_options",
+                                              "audio_asset must be an Audio Asset ID string")));
+                    auto parsed_audio = parse_id<core::AssetId>(raw_audio_asset.as<std::string>());
+                    if (!parsed_audio)
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  parsed_audio.error()));
+                    audio_asset = std::move(*parsed_audio.value_if());
+                }
+                if (const sol::object raw_volume = (*options)["volume"]; !filter_nil(raw_volume)) {
+                    if (!raw_volume.is<double>() && !raw_volume.is<std::int64_t>())
+                        return mutation(view,
+                                        core::Result<void, core::Diagnostics>::failure(
+                                            invalid("runtime.invalid_cinematic_volume",
+                                                    "volume must be a number between 0 and 1")));
+                    volume = raw_volume.as<double>();
+                    if (!std::isfinite(volume) || volume < 0.0 || volume > 1.0)
+                        return mutation(view,
+                                        core::Result<void, core::Diagnostics>::failure(
+                                            invalid("runtime.invalid_cinematic_volume",
+                                                    "volume must be a number between 0 and 1")));
+                }
+                if (const sol::object raw_muted = (*options)["muted"]; !filter_nil(raw_muted)) {
+                    if (!raw_muted.is<bool>())
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  invalid("runtime.invalid_play_video_options",
+                                                          "muted must be a boolean")));
+                    muted = raw_muted.as<bool>();
+                }
+                if (const sol::object raw_mix = (*options)["background_audio_mix"];
+                    !filter_nil(raw_mix)) {
+                    if (!raw_mix.is<std::string>())
+                        return mutation(
+                            view, core::Result<void, core::Diagnostics>::failure(
+                                      invalid("runtime.invalid_play_video_options",
+                                              "background_audio_mix must be 'pause', 'duck', or "
+                                              "'continue'")));
+                    const auto mix_name = raw_mix.as<std::string>();
+                    if (mix_name == "pause")
+                        background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause;
+                    else if (mix_name == "duck")
+                        background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Duck;
+                    else if (mix_name == "continue")
+                        background_audio_mix =
+                            core::compiled::CinematicBackgroundAudioMix::Continue;
+                    else
+                        return mutation(
+                            view, core::Result<void, core::Diagnostics>::failure(
+                                      invalid("runtime.invalid_play_video_options",
+                                              "background_audio_mix must be 'pause', 'duck', or "
+                                              "'continue'")));
+                }
+            }
+            return mutation(view,
+                            with_presentation_command(
+                                binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                owner.value_if()->scope, std::move(owner.value_if()->room),
+                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                    core::PresentationOwner resolved_owner) {
+                                    return caps.request_play_video(runtime::PlayVideoRequest{
+                                        std::move(*video.value_if()), std::move(resolved_owner),
+                                        await_completion, audio_source, std::move(audio_asset),
+                                        volume, muted, background_audio_mix});
+                                }));
+        });
+    presentation.set_function(
+        "set_video_volume",
+        [binding](double volume, sol::object raw_video, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            if (!std::isfinite(volume) || volume < 0.0 || volume > 1.0)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                          invalid("runtime.invalid_cinematic_volume",
+                                                  "volume must be a number between 0 and 1")));
+            std::optional<core::AssetId> video;
+            if (!filter_nil(raw_video)) {
+                if (!raw_video.is<std::string>())
+                    return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                              invalid("runtime.invalid_video_asset",
+                                                      "video must be a Video Asset ID string")));
+                auto parsed = parse_id<core::AssetId>(raw_video.as<std::string>());
+                if (!parsed)
+                    return mutation(view,
+                                    core::Result<void, core::Diagnostics>::failure(parsed.error()));
+                video = std::move(*parsed.value_if());
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.request_cinematic_control(runtime::CinematicControlCommand{
+                        .kind = runtime::CinematicControlKind::SetVolume,
+                        .video = std::move(video),
+                        .volume = static_cast<float>(volume),
+                    });
+                }));
+        });
+    presentation.set_function(
+        "set_video_muted",
+        [binding](bool muted, sol::object raw_video, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            std::optional<core::AssetId> video;
+            if (!filter_nil(raw_video)) {
+                if (!raw_video.is<std::string>())
+                    return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                              invalid("runtime.invalid_video_asset",
+                                                      "video must be a Video Asset ID string")));
+                auto parsed = parse_id<core::AssetId>(raw_video.as<std::string>());
+                if (!parsed)
+                    return mutation(view,
+                                    core::Result<void, core::Diagnostics>::failure(parsed.error()));
+                video = std::move(*parsed.value_if());
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.request_cinematic_control(runtime::CinematicControlCommand{
+                        .kind = runtime::CinematicControlKind::SetMuted,
+                        .video = std::move(video),
+                        .muted = muted,
+                    });
+                }));
         });
     presentation.set_function(
         "_last_video_outcome",

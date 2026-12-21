@@ -5906,6 +5906,34 @@ private:
                                 error("compiled_project.invalid_video_asset",
                                       "Play Video requires a Video Asset.",
                                       instruction_path + "/video");
+                            if (!std::isfinite(instruction.volume) || instruction.volume < 0.0 ||
+                                instruction.volume > 1.0)
+                                error("compiled_project.invalid_cinematic_volume",
+                                      "Cinematic volume must be between zero and one.",
+                                      instruction_path + "/volume");
+                            if (instruction.audio_source == CinematicAudioSource::External) {
+                                if (!instruction.audio_asset) {
+                                    error("compiled_project.missing_cinematic_audio_asset",
+                                          "External cinematic audio requires an Audio Asset.",
+                                          instruction_path + "/audioAsset");
+                                } else {
+                                    const auto* audio = asset(*instruction.audio_asset);
+                                    if (!audio)
+                                        error("compiled_project.unresolved_asset",
+                                              "External cinematic audio references a missing "
+                                              "Asset.",
+                                              instruction_path + "/audioAsset");
+                                    else if (audio->kind != AssetKind::Audio)
+                                        error("compiled_project.invalid_audio_asset",
+                                              "External cinematic audio requires an Audio Asset.",
+                                              instruction_path + "/audioAsset");
+                                }
+                            } else if (instruction.audio_asset) {
+                                error("compiled_project.unexpected_cinematic_audio_asset",
+                                      "Embedded cinematic audio cannot configure an external "
+                                      "Audio Asset.",
+                                      instruction_path + "/audioAsset");
+                            }
                         } else if constexpr (std::is_same_v<T, SetStageLightInstruction>) {
                             if (!m_input.spatial ||
                                 !valid_stage_node_address(instruction.target.address) ||

@@ -1063,6 +1063,10 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
                                                         {"video", jsoncons::json::object(
                                                                       {{"kind", "asset"},
                                                                        {"id", "video-source"}})},
+                                                        {"audioSource", "embedded"},
+                                                        {"volume", 1.0},
+                                                        {"muted", false},
+                                                        {"backgroundAudioMix", "pause"},
                                                         {"waitForCompletion", true}})}})})}})}})});
         document["flowPrediction"] = nullptr;
 
@@ -1142,6 +1146,129 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
         CHECK_FALSE(assembled.value().prepared_media().videos.front().cinematic_audio);
         document["stages"][0]["nodes"][1]["visual"]["endMs"] = 0;
         CHECK_FALSE(decode_compiled_project(document, "invalid-trim.json"));
+    }
+
+    SECTION("external-audio cinematic play-video shares one picture across localized dubs and "
+            "rejects embedded cinematicAudio")
+    {
+        auto document = read_json("minimal");
+        auto pt_br_locale = document["localization"]["locales"][0];
+        pt_br_locale["locale"] = "pt-BR";
+        pt_br_locale["displayName"] = "Português (Brasil)";
+        pt_br_locale["nativeName"] = "Português (Brasil)";
+        pt_br_locale["parentLocale"] = "en";
+        document["localization"]["locales"].push_back(std::move(pt_br_locale));
+        auto pt_br_catalog = document["localization"]["catalogs"][0];
+        pt_br_catalog["locale"] = "pt-BR";
+        document["localization"]["catalogs"].push_back(std::move(pt_br_catalog));
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "video-source"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/source.mov"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["assets"].push_back(jsoncons::json::object(
+            {{"id", "dub-audio"},
+             {"kind", "audio"},
+             {"path", "assets/audio/dub-en.flac"},
+             {"aliases", jsoncons::json::array()},
+             {"localized",
+              jsoncons::json::array(
+                  {jsoncons::json::object({{"locale", "en"}, {"state", "source"}}),
+                   jsoncons::json::object(
+                       {{"locale", "pt-BR"},
+                        {"state", "variant"},
+                        {"asset", jsoncons::json::object(
+                                      {{"kind", "asset"}, {"id", "dub-audio-pt-br"}})}})})}}));
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "dub-audio-pt-br"},
+                                    {"kind", "audio"},
+                                    {"path", "assets/audio/dub-pt-br.flac"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["definitions"]["scenes"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "opening"},
+             {"displayName",
+              jsoncons::json::object(
+                  {{"markup", "plain"},
+                   {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Opening"}})}})},
+             {"stage",
+              jsoncons::json::object({{"kind", "blank"},
+                                      {"background", jsoncons::json::object({{"asset", nullptr},
+                                                                             {"material", nullptr},
+                                                                             {"color", nullptr},
+                                                                             {"fit", "cover"}})},
+                                      {"layout", nullptr}})},
+             {"inputs", jsoncons::json::array()},
+             {"outcomes", jsoncons::json::array()},
+             {"terminal", jsoncons::json::object({{"kind", "complete-game"}})},
+             {"program",
+              jsoncons::json::object(
+                  {{"events",
+                    jsoncons::json::array({jsoncons::json::object(
+                        {{"id", "play-intro"},
+                         {"timeline",
+                          jsoncons::json::object(
+                              {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+                         {"completionDependencies", jsoncons::json::array()},
+                         {"instruction",
+                          jsoncons::json::object(
+                              {{"id", "play-intro"},
+                               {"kind", "play-video"},
+                               {"owner", "invocation"},
+                               {"video", jsoncons::json::object(
+                                             {{"kind", "asset"}, {"id", "video-source"}})},
+                               {"audioSource", "external"},
+                               {"audioAsset",
+                                jsoncons::json::object({{"kind", "asset"}, {"id", "dub-audio"}})},
+                               {"volume", 0.75},
+                               {"muted", false},
+                               {"backgroundAudioMix", "duck"},
+                               {"waitForCompletion", true}})}})})}})}})});
+        document["flowPrediction"] = nullptr;
+
+        auto project = decode_compiled_project(document, "external-cinematic-dub.json");
+        REQUIRE(project.has_value());
+
+        // Unexpected embedded cinematicAudio is rejected when only external audio is used.
+        auto with_embedded = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(valid_audio)), "prepared-media.json");
+        REQUIRE(with_embedded.has_value());
+        auto bad_manifest_json = package_manifest_for(project.value(), false);
+        bad_manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        bad_manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", audio_path}, {"size", 20}}));
+        auto bad_manifest = decode_runtime_package_manifest(bad_manifest_json);
+        REQUIRE(bad_manifest.has_value());
+        auto bad_assembled =
+            assemble_compiled_package(project.value(), bad_manifest.value(), std::nullopt,
+                                      inventory_for(bad_manifest.value()), with_embedded.value());
+        REQUIRE_FALSE(bad_assembled.has_value());
+        CHECK(has_code(bad_assembled.error(), "runtime_package.unexpected_cinematic_audio"));
+
+        // Picture-only prepared media + both localized Audio Assets pass cleanly.
+        auto picture_only = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(std::nullopt)), "prepared-media.json");
+        REQUIRE(picture_only.has_value());
+        auto ok_manifest_json = package_manifest_for(project.value(), false);
+        ok_manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        auto ok_manifest = decode_runtime_package_manifest(ok_manifest_json);
+        REQUIRE(ok_manifest.has_value());
+        auto ok_assembled =
+            assemble_compiled_package(project.value(), ok_manifest.value(), std::nullopt,
+                                      inventory_for(ok_manifest.value()), picture_only.value());
+        REQUIRE(ok_assembled.has_value());
+        REQUIRE(ok_assembled.value().prepared_media().videos.size() == 1);
+        CHECK_FALSE(ok_assembled.value().prepared_media().videos[0].cinematic_audio.has_value());
+        const auto dub_id = AssetId::create("dub-audio").value();
+        const auto* en_dub = ok_assembled.value().project().resolve_audio_asset(
+            dub_id, compiled::AudioPurpose::Voice, "en");
+        const auto* pt_dub = ok_assembled.value().project().resolve_audio_asset(
+            dub_id, compiled::AudioPurpose::Voice, "pt-BR");
+        REQUIRE(en_dub != nullptr);
+        REQUIRE(pt_dub != nullptr);
+        CHECK(en_dub->path == "assets/audio/dub-en.flac");
+        CHECK(pt_dub->path == "assets/audio/dub-pt-br.flac");
     }
 
     SECTION("Lua-referenced cinematic video asset flag requires prepared media and allows audio")

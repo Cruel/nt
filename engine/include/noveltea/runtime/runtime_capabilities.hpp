@@ -473,6 +473,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_play_video(PlayVideoRequest request) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_cinematic_control(CinematicControlCommand command) const;
     [[nodiscard]] core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>
     take_last_play_video_outcome() const;
     [[nodiscard]] core::Result<void, core::Diagnostics>

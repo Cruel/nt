@@ -39,6 +39,7 @@ public:
     struct PackageContext {
         const core::LoadedCompiledPackage* package = nullptr;
         std::string_view locale;
+        std::optional<std::string_view> voice_locale = std::nullopt;
     };
     using PackageLookup = std::function<PackageContext()>;
 
@@ -70,10 +71,18 @@ public:
     [[nodiscard]] std::vector<core::BackendOperationAcknowledgement> take_acknowledgements();
 
     // Direct transport controls for synchronized playback verification and
-    // future Scene/Lua cinematic handle commands (#888/#890).
+    // Scene/Lua cinematic runtime commands (#888/#890).
+    void set_volume(core::PresentationOperationId operation, float volume);
     void set_muted(core::PresentationOperationId operation, bool muted);
+    void set_active_volume(float volume, std::optional<core::AssetId> video = std::nullopt);
+    void set_active_muted(bool muted, std::optional<core::AssetId> video = std::nullopt);
     bool set_speed(core::PresentationOperationId operation, double speed);
     void seek(core::PresentationOperationId operation, double target_ms);
+    [[nodiscard]] std::optional<float>
+    volume(core::PresentationOperationId operation) const noexcept;
+    [[nodiscard]] std::optional<bool> muted(core::PresentationOperationId operation) const noexcept;
+    [[nodiscard]] std::optional<core::AssetId>
+    resolved_audio_asset(core::PresentationOperationId operation) const noexcept;
     [[nodiscard]] std::optional<double>
     position_ms(core::PresentationOperationId operation) const noexcept;
     [[nodiscard]] std::optional<core::CinematicMasterClock>
@@ -86,7 +95,9 @@ private:
         core::PresentationOwner owner;
         core::AssetId logical_video;
         core::AssetId resolved_video;
-        bool pause_existing_audio = true;
+        std::optional<core::AssetId> resolved_audio_asset;
+        core::compiled::CinematicBackgroundAudioMix background_audio_mix =
+            core::compiled::CinematicBackgroundAudioMix::Pause;
         core::CinematicPlaybackController controller;
         std::shared_ptr<WorldVideoStream> stream;
         std::optional<assets::AssetLease<assets::TextureAsset>> current_texture;
@@ -96,6 +107,8 @@ private:
         std::optional<AudioTrackId> audio_track;
         std::optional<AudioVoiceHandle> audio_voice;
         std::uint64_t pending_seek_generation = 0;
+        float volume = 1.0F;
+        float applied_audio_volume = 1.0F;
         bool audio_paused = false;
         bool audio_muted = false;
         bool audio_stopped = false;

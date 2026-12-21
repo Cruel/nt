@@ -2157,10 +2157,49 @@ describe('compiled project wire', () => {
         kind: 'play-video',
         owner: 'invocation',
         video: { kind: 'asset', id: 'intro-video' },
+        audioSource: 'embedded',
+        volume: 1,
+        muted: false,
+        backgroundAudioMix: 'pause',
         waitForCompletion: true,
       },
     });
     expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+
+    const invalidExternal = structuredClone(fixture);
+    invalidExternal.definitions.scenes[0].program.events[0].instruction = {
+      id: 'play-intro',
+      kind: 'play-video',
+      owner: 'invocation',
+      video: { kind: 'asset', id: 'intro-video' },
+      audioSource: 'external',
+      volume: 0.8,
+      muted: false,
+      backgroundAudioMix: 'duck',
+      waitForCompletion: true,
+    };
+    expect(compiledProjectWireSchema.safeParse(invalidExternal).success).toBe(false);
+
+    const validExternal = structuredClone(fixture);
+    validExternal.resources.assets.push({
+      id: 'intro-dub',
+      kind: 'audio',
+      aliases: [],
+      path: 'assets/audio/intro-dub.flac',
+    });
+    validExternal.definitions.scenes[0].program.events[0].instruction = {
+      id: 'play-intro',
+      kind: 'play-video',
+      owner: 'invocation',
+      video: { kind: 'asset', id: 'intro-video' },
+      audioSource: 'external',
+      audioAsset: { kind: 'asset', id: 'intro-dub' },
+      volume: 0.8,
+      muted: false,
+      backgroundAudioMix: 'duck',
+      waitForCompletion: true,
+    };
+    expect(compiledProjectWireSchema.safeParse(validExternal).success).toBe(true);
 
     const videoHash = 'a'.repeat(64);
     const audioHash = 'b'.repeat(64);

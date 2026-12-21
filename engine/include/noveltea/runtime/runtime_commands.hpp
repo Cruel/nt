@@ -173,7 +173,26 @@ struct PlayVideoRequest {
     core::AssetId video;
     core::PresentationOwner owner;
     bool await_completion = true;
-    bool pause_existing_audio = true;
+    core::compiled::CinematicAudioSource audio_source =
+        core::compiled::CinematicAudioSource::Embedded;
+    std::optional<core::AssetId> audio_asset = std::nullopt;
+    double volume = 1.0;
+    bool muted = false;
+    core::compiled::CinematicBackgroundAudioMix background_audio_mix =
+        core::compiled::CinematicBackgroundAudioMix::Pause;
+};
+
+enum class CinematicControlKind : std::uint8_t {
+    SetVolume,
+    SetMuted,
+};
+
+struct CinematicControlCommand {
+    CinematicControlKind kind = CinematicControlKind::SetVolume;
+    std::optional<core::AssetId> video = std::nullopt;
+    float volume = 1.0F;
+    bool muted = false;
+    bool operator==(const CinematicControlCommand&) const = default;
 };
 
 struct UpsertMotionSelectionCommand {

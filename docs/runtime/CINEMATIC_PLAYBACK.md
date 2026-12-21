@@ -16,13 +16,18 @@ verified picture encode for the same Video Asset source.
   (`assets/.prepared-media/<sha256>/audio.flac`) and records optional
   `cinematicAudio: { contentHash, path, durationMs }` on the `videos[]` entry in
   `assets/.prepared-media/manifest.json`.
-- **Silent-use exclusion:** Video Assets referenced only by silent Stage visuals or Animation
-  motions never extract or ship `cinematicAudio`. Package assembly rejects `cinematicAudio` on
-  silent-only Video Assets with `runtime_package.unexpected_cinematic_audio`.
+- **Silent-use exclusion:** Video Assets referenced only by silent Stage visuals, Animation
+  motions, or external-audio-only `play-video` instructions never extract or ship `cinematicAudio`.
+  Package assembly rejects `cinematicAudio` on those Video Assets with
+  `runtime_package.unexpected_cinematic_audio`.
 - **Silent cinematic sources:** A cinematic Video Asset whose source has no audio track prepares its
   video-only picture with `cinematicAudio` omitted and plays cleanly on the gameplay clock.
 - **Localization:** Localized Video Asset variants resolve both their localized picture entry and
-  their localized `cinematicAudio` entry per supported locale.
+  their localized `cinematicAudio` entry per supported locale. When a cinematic selects
+  `audioSource: "external"` with an `audioAsset`, the Audio Asset resolves independently through
+  `CompiledProject::resolve_audio_asset` (`voice_locale` → `text_locale` → `parent_locale` →
+  `source_locale`), so audio-only dub changes reuse the exact same prepared `opaque.webm` picture
+  with zero video re-encodes.
 
 ## A/V Synchronization Contract (`CinematicPlaybackController`)
 
@@ -76,16 +81,33 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
 
 ## Authoring, Runtime, and Checkpoint Behavior
 
-- **Scene Event (`play-video`):** Defaults to `owner: "invocation"`, `waitForCompletion: true`, play
-  once, fullscreen `Fit` over the Stage (black letterbox bars, below Shell/Pause UI), and pausing
-  existing Music and Ambience tracks for the duration of playback.
+- **Scene Event (`play-video`):** Defaults to `owner: "invocation"`, `waitForCompletion: true`,
+  `audioSource: "embedded"`, `audioAsset: null`, `volume: 1`, `muted: false`, and
+  `backgroundAudioMix: "pause"`. Plays once, fullscreen `Fit` over the Stage (black letterbox bars,
+  below Shell/Pause UI). When `audioSource: "external"`, `audioAsset` is required and must reference
+  an `audio` Asset; when `audioSource: "embedded"`, `audioAsset` must be omitted/null.
+- **Background Audio Mixing (`Pause` / `Duck` / `Continue`):**
+  - Managed per `PresentationOperationId` in `RuntimeAudioAdapter`, composing across concurrent
+    cinematics with precedence **`Pause > Duck > Continue`**.
+  - `Pause` (default) pauses existing Music and Ambience tracks for the duration of playback.
+  - `Duck` leaves Music and Ambience playing while linearly attenuating them over
+    `kCinematicDuckAttackMs` (`80 ms`) to `kCinematicDuckMusicGain` (`0.25`) and
+    `kCinematicDuckAmbienceGain` (`0.35`), releasing linearly over `kCinematicDuckReleaseMs`
+    (`350 ms`) once no `Duck` hold remains. If a `Pause` hold ends while a `Duck` hold is still
+    active, background tracks unpause directly at the ducked level without spiking to `1.0`.
+  - `Continue` leaves Music and Ambience untouched.
+  - Completion, cancellation, owner teardown, and playback failure remove only that operation's hold
+    and restore prior playback and levels; `reset()` clears all holds and snaps the duck envelope
+    immediately back to `1.0`.
 - **Lua API:** `noveltea.presentation.play_video(asset, options)` (defaults `wait = true`,
-  `owner = "scene"`) and `noveltea.presentation.play_video_and_wait(asset, options)` return
-  `(ok, err, outcome)` where `outcome` is `"completed"`, `"failed"`, or `"started"` (when
-  `wait = false`).
+  `owner = "scene"`, `audio_source = "embedded"`, `volume = 1.0`, `muted = false`,
+  `background_audio_mix = "pause"`) and `noveltea.presentation.play_video_and_wait(asset, options)`
+  return `(ok, err, outcome)` where `outcome` is `"completed"`, `"failed"`, or `"started"` (when
+  `wait = false`). Runtime adjustments use `noveltea.presentation.set_video_volume(volume, video?)`
+  and `noveltea.presentation.set_video_muted(muted, video?)`.
 - **Owner lifetime & audio restoration:** Ending the owning Scene Invocation cancels active
-  cinematic playback immediately and restores underlying Stage presentation and previously paused
-  Music and Ambience tracks. Completion and playback failure restore them identically.
+  cinematic playback immediately and restores underlying Stage presentation and prior Music and
+  Ambience playback/levels. Completion and playback failure restore them identically.
 - **Deferred Save & Checkpoints:** Blocking `PlayVideoOperation` holds
   `CheckpointClass::CausalBarrier`, deferring save requests through blocking playback until the
   next `Checkpoint Boundary`. Restoring the preceding checkpoint starts the movie again cleanly.

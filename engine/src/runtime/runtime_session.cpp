@@ -330,8 +330,10 @@ std::optional<core::PresentationOperation> materialize_operation(
                 } else if constexpr (std::is_same_v<T, PendingPlayVideoOperation>) {
                     auto video_common = common;
                     video_common.skippable = false;
-                    return core::PlayVideoOperation{video_common, value.owner, value.video,
-                                                    value.pause_existing_audio, value.completion};
+                    return core::PlayVideoOperation{
+                        video_common,      value.owner,  value.video, value.audio_source,
+                        value.audio_asset, value.volume, value.muted, value.background_audio_mix,
+                        value.completion};
                 } else {
                     auto material_common = common;
                     material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay

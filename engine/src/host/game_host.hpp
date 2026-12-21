@@ -353,6 +353,14 @@ public:
     }
     void advance_cinematic(double gameplay_dt_ms, bool gameplay_paused)
     {
+        if (m_running_game) {
+            for (const auto& control : m_running_game->session().take_cinematic_controls()) {
+                if (control.kind == runtime::CinematicControlKind::SetVolume)
+                    m_cinematic_host.set_active_volume(control.volume, control.video);
+                else if (control.kind == runtime::CinematicControlKind::SetMuted)
+                    m_cinematic_host.set_active_muted(control.muted, control.video);
+            }
+        }
         m_cinematic_host.advance(gameplay_dt_ms, gameplay_paused);
     }
     [[nodiscard]] std::optional<CinematicRenderFrame> active_cinematic_frame() const noexcept

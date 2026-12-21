@@ -191,6 +191,7 @@ public:
         return m_recorded_audio_boundaries;
     }
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
+    [[nodiscard]] std::vector<CinematicControlCommand> take_cinematic_controls();
 
 private:
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
@@ -411,6 +412,8 @@ private:
     request_motion(MotionRequest request) override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_play_video(PlayVideoRequest request) override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_cinematic_control(CinematicControlCommand command) override;
     [[nodiscard]] std::optional<PlayVideoOutcome> take_last_play_video_outcome() override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_audio(core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
@@ -452,6 +455,7 @@ private:
     MotionDurationLookup m_motion_duration_lookup;
     VideoDurationLookup m_video_duration_lookup;
     std::optional<PlayVideoOutcome> m_last_play_video_outcome;
+    std::vector<CinematicControlCommand> m_pending_cinematic_controls;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;
     PresentationRuntimePort& m_presentation;

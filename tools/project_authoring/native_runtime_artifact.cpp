@@ -674,6 +674,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         const auto& compiled = *decoded.value_if();
         // A motion may be selected dynamically even when it is not the default.
         std::set<std::string> animation_only_videos;
+        std::set<std::string> embedded_cinematic_videos;
+        std::set<std::string> external_audio_only_videos;
         std::set<std::string> cinematic_videos;
         std::set<std::string> direct_videos;
         const auto collect_direct_videos = [&](const auto& self,
@@ -709,16 +711,27 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                 if (const auto* play_video =
                         std::get_if<core::compiled::PlayVideoInstruction>(&instruction)) {
                     referenced.insert(play_video->video.text());
-                    cinematic_videos.insert(play_video->video.text());
+                    if (play_video->audio_source ==
+                        core::compiled::CinematicAudioSource::Embedded) {
+                        embedded_cinematic_videos.insert(play_video->video.text());
+                        cinematic_videos.insert(play_video->video.text());
+                        external_audio_only_videos.erase(play_video->video.text());
+                    } else if (!embedded_cinematic_videos.contains(play_video->video.text())) {
+                        external_audio_only_videos.insert(play_video->video.text());
+                    }
+                    if (play_video->audio_asset)
+                        referenced.insert(play_video->audio_asset->text());
                 }
         // Any Video Asset referenced via Lua or additionalDependencies outside
-        // Animation-only usage may be played cinematically at runtime.
+        // Animation-only or external-audio-only usage may be played with embedded
+        // cinematic audio at runtime.
         for (const auto& asset_id : referenced) {
             if (!authored_assets.contains(asset_id))
                 continue;
             const auto& asset_data = object(authored_assets.at(asset_id), "data");
             if (string(asset_data, "kind") == "video" &&
-                !animation_only_videos.contains(asset_id) && !direct_videos.contains(asset_id))
+                !animation_only_videos.contains(asset_id) && !direct_videos.contains(asset_id) &&
+                !external_audio_only_videos.contains(asset_id))
                 cinematic_videos.insert(asset_id);
         }
         // Also honor explicit Lua additionalDependencies targeting a Video Asset
