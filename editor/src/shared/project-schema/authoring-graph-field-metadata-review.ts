@@ -1844,17 +1844,22 @@ const POST_ANIMATION_PHASE1_CUTOVER_REVIEWED_FIELD_EFFECT_CODES =
   POST_MATERIAL_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.split('')
     .filter((_, index) => index !== 502 && index !== 503)
     .join('');
+// #897 removed the inline Script Module source leaf at slot 890.
+const POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES =
+  POST_ANIMATION_PHASE1_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.split('')
+    .filter((_, index) => index !== 890)
+    .join('');
 if (
-  legacyReviewedPaths.length !== POST_ANIMATION_PHASE1_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.length
+  legacyReviewedPaths.length !== POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.length
 ) {
   throw new Error(
-    `Authoring graph Trait contract replacement changed the legacy reviewed leaf set: expected ${POST_ANIMATION_PHASE1_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.length}, received ${legacyReviewedPaths.length}.`,
+    `Authoring graph Trait contract replacement changed the legacy reviewed leaf set: expected ${POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.length}, received ${legacyReviewedPaths.length}.`,
   );
 }
 const legacyReviewedEffects = new Map(
   legacyReviewedPaths.map(
     (path, index) =>
-      [path, POST_ANIMATION_PHASE1_CUTOVER_REVIEWED_FIELD_EFFECT_CODES[index]!] as const,
+      [path, POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES[index]!] as const,
   ),
 );
 const ACTIVE_REVIEWED_FIELD_EFFECT_CODES = sortedSchemaLeafPaths
@@ -1950,7 +1955,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     rooms: 'dfa9122a',
     scenes: '03b4432a',
     schema: '63fb9bb9',
-    scripts: '036db559',
+    scripts: 'ed763f32',
     sessionStages: '664fb502',
     settings: '9abfe215',
     stages: 'a01bce14',
