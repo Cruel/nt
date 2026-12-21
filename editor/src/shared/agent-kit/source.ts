@@ -116,3 +116,7 @@ export function loadAgentKitProvenance(): unknown {
     throw new Error(`NovelTea agent-kit provenance must be a regular file: ${provenancePath}`);
   return JSON.parse(readFileSync(provenancePath, 'utf8')) as unknown;
 }
+
+export function docExamplesRoot(): string {
+  return path.resolve(findSourceRoot(), '../../tests/doc-examples');
+}

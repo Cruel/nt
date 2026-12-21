@@ -1,0 +1,16 @@
+id: start
+label: Start
+data:
+  displayName: Start
+  stage: {kind: blank, background: {asset: null, materialApplication: null, color: "#173c68", fit: cover}, layout: null}
+  events:
+    - id: listen
+      type: run-lua
+      mayYield: false
+      source: |
+        assert(audio.set_music("voice", {gain=0.1, loop_range={startMs=200, endMs=900}}))
+        assert(audio.set_filter({kind="bus", purpose="music"},
+            {kind="low-pass", cutoff_hz=800}, {owner="scene"}))
+        assert(audio.play("voice", "voice", {speaker="hero", speech_sync=true}))
+    - {id: playing, type: show-text, text: Listen!, speaker: hero, wait: input}
+  terminal: {kind: complete-game}

@@ -253,11 +253,13 @@ string(JSON NOVELTEA_NATIVE_FFMPEG_RELEASE GET "${_native_ffmpeg_pin_json}" rele
 configure_file(native_cli_media_pin.hpp.in native_cli_media_pin.hpp @ONLY)
 find_program(NOVELTEA_NATIVE_NODE_EXECUTABLE NAMES node REQUIRED)
 file(GLOB_RECURSE _native_agent_kit_sources CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/tests/doc-examples/*"
     "${CMAKE_SOURCE_DIR}/editor/agent-kit/*"
     "${CMAKE_SOURCE_DIR}/docs/public/concepts/*"
     "${CMAKE_SOURCE_DIR}/engine/assets/system/ui/*"
     "${CMAKE_SOURCE_DIR}/editor/src/shared/project-schema/*.ts"
     "${CMAKE_SOURCE_DIR}/editor/src/shared/project-workspace/*.ts")
+list(FILTER _native_agent_kit_sources EXCLUDE REGEX "/[.]noveltea/")
 set(_native_agent_kit_header "${CMAKE_CURRENT_BINARY_DIR}/native_agent_kit_generated.hpp")
 add_custom_command(OUTPUT "${_native_agent_kit_header}"
     COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}" --disable-warning=ExperimentalWarning
@@ -269,6 +271,7 @@ add_custom_command(OUTPUT "${_native_agent_kit_header}"
         "${CMAKE_SOURCE_DIR}/editor/scripts/native-agent-kit-loader.mjs"
         "${CMAKE_SOURCE_DIR}/editor/src/shared/agent-kit/agent-kit.ts"
         "${CMAKE_SOURCE_DIR}/editor/src/shared/agent-kit/source.ts"
+        "${CMAKE_SOURCE_DIR}/editor/src/shared/agent-kit/doc-examples.ts"
         "${CMAKE_SOURCE_DIR}/editor/src/shared/product-version.ts"
         "${CMAKE_SOURCE_DIR}/editor/src/shared/schema-static-contracts.ts"
         "${CMAKE_SOURCE_DIR}/editor/agent-kit-provenance.json"
@@ -816,6 +819,16 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:noveltea-cli-windows-pe-certify>")
     set_tests_properties(native_cli_platform_commands PROPERTIES
         ENVIRONMENT "NOVELTEA_TEST_COMPILER_IDENTITY=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOVELTEA_ENABLE_MODEL_VRM AND NOVELTEA_ENABLE_OZZ_ANIMATION)
+        set(_doc_examples_cli "$<TARGET_FILE:noveltea-native-cli>")
+        if(NOT NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
+            # Dirty worktrees need the identity-bound CLI from noveltea:build for playback.
+            set(_doc_examples_cli "${CMAKE_SOURCE_DIR}/build/cli/linux/noveltea")
+        endif()
+        add_test(NAME native_cli_doc_examples
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/doc_examples.py"
+                "${_doc_examples_cli}" "${CMAKE_SOURCE_DIR}")
+    endif()
     add_test(NAME native_cli_agent_tools
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/agent_tools.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")

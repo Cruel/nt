@@ -1,0 +1,10 @@
+id: animated
+label: Procedural animated Model
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/animated.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null
+  modelBindings:
+    - {bindingKey: stretch, kind: morph, target: {name: stretch}}

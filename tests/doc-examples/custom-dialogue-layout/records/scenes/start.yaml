@@ -1,0 +1,8 @@
+id: start
+label: Start
+data:
+  displayName: Start
+  stage: {kind: blank, background: {asset: null, materialApplication: null, color: "#173c68", fit: cover}, layout: null}
+  events:
+    - {id: read, type: call-dialogue, dialogue: intro, startBlockId: null}
+  terminal: {kind: complete-game}

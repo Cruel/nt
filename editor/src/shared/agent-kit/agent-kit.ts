@@ -1,3 +1,4 @@
+import { loadDocExamples } from './doc-examples';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { systemLayoutRoleValues, type SystemLayoutRole } from '../project-schema/authoring-layouts';
@@ -15,6 +16,7 @@ export {
 import { PROJECT_WORKSPACE_SCHEMA_VERSION } from '../project-workspace/project-workspace-contracts';
 import { NOVELTEA_VERSION } from '../product-version';
 import {
+  docExamplesRoot,
   loadAgentKitProvenance,
   loadAgentKitSourceFiles,
   loadAgentKitSystemLayoutSourceFiles,
@@ -276,6 +278,16 @@ export function createNovelTeaAgentKitPayload(
   for (const [relativePath, text] of Object.entries(createNovelTeaCompactReferenceFiles()))
     files[`reference/${relativePath}`] = text;
   files['types/noveltea.lua'] = renderLuaApiStubs(undefined, [renderStageControllerApiStubs()]);
+  for (const { id, title, excerpts } of loadDocExamples(docExamplesRoot())) {
+    files[`examples/${id}.md`] =
+      [
+        `# ${title}`,
+        `Source: \`tests/doc-examples/${id}/\``,
+        ...excerpts.map(
+          ({ file, language, text }) => `## \`${file}\`\n\n~~~${language}\n${text.trimEnd()}\n~~~`,
+        ),
+      ].join('\n\n') + '\n';
+  }
   for (const [relativePath, text] of Object.entries(systemLayoutSourceFiles))
     files[`system-layouts/${relativePath}`] = text;
   files['system-layouts/manifest.json'] = systemLayoutManifestText(systemLayoutSourceFiles);

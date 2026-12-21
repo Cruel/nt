@@ -1,0 +1,45 @@
+schema: noveltea.project.workspace
+schemaVersion: 1
+project:
+  id: custom-dialogue-layout
+  name: Custom Dialogue Layout
+  version: 0.1.0
+# excerpt: dialogue layout
+settings:
+  ui:
+    systemLayouts: {dialogue: reader}
+# end excerpt
+  display:
+    referenceResolution: {width: 1280, height: 720}
+    worldRasterPolicy: capped
+    barColor: "#000000"
+  app:
+    displayName: Custom Dialogue Layout
+    applicationId: org.noveltea.custom-dialogue-layout
+    saveNamespace: org.noveltea.custom-dialogue-layout
+    versionName: 0.1.0
+  presentation:
+    roomNavigationTransition: {kind: cut, durationMs: 0, color: null, skippable: true}
+export:
+  runtime:
+    id: runtime-default
+    label: Runtime Package
+    kind: runtime
+    outputPath: ""
+    includeChecksums: true
+    stripEditorData: true
+    stripShaderSources: true
+    compileShadersBeforeExport: true
+    shaderVariants: [glsl-330, essl-300, metal]
+    excludeUnusedAssets: true
+    includeShaderSources: false
+    includeTests: false
+    previewAfterExport: false
+    localization: {locales: [en], defaultLocale: en, quality: development}
+  profiles: []
+  assetMemoryPolicies: []
+bootstrapModule: bootstrap
+inventories:
+  - {id: inventory, label: Inventory}
+interactableInstances: {}
+entrypoint: {kind: scene, id: start}

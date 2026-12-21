@@ -1,0 +1,10 @@
+id: example
+label: Example
+data:
+  displayName: Example
+  steps:
+    - id: start
+      label: Listen
+      input: tick
+      expectations:
+        - {id: room, type: active-flow, operator: eq, activeFlow: {kind: scene, flowId: start}}

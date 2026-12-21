@@ -1,0 +1,13 @@
+id: intro
+label: Intro
+data:
+  displayName: Welcome
+  presentationMode: nvl
+  windowPolicy: append
+  entryBlockId: main
+  blocks:
+    - id: main
+      type: sequence
+      segments:
+        - {id: greeting, type: line, text: Welcome!}
+        - {id: reply, type: line, text: Come in.}

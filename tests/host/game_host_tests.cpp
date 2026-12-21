@@ -4222,6 +4222,161 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
     CHECK(host.stage_controller_samples().empty());
 }
 
+struct ExecutorShutdown {
+    jobs::InlineJobExecutor& exec;
+    ~ExecutorShutdown() { exec.begin_shutdown(); }
+};
+
+#ifdef NOVELTEA_DOC_EXAMPLES
+TEST_CASE("GameHost executes documentation Projects with live Lua", "[doc-examples]")
+{
+    const std::string example =
+        GENERATE("stage-activity-puzzle", "model-articulation", "audio-voice-speech");
+    CAPTURE(example);
+    jobs::InlineJobExecutor executor;
+    ExecutorShutdown shutdown_guard{executor};
+    assets::AssetManager assets;
+    assets.mount_directory("project", std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                                          "tests/doc-examples" / example);
+    assets.mount_directory("project", std::filesystem::path(NOVELTEA_DOC_EXAMPLES) / example);
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    auto* mixer = backend.get();
+    AudioSystem audio(std::move(backend));
+    assets::MandatoryPublicationScope leases(assets, assets::AssetLeaseLookupScope::Runtime);
+    if (example == "audio-voice-speech") {
+        REQUIRE(audio.initialize(assets,
+                                 {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+        assets.bind_audio_loader(&audio);
+        constexpr auto budget = 8 * 1024 * 1024;
+        REQUIRE(assets.configure_async_requests(
+            executor, std::make_shared<assets::AssetResidencyManager>(
+                          assets::ResidencyBudget{.source_bytes = budget,
+                                                  .prepared_cpu_bytes = budget,
+                                                  .audio_bytes = budget,
+                                                  .temporary_bytes = budget})));
+        std::vector<assets::StructuredAssetRequestDescriptor> requests;
+        for (auto kind : {AudioClipKind::Music, AudioClipKind::Voice}) {
+            const assets::AudioAssetRequest request{.path = "project:/assets/audio/voice.wav",
+                                                    .mode = AudioLoadMode::Auto,
+                                                    .kind = kind};
+            requests.push_back({.request = request,
+                                .cache_key = assets::make_audio_cache_key(
+                                    request, assets.source_generation_on_owner())});
+        }
+        assets::MandatoryAssetRequestGroup group(assets, std::move(requests));
+        REQUIRE(executor.run_until_idle(256));
+        group.poll_on_owner();
+        auto ready = group.take_ready_leases_on_owner();
+        REQUIRE(ready);
+        auto transaction = leases.begin_transaction_on_owner(std::move(*ready),
+                                                             assets.source_generation_on_owner());
+        REQUIRE(transaction.commit_on_owner(false));
+    }
+
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeRuntimeUiHost ui;
+    FakeLayoutRealizer layout;
+    FakeSystemLayoutHost shell;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = shell,
+                   .script_certifier = scripts,
+                   .controller_transient_admission = [](const core::StageSnapshot&) {
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
+    host.bind_profile_storage(&storage);
+    const auto loaded = host.load_compiled_project({.logical_path = "project:/compiled.json",
+                                                    .runtime_locale = "en",
+                                                    .load_title_screen = false,
+                                                    .stop_runtime_after_load = false},
+                                                   {});
+    if (!loaded)
+        for (const auto& diagnostic : loaded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(loaded);
+    const auto tick = [&] {
+        auto frame = clock.advance(0.016, false, false);
+        REQUIRE(frame);
+        REQUIRE(host.advance({.frame_clock = frame.value()}));
+        host.poll_runtime_presentation();
+        REQUIRE(host.flush_runtime_presentation());
+        for (const auto& diagnostic : host.runtime_diagnostics())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    };
+    for (int i = 0; i < 4; ++i)
+        tick();
+    const auto press = [&](core::StageControllerKey key) {
+        REQUIRE(host.route_stage_controller_key(key, true, false, nullptr));
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+    };
+    if (example == "stage-activity-puzzle") {
+        REQUIRE(host.submit_runtime_input(core::ContinueInput{}).accepted());
+        tick();
+        tick();
+        const auto score = core::PropertyId::create("score").value();
+        auto& gateway = host.running_game()->session().gateway();
+        REQUIRE(host.runtime_publication()->stages->activity);
+        const auto mounted = host.compose_controller_transients(host.runtime_publication()->stages);
+        REQUIRE(std::ranges::any_of(mounted->stages, [](const auto& stage) {
+            return std::ranges::any_of(stage.nodes,
+                                       [](const auto& node) { return node.transient; });
+        }));
+        CHECK(gateway.global_property(score).value() == core::RuntimeValue{std::int64_t{7}});
+        press(core::StageControllerKey::Right);
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        const auto& scene = host.runtime_publication()->gameplay_ui.scene;
+        REQUIRE(scene);
+        REQUIRE(scene->text_step);
+        CHECK(scene->text_step->text() == "solved");
+        CHECK(gateway.global_property(score).value() == core::RuntimeValue{std::int64_t{9}});
+    } else if (example == "model-articulation") {
+        const auto playback = [&](std::string_view node) -> const core::ModelPlayback& {
+            const auto& models = host.runtime_publication()->stages->model_playback;
+            auto found = std::ranges::find_if(models, [&](const auto& entry) {
+                return entry.first.address.terminal.back().text() == node;
+            });
+            REQUIRE(found != models.end());
+            return found->second;
+        };
+        press(core::StageControllerKey::C);
+        CHECK(playback("observer").gaze().has_value());
+        const auto& figure = playback("figure");
+        REQUIRE(figure.morph_weights().contains("stretch"));
+        CHECK(figure.morph_weights().at("stretch") == 0.75);
+        REQUIRE(figure.entries().size() == 1);
+        const auto elapsed = figure.entries().begin()->second.elapsed;
+        tick();
+        const auto& advanced = playback("figure");
+        REQUIRE(advanced.entries().size() == 1);
+        CHECK(advanced.entries().begin()->second.elapsed > elapsed);
+    } else {
+        const auto hero = core::CharacterId::create("hero").value();
+        std::vector<float> pcm(4800 * 2);
+        REQUIRE(mixer->read_headless_pcm(pcm));
+        const auto speaking = host.take_speech_frame(false).sample(hero);
+        REQUIRE(speaking.voice_active);
+        CHECK(speaking.voice_rms > 0.1);
+        CHECK(mixer->stats().headless_filter_blocks[1] > 0);
+        for (int i = 0; i < 8; ++i)
+            REQUIRE(mixer->read_headless_pcm(pcm));
+        const auto quiet = host.take_speech_frame(false).sample(hero);
+        REQUIRE(quiet.voice_active);
+        CHECK(quiet.voice_rms < 0.01);
+    }
+}
+#endif
+
 TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses background authority",
           "[stage-activity][phase5a][profile][stage-controller-contract]")
 {
@@ -5584,10 +5739,7 @@ TEST_CASE("Stage Controller rollback discards disposable state while preserving 
     }
     SECTION("synchronous precommit hook failure rolls back") { reject_hook = true; }
     jobs::InlineJobExecutor executor;
-    struct ExecutorShutdown {
-        jobs::InlineJobExecutor& exec;
-        ~ExecutorShutdown() { exec.begin_shutdown(); }
-    } shutdown_guard{executor};
+    ExecutorShutdown shutdown_guard{executor};
     assets::AssetManager assets;
     auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
         .source_bytes = 64 * 1024 * 1024,
@@ -5961,10 +6113,7 @@ TEST_CASE("Stage Controller rollback discards disposable state while preserving 
 TEST_CASE("GameHost rejected startup finite operation rolls back without deadlocking Flow")
 {
     jobs::InlineJobExecutor executor;
-    struct ExecutorShutdown {
-        jobs::InlineJobExecutor& exec;
-        ~ExecutorShutdown() { exec.begin_shutdown(); }
-    } shutdown_guard{executor};
+    ExecutorShutdown shutdown_guard{executor};
     assets::AssetManager assets;
     auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
         .source_bytes = 64 * 1024 * 1024,

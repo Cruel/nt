@@ -1,0 +1,12 @@
+<rml>
+<head><title>Reader</title></head>
+<body data-model="noveltea">
+  <div id="page" data-if="gameplay.dialogue.foreground">
+    <div data-for="entry : gameplay.dialogue.window_entries">
+      <div class="previous" data-if="!entry.is_current" data-rml="entry.body_rml"></div>
+    </div>
+    <nt-active-text id="rt_body" data-if="gameplay.dialogue.line_available"></nt-active-text>
+    <button id="auto" data-class-playing="gameplay.auto_advance_active" data-event-click="ui_vn_control('auto_advance')">Auto</button>
+  </div>
+</body>
+</rml>

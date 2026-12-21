@@ -1,0 +1,6 @@
+id: studio
+label: Studio
+data:
+  displayName: Studio
+  stages: [{slotId: display, stage: studio}]
+  description: Press C to stretch and slide the model.

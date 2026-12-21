@@ -1,0 +1,19 @@
+id: start
+label: Start
+data:
+  displayName: Start
+  stage: {kind: blank, background: {asset: null, materialApplication: null, color: "#173c68", fit: cover}, layout: null}
+  events:
+    - {id: hint, type: show-text, text: Press the arrow pointing toward the cube., wait: input}
+    - id: puzzle
+      type: run-stage-activity
+      stage: activity
+      inputs: {score: {globalProperty: score}}
+      outcomes: {won: {targetStepId: solved, payloadProperty: score}}
+      onCancel: missed
+      onFault: missed
+    - {id: solved, type: show-text, text: Solved!, wait: input}
+    - {id: end, type: conditional-branch, branches: [], fallbackStepId: done}
+    - {id: missed, type: show-text, text: Try again, wait: input}
+    - {id: done, type: show-text, text: Game over, wait: input}
+  terminal: {kind: complete-game}

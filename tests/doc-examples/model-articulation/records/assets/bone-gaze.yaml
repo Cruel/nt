@@ -1,0 +1,8 @@
+id: bone-gaze
+label: Procedural bone-gaze avatar
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/bone-gaze.vrm}
+  mimeType: model/gltf-binary
+  extension: .vrm
+  imageMetadata: null

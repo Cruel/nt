@@ -45,6 +45,16 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     assert 'sources' in manifest['provenance'] and 'documents' in manifest['provenance']
     assert set(manifest['provenance']['documents']) >= {'GUIDE.md', 'technical/LUA.md', 'technical/STAGE_CONTROLLERS.md'}
     files = manifest['files']
+    for example, witness in {
+        'stage-activity-puzzle': 'scripts/activity.lua',
+        'custom-dialogue-layout': 'records/layouts/reader/layout.rml',
+        'model-articulation': 'scripts/animation-control.lua',
+        'audio-voice-speech': 'records/scenes/start.yaml',
+    }.items():
+        recipe = f'examples/{example}.md'
+        assert recipe in files, recipe
+        original = source / 'tests/doc-examples' / example / witness
+        assert original.read_text() in (agent / recipe).read_text(), recipe
     assert len(files) > 40
     assert 'reference' in '/'.join(files) and 'schemas' in '/'.join(files)
     for name, fingerprint in files.items():

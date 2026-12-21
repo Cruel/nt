@@ -1,0 +1,14 @@
+id: example
+label: Example
+data:
+  displayName: Example
+  steps:
+    - id: start
+      input: continue
+      label: Enter puzzle
+    - id: solve
+      label: Solve
+      input: stage-activity-outcome
+      stageActivityOutcome: {outcome: won, payload: 9, expectInputs: {score: 7}}
+      expectations:
+        - {id: reward, type: property, operator: eq, property: {scope: global, propertyId: score, value: 9}}

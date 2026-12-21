@@ -1,0 +1,11 @@
+id: facial
+label: Morph-only facial Model
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/facial.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null
+  modelBindings:
+    - {bindingKey: mouth, kind: morph, target: {name: mouth}}
+    - {bindingKey: brow, kind: morph, target: {name: brow}}

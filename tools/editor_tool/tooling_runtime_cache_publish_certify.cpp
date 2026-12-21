@@ -449,7 +449,9 @@ int main(int argc, char** argv)
             }
             try {
                 const auto wire = noveltea::cli::compile_native_compiled_project(
-                    source.at("project"), &source.at("sourceRevisions"), {},
+                    source.at("project"), &source.at("sourceRevisions"),
+                    noveltea::cli::pinned_controller_source_reader(fixture,
+                                                                   source.at("sourceRevisions")),
                     noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), fixture,
                                                                    source.at("sourceRevisions")));
                 const auto current = prepare();

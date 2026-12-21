@@ -1,0 +1,19 @@
+id: example
+label: Example
+data:
+  displayName: Example
+  steps:
+    - id: start
+      input: tick
+      label: Read
+      expectations:
+        - {id: body, type: ui-element, operator: eq, uiElement: {documentId: runtime_dialogue, selector: "#rt_body", field: visible, value: true}}
+    - id: next
+      input: continue
+      label: Retain the greeting
+      expectations:
+        - {id: previous, type: ui-element, operator: eq, uiElement: {documentId: runtime_dialogue, selector: ".previous", field: visible, value: true}}
+    - id: play
+      input: ui-click
+      label: Toggle auto
+      uiClick: {documentId: runtime_dialogue, selector: "#auto"}

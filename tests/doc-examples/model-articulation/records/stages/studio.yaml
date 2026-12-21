@@ -1,0 +1,20 @@
+id: studio
+label: Studio
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: sky
+      light: {kind: hemisphere, intensity: 0.8}
+    - id: figure
+      model: {asset: animated, scene: Main}
+      controller: {script: animation-control}
+      children:
+        - id: observer
+          transform: {position: [4, 0, 0]}
+          model: {asset: bone-gaze}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

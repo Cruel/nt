@@ -1,0 +1,10 @@
+id: example
+label: Example
+data:
+  displayName: Example
+  steps:
+    - id: start
+      input: tick
+      label: Enter studio
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: studio}}

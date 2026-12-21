@@ -367,6 +367,24 @@ target_link_libraries(noveltea_host_tests PRIVATE
     Lua::Lua
     Catch2::Catch2WithMain
 )
+if(TARGET noveltea-runtime-cache-publish-certify AND NOT CMAKE_CROSSCOMPILING
+        AND NOVELTEA_ENABLE_MODEL_VRM AND NOVELTEA_ENABLE_OZZ_ANIMATION)
+    set(_example_root "${CMAKE_CURRENT_BINARY_DIR}/doc-examples")
+    target_compile_definitions(noveltea_host_tests PRIVATE NOVELTEA_DOC_EXAMPLES="${_example_root}")
+    foreach(_example IN ITEMS stage-activity-puzzle model-articulation audio-voice-speech)
+        set(_source "${CMAKE_CURRENT_SOURCE_DIR}/doc-examples/${_example}")
+        set(_compiled "${_example_root}/${_example}/compiled.json")
+        file(GLOB_RECURSE _inputs CONFIGURE_DEPENDS "${_source}/*")
+        list(FILTER _inputs EXCLUDE REGEX "/[.]noveltea/")
+        add_custom_command(OUTPUT "${_compiled}"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/host/compile_doc_example.py"
+                "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${_source}" "${_compiled}"
+            DEPENDS noveltea-runtime-cache-publish-certify ${_inputs}
+                "${CMAKE_CURRENT_SOURCE_DIR}/host/compile_doc_example.py"
+            VERBATIM)
+        target_sources(noveltea_host_tests PRIVATE "${_compiled}")
+    endforeach()
+endif()
 noveltea_attach_runtime_assets(noveltea_host_tests)
 catch_discover_tests(noveltea_host_tests)
 # This standalone witness requires a freshly exported Fixture C package.

@@ -1,0 +1,14 @@
+data:
+  displayName: Reader
+  lua:
+    sourceMode: none
+  mount:
+    defaultParent: nt-layout-preview-mount
+  rcss:
+    sourceMode: file
+  rml:
+    sourceMode: file
+  script:
+    enabled: false
+id: reader
+label: Reader

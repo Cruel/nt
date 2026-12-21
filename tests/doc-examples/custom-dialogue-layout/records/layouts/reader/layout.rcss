@@ -1,0 +1,5 @@
+body { font-family: Liberation Sans; color: #ffffff; }
+#page { position: absolute; bottom: 10%; left: 10%; width: 80%; padding: 20px; background-color: #162536; }
+#rt_body { display: block; min-height: 64px; font-size: 24px; }
+#auto { padding: 8px; background-color: #305571; }
+#auto.playing { background-color: #247950; }

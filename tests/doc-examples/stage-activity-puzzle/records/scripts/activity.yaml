@@ -1,0 +1,4 @@
+id: activity
+label: Activity controller
+data:
+  source: {kind: project-file, path: scripts/activity.lua}

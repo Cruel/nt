@@ -1,0 +1,9 @@
+id: voice
+label: Synthetic dry RMS voice
+data:
+  kind: audio
+  source: {type: project-file, path: assets/audio/voice.wav}
+  mimeType: audio/wav
+  extension: .wav
+  byteSize: 64044
+  imageMetadata: null

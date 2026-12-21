@@ -25,6 +25,25 @@ The exact engine-owned `engine/assets/system/ui/` tree is emitted under `.novelt
 
 Curator-only provenance is tracked in `editor/agent-kit-provenance.json`, deliberately outside both author-facing source roots so recursive source collection cannot turn maintenance metadata into agent-facing content. The file defines normalized source identities once, including exact repository revisions when available or versioned web references when needed. Each hand-authored payload document—including canonical shared concept files—must have exactly one provenance entry with a review date, short curation strategy, and one or more source references with relevant source areas. Payload generation rejects missing document provenance or references to unknown source identities. This exact normalized snapshot is copied into `manifest.json`; it is not emitted as another generated file and ordinary agent routing does not require reading it.
 
+### Runnable examples
+
+Each directory in `tests/doc-examples/` is a self-contained Project. Edit the Project first.
+`loadDocExamples` in `editor/src/shared/agent-kit/doc-examples.ts` selects source files for
+the website and the generated `examples/*.md` recipes. The Dialogue manifest marks just the
+System Layout setting for extraction. The regular kit manifest hashes the rendered recipes.
+
+Run `native_cli_doc_examples` for warning-clean validation, authored Tests and the Model render.
+Local builds without a compiler identity need `pnpm -C editor run noveltea:build` for playback.
+Build `noveltea_host_tests` and run it with `'[doc-examples]'` for real controller dispatch,
+Activity settlement and speaker RMS. The host build compiles the Projects with the native
+compiler certification tool. Rebuild after editing any example source.
+
+In Play, follow the cube prompt or press C in the Model studio. The latter uses the procedural
+animated Model from `tests/projects/animated-model-reference/` and the bone-gaze avatar from
+`tests/native_cli/procedural_vrm_fixtures.py` with unused first-person metadata omitted.
+The audio Project uses the same reference Project’s facial Model and alternates half a second
+of its synthetic voice tone with half a second of silence.
+
 ### Schema semantics and checked examples
 
 Source omissions are defined by the workspace defaults registry in

@@ -1,0 +1,8 @@
+id: hero
+label: Hero
+data:
+  displayName: Hero
+  profiles:
+    - {id: stage, label: Stage, kind: model-3d, asset: facial, scene: Main, defaultPoseId: rest, poses: [{id: rest, label: Rest}]}
+  expressions:
+    - {id: neutral, label: Neutral, profiles: []}
