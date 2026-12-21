@@ -23,6 +23,33 @@ namespace noveltea::ui::rmlui {
 
 class RuntimeUiActionGateway;
 
+enum class RuntimeUiDataModelFieldKind {
+    Scalar,
+    Object,
+    Array,
+    DynamicObject,
+};
+
+struct RuntimeUiDataModelFieldSchema {
+    std::string name;
+    RuntimeUiDataModelFieldKind kind = RuntimeUiDataModelFieldKind::Scalar;
+    std::string scalar_type;
+    std::string type_name;
+    bool items_are_scalar = false;
+    std::string item_scalar_type;
+};
+
+struct RuntimeUiDataModelStructSchema {
+    std::string name;
+    std::vector<RuntimeUiDataModelFieldSchema> fields;
+};
+
+struct RuntimeUiDataModelSchema {
+    std::vector<RuntimeUiDataModelFieldSchema> roots;
+    std::vector<RuntimeUiDataModelStructSchema> structs;
+    std::vector<std::string> callbacks;
+};
+
 class RuntimeUiDataModel final {
 public:
     using PresentationParentResolver =
@@ -53,6 +80,8 @@ public:
     void set_shell(const core::RuntimeShellViewState& view,
                    const std::vector<std::string>& thumbnail_urls);
     void clear_shell();
+
+    [[nodiscard]] const RuntimeUiDataModelSchema& registered_schema() const noexcept;
 
 private:
     struct Impl;

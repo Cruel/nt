@@ -1,5 +1,6 @@
 #include "ui/text_icon_fixture.hpp"
 #include "noveltea/presentation/runtime_layout_manager.hpp"
+#include "noveltea/core/json_access.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
 #include "ui/rmlui/runtime_ui_action_gateway.hpp"
@@ -25,8 +26,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <filesystem>
+#include <fstream>
 #include <map>
+#include <regex>
+#include <set>
 #include <span>
+#include <sstream>
 #include <string_view>
 #include <utility>
 
@@ -647,4 +653,378 @@ TEST_CASE("RmlUi releases real file texture handles when history icons leave the
     model.clear_shell();
     frame();
     CHECK_FALSE(renderer.holds("project:/assets/flag-fr.png"));
+}
+
+namespace {
+
+std::string read_text_file(const std::filesystem::path& path)
+{
+    std::ifstream input(path);
+    REQUIRE(input.is_open());
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
+}
+
+jsoncons::json load_rmlui_contract()
+{
+    const auto path =
+        std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/contracts/rmlui-data-model.json";
+    std::string error;
+    auto parsed = noveltea::core::json_access::parse(read_text_file(path), &error);
+    INFO("Contract parse error: " << error);
+    REQUIRE(parsed.has_value());
+    return std::move(*parsed);
+}
+
+std::string field_kind_name(noveltea::ui::rmlui::RuntimeUiDataModelFieldKind kind)
+{
+    using Kind = noveltea::ui::rmlui::RuntimeUiDataModelFieldKind;
+    switch (kind) {
+    case Kind::Scalar:
+        return "scalar";
+    case Kind::Object:
+        return "object";
+    case Kind::Array:
+        return "array";
+    case Kind::DynamicObject:
+        return "dynamic-object";
+    }
+    return "unknown";
+}
+
+void compare_schema_fields(
+    const std::string& path,
+    const std::vector<noveltea::ui::rmlui::RuntimeUiDataModelFieldSchema>& live_fields,
+    const jsoncons::json& contract_fields,
+    const std::map<std::string, const noveltea::ui::rmlui::RuntimeUiDataModelStructSchema*>&
+        live_structs,
+    const jsoncons::json& contract_types, std::set<std::string>& visited_types,
+    std::vector<std::string>& diffs)
+{
+    std::map<std::string, const noveltea::ui::rmlui::RuntimeUiDataModelFieldSchema*> live_map;
+    for (const auto& field : live_fields)
+        live_map.emplace(field.name, &field);
+
+    std::map<std::string, const jsoncons::json*> contract_map;
+    for (const auto& member : contract_fields.object_range())
+        contract_map.emplace(std::string(member.key()), &member.value());
+
+    for (const auto& [name, live] : live_map) {
+        const auto field_path = path.empty() ? name : path + "." + name;
+        const auto found = contract_map.find(name);
+        if (found == contract_map.end()) {
+            diffs.push_back("missing in contract: " + field_path + " (" +
+                            field_kind_name(live->kind) + ")");
+            continue;
+        }
+        const auto& spec = *found->second;
+        const auto live_kind = field_kind_name(live->kind);
+        const auto spec_kind = spec.at("kind").as<std::string>();
+        if (live_kind != spec_kind) {
+            diffs.push_back("kind mismatch at " + field_path + ": live=" + live_kind +
+                            " contract=" + spec_kind);
+            continue;
+        }
+        if (live->kind == noveltea::ui::rmlui::RuntimeUiDataModelFieldKind::Scalar) {
+            const auto spec_type = spec.at("type").as<std::string>();
+            if (live->scalar_type != spec_type) {
+                diffs.push_back("scalar type mismatch at " + field_path +
+                                ": live=" + live->scalar_type + " contract=" + spec_type);
+            }
+        } else if (live->kind == noveltea::ui::rmlui::RuntimeUiDataModelFieldKind::Object) {
+            const auto spec_ref = spec.at("ref").as<std::string>();
+            if (live->type_name != spec_ref) {
+                diffs.push_back("object ref mismatch at " + field_path +
+                                ": live=" + live->type_name + " contract=" + spec_ref);
+                continue;
+            }
+            if (visited_types.insert(field_path + ":" + spec_ref).second) {
+                const auto live_struct = live_structs.find(live->type_name);
+                if (live_struct == live_structs.end()) {
+                    diffs.push_back("missing live struct: " + live->type_name + " at " +
+                                    field_path);
+                } else if (!contract_types.contains(spec_ref)) {
+                    diffs.push_back("missing contract type: " + spec_ref + " at " + field_path);
+                } else {
+                    compare_schema_fields(field_path, live_struct->second->fields,
+                                          contract_types.at(spec_ref).at("fields"), live_structs,
+                                          contract_types, visited_types, diffs);
+                }
+            }
+        } else if (live->kind == noveltea::ui::rmlui::RuntimeUiDataModelFieldKind::Array) {
+            const auto& items = spec.at("items");
+            const auto item_kind = items.at("kind").as<std::string>();
+            if (live->items_are_scalar) {
+                if (item_kind != "scalar" ||
+                    live->item_scalar_type != items.at("type").as<std::string>()) {
+                    diffs.push_back("array item mismatch at " + field_path + "[]: live=scalar:" +
+                                    live->item_scalar_type + " contract=" + item_kind);
+                }
+            } else {
+                const auto spec_ref = items.at("ref").as<std::string>();
+                if (item_kind != "object" || live->type_name != spec_ref) {
+                    diffs.push_back("array item mismatch at " + field_path +
+                                    "[]: live=object:" + live->type_name + " contract=" + spec_ref);
+                    continue;
+                }
+                if (visited_types.insert(field_path + "[]:" + spec_ref).second) {
+                    const auto live_struct = live_structs.find(live->type_name);
+                    if (live_struct == live_structs.end()) {
+                        diffs.push_back("missing live struct: " + live->type_name + " at " +
+                                        field_path + "[]");
+                    } else if (!contract_types.contains(spec_ref)) {
+                        diffs.push_back("missing contract type: " + spec_ref + " at " + field_path +
+                                        "[]");
+                    } else {
+                        compare_schema_fields(field_path + "[]", live_struct->second->fields,
+                                              contract_types.at(spec_ref).at("fields"),
+                                              live_structs, contract_types, visited_types, diffs);
+                    }
+                }
+            }
+        }
+    }
+
+    for (const auto& [name, _] : contract_map) {
+        if (!live_map.contains(name)) {
+            const auto field_path = path.empty() ? name : path + "." + name;
+            diffs.push_back("stale in contract: " + field_path);
+        }
+    }
+}
+
+struct NullRenderInterface final : Rml::RenderInterface {
+    Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex>,
+                                                Rml::Span<const int>) override
+    {
+        return 1;
+    }
+    void RenderGeometry(Rml::CompiledGeometryHandle, Rml::Vector2f, Rml::TextureHandle) override {}
+    void ReleaseGeometry(Rml::CompiledGeometryHandle) override {}
+    Rml::TextureHandle LoadTexture(Rml::Vector2i& dimensions, const Rml::String&) override
+    {
+        dimensions = {1, 1};
+        return 1;
+    }
+    Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte>, Rml::Vector2i) override
+    {
+        return 1;
+    }
+    void ReleaseTexture(Rml::TextureHandle) override {}
+    void EnableScissorRegion(bool) override {}
+    void SetScissorRegion(Rml::Rectanglei) override {}
+};
+
+} // namespace
+
+TEST_CASE("RmlUi noveltea data model matches engine/contracts/rmlui-data-model.json recursively")
+{
+    using namespace noveltea;
+    const auto contract = load_rmlui_contract();
+    REQUIRE(contract.at("modelName").as<std::string>() == "noveltea");
+
+    NullRenderInterface renderer;
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto* context = Rml::CreateContext("schema-parity", {320, 200}, &renderer);
+    REQUIRE(context);
+    struct ContextCleanup {
+        ~ContextCleanup() { Rml::RemoveContext("schema-parity"); }
+    } cleanup;
+
+    core::Diagnostics diagnostics;
+    ui::rmlui::RuntimeUiActionGateway gateway(diagnostics);
+    ui::rmlui::RuntimeUiDataModel model(gateway);
+    REQUIRE(model.attach_context(*context));
+    const auto& live = model.registered_schema();
+
+    std::map<std::string, const ui::rmlui::RuntimeUiDataModelStructSchema*> live_structs;
+    for (const auto& entry : live.structs)
+        live_structs.emplace(entry.name, &entry);
+
+    std::vector<std::string> diffs;
+    std::set<std::string> visited_types;
+    compare_schema_fields("", live.roots, contract.at("roots"), live_structs, contract.at("types"),
+                          visited_types, diffs);
+
+    std::set<std::string> live_callbacks(live.callbacks.begin(), live.callbacks.end());
+    std::set<std::string> contract_callbacks;
+    for (const auto& entry : contract.at("callbacks").array_range())
+        contract_callbacks.insert(entry.at("name").as<std::string>());
+
+    for (const auto& name : live_callbacks)
+        if (!contract_callbacks.contains(name))
+            diffs.push_back("missing callback in contract: " + name);
+    for (const auto& name : contract_callbacks)
+        if (!live_callbacks.contains(name))
+            diffs.push_back("stale callback in contract: " + name);
+
+    // Ensure every callback referenced by shipped system UI RML is declared.
+    const auto system_ui_root =
+        std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/assets/system/ui";
+    const std::regex event_attr(R"RE(data-event-[a-z-]+="([^"]+)")RE");
+    const std::regex call_name(R"RE(\b([a-z_][a-z0-9_]*)\s*\()RE");
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(system_ui_root)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".rml")
+            continue;
+        const auto text = read_text_file(entry.path());
+        for (std::sregex_iterator it(text.begin(), text.end(), event_attr), end; it != end; ++it) {
+            const auto expr = (*it)[1].str();
+            for (std::sregex_iterator call(expr.begin(), expr.end(), call_name), call_end;
+                 call != call_end; ++call) {
+                const auto name = (*call)[1].str();
+                if (!contract_callbacks.contains(name)) {
+                    diffs.push_back("shipped RML callback missing in contract: " + name + " in " +
+                                    entry.path().filename().string());
+                }
+            }
+        }
+    }
+
+    // Verify no raw registration call bypasses the introspected helpers.
+    const auto data_model_cpp = read_text_file(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                                               "engine/src/ui/rmlui/runtime_ui_data_model.cpp");
+    const std::regex raw_bind(
+        R"(\bconstructor\.Bind\(|\bhandle\.RegisterMember\(|\bBindEventCallback\()");
+    std::ptrdiff_t raw_bind_count = 0;
+    for (std::sregex_iterator it(data_model_cpp.begin(), data_model_cpp.end(), raw_bind), end;
+         it != end; ++it)
+        ++raw_bind_count;
+    CHECK(raw_bind_count == 3);
+
+    // Probe the dynamic PersistableValue-backed profile root live against contract fields.
+    RuntimeUiProfileValues profile;
+    profile.seen_count = 2;
+    profile.pending_durable_flush = true;
+    profile.properties.emplace(core::ProfilePropertyId::create("score").value(),
+                               core::PersistableValue{std::int64_t{7}});
+    profile.unlocks.push_back({.id = core::UnlockId::create("ending").value(),
+                               .kind = core::UnlockKind::Ending,
+                               .title = "Ending A",
+                               .description = "First ending",
+                               .asset = std::nullopt,
+                               .unlocked = true,
+                               .asset_url = {}});
+    model.set_profile(profile);
+    auto* doc = context->LoadDocumentFromMemory(R"RML(<rml><head></head><body data-model="noveltea">
+        <span id="p-avail">{{ profile.available }}</span>
+        <span id="p-seen">{{ profile.seen_count }}</span>
+        <span id="p-flush">{{ profile.pending_durable_flush }}</span>
+        <span id="p-score">{{ profile.properties.score }}</span>
+        <span id="p-unlocked">{{ profile.unlocked.ending }}</span>
+        <span id="u-id">{{ profile.unlocks[0].id }}</span>
+        <span id="u-kind">{{ profile.unlocks[0].kind }}</span>
+        <span id="u-title">{{ profile.unlocks[0].title }}</span>
+        <span id="u-desc">{{ profile.unlocks[0].description }}</span>
+        <span id="u-has-asset">{{ profile.unlocks[0].has_asset }}</span>
+        <span id="u-asset-id">{{ profile.unlocks[0].asset_id }}</span>
+        <span id="u-asset-url">{{ profile.unlocks[0].asset_url }}</span>
+        <span id="u-unlocked">{{ profile.unlocks[0].unlocked }}</span>
+    </body></rml>)RML",
+                                                "preview://profile-parity.rml");
+    REQUIRE(doc);
+    doc->Show();
+    context->Update();
+    CHECK(doc->GetElementById("p-avail")->GetInnerRML() == "1");
+    CHECK(doc->GetElementById("p-seen")->GetInnerRML() == "2");
+    CHECK(doc->GetElementById("p-flush")->GetInnerRML() == "1");
+    CHECK(doc->GetElementById("p-score")->GetInnerRML() == "7");
+    CHECK(doc->GetElementById("p-unlocked")->GetInnerRML() == "1");
+    CHECK(doc->GetElementById("u-id")->GetInnerRML() == "ending");
+    CHECK(doc->GetElementById("u-kind")->GetInnerRML() == "ending");
+    CHECK(doc->GetElementById("u-title")->GetInnerRML() == "Ending A");
+    CHECK(doc->GetElementById("u-desc")->GetInnerRML() == "First ending");
+    CHECK(doc->GetElementById("u-has-asset")->GetInnerRML() == "0");
+    CHECK(doc->GetElementById("u-asset-id")->GetInnerRML().empty());
+    CHECK(doc->GetElementById("u-asset-url")->GetInnerRML().empty());
+    CHECK(doc->GetElementById("u-unlocked")->GetInnerRML() == "1");
+
+    const auto& profile_contract_fields = contract.at("roots").at("profile").at("fields");
+    const std::set<std::string> expected_profile_fields{
+        "available", "seen_count", "pending_durable_flush", "properties", "unlocked", "unlocks"};
+    std::set<std::string> actual_profile_fields;
+    for (const auto& member : profile_contract_fields.object_range())
+        actual_profile_fields.insert(std::string(member.key()));
+    CHECK(actual_profile_fields == expected_profile_fields);
+
+    std::string report;
+    for (const auto& diff : diffs)
+        report += diff + "\n";
+    INFO(report);
+    CHECK(diffs.empty());
+}
+
+TEST_CASE("RmlUi callbacks validate argument domains and reject disallowed contexts")
+{
+    using namespace noveltea;
+    struct RecordingSink final : RuntimeUiInputSink {
+        std::vector<core::RuntimeInputMessage> inputs;
+        std::vector<core::RuntimeShellCommand> shell_commands;
+        bool submit_gameplay_input(core::RuntimeInputMessage input) override
+        {
+            inputs.push_back(std::move(input));
+            return true;
+        }
+        bool submit_shell_command(core::RuntimeShellCommand command) override
+        {
+            shell_commands.push_back(std::move(command));
+            return true;
+        }
+        bool dispatch_layout_event(core::MountedLayoutOwner,
+                                   const std::function<bool()>& dispatch) override
+        {
+            return dispatch && dispatch();
+        }
+    } sink;
+
+    NullRenderInterface renderer;
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto* context = Rml::CreateContext("callback-validation", {320, 200}, &renderer);
+    REQUIRE(context);
+    struct ContextCleanup {
+        ~ContextCleanup() { Rml::RemoveContext("callback-validation"); }
+    } cleanup;
+
+    core::Diagnostics diagnostics;
+    ui::rmlui::RuntimeUiActionGateway gateway(diagnostics);
+    gateway.bind_input_sink(&sink);
+    ui::rmlui::RuntimeUiDataModel model(gateway);
+    REQUIRE(model.attach_context(*context));
+
+    RuntimeUiGameplayValues values{.revision = 1};
+    REQUIRE(gateway.apply(values));
+    gateway.set_shell_slots({{.slot = core::TypedSaveSlotId::quicksave(), .occupied = true}});
+
+    auto* doc = context->LoadDocumentFromMemory(R"RML(<rml><head></head><body data-model="noveltea">
+        <button id="bad-choice" data-event-click="ui_choose('bogus', 'a')"></button>
+        <button id="bad-volume-bus" data-event-click="shell_set_volume('bogus', 0.5)"></button>
+        <button id="bad-volume-range" data-event-click="shell_set_volume('master', 1.5)"></button>
+        <button id="bad-flag" data-event-click="shell_set_playback_flag('bogus', true)"></button>
+        <button id="bad-sub-scale" data-event-click="shell_set_subtitle_scale(4.0)"></button>
+        <button id="bad-quicksave-num" data-event-click="shell_load_slot('quicksave', 1)"></button>
+        <button id="closed-scroll" data-event-click="shell_scroll_license(1)"></button>
+        <button id="good-quicksave-load" data-event-click="shell_load_slot('quicksave', 0)"></button>
+        <button id="good-volume" data-event-click="shell_set_volume('voice', 0.5)"></button>
+        <div id="nt-license-text-scroll" style="height: 100px; overflow: auto;"></div>
+    </body></rml>)RML",
+                                                "preview://callback-validation.rml");
+    REQUIRE(doc);
+    doc->Show();
+    context->Update();
+
+    for (const char* id : {"bad-choice", "bad-volume-bus", "bad-volume-range", "bad-flag",
+                           "bad-sub-scale", "bad-quicksave-num", "closed-scroll"}) {
+        REQUIRE(doc->GetElementById(id)->DispatchEvent("click", Rml::Dictionary{}));
+    }
+    CHECK(sink.inputs.empty());
+    CHECK(sink.shell_commands.empty());
+
+    REQUIRE(doc->GetElementById("good-quicksave-load")->DispatchEvent("click", Rml::Dictionary{}));
+    REQUIRE(doc->GetElementById("good-volume")->DispatchEvent("click", Rml::Dictionary{}));
+    REQUIRE(sink.shell_commands.size() == 2);
+    CHECK(std::holds_alternative<core::RequestLoadShellSlotCommand>(sink.shell_commands[0]));
+    CHECK(std::holds_alternative<core::SetRuntimePlayerPreferenceShellCommand>(
+        sink.shell_commands[1]));
 }

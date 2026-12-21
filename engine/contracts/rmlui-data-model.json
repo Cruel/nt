@@ -1,0 +1,2609 @@
+{
+  "schema": "noveltea.contract.rmlui-data-model",
+  "modelName": "noveltea",
+  "dataRmlAllowlist": [
+    "gameplay.text_log.entries[].body_rml",
+    "gameplay.dialogue.window_entries[].body_rml",
+    "gameplay.dialogue.previous_line.body_rml"
+  ],
+  "roots": {
+    "project": {
+      "kind": "object",
+      "ref": "ProjectProjection",
+      "visibility": "public",
+      "description": "Effective project metadata shown on title and shell surfaces."
+    },
+    "profile": {
+      "kind": "dynamic-object",
+      "visibility": "public",
+      "description": "Read-only projection of the active Player Profile, independent of gameplay revision.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether an accepted Player Profile snapshot is currently bound."
+        },
+        "seen_count": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Number of seen content identities recorded on the active profile."
+        },
+        "pending_durable_flush": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether accepted profile progress is waiting for durable storage."
+        },
+        "properties": {
+          "kind": "dynamic-object",
+          "description": "Map of Profile Property ID to current PersistableValue, including nested objects and arrays."
+        },
+        "unlocked": {
+          "kind": "dynamic-object",
+          "description": "Map of declared Unlock ID to boolean unlocked state."
+        },
+        "unlocks": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "ProfileUnlockProjection"
+          },
+          "description": "All declared Unlocks in source order, including locked entries."
+        }
+      }
+    },
+    "gameplay": {
+      "kind": "object",
+      "ref": "GameplayProjection",
+      "visibility": "public",
+      "description": "Current accepted gameplay UI view projection. Clearing gameplay resets all fields and arrays."
+    },
+    "shell": {
+      "kind": "object",
+      "ref": "ShellProjection",
+      "visibility": "public",
+      "description": "Current runtime shell view, settings, locales, checkpoint status, save slots, profiles, confirmation, and licenses."
+    }
+  },
+  "types": {
+    "ProjectProjection": {
+      "kind": "object",
+      "description": "Effective title metadata with runtime fallbacks.",
+      "fields": {
+        "title": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Effective title; empty input falls back to 'NovelTea'."
+        },
+        "subtitle": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Current title subtitle, including empty."
+        },
+        "start_label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Effective Start button label; empty input falls back to 'Start'."
+        }
+      }
+    },
+    "ProfileUnlockProjection": {
+      "kind": "object",
+      "description": "Projected entry in profile.unlocks[].",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Declared Unlock identifier."
+        },
+        "kind": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["cg", "music", "ending", "achievement", "custom"],
+          "description": "Unlock category."
+        },
+        "title": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Localized Unlock title."
+        },
+        "description": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Localized Unlock description."
+        },
+        "has_asset": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the Unlock references an Asset."
+        },
+        "asset_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Declared Asset ID, or empty when has_asset is false."
+        },
+        "asset_url": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Resolved logical asset URL for the current text locale, suitable for data-attr-src; empty when has_asset is false."
+        },
+        "unlocked": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this Unlock is unlocked on the active profile."
+        }
+      }
+    },
+    "ChoiceProjection": {
+      "kind": "object",
+      "description": "Choice option projected for Scene or Dialogue choices.",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Stable choice option or edge ID."
+        },
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Localized display label."
+        },
+        "enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the choice is currently selectable."
+        },
+        "seen": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Live active-profile seen membership for the choice identity; false when untracked or no profile is bound."
+        }
+      }
+    },
+    "ActorProjection": {
+      "kind": "object",
+      "description": "Visible Scene actor presentation summary.",
+      "fields": {
+        "character_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Character ID."
+        },
+        "instance_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Actor presentation key text (character, room cast entry, scene slot, or instance ID)."
+        },
+        "pose_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Active pose ID."
+        },
+        "expression_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Active expression ID."
+        },
+        "presentation_complete": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the actor's presentation transition has completed."
+        }
+      }
+    },
+    "ExitProjection": {
+      "kind": "object",
+      "description": "Room exit entry in source order, including disabled exits.",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Room Exit ID."
+        },
+        "target_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Target Room ID."
+        },
+        "direction": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": [
+            "northwest",
+            "north",
+            "northeast",
+            "west",
+            "custom",
+            "east",
+            "southwest",
+            "south",
+            "southeast"
+          ],
+          "description": "Normalized compass or custom direction token."
+        },
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Localized exit label."
+        },
+        "enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether navigation through this exit is currently enabled."
+        },
+        "glyph": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["NW", "N", "NE", "W", "GO", "E", "SW", "S", "SE"],
+          "description": "Short direction glyph matching direction."
+        }
+      }
+    },
+    "ObjectProjection": {
+      "kind": "object",
+      "description": "Visible Room placement occupant in placement then occupant order.",
+      "fields": {
+        "subject_kind": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["character", "interactable"],
+          "description": "Interaction subject kind."
+        },
+        "subject_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Stable Character or Interactable Instance ID."
+        },
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Placement label when present, otherwise subject_id."
+        },
+        "enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the occupant can currently be activated."
+        },
+        "selected": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the occupant is in the current interaction selection."
+        }
+      }
+    },
+    "InventoryItemProjection": {
+      "kind": "object",
+      "description": "Visible inventory Interactable Instance in source order.",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Exact Interactable Instance ID."
+        },
+        "definition_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Origin Interactable Definition ID, or empty."
+        },
+        "inventory_key": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Owner-qualified inventory reference key."
+        },
+        "display_name": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Localized display name."
+        },
+        "quantity": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Current stack quantity."
+        },
+        "stackable": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the instance can stack."
+        },
+        "has_stack_limit": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether an upper stack limit is configured."
+        },
+        "stack_limit": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Configured stack limit, or 0 when has_stack_limit is false."
+        },
+        "has_sprite": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the item uses an ImageVisual."
+        },
+        "sprite_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Image asset ID when has_sprite is true, else empty."
+        },
+        "has_material": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the item specifies a Material override."
+        },
+        "material_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Material ID when has_material is true, else empty."
+        },
+        "enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the item can currently be interacted with."
+        },
+        "visible": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Visibility flag (invisible items are omitted from gameplay.inventory.items)."
+        },
+        "selected": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the item is in the current interaction selection."
+        }
+      }
+    },
+    "ActionProjection": {
+      "kind": "object",
+      "description": "Resolved subject-first Verb Offer while the ordinary Verb menu is open.",
+      "fields": {
+        "verb_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Verb ID."
+        },
+        "slot_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Starting slot ID bound by this subject-first Offer."
+        },
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Localized Offer label."
+        },
+        "binding_order": {
+          "kind": "array",
+          "items": {
+            "kind": "scalar",
+            "type": "string"
+          },
+          "description": "Ordered Verb slot IDs."
+        },
+        "rank": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Offer sort rank."
+        },
+        "primary": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this is the primary action for the subject."
+        },
+        "enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the backing Verb control is currently enabled."
+        }
+      }
+    },
+    "TextLogEntryProjection": {
+      "kind": "object",
+      "description": "Single entry in gameplay.text_log.entries[].",
+      "fields": {
+        "sequence": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Zero-based index in the projected entry list."
+        },
+        "kind": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["line", "choice", "notification"],
+          "description": "Entry category."
+        },
+        "has_speaker": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether speaker_id is populated."
+        },
+        "speaker_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Speaker Character ID, or empty."
+        },
+        "text": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Raw entry text."
+        },
+        "body_rml": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Engine-generated sanitized rich RML intended for data-rml."
+        },
+        "occurrence_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Decimal string identifying the Text Log visit for shell_text_log_jump."
+        },
+        "jumpable": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the exact checkpoint for this visit is still reachable."
+        }
+      }
+    },
+    "DialogueWindowEntryProjection": {
+      "kind": "object",
+      "description": "Retained Dialogue Window entry or transient replaced previous line.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this entry is populated (false for an unavailable previous_line)."
+        },
+        "sequence": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Monotonic Dialogue Window entry sequence number."
+        },
+        "kind": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["line", "choice"],
+          "description": "Entry kind."
+        },
+        "is_current": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this is the currently revealing entry (uses ActiveText, leaving body_rml empty)."
+        },
+        "age": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Sequence distance from the newest retained entry."
+        },
+        "seen": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Live active-profile seen membership; false when untracked or no profile is bound."
+        },
+        "presentation_mode": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Inherited presentation mode token (for example 'adv' or 'nvl')."
+        },
+        "has_speaker": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether speaker_id is populated."
+        },
+        "speaker_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Speaker Character ID, or empty."
+        },
+        "body_rml": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Engine-generated sanitized static rich RML intended for data-rml; empty for the current revealing entry."
+        },
+        "meta": {
+          "kind": "dynamic-object",
+          "description": "Recursive read-only PersistableValue metadata attached to the entry."
+        }
+      }
+    },
+    "DialogueStageSlotProjection": {
+      "kind": "object",
+      "description": "Projected Dialogue stage slot state.",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Stage slot ID."
+        },
+        "populated": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a character presentation occupies this slot."
+        },
+        "character_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Character ID, or empty."
+        },
+        "profile_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Presentation profile ID, or empty."
+        },
+        "pose_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Pose ID, or empty."
+        },
+        "expression_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Expression ID, or empty."
+        },
+        "appearance_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Optional appearance ID, or empty."
+        },
+        "position": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["left", "center", "right", "custom"],
+          "description": "Slot alignment token."
+        },
+        "offset_x": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Horizontal offset."
+        },
+        "offset_y": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Vertical offset."
+        },
+        "scale": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Presentation scale multiplier."
+        },
+        "visible": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the slot presentation is visible."
+        },
+        "speaker_sync": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the slot synchronizes speaking emphasis with the active speaker."
+        },
+        "speaking": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this slot is currently marked speaking."
+        }
+      }
+    },
+    "DialogueMediaSlotProjection": {
+      "kind": "object",
+      "description": "Projected Dialogue media slot state.",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Media slot ID."
+        },
+        "populated": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether media content occupies this slot."
+        },
+        "visible": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the slot is visible."
+        },
+        "kind": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["image", "character"],
+          "description": "Content variant when populated, else empty."
+        },
+        "asset_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Image Asset ID when kind is 'image', else empty."
+        },
+        "character_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Character ID when kind is 'character', else empty."
+        },
+        "profile_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Presentation profile ID when kind is 'character', else empty."
+        },
+        "pose_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Pose ID when kind is 'character', else empty."
+        },
+        "expression_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Expression ID when kind is 'character', else empty."
+        },
+        "appearance_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Optional appearance ID when kind is 'character', else empty."
+        }
+      }
+    },
+    "DialogueProjection": {
+      "kind": "object",
+      "description": "Foreground or explicitly preserved Dialogue projection.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a foreground or explicitly preserved Dialogue Window is available."
+        },
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Active Dialogue record ID, or empty."
+        },
+        "foreground": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether Dialogue owns foreground input (false for a preserved child Scene)."
+        },
+        "line_available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the Dialogue has a nonempty active line."
+        },
+        "presentation_mode": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Inherited presentation mode of the current retained Dialogue entry (default 'adv')."
+        },
+        "window_entries": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "DialogueWindowEntryProjection"
+          },
+          "description": "Retained Dialogue entries, oldest to newest."
+        },
+        "previous_line": {
+          "kind": "object",
+          "ref": "DialogueWindowEntryProjection",
+          "description": "Transient replaced entry for crossfade presentation; unavailable after restore or clear."
+        },
+        "choices": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "ChoiceProjection"
+          },
+          "description": "Current Dialogue choices in source order."
+        },
+        "stage_slots": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "DialogueStageSlotProjection"
+          },
+          "description": "Projected Dialogue stage slots."
+        },
+        "media_slots": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "DialogueMediaSlotProjection"
+          },
+          "description": "Projected Dialogue media slots."
+        }
+      }
+    },
+    "SceneProjection": {
+      "kind": "object",
+      "description": "Current Scene choice projection (independent of Dialogue choices).",
+      "fields": {
+        "choices": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "ChoiceProjection"
+          },
+          "description": "Current Scene choices in source order."
+        }
+      }
+    },
+    "RoomProjection": {
+      "kind": "object",
+      "description": "Current Room exploration projection.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the current view contains a Room."
+        },
+        "has_enabled_exits": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether at least one Room exit is enabled."
+        },
+        "exits": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "ExitProjection"
+          },
+          "description": "All Room exits in source order, including disabled exits."
+        },
+        "objects": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "ObjectProjection"
+          },
+          "description": "Visible Room placement occupants in placement then occupant order."
+        }
+      }
+    },
+    "InventoryProjection": {
+      "kind": "object",
+      "description": "Currently presented Inventory and canonical player Inventory availability.",
+      "fields": {
+        "items": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "InventoryItemProjection"
+          },
+          "description": "Visible inventory items in source order."
+        },
+        "presented_key": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Owner-qualified key of the currently presented Inventory."
+        },
+        "player_available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the Project's canonical player Inventory is materialized and available."
+        }
+      }
+    },
+    "InteractionProjection": {
+      "kind": "object",
+      "description": "Current selection and subject-first Verb menu state.",
+      "fields": {
+        "has_selection": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether at least one subject is selected."
+        },
+        "selected_subject_kind": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Kind of the unique selected subject, else empty."
+        },
+        "selected_subject_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Stable ID of the unique selected subject, else empty; Feature IDs remain owner-qualified."
+        },
+        "verb_menu_open": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the ordinary Verb menu is open."
+        },
+        "actions": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "ActionProjection"
+          },
+          "description": "Resolved subject-first Verb Offers while the ordinary Verb menu is open."
+        }
+      }
+    },
+    "CommandBuilderWatchedProjection": {
+      "kind": "object",
+      "description": "Typed snapshot for a subject reference watched by the active Command Builder occurrence.",
+      "fields": {
+        "subject_kind": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["character", "interactable", "feature"],
+          "description": "Subject kind."
+        },
+        "subject_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Stable ID; Feature IDs preserve room:<owner>#<feature> or interactable:<owner>#<feature> qualification."
+        },
+        "live": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the subject exists in live session state."
+        },
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the subject is currently available for interaction."
+        },
+        "enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the subject is enabled."
+        },
+        "visible": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the subject is visible."
+        },
+        "room_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Effective Room ID, or empty when the subject has no effective Room."
+        },
+        "traits": {
+          "kind": "array",
+          "items": {
+            "kind": "scalar",
+            "type": "string"
+          },
+          "description": "Stable Trait IDs on the subject."
+        },
+        "offers": {
+          "kind": "array",
+          "items": {
+            "kind": "scalar",
+            "type": "string"
+          },
+          "description": "Stable Verb IDs offered by the subject."
+        }
+      }
+    },
+    "CommandBuilderProjection": {
+      "kind": "object",
+      "description": "Active Command Builder occurrence and built-in adapter-local Draft projection.",
+      "fields": {
+        "active": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a Command Builder occurrence is active."
+        },
+        "occurrence": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Current nonzero Builder occurrence token, else 0."
+        },
+        "capture_revision": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Monotonic subject-capture revision for the active occurrence."
+        },
+        "captured_subject_kind": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Kind of the latest captured subject, else empty."
+        },
+        "captured_subject_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Stable ID of the latest captured subject, else empty; Feature IDs remain owner-qualified."
+        },
+        "verb_id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Default adapter Draft Verb ID, else empty."
+        },
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Layout-local Draft display label, else empty."
+        },
+        "binding_order": {
+          "kind": "array",
+          "items": {
+            "kind": "scalar",
+            "type": "string"
+          },
+          "description": "Stable Verb slot IDs in binding order for the local Draft."
+        },
+        "bound_slots": {
+          "kind": "array",
+          "items": {
+            "kind": "scalar",
+            "type": "string"
+          },
+          "description": "Slot IDs currently bound by the local Draft."
+        },
+        "focused_slot": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "First unbound slot in binding order for the default Draft; empty when complete or inactive."
+        },
+        "complete": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the local Draft has a binding for every slot."
+        },
+        "watched": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "CommandBuilderWatchedProjection"
+          },
+          "description": "Typed snapshots for exactly the subject references watched by the Builder."
+        }
+      }
+    },
+    "TextLogProjection": {
+      "kind": "object",
+      "description": "Text Log history entries and rollback availability.",
+      "fields": {
+        "entries": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "TextLogEntryProjection"
+          },
+          "description": "Text Log entries in source order."
+        },
+        "can_rollback": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether rollback is currently available."
+        },
+        "can_rollforward": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether rollforward is currently available."
+        }
+      }
+    },
+    "GameplayProjection": {
+      "kind": "object",
+      "description": "Top-level gameplay data-model projection.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a nonzero accepted gameplay UI revision is retained."
+        },
+        "ui_hidden": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Host-local Hide UI state; excluded from gameplay, save, and rollback state."
+        },
+        "auto_advance_active": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Host-local Auto-Advance toggle."
+        },
+        "skip_active": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether Hold or Toggle Skip is currently admitted by the active line and profile policy."
+        },
+        "current_line_seen": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the current input-waiting text's authored identity is seen by the active profile."
+        },
+        "can_rollback": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Alias of gameplay.text_log.can_rollback."
+        },
+        "can_rollforward": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Alias of gameplay.text_log.can_rollforward."
+        },
+        "mode": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Current typed runtime UI mode, else empty."
+        },
+        "title": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Reserved scalar title field (currently cleared on gameplay refresh; Map components consume typed Map projections directly)."
+        },
+        "notification": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Typed runtime notification when nonempty, else Interaction notification; empty when gameplay is unavailable."
+        },
+        "can_continue": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Current typed Continue availability."
+        },
+        "active_text_available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether Dialogue line or Room description text is nonempty."
+        },
+        "scene_text_available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether an active Scene has nonempty revealing text."
+        },
+        "room_description_available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether exploration (no active Scene or Dialogue) has a nonempty Room description."
+        },
+        "actors": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "ActorProjection"
+          },
+          "description": "Visible Scene actors in source order."
+        },
+        "scene": {
+          "kind": "object",
+          "ref": "SceneProjection",
+          "description": "Current Scene choice projection."
+        },
+        "dialogue": {
+          "kind": "object",
+          "ref": "DialogueProjection",
+          "description": "Current Dialogue projection."
+        },
+        "room": {
+          "kind": "object",
+          "ref": "RoomProjection",
+          "description": "Current Room exploration projection."
+        },
+        "inventory": {
+          "kind": "object",
+          "ref": "InventoryProjection",
+          "description": "Inventory projection."
+        },
+        "interaction": {
+          "kind": "object",
+          "ref": "InteractionProjection",
+          "description": "Selection and Verb menu state."
+        },
+        "command_builder": {
+          "kind": "object",
+          "ref": "CommandBuilderProjection",
+          "description": "Active Command Builder occurrence and default Draft."
+        },
+        "text_log": {
+          "kind": "object",
+          "ref": "TextLogProjection",
+          "description": "Text Log entries and rollback availability."
+        }
+      }
+    },
+    "ScaleProjection": {
+      "kind": "object",
+      "description": "Accessibility scale policy and effective value.",
+      "fields": {
+        "enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the project policy enables this scale control."
+        },
+        "value": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Effective scale value."
+        },
+        "minimum": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Policy minimum scale."
+        },
+        "default_value": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Runtime default scale."
+        },
+        "maximum": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Policy maximum scale."
+        }
+      }
+    },
+    "VolumeProjection": {
+      "kind": "object",
+      "description": "Independent audio bus volumes normalized to [0, 1].",
+      "fields": {
+        "master": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Master bus volume in [0, 1]."
+        },
+        "music": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Music bus volume in [0, 1]."
+        },
+        "ambience": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Ambience bus volume in [0, 1]."
+        },
+        "voice": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Voice bus volume in [0, 1]."
+        },
+        "sfx": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "SFX bus volume in [0, 1]."
+        }
+      }
+    },
+    "InputActionProjection": {
+      "kind": "object",
+      "description": "Effective bindings for a remappable input action.",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Action identifier."
+        },
+        "keyboard_first": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "First keyboard/wheel binding token, or empty."
+        },
+        "keyboard_second": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Second keyboard/wheel binding token, or empty."
+        },
+        "gamepad_first": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "First gamepad binding token, or empty."
+        },
+        "gamepad_second": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Second gamepad binding token, or empty."
+        }
+      }
+    },
+    "SettingsProjection": {
+      "kind": "object",
+      "description": "Player settings, audio volumes, playback preferences, subtitles, and input bindings.",
+      "fields": {
+        "ui_scale": {
+          "kind": "object",
+          "ref": "ScaleProjection",
+          "description": "UI scale policy and effective value."
+        },
+        "text_scale": {
+          "kind": "object",
+          "ref": "ScaleProjection",
+          "description": "Text scale policy and effective value."
+        },
+        "volumes": {
+          "kind": "object",
+          "ref": "VolumeProjection",
+          "description": "Independent audio bus volumes."
+        },
+        "text_reveal_speed": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Reveal-speed multiplier in [0.25, 4]; ignored when text_reveal_instant is true."
+        },
+        "text_reveal_instant": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether instant text reveal is selected."
+        },
+        "auto_advance_delay_ms": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Auto-advance delay in milliseconds [0, 10000]."
+        },
+        "auto_wait_for_voice": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether Auto-Advance waits for active voice playback."
+        },
+        "skip_unseen": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether Skip advances through unseen text."
+        },
+        "skip_after_choices": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether Toggle Skip resumes after a choice selection."
+        },
+        "touch_gestures_enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether touch gestures are enabled."
+        },
+        "subtitles_enabled": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether cinematic subtitles are enabled."
+        },
+        "subtitle_scale": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Subtitle size multiplier in [0.5, 2.5]."
+        },
+        "subtitle_background_opacity": {
+          "kind": "scalar",
+          "type": "number",
+          "description": "Subtitle backing opacity in [0, 1]."
+        },
+        "subtitle_outline": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether subtitle text outline is enabled."
+        },
+        "voice_locale": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Explicit Voice locale tag, or empty to follow Text Language."
+        },
+        "input_actions": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "InputActionProjection"
+          },
+          "description": "Effective bindings for all remappable input actions."
+        },
+        "capturing_input": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether an interactive binding capture is active."
+        },
+        "capture_action": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Action ID awaiting input capture, else empty."
+        },
+        "capture_gamepad": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the active capture targets a gamepad binding."
+        }
+      }
+    },
+    "CheckpointProjection": {
+      "kind": "object",
+      "description": "Save checkpoint readiness, replay distance, and thumbnail summary.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a checkpoint observation exists."
+        },
+        "ready": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a checkpoint can currently be captured."
+        },
+        "retained": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a retained revision exists."
+        },
+        "retained_revision": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Decimal retained revision, else empty."
+        },
+        "replay_structural_generations": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Structural replay distance, else 0."
+        },
+        "replay_time_generations": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Time replay distance, else 0."
+        },
+        "replay_play_time_ms": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Replay play-time distance in milliseconds, else 0."
+        },
+        "thumbnail_available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a checkpoint thumbnail is available."
+        },
+        "thumbnail_capture_pending": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether thumbnail capture is pending (takes precedence over thumbnail_available in summary)."
+        },
+        "summary": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Formatted checkpoint summary; unavailable fallback is 'Checkpoint status unavailable.'."
+        }
+      }
+    },
+    "SaveSlotProjection": {
+      "kind": "object",
+      "description": "Save or load slot metadata entry in source order.",
+      "fields": {
+        "kind": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["autosave", "quicksave", "manual"],
+          "description": "Save slot kind."
+        },
+        "number": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Zero for autosave and quicksave; positive manual slot index otherwise."
+        },
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Display label for the slot."
+        },
+        "occupied": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the slot contains a save."
+        },
+        "has_metadata": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether save metadata is present."
+        },
+        "play_time_ms": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Recorded play time in milliseconds, else 0."
+        },
+        "project_version": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Recorded project version string, else empty."
+        },
+        "detail": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Formatted detail string ('Occupied', 'Empty', or play time and version)."
+        },
+        "thumbnail_available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a thumbnail exists for this slot."
+        },
+        "thumbnail_url": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Content-fingerprinted logical URL under project:/generated/shell/ for data-attr-src, else empty."
+        }
+      }
+    },
+    "LocaleOptionProjection": {
+      "kind": "object",
+      "description": "Packaged text or voice locale option.",
+      "fields": {
+        "locale": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "BCP-47 locale tag."
+        },
+        "native_name": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Locale name in its own language."
+        },
+        "display_name": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Display name of the locale."
+        },
+        "right_to_left": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the locale script is right-to-left."
+        },
+        "direction": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": ["ltr", "rtl"],
+          "description": "Text direction token ('rtl' when right_to_left is true, else 'ltr')."
+        },
+        "font_family": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Comma-separated font family list for text locales; empty for voice_locales."
+        },
+        "active": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this option is currently active."
+        }
+      }
+    },
+    "LocaleChangeResultProjection": {
+      "kind": "object",
+      "description": "Result of the most recent asynchronous locale transition.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a locale request has completed since the last request began."
+        },
+        "succeeded": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the completed locale transition committed successfully."
+        },
+        "requested_locale": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Locale tag requested by the completed request."
+        },
+        "diagnostic_code": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Stable failure code, empty after success."
+        },
+        "message": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Diagnostic detail for custom Settings UI, empty after success."
+        }
+      }
+    },
+    "ConfirmationProjection": {
+      "kind": "object",
+      "description": "Active confirmation modal state.",
+      "fields": {
+        "active": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a confirmation prompt is currently active."
+        },
+        "prompt": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Confirmation prompt text, else empty."
+        }
+      }
+    },
+    "LicenseEntryProjection": {
+      "kind": "object",
+      "description": "Single third-party notice metadata entry.",
+      "fields": {
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Display label for the notice."
+        },
+        "index": {
+          "kind": "scalar",
+          "type": "integer",
+          "description": "Zero-based index passed to shell_select_license."
+        },
+        "selected": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this notice is currently selected."
+        }
+      }
+    },
+    "LicensesProjection": {
+      "kind": "object",
+      "description": "Validated engine and project license notice catalog.",
+      "fields": {
+        "engine": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "LicenseEntryProjection"
+          },
+          "description": "Engine/library notice entries."
+        },
+        "project": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "LicenseEntryProjection"
+          },
+          "description": "Project asset notice entries."
+        },
+        "selected_title": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Display label of the selected notice."
+        },
+        "selected_text": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Literal plain text of the selected notice (never parsed as RML), or empty on validation failure."
+        },
+        "empty": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether no notice entries are available."
+        },
+        "engine_missing": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this target's engine notice inventory is absent."
+        },
+        "invalid_inventory": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether an index or selected notice failed validation."
+        }
+      }
+    },
+    "ProfileEntryProjection": {
+      "kind": "object",
+      "description": "Player Profile entry when multiple profiles are enabled.",
+      "fields": {
+        "id": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Stable Player Profile ID."
+        },
+        "label": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Display label for the profile."
+        },
+        "active": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether this profile is currently active."
+        }
+      }
+    },
+    "ShellProjection": {
+      "kind": "object",
+      "description": "Top-level shell data-model projection.",
+      "fields": {
+        "available": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether RuntimeUI currently retains a shell view."
+        },
+        "screen": {
+          "kind": "scalar",
+          "type": "string",
+          "enum": [
+            "none",
+            "title",
+            "pause",
+            "settings",
+            "save",
+            "load",
+            "text-log",
+            "confirmation",
+            "debug",
+            "licenses"
+          ],
+          "description": "Active shell screen token."
+        },
+        "game_active": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether a gameplay session is active."
+        },
+        "status": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Current shell status message."
+        },
+        "settings": {
+          "kind": "object",
+          "ref": "SettingsProjection",
+          "description": "Scale policies, volumes, reveal/auto/skip/touch/subtitle preferences, voice locale, and input bindings."
+        },
+        "active_locale": {
+          "kind": "scalar",
+          "type": "string",
+          "description": "Current committed runtime locale tag."
+        },
+        "locales": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "LocaleOptionProjection"
+          },
+          "description": "Packaged Supported text locale options."
+        },
+        "voice_locales": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "LocaleOptionProjection"
+          },
+          "description": "Available Voice locale options, separate from text locales."
+        },
+        "locale_change_pending": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether an asynchronous locale transition is in flight."
+        },
+        "locale_change_result": {
+          "kind": "object",
+          "ref": "LocaleChangeResultProjection",
+          "description": "Outcome of the most recent completed locale transition."
+        },
+        "checkpoint": {
+          "kind": "object",
+          "ref": "CheckpointProjection",
+          "description": "Current checkpoint observation and summary."
+        },
+        "save_slots": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "SaveSlotProjection"
+          },
+          "description": "All shell save slots in source order, including autosave and quicksave."
+        },
+        "confirmation": {
+          "kind": "object",
+          "ref": "ConfirmationProjection",
+          "description": "Active confirmation prompt state."
+        },
+        "licenses": {
+          "kind": "object",
+          "ref": "LicensesProjection",
+          "description": "Engine and project third-party license catalog state."
+        },
+        "profiles_allow_multiple": {
+          "kind": "scalar",
+          "type": "bool",
+          "description": "Whether the bound profile repository permits profile management."
+        },
+        "profiles": {
+          "kind": "array",
+          "items": {
+            "kind": "object",
+            "ref": "ProfileEntryProjection"
+          },
+          "description": "Available Player Profiles; empty when profiles_allow_multiple is false."
+        }
+      }
+    }
+  },
+  "callbacks": [
+    {
+      "name": "ui_continue",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Advance active text/Dialogue/Scene continuation via the host continue handler or ContinueInput.",
+      "prerequisites": "Active gameplay view with gameplay input admitted and Continue available (or continue handler consumes).",
+      "disallowedContexts": "Static Layout initialization or blocked gameplay input."
+    },
+    {
+      "name": "ui_vn_control",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "action",
+          "type": "string",
+          "enum": ["auto_advance", "skip_toggle", "hide_ui"],
+          "description": "VN playback control token."
+        }
+      ],
+      "description": "Toggle host-local VN playback controls.",
+      "prerequisites": "Active gameplay view, bound host VN control handler, and gameplay input admitted.",
+      "disallowedContexts": "Static Layout initialization, missing host handler, or blocked gameplay input."
+    },
+    {
+      "name": "ui_choose",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "kind",
+          "type": "string",
+          "enum": ["scene", "dialogue"],
+          "description": "Choice surface owning the option."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Enabled Scene option ID or Dialogue edge ID."
+        }
+      ],
+      "description": "Select an enabled Scene or Dialogue choice.",
+      "prerequisites": "Active gameplay view with a matching enabled choice in the named kind.",
+      "disallowedContexts": "Invalid kind, stale/unknown/disabled choice ID, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_navigate_room",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "exit_id",
+          "type": "string",
+          "description": "Enabled Room Exit ID."
+        }
+      ],
+      "description": "Request navigation through an enabled Room exit.",
+      "prerequisites": "Active Room view containing the enabled exit ID.",
+      "disallowedContexts": "Stale/unknown/disabled exit ID, no active Room, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_toggle_subject",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "subject_kind",
+          "type": "string",
+          "enum": ["character", "interactable"],
+          "description": "Interaction subject kind."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Visible, enabled Character or Interactable Instance ID."
+        }
+      ],
+      "description": "Toggle selection of a visible enabled subject, or route as subject press while Command Builder is active.",
+      "prerequisites": "Active gameplay view with matching visible enabled subject.",
+      "disallowedContexts": "Invalid kind, hidden/disabled/unknown subject, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_primary_activate",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "subject_kind",
+          "type": "string",
+          "enum": ["character", "interactable"],
+          "description": "Interaction subject kind."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Visible, enabled Character or Interactable Instance ID."
+        }
+      ],
+      "description": "Trigger the semantic primary action for a subject (capturing it when Command Builder is active), carrying Trigger Context from the event.",
+      "prerequisites": "Active gameplay view with matching visible enabled subject.",
+      "disallowedContexts": "Invalid kind, hidden/disabled/unknown subject, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_open_verb_menu",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "subject_kind",
+          "type": "string",
+          "enum": ["character", "interactable"],
+          "description": "Interaction subject kind."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Visible, enabled Character or Interactable Instance ID."
+        }
+      ],
+      "description": "Open the ordinary resolved Verb menu for a subject without auto-selecting a primary Offer (or capture it when Command Builder is active).",
+      "prerequisites": "Active gameplay view with matching visible enabled subject.",
+      "disallowedContexts": "Invalid kind, hidden/disabled/unknown subject, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_context_activate",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "subject_kind",
+          "type": "string",
+          "enum": ["character", "interactable"],
+          "description": "Interaction subject kind."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Visible, enabled Character or Interactable Instance ID."
+        }
+      ],
+      "description": "Intended for mousedown; opens the Verb menu only when event parameter button == 1 (secondary/right mouse button).",
+      "prerequisites": "Secondary mouse button event (button == 1) over a visible enabled subject.",
+      "disallowedContexts": "Non-secondary mouse button, invalid kind, hidden/disabled/unknown subject, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_present_player_inventory",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Present the Project's canonical player Inventory using the event's Trigger Context.",
+      "prerequisites": "gameplay.inventory.player_available is true.",
+      "disallowedContexts": "Unavailable player Inventory, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_clear_selection",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Clear the current interaction subject selection.",
+      "prerequisites": "Gameplay input admitted.",
+      "disallowedContexts": "Static Layout initialization or blocked gameplay input."
+    },
+    {
+      "name": "ui_invoke_interaction",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "verb_id",
+          "type": "string",
+          "description": "Enabled Verb ID."
+        }
+      ],
+      "description": "Invoke an enabled Verb Offer directly for a single-slot Offer or begin a multi-slot Command Builder occurrence with the default Draft.",
+      "prerequisites": "Active gameplay view with matching enabled Verb control.",
+      "disallowedContexts": "Stale/unknown/disabled Verb ID, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_command_builder_submit",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Submit the completed built-in Command Builder Draft for the active occurrence.",
+      "prerequisites": "Active Command Builder occurrence with every slot bound in the default Draft.",
+      "disallowedContexts": "Inactive Command Builder, incomplete Draft, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_command_builder_rebind",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Currently bound Verb slot ID in the default Draft."
+        }
+      ],
+      "description": "Unbind a slot in the default Command Builder Draft and shrink the runtime watch set so the next capture fills it.",
+      "prerequisites": "Active Command Builder occurrence with slot_id currently bound.",
+      "disallowedContexts": "Inactive Command Builder, invalid or unbound slot_id, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "ui_command_builder_cancel",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Cancel the active Command Builder occurrence.",
+      "prerequisites": "Active Command Builder occurrence.",
+      "disallowedContexts": "Inactive Command Builder, static initialization, or blocked gameplay input."
+    },
+    {
+      "name": "shell_start",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Start gameplay from the title screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_pause",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Open the Pause shell screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_resume",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Resume gameplay from the Pause shell screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_open_settings",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Open the Settings shell screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_open_save",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Open the Save shell screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_open_load",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Open the Load shell screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_open_text_log",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Open the Text Log shell screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_open_licenses",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Open the Licenses shell screen from Title or Pause.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_select_license",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Zero-based notice index from shell.licenses.engine[] or shell.licenses.project[]."
+        }
+      ],
+      "description": "Select a validated license notice and reset #nt-license-text-scroll scroll top to 0 when present.",
+      "prerequisites": "Licenses screen is open and index is within the loaded catalog.",
+      "disallowedContexts": "Licenses screen closed or out-of-range/non-integer index."
+    },
+    {
+      "name": "shell_scroll_license",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "direction",
+          "type": "integer",
+          "enum": [0, 1],
+          "description": "0 scrolls upward, nonzero scrolls downward by max(160px, 80% panel height)."
+        }
+      ],
+      "description": "Scroll the #nt-license-text-scroll element in the invoking document without changing selection.",
+      "prerequisites": "Licenses screen is open and the invoking document contains #nt-license-text-scroll.",
+      "disallowedContexts": "Licenses screen closed, missing arguments, or absent #nt-license-text-scroll."
+    },
+    {
+      "name": "shell_open_debug",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Open the Debug shell screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_close",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Close the current shell screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_return_to_title",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Request returning to the title screen.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_quit",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Request exiting the player.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_save_slot",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Exposed manual save slot number."
+        }
+      ],
+      "description": "Save into an exposed manual slot.",
+      "prerequisites": "number is a non-negative integer matching a manual slot in current shell slot state.",
+      "disallowedContexts": "Non-integer/negative/unexposed slot number or static Layout initialization."
+    },
+    {
+      "name": "shell_rollback",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Roll gameplay back one reachable Text Log step.",
+      "prerequisites": "Active gameplay view with gameplay.text_log.can_rollback true.",
+      "disallowedContexts": "Rollback unavailable or static Layout initialization."
+    },
+    {
+      "name": "shell_rollforward",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Roll gameplay forward one reachable Text Log step.",
+      "prerequisites": "Active gameplay view with gameplay.text_log.can_rollforward true.",
+      "disallowedContexts": "Rollforward unavailable or static Layout initialization."
+    },
+    {
+      "name": "shell_text_log_jump",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [
+        {
+          "name": "occurrence_id",
+          "type": "string",
+          "description": "Decimal occurrence_id from a jumpable gameplay.text_log.entries[] row."
+        }
+      ],
+      "description": "Jump to a reachable Text Log visit checkpoint.",
+      "prerequisites": "Active gameplay view and occurrence_id present in jumpable occurrences.",
+      "disallowedContexts": "Malformed, zero, or non-jumpable occurrence_id, or static Layout initialization."
+    },
+    {
+      "name": "shell_quicksave",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Save to the reserved quicksave slot.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_quickload",
+      "visibility": "public",
+      "domain": "gameplay",
+      "arguments": [],
+      "description": "Load from the reserved quicksave slot through live save-store replacement authority.",
+      "prerequisites": "Bound input sink; missing or incompatible checkpoints are rejected by the runtime authority.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_load_slot",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "kind",
+          "type": "string",
+          "enum": ["autosave", "quicksave", "manual"],
+          "description": "Save slot kind."
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "0 for autosave/quicksave, or an exposed manual slot number."
+        }
+      ],
+      "description": "Load from an exposed occupied save slot.",
+      "prerequisites": "Matching exposed occupied slot; autosave and quicksave require number == 0.",
+      "disallowedContexts": "Invalid kind, nonzero number for reserved slots, unexposed or empty slot, or static Layout initialization."
+    },
+    {
+      "name": "shell_set_ui_scale",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Target UI scale within shell.settings.ui_scale policy bounds."
+        }
+      ],
+      "description": "Request updating effective UI scale.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_set_text_scale",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Target text scale within shell.settings.text_scale policy bounds."
+        }
+      ],
+      "description": "Request updating effective text scale.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_set_locale",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Packaged Supported locale tag from shell.locales[].locale."
+        }
+      ],
+      "description": "Request an asynchronous presentation-environment locale transition (not a gameplay mutation).",
+      "prerequisites": "Bound input sink and supported locale tag.",
+      "disallowedContexts": "Unsupported locale or static Layout initialization."
+    },
+    {
+      "name": "shell_capture_binding",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Remappable action ID from shell.settings.input_actions[].id."
+        },
+        {
+          "name": "gamepad",
+          "type": "bool",
+          "description": "True to capture a gamepad binding, false for keyboard/wheel."
+        },
+        {
+          "name": "slot",
+          "type": "integer",
+          "enum": [0, 1],
+          "description": "Zero-based binding slot index."
+        }
+      ],
+      "description": "Begin interactive binding capture for an action slot.",
+      "prerequisites": "Exactly 3 arguments with slot in {0, 1}.",
+      "disallowedContexts": "Wrong arity/types, slot outside {0, 1}, or static Layout initialization."
+    },
+    {
+      "name": "shell_clear_binding",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Remappable action ID."
+        },
+        {
+          "name": "gamepad",
+          "type": "bool",
+          "description": "True for gamepad slot, false for keyboard/wheel slot."
+        },
+        {
+          "name": "slot",
+          "type": "integer",
+          "enum": [0, 1],
+          "description": "Zero-based binding slot index."
+        }
+      ],
+      "description": "Clear an input binding slot.",
+      "prerequisites": "Exactly 3 arguments with slot in {0, 1}.",
+      "disallowedContexts": "Wrong arity/types, slot outside {0, 1}, or static Layout initialization."
+    },
+    {
+      "name": "shell_reset_action",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Remappable action ID."
+        }
+      ],
+      "description": "Reset bindings for one input action to defaults.",
+      "prerequisites": "Exactly 1 string argument.",
+      "disallowedContexts": "Wrong arity/type or static Layout initialization."
+    },
+    {
+      "name": "shell_reset_bindings",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Reset all input action bindings to defaults.",
+      "prerequisites": "Zero arguments.",
+      "disallowedContexts": "Non-empty arguments or static Layout initialization."
+    },
+    {
+      "name": "shell_cancel_capture",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Cancel an active interactive input binding capture.",
+      "prerequisites": "Zero arguments.",
+      "disallowedContexts": "Non-empty arguments or static Layout initialization."
+    },
+    {
+      "name": "shell_set_volume",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "bus",
+          "type": "string",
+          "enum": ["master", "music", "ambience", "voice", "sfx"],
+          "description": "Audio bus token."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Finite volume in [0, 1]."
+        }
+      ],
+      "description": "Set an audio bus volume preference.",
+      "prerequisites": "Exactly 2 arguments; valid bus name and finite value in [0, 1].",
+      "disallowedContexts": "Unknown bus, non-finite or out-of-range value, wrong arity, or static Layout initialization."
+    },
+    {
+      "name": "shell_set_reveal_speed",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Finite reveal-speed multiplier in [0.25, 4]."
+        }
+      ],
+      "description": "Set text reveal speed multiplier preference.",
+      "prerequisites": "Exactly 1 finite numeric argument in [0.25, 4].",
+      "disallowedContexts": "Out-of-range/non-finite value, wrong arity, or static Layout initialization."
+    },
+    {
+      "name": "shell_set_reveal_instant",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Enable instant text reveal preference.",
+      "prerequisites": "Zero arguments.",
+      "disallowedContexts": "Non-empty arguments or static Layout initialization."
+    },
+    {
+      "name": "shell_set_auto_delay",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "milliseconds",
+          "type": "integer",
+          "description": "Whole integer milliseconds in [0, 10000]."
+        }
+      ],
+      "description": "Set Auto-Advance delay preference.",
+      "prerequisites": "Exactly 1 finite integer numeric argument in [0, 10000].",
+      "disallowedContexts": "Fractional, negative, >10000, non-finite value, wrong arity, or static Layout initialization."
+    },
+    {
+      "name": "shell_set_playback_flag",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "flag",
+          "type": "string",
+          "enum": [
+            "auto_wait_for_voice",
+            "skip_unseen",
+            "skip_after_choices",
+            "touch_gestures_enabled"
+          ],
+          "description": "Playback preference flag token."
+        },
+        {
+          "name": "enabled",
+          "type": "bool",
+          "description": "Target boolean value."
+        }
+      ],
+      "description": "Set a boolean playback preference flag.",
+      "prerequisites": "Exactly 2 arguments with a valid flag token and boolean.",
+      "disallowedContexts": "Unknown flag, wrong arity/type, or static Layout initialization."
+    },
+    {
+      "name": "shell_set_subtitle_enabled",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "enabled",
+          "type": "bool",
+          "description": "Whether cinematic subtitles are enabled."
+        }
+      ],
+      "description": "Toggle cinematic subtitles preference.",
+      "prerequisites": "Exactly 1 boolean argument.",
+      "disallowedContexts": "Wrong arity/type or static Layout initialization."
+    },
+    {
+      "name": "shell_set_subtitle_scale",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "scale",
+          "type": "number",
+          "description": "Finite subtitle scale multiplier in [0.5, 2.5]."
+        }
+      ],
+      "description": "Set cinematic subtitle scale preference.",
+      "prerequisites": "Exactly 1 finite numeric argument in [0.5, 2.5].",
+      "disallowedContexts": "Out-of-range/non-finite value, wrong arity, or static Layout initialization."
+    },
+    {
+      "name": "shell_set_subtitle_bg_opacity",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "opacity",
+          "type": "number",
+          "description": "Finite subtitle background opacity in [0, 1]."
+        }
+      ],
+      "description": "Set cinematic subtitle background opacity preference.",
+      "prerequisites": "Exactly 1 finite numeric argument in [0, 1].",
+      "disallowedContexts": "Out-of-range/non-finite value, wrong arity, or static Layout initialization."
+    },
+    {
+      "name": "shell_set_subtitle_outline",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "outline",
+          "type": "bool",
+          "description": "Whether subtitle outline is enabled."
+        }
+      ],
+      "description": "Toggle cinematic subtitle outline preference.",
+      "prerequisites": "Exactly 1 boolean argument.",
+      "disallowedContexts": "Wrong arity/type or static Layout initialization."
+    },
+    {
+      "name": "shell_set_voice_locale",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Listed shell.voice_locales[].locale tag, or empty string to follow Text Language."
+        }
+      ],
+      "description": "Set explicit Voice locale preference or clear it to follow Text Language.",
+      "prerequisites": "Exactly 1 string argument; empty or present in shell.voice_locales[].",
+      "disallowedContexts": "Unlisted nonempty locale, wrong arity/type, or static Layout initialization."
+    },
+    {
+      "name": "shell_confirm",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Accept the active confirmation prompt.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    },
+    {
+      "name": "shell_profile_create",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Valid new PlayerProfileId."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Display label for the new profile."
+        },
+        {
+          "name": "copy_settings_from_profile_id",
+          "type": "string",
+          "optional": true,
+          "description": "Optional existing PlayerProfileId whose settings are copied; empty omits copy."
+        }
+      ],
+      "description": "Create a Player Profile when multiple profiles are enabled.",
+      "prerequisites": "shell.profiles_allow_multiple is true and profile ID(s) are valid.",
+      "disallowedContexts": "Invalid profile ID(s), multiple profiles disabled, or static Layout initialization."
+    },
+    {
+      "name": "shell_profile_switch",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Valid PlayerProfileId."
+        }
+      ],
+      "description": "Switch the active Player Profile (requires confirmation during gameplay).",
+      "prerequisites": "shell.profiles_allow_multiple is true and id is valid.",
+      "disallowedContexts": "Invalid profile ID, multiple profiles disabled, or static Layout initialization."
+    },
+    {
+      "name": "shell_profile_rename",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Valid PlayerProfileId."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Updated display label."
+        }
+      ],
+      "description": "Rename a Player Profile.",
+      "prerequisites": "shell.profiles_allow_multiple is true and id is valid.",
+      "disallowedContexts": "Invalid profile ID, multiple profiles disabled, or static Layout initialization."
+    },
+    {
+      "name": "shell_profile_delete",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Valid PlayerProfileId."
+        }
+      ],
+      "description": "Delete a Player Profile (requires confirmation; active profile may be deleted only from Title).",
+      "prerequisites": "shell.profiles_allow_multiple is true and id is valid.",
+      "disallowedContexts": "Invalid profile ID, active profile deletion outside Title, multiple profiles disabled, or static Layout initialization."
+    },
+    {
+      "name": "shell_cancel",
+      "visibility": "public",
+      "domain": "shell",
+      "arguments": [],
+      "description": "Cancel the active confirmation prompt.",
+      "prerequisites": "Bound input sink.",
+      "disallowedContexts": "Static Layout initialization."
+    }
+  ],
+  "components": [
+    {
+      "tag": "nt-tr",
+      "visibility": "public",
+      "description": "Live localization element resolved through MessageRealizer; re-realizes in place on locale change without remounting the Layout.",
+      "attributes": [
+        {
+          "name": "key",
+          "description": "Authored named Message key (cannot be combined with local source content)."
+        },
+        {
+          "name": "arg-<name>",
+          "description": "Named runtime Message argument binding; may contain RmlUi data expressions."
+        },
+        {
+          "name": "message",
+          "internal": true,
+          "description": "Compiler-generated package-local Message ID replacing authored key/source; do not author manually."
+        }
+      ],
+      "rules": [
+        "Translatable inline presentation content is limited to text plus span, em, strong, b, i, u, s, and br (with class and style).",
+        "Nested nt-tr, interactive/layout elements, and inline plural/select grammar such as nt-case are invalid.",
+        "The noveltea.* Message namespace is engine-owned; projects may override defined system keys but cannot introduce new keys under noveltea.*."
+      ]
+    },
+    {
+      "tag": "nt-active-text",
+      "visibility": "public",
+      "description": "Engine-rendered ActiveText host. Updates only the first occurrence in the currently selected host document.",
+      "attributes": [],
+      "rules": [
+        "Host selection precedence: active Scene with text -> scene-text role; active Scene without text -> no host; active Dialogue with line -> dialogue role (or per-Dialogue layout override); active Dialogue without line -> no host; otherwise -> game-hud role.",
+        "The element's RmlUi content box provides layout and hit-test bounds; computed text color and effective language feed shaping.",
+        "Runtime owns the element's inner content; do not place persistent children, bindings, or buttons inside nt-active-text."
+      ]
+    },
+    {
+      "tag": "nt-map-view",
+      "visibility": "public",
+      "description": "Specialized authored Map presentation and input host consuming typed Map projections.",
+      "attributes": [
+        {
+          "name": "map",
+          "description": "Stable authored Map ID; optional only when the Project contains exactly one Map."
+        },
+        {
+          "name": "open",
+          "description": "Occurrence-local open state."
+        },
+        {
+          "name": "mode",
+          "description": "Occurrence-local view mode (minimap or full-map)."
+        },
+        {
+          "name": "focus",
+          "description": "Occurrence-local focused MapLocationId."
+        },
+        {
+          "name": "pan-x",
+          "description": "Occurrence-local normalized horizontal pan offset."
+        },
+        {
+          "name": "pan-y",
+          "description": "Occurrence-local normalized vertical pan offset."
+        },
+        {
+          "name": "zoom",
+          "description": "Occurrence-local zoom factor."
+        }
+      ],
+      "rules": [
+        "Refreshes every matching occurrence in active game-hud and text-log system documents and in mounted gameplay Layout documents.",
+        "Each occurrence owns independent state and emits mapstatechange on user changes; persist via Layout State Slots and Game.mount_context():commit_state(...).",
+        "Map navigation routes through Game.ui.navigate_map_connection(map_id, connection_id) and Game.ui.navigate_map_location(map_id, location_id), not a data-model callback."
+      ]
+    }
+  ],
+  "internalBindings": [
+    {
+      "name": "data-nt-history-source",
+      "kind": "dom-attribute",
+      "visibility": "internal",
+      "description": "Internal resolved project:/ URL retained on sanitized inline history icon <img> elements for texture residency tracking."
+    },
+    {
+      "name": "data-nt-history-log",
+      "kind": "dom-attribute",
+      "visibility": "internal",
+      "description": "Internal marker restricting TextLog icon texture loading and leasing to entries intersecting the clipped viewport."
+    },
+    {
+      "name": "data-nt-history-current-color",
+      "kind": "dom-attribute",
+      "visibility": "internal",
+      "description": "Internal marker synchronizing inline history icon tint with inherited RmlUi text color."
+    }
+  ]
+}

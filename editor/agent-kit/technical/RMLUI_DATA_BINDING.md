@@ -2,7 +2,7 @@
 
 Use this reference when authoring RML that reads NovelTea runtime state or invokes NovelTea UI actions. It describes the public `noveltea` data model exposed to game Layouts and the RmlUi data-expression rules needed to use it safely.
 
-For general RML/RCSS differences from browser HTML/CSS, read `.noveltea/agent/technical/RMLUI.md`. For NovelTea `nt-*` elements, read `.noveltea/agent/technical/RMLUI_CUSTOM_COMPONENTS.md`.
+For general RML/RCSS differences from browser HTML/CSS, read `.noveltea/agent/technical/RMLUI.md`. For NovelTea `nt-*` elements, read `.noveltea/agent/technical/RMLUI_CUSTOM_COMPONENTS.md`. For the exact generated field tree, callback signatures, argument domains, and custom components, read `.noveltea/agent/reference/rmlui-data-model.md`.
 
 ## Opt in explicitly
 
@@ -83,10 +83,12 @@ Treat model-controlled document structure as declarative ownership:
 
 `data-rml` parses the expression result as markup and replaces the target's entire inner RML. It is not the normal way to display strings.
 
-Within the `noveltea` model, the only field intentionally designed for `data-rml` is:
+Within the `noveltea` model, the only fields intentionally designed for `data-rml` are:
 
 ```text
 gameplay.text_log.entries[].body_rml
+gameplay.dialogue.window_entries[].body_rml
+gameplay.dialogue.previous_line.body_rml
 ```
 
 `body_rml` is engine-generated sanitized rich RML. Use normal `{{ ... }}` interpolation for plain model strings such as `entry.text`, labels, titles, status, and notifications. Do not concatenate arbitrary game/user text into markup and feed it to `data-rml`, and do not depend on the generated structure inside `body_rml` as a stable authoring API.
@@ -99,252 +101,25 @@ Example:
 </div>
 ```
 
-## Exact `noveltea` model
+## Exact model fields and callbacks
 
-The following is the complete author-visible model shape.
+Do not rely on memorized field lists or callback signatures. The generated authoritative reference is:
 
-### `project`
+- `.noveltea/agent/reference/rmlui-data-model.md` — all four model roots (`project`, `profile`, `gameplay`, `shell`), nested projection types and arrays, every flat `data-event-*` callback with argument domains/prerequisites/disallowed contexts, all `nt-*` custom components, and internal bindings.
 
-```text
-project.title: string
-project.subtitle: string
-project.start_label: string
-```
+Key behavioral rules:
 
-Empty source title/start-label values are presented using NovelTea's effective fallbacks (`NovelTea` and `Start`).
+- Scene and Dialogue choices are projected independently. `gameplay.scene.choices` may temporarily overlay the game while `gameplay.dialogue.choices` remains available to the Dialogue layout underneath.
+- `gameplay.room.objects` and `gameplay.inventory.items` omit invisible entries; `gameplay.room.exits` includes disabled exits, so filter with `exit.enabled`.
+- Clearing gameplay resets all gameplay scalars and arrays rather than leaving stale values visible.
+- `profile` is read-only and independent of gameplay revision.
+- Callback names are flat identifiers invoked from `data-event-*` expressions; invalid kinds, unexposed/empty slots, stale IDs, hidden/disabled targets, disallowed contexts, and malformed arguments do not dispatch typed commands.
+- `ui_context_activate` is intended for `mousedown`; it opens the Verb Menu only for the secondary/right mouse button (`button == 1`).
+- `shell_save_slot` accepts only exposed manual slots; `shell_load_slot` accepts `autosave` or `quicksave` with number `0`, or an exposed occupied `manual` slot.
+- `shell_scroll_license(direction)` requires the Licenses screen to be open and looks up `#nt-license-text-scroll` in the invoking document (`0` scrolls up, nonzero scrolls down).
+- Replacement Command Builder Layouts own their Draft and use `Game.ui.begin_command_builder(...)`, `Game.ui.set_command_builder_watch(...)`, and `Game.ui.submit_command_builder(verb_id, bindings)` as described in `.noveltea/agent/technical/LUA.md`.
 
-### `gameplay`
-
-```text
-gameplay.available: bool
-gameplay.mode: string
-gameplay.title: string
-gameplay.notification: string
-gameplay.can_continue: bool
-gameplay.active_text_available: bool
-
-gameplay.scene.choices[]:
-  id: string
-  label: string
-  enabled: bool
-
-gameplay.dialogue.choices[]:
-  id: string
-  label: string
-  enabled: bool
-
-gameplay.actors[]:
-  character_id: string
-  instance_id: string
-  pose_id: string
-  expression_id: string
-  presentation_complete: bool
-
-gameplay.room.available: bool
-gameplay.room.has_enabled_exits: bool
-gameplay.room.exits[]:
-  id: string
-  target_id: string
-  direction: 'northwest' | 'north' | 'northeast' | 'west' | 'custom' |
-             'east' | 'southwest' | 'south' | 'southeast'
-  label: string
-  enabled: bool
-  glyph: 'NW' | 'N' | 'NE' | 'W' | 'GO' | 'E' | 'SW' | 'S' | 'SE'
-
-gameplay.room.objects[]:
-  subject_kind: 'character' | 'interactable'
-  subject_id: string
-  label: string
-  enabled: bool
-  selected: bool
-
-gameplay.inventory.items[]:
-  id: string
-  definition_id: string
-  inventory_key: string
-  display_name: string
-  quantity: integer
-  stackable: bool
-  has_stack_limit: bool
-  stack_limit: integer
-  has_sprite: bool
-  sprite_id: string
-  has_material: bool
-  material_id: string
-  enabled: bool
-  visible: bool
-  selected: bool
-
-gameplay.inventory.presented_key: string
-gameplay.inventory.player_available: bool
-
-gameplay.interaction.has_selection: bool
-gameplay.interaction.selected_subject_kind: string
-gameplay.interaction.selected_subject_id: string
-gameplay.interaction.verb_menu_open: bool
-gameplay.interaction.actions[]:
-  verb_id: string
-  slot_id: string
-  label: string
-  binding_order: string[]
-  rank: integer
-  primary: bool
-  enabled: bool
-
-gameplay.command_builder.active: bool
-gameplay.command_builder.occurrence: integer
-gameplay.command_builder.capture_revision: integer
-gameplay.command_builder.captured_subject_kind: string
-gameplay.command_builder.captured_subject_id: string
-gameplay.command_builder.verb_id: string
-gameplay.command_builder.label: string
-gameplay.command_builder.binding_order: string[]
-gameplay.command_builder.bound_slots: string[]
-gameplay.command_builder.focused_slot: string
-gameplay.command_builder.complete: bool
-gameplay.command_builder.watched[]:
-  subject_kind: 'character' | 'interactable' | 'feature'
-  subject_id: string
-  live: bool
-  available: bool
-  enabled: bool
-  visible: bool
-  room_id: string
-  traits: string[]
-  offers: string[]
-
-gameplay.text_log.entries[]:
-  sequence: integer
-  kind: 'line' | 'choice' | 'notification'
-  has_speaker: bool
-  speaker_id: string
-  text: string
-  body_rml: string
-```
-
-Scene and Dialogue choices are projected independently. `gameplay.scene.choices` may temporarily overlay the game while `gameplay.dialogue.choices` remains available to the Dialogue layout underneath. `gameplay.room.objects` and `gameplay.inventory.items` omit invisible entries. Room exits include disabled exits, so filter with `exit.enabled` when appropriate. Clearing gameplay resets the gameplay projection rather than leaving old values visible.
-
-### `shell`
-
-```text
-shell.available: bool
-shell.screen: 'none' | 'title' | 'pause' | 'settings' | 'save' | 'load' |
-              'text-log' | 'confirmation' | 'debug'
-shell.game_active: bool
-shell.status: string
-
-shell.settings.ui_scale.enabled: bool
-shell.settings.ui_scale.value: number
-shell.settings.ui_scale.minimum: number
-shell.settings.ui_scale.default_value: number
-shell.settings.ui_scale.maximum: number
-
-shell.settings.text_scale.enabled: bool
-shell.settings.text_scale.value: number
-shell.settings.text_scale.minimum: number
-shell.settings.text_scale.default_value: number
-shell.settings.text_scale.maximum: number
-
-shell.active_locale: string
-shell.locale_change_pending: bool
-shell.locale_change_result.available: bool
-shell.locale_change_result.succeeded: bool
-shell.locale_change_result.requested_locale: string
-shell.locale_change_result.diagnostic_code: string
-shell.locale_change_result.message: string
-shell.locales[]:
-  locale: string
-  native_name: string
-  display_name: string
-  right_to_left: bool
-  active: bool
-
-shell.checkpoint.available: bool
-shell.checkpoint.ready: bool
-shell.checkpoint.retained: bool
-shell.checkpoint.retained_revision: string
-shell.checkpoint.replay_structural_generations: integer
-shell.checkpoint.replay_time_generations: integer
-shell.checkpoint.replay_play_time_ms: integer
-shell.checkpoint.thumbnail_available: bool
-shell.checkpoint.thumbnail_capture_pending: bool
-shell.checkpoint.summary: string
-
-shell.save_slots[]:
-  kind: 'autosave' | 'manual'
-  number: integer
-  label: string
-  occupied: bool
-  has_metadata: bool
-  play_time_ms: integer
-  project_version: string
-  detail: string
-  thumbnail_available: bool
-  thumbnail_url: string
-
-shell.confirmation.active: bool
-shell.confirmation.prompt: string
-```
-
-Autosave has slot number `0`. A populated `thumbnail_url` is already a logical runtime resource URL and can be assigned with `data-attr-src`; it is not an Asset ID that needs interpolation.
-
-## Exact model callbacks
-
-Callback names are flat identifiers. Use them from `data-event-*` expressions exactly as shown:
-
-```text
-ui_continue()
-ui_choose(kind, id)
-ui_navigate_room(exit_id)
-ui_toggle_subject(subject_kind, subject_id)
-ui_primary_activate(subject_kind, subject_id)
-ui_open_verb_menu(subject_kind, subject_id)
-ui_context_activate(subject_kind, subject_id)
-ui_present_player_inventory()
-ui_clear_selection()
-ui_invoke_interaction(verb_id)
-ui_command_builder_submit()
-ui_command_builder_rebind(slot_id)
-ui_command_builder_cancel()
-
-shell_start()
-shell_pause()
-shell_resume()
-shell_open_settings()
-shell_open_save()
-shell_open_load()
-shell_open_text_log()
-shell_open_licenses()
-shell_select_license(index)
-shell_scroll_license(direction)
-shell_open_debug()
-shell_close()
-shell_return_to_title()
-shell_quit()
-shell_save_slot(number)
-shell_load_slot(kind, number)
-shell_set_ui_scale(value)
-shell_set_text_scale(value)
-shell_set_locale(locale)
-shell_confirm()
-shell_cancel()
-```
-
-Argument vocabularies are closed where applicable:
-
-- `ui_choose`: `kind` is `scene` or `dialogue`.
-- `ui_toggle_subject`, `ui_primary_activate`, `ui_open_verb_menu`, and `ui_context_activate`: `subject_kind` is `character` or `interactable`.
-- `ui_primary_activate` requests the semantic primary action; `ui_open_verb_menu` opens the ordinary resolved Offer menu without auto-selecting a primary Offer.
-- `shell_set_locale` accepts one `shell.locales[].locale` value. It requests the player/shell locale transition and does not mutate gameplay state.
-- `shell_open_licenses` opens the Licenses system Layout from Title or Pause. Its `shell.licenses.engine` and `shell.licenses.project` arrays expose only validated notice metadata (`label`, `index`, `selected`); `shell_select_license(index)` loads the selected notice into `shell.licenses.selected_title` and literal `shell.licenses.selected_text` through the bounded engine AssetManager reader.
-- `shell_scroll_license(direction)` scrolls the selected notice's text panel (`0` for up, `1` for down) without changing the active notice.
-- `ui_context_activate` is intended for `mousedown`; it opens the same semantic Verb Menu only for the secondary/right mouse button and otherwise does nothing. Use it when one element needs primary click/tap and right-click behavior without inspecting pointer buttons in authored code.
-- `ui_present_player_inventory` opens the Project's canonical player Inventory through the generic Inventory presentation path; it is unavailable when that Inventory is not materialized/live in the compiled runtime.
-- `ui_command_builder_submit` confirms the built-in transient Draft for the active occurrence; `ui_command_builder_rebind` drops one currently bound slot so the next semantic subject capture can repair it; `ui_command_builder_cancel` terminates that occurrence. Runtime watches/submissions accept only subjects already captured for the active occurrence. Replacement Command Builder Layouts own their Draft and use the `Game.ui.begin_command_builder(...)`, `Game.ui.set_command_builder_watch(...)`, and `Game.ui.submit_command_builder(verb_id, bindings)` Lua transport described in `LUA.md`; `selected_subject_kind`, `selected_subject_id`, and each action's `slot_id` provide the subject-first starting information.
-- `shell_save_slot`: only currently exposed manual slots are valid.
-- `shell_load_slot`: `kind` is `autosave` with number `0`, or `manual` with an exposed manual slot number; the slot must currently be occupied.
-
-Do not invent dotted callback names, call internal engine functions, or assume a callback will operate on a stale/disabled item. Prefer passing IDs and tokens directly from the current model item, as in:
+Example:
 
 ```xml
 <button data-for="choice : gameplay.dialogue.choices"
@@ -354,4 +129,4 @@ Do not invent dotted callback names, call internal engine functions, or assume a
 </button>
 ```
 
-Map navigation is not a `noveltea` model callback. `nt-map-view` publishes semantic Location/Connection targets and Layout Lua uses `Game.ui.navigate_map_connection(map_id, connection_id)` or `Game.ui.navigate_map_location(map_id, location_id)` against the current published Map view. See the custom-component guide for Map selection, mounted-Layout delivery, independent occurrences, and occurrence-local state persistence.
+Map navigation is not a `noveltea` model callback. `nt-map-view` publishes semantic Location/Connection targets and Layout Lua uses `Game.ui.navigate_map_connection(map_id, connection_id)` or `Game.ui.navigate_map_location(map_id, location_id)` against the current published Map view. See `.noveltea/agent/technical/RMLUI_CUSTOM_COMPONENTS.md` for Map selection, mounted-Layout delivery, independent occurrences, and occurrence-local state persistence.

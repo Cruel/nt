@@ -3770,6 +3770,116 @@ TEST_CASE("RuntimeUI isolates ActiveText and provisional Map updates to supporte
     CHECK(text_log_map->GetInnerRML().find("Scoped map") != std::string::npos);
 }
 
+TEST_CASE("RuntimeUI routes ActiveText host across Scene Text, Dialogue, and Game HUD roles")
+{
+    using Role = noveltea::core::compiled::SystemLayoutRole;
+    constexpr const char* host_rml = R"RML(
+<rml><head></head><body>
+    <nt-active-text id="active"></nt-active-text>
+</body></rml>)RML";
+
+    noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    for (const char* id :
+         {"route-hud", "route-dialogue", "route-dialogue-override", "route-scene-text"}) {
+        REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(
+            ui, id, host_rml, std::string("project://generated/layouts/") + id + ".rml", true));
+    }
+    ui.set_system_layout_documents({{.role = Role::GameHud, .document_id = "route-hud"},
+                                    {.role = Role::Dialogue, .document_id = "route-dialogue"},
+                                    {.role = Role::SceneText, .document_id = "route-scene-text"}});
+
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* hud = driver->element("route-hud", "active");
+    auto* dialogue = driver->element("route-dialogue", "active");
+    auto* dialogue_override = driver->element("route-dialogue-override", "active");
+    auto* scene_text = driver->element("route-scene-text", "active");
+    REQUIRE(hud);
+    REQUIRE(dialogue);
+    REQUIRE(dialogue_override);
+    REQUIRE(scene_text);
+
+    const auto clear_markers = [&] {
+        for (auto* el : {hud, dialogue, dialogue_override, scene_text})
+            el->RemoveAttribute("data-awaiting-continue");
+    };
+    const auto active_hosts = [&] {
+        std::vector<std::string> hosts;
+        if (hud->HasAttribute("data-awaiting-continue"))
+            hosts.emplace_back("game-hud");
+        if (dialogue->HasAttribute("data-awaiting-continue"))
+            hosts.emplace_back("dialogue");
+        if (dialogue_override->HasAttribute("data-awaiting-continue"))
+            hosts.emplace_back("dialogue-override");
+        if (scene_text->HasAttribute("data-awaiting-continue"))
+            hosts.emplace_back("scene-text");
+        return hosts;
+    };
+
+    const auto room_id = noveltea::core::RoomId::create("room").value();
+    const auto dialogue_id = noveltea::core::DialogueId::create("talk").value();
+    const auto segment_id = noveltea::core::DialogueSegmentId::create("seg").value();
+    const auto scene_id = noveltea::core::SceneId::create("cutscene").value();
+    const auto step_id = noveltea::core::SceneStepId::create("step").value();
+    const auto frame_id = std::bit_cast<noveltea::core::FlowFrameId>(std::uint64_t{1});
+
+    const auto apply_view = [&](std::uint64_t rev, noveltea::core::TypedRuntimeUIViewState view) {
+        clear_markers();
+        noveltea::RuntimeUiGameplayValues values;
+        values.revision = rev;
+        values.view = std::move(view);
+        values.view.can_continue = true;
+        REQUIRE(ui.apply_gameplay_ui_values(values));
+    };
+
+    // 1. Exploration Game HUD receives ActiveText when neither Scene nor Dialogue is active.
+    apply_view(1, {.room = noveltea::core::RoomView{.room = room_id, .description = "Room text"}});
+    CHECK(active_hosts() == std::vector<std::string>{"game-hud"});
+
+    // 2. Active Dialogue with a line routes to the dialogue System Layout Role.
+    noveltea::core::DialogueView dialogue_with_line{
+        .frame = frame_id,
+        .dialogue = dialogue_id,
+        .segment = segment_id,
+        .line = noveltea::core::PresentedTextState{.text = "Line text"}};
+    apply_view(2, {.dialogue = dialogue_with_line,
+                   .room = noveltea::core::RoomView{.room = room_id, .description = "Room text"}});
+    CHECK(active_hosts() == std::vector<std::string>{"dialogue"});
+
+    // 3. Per-Dialogue layout override replaces the dialogue role binding.
+    ui.set_system_layout_documents(
+        {{.role = Role::GameHud, .document_id = "route-hud"},
+         {.role = Role::Dialogue, .document_id = "route-dialogue-override"},
+         {.role = Role::SceneText, .document_id = "route-scene-text"}});
+    apply_view(3, {.dialogue = dialogue_with_line});
+    CHECK(active_hosts() == std::vector<std::string>{"dialogue-override"});
+
+    // 4. Active Dialogue without a line yields no host (no fallback to Game HUD).
+    apply_view(4, {.dialogue = noveltea::core::DialogueView{.frame = frame_id,
+                                                            .dialogue = dialogue_id,
+                                                            .line = std::nullopt},
+                   .room = noveltea::core::RoomView{.room = room_id, .description = "Room text"}});
+    CHECK(active_hosts().empty());
+
+    // 5. Active Scene with text wins over active Dialogue with a line.
+    apply_view(5, {.scene =
+                       noveltea::core::SceneView{
+                           .scene = scene_id,
+                           .text_step = step_id,
+                           .text = noveltea::core::PresentedTextState{.text = "Scene text"}},
+                   .dialogue = dialogue_with_line,
+                   .room = noveltea::core::RoomView{.room = room_id, .description = "Room text"}});
+    CHECK(active_hosts() == std::vector<std::string>{"scene-text"});
+
+    // 6. Active Scene without text yields no host even when Dialogue has a line.
+    apply_view(6, {.scene = noveltea::core::SceneView{.scene = scene_id, .text = std::nullopt},
+                   .dialogue = dialogue_with_line,
+                   .room = noveltea::core::RoomView{.room = room_id, .description = "Room text"}});
+    CHECK(active_hosts().empty());
+}
+
 TEST_CASE("RuntimeUI authored system Layouts opt into model state without role-specific injection")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

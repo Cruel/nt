@@ -30,6 +30,15 @@ presentation/editing. Replacement Command Builder Layouts use the selected subje
 `slot_id` from the `noveltea` model plus the documented `Game.ui` transport; see
 `.noveltea/agent/technical/RMLUI_DATA_BINDING.md` and `.noveltea/agent/technical/LUA.md`.
 
+The `dialogue` System Layout Role presents Dialogue lines, retained Dialogue Window entries,
+choices, and VN controls (`ui/runtime/dialogue.rml`). A Dialogue record may specify a per-Dialogue
+`layout` override, which replaces the `dialogue` role document while that Dialogue is active and
+serves as the `<nt-active-text>` host whenever the Dialogue has a line.
+
+Custom `licenses` System Layout overrides must provide a scrolling container element with id
+`nt-license-text-scroll` in the invoking document so `shell_select_license(index)` can reset its
+scroll position and `shell_scroll_license(direction)` can scroll the selected notice text.
+
 The generated `ui/` tree is copied byte-for-byte from the engine's shipped system UI assets. It is reference material under generated `.noveltea/` state, not project source: never edit it in place.
 
 ## Contextual Verb Menu and Inventory presentation

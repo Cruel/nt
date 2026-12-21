@@ -73,6 +73,15 @@ describe('compact schema reference', () => {
     expect(
       website.contracts['stage-attachments'].attachments.find(({ id }) => id === 'text')?.group,
     ).toBe('primary');
+    expect(Object.keys(website.contracts['rmlui-data-model'].roots).sort()).toEqual([
+      'gameplay',
+      'profile',
+      'project',
+      'shell',
+    ]);
+    expect(files['rmlui-data-model.md']).toContain('shell_set_subtitle_scale');
+    expect(files['rmlui-data-model.md']).toContain('gameplay.dialogue.previous_line.body_rml');
+    expect(files['rmlui-data-model.md']).toContain('`<nt-active-text>`');
     expect(
       website.contracts.cli.sections.find(({ heading }) => heading === 'Commands')?.text,
     ).toContain('repair project');

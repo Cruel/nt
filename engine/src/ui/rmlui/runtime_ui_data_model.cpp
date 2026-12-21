@@ -1139,19 +1139,149 @@ struct Projection {
     core::PersistableValue profile{core::PersistableValue::Object{}};
 };
 
-template<class Struct, class Member>
-bool register_member(Rml::StructHandle<Struct>& handle, const char* name, Member member)
+template<class T> struct is_std_vector : std::false_type {};
+template<class T, class Alloc> struct is_std_vector<std::vector<T, Alloc>> : std::true_type {};
+
+template<class MemberPtr> struct MemberReturnType;
+template<class Struct, class Ret> struct MemberReturnType<Ret (Struct::*)()> {
+    using type = std::remove_cvref_t<Ret>;
+};
+template<class Struct, class Ret> struct MemberReturnType<Ret (Struct::*)() const> {
+    using type = std::remove_cvref_t<Ret>;
+};
+
+template<class T> constexpr std::string_view scalar_type_name()
 {
+    if constexpr (std::is_same_v<T, bool>)
+        return "bool";
+    else if constexpr (std::is_same_v<T, std::string>)
+        return "string";
+    else if constexpr (std::is_integral_v<T>)
+        return "integer";
+    else if constexpr (std::is_floating_point_v<T>)
+        return "number";
+    else
+        return {};
+}
+
+struct PendingFieldSchema {
+    RuntimeUiDataModelFieldSchema field;
+    std::optional<Rml::FamilyId> type_id;
+};
+
+struct PendingStructSchema {
+    std::string name;
+    std::vector<PendingFieldSchema> fields;
+};
+
+struct SchemaRecorder {
+    std::vector<PendingFieldSchema> roots;
+    std::vector<PendingStructSchema> structs;
+    std::map<Rml::FamilyId, std::string> type_names;
+    std::vector<std::string> callbacks;
+
+    template<class Value> static PendingFieldSchema describe_field(const char* name)
+    {
+        using Clean = std::remove_cvref_t<std::remove_pointer_t<Value>>;
+        PendingFieldSchema pending;
+        pending.field.name = name;
+        if constexpr (std::is_same_v<Clean, core::PersistableValue>) {
+            pending.field.kind = RuntimeUiDataModelFieldKind::DynamicObject;
+        } else if constexpr (!scalar_type_name<Clean>().empty() || std::is_same_v<Clean, bool> ||
+                             std::is_same_v<Clean, std::string> || std::is_integral_v<Clean> ||
+                             std::is_floating_point_v<Clean>) {
+            pending.field.kind = RuntimeUiDataModelFieldKind::Scalar;
+            pending.field.scalar_type = std::string(scalar_type_name<Clean>());
+        } else if constexpr (is_std_vector<Clean>::value) {
+            using Elem = std::remove_cvref_t<typename Clean::value_type>;
+            pending.field.kind = RuntimeUiDataModelFieldKind::Array;
+            if constexpr (std::is_same_v<Elem, bool> || std::is_same_v<Elem, std::string> ||
+                          std::is_integral_v<Elem> || std::is_floating_point_v<Elem>) {
+                pending.field.items_are_scalar = true;
+                pending.field.item_scalar_type = std::string(scalar_type_name<Elem>());
+            } else {
+                pending.field.items_are_scalar = false;
+                pending.type_id = Rml::Family<Elem>::Id();
+            }
+        } else {
+            pending.field.kind = RuntimeUiDataModelFieldKind::Object;
+            pending.type_id = Rml::Family<Clean>::Id();
+        }
+        return pending;
+    }
+
+    RuntimeUiDataModelSchema finalize() const
+    {
+        const auto resolve = [&](const PendingFieldSchema& pending) {
+            RuntimeUiDataModelFieldSchema field = pending.field;
+            if (pending.type_id) {
+                const auto found = type_names.find(*pending.type_id);
+                if (found != type_names.end())
+                    field.type_name = found->second;
+            }
+            return field;
+        };
+        RuntimeUiDataModelSchema out;
+        out.roots.reserve(roots.size());
+        for (const auto& root : roots)
+            out.roots.push_back(resolve(root));
+        out.structs.reserve(structs.size());
+        for (const auto& entry : structs) {
+            RuntimeUiDataModelStructSchema resolved;
+            resolved.name = entry.name;
+            resolved.fields.reserve(entry.fields.size());
+            for (const auto& field : entry.fields)
+                resolved.fields.push_back(resolve(field));
+            out.structs.push_back(std::move(resolved));
+        }
+        out.callbacks = callbacks;
+        return out;
+    }
+};
+
+template<class Struct, class Member>
+bool register_member(Rml::StructHandle<Struct>& handle, PendingStructSchema* record,
+                     const char* name, Member member)
+{
+    if (record) {
+        using Ret = typename MemberReturnType<Member>::type;
+        record->fields.push_back(SchemaRecorder::describe_field<Ret>(name));
+    }
     return handle.RegisterMember(name, member);
 }
 
 template<class Struct, class... MemberPairs>
-bool register_struct(Rml::DataModelConstructor& constructor, MemberPairs&&... members)
+bool register_struct(Rml::DataModelConstructor& constructor, SchemaRecorder* recorder,
+                     const char* name, MemberPairs&&... members)
 {
     auto handle = constructor.RegisterStruct<Struct>();
     if (!handle)
         return false;
-    return (register_member(handle, members.first, members.second) && ...);
+    PendingStructSchema* record = nullptr;
+    if (recorder) {
+        recorder->type_names.insert_or_assign(Rml::Family<Struct>::Id(), name);
+        recorder->structs.push_back(PendingStructSchema{.name = name, .fields = {}});
+        record = &recorder->structs.back();
+    }
+    return (register_member(handle, record, members.first, members.second) && ...);
+}
+
+template<class T>
+bool bind_root(Rml::DataModelConstructor& constructor, SchemaRecorder* recorder, const char* name,
+               T* ptr)
+{
+    if (recorder)
+        recorder->roots.push_back(SchemaRecorder::describe_field<T>(name));
+    return constructor.Bind(name, ptr);
+}
+
+template<class Callback>
+bool bind_callback(Rml::DataModelConstructor& constructor, SchemaRecorder* recorder,
+                   const char* name, Callback&& callback)
+{
+    if (recorder)
+        recorder->callbacks.emplace_back(name);
+    return constructor.BindEventCallback(name, std::forward<Callback>(callback));
 }
 
 } // namespace
@@ -1228,6 +1358,7 @@ struct RuntimeUiDataModel::Impl {
     RuntimeLicenseCatalog license_catalog;
     bool licenses_open = false;
     std::size_t selected_license = 0;
+    RuntimeUiDataModelSchema schema;
 
     Impl(RuntimeUiActionGateway& action_gateway,
          RuntimeUiDataModel::PresentationParentResolver resolver)
@@ -1264,28 +1395,31 @@ struct RuntimeUiDataModel::Impl {
         dirty_all();
     }
 
-    bool register_types(Rml::DataModelConstructor& c)
+    bool register_types(Rml::DataModelConstructor& c, SchemaRecorder* recorder)
     {
         bool ok = true;
 #define NT_MEMBER(TYPE, NAME)                                                                      \
     std::pair { #NAME, &TYPE::get_##NAME }
         ok &= register_struct<ChoiceProjection>(
-            c, NT_MEMBER(ChoiceProjection, id), NT_MEMBER(ChoiceProjection, label),
-            NT_MEMBER(ChoiceProjection, enabled), NT_MEMBER(ChoiceProjection, seen));
+            c, recorder, "ChoiceProjection", NT_MEMBER(ChoiceProjection, id),
+            NT_MEMBER(ChoiceProjection, label), NT_MEMBER(ChoiceProjection, enabled),
+            NT_MEMBER(ChoiceProjection, seen));
         ok &= register_struct<ActorProjection>(
-            c, NT_MEMBER(ActorProjection, character_id), NT_MEMBER(ActorProjection, instance_id),
-            NT_MEMBER(ActorProjection, pose_id), NT_MEMBER(ActorProjection, expression_id),
+            c, recorder, "ActorProjection", NT_MEMBER(ActorProjection, character_id),
+            NT_MEMBER(ActorProjection, instance_id), NT_MEMBER(ActorProjection, pose_id),
+            NT_MEMBER(ActorProjection, expression_id),
             NT_MEMBER(ActorProjection, presentation_complete));
         ok &= register_struct<ExitProjection>(
-            c, NT_MEMBER(ExitProjection, id), NT_MEMBER(ExitProjection, target_id),
-            NT_MEMBER(ExitProjection, direction), NT_MEMBER(ExitProjection, label),
-            NT_MEMBER(ExitProjection, enabled), NT_MEMBER(ExitProjection, glyph));
+            c, recorder, "ExitProjection", NT_MEMBER(ExitProjection, id),
+            NT_MEMBER(ExitProjection, target_id), NT_MEMBER(ExitProjection, direction),
+            NT_MEMBER(ExitProjection, label), NT_MEMBER(ExitProjection, enabled),
+            NT_MEMBER(ExitProjection, glyph));
         ok &= register_struct<ObjectProjection>(
-            c, NT_MEMBER(ObjectProjection, subject_kind), NT_MEMBER(ObjectProjection, subject_id),
-            NT_MEMBER(ObjectProjection, label), NT_MEMBER(ObjectProjection, enabled),
-            NT_MEMBER(ObjectProjection, selected));
+            c, recorder, "ObjectProjection", NT_MEMBER(ObjectProjection, subject_kind),
+            NT_MEMBER(ObjectProjection, subject_id), NT_MEMBER(ObjectProjection, label),
+            NT_MEMBER(ObjectProjection, enabled), NT_MEMBER(ObjectProjection, selected));
         ok &= register_struct<InventoryItemProjection>(
-            c, NT_MEMBER(InventoryItemProjection, id),
+            c, recorder, "InventoryItemProjection", NT_MEMBER(InventoryItemProjection, id),
             NT_MEMBER(InventoryItemProjection, definition_id),
             NT_MEMBER(InventoryItemProjection, inventory_key),
             NT_MEMBER(InventoryItemProjection, display_name),
@@ -1302,13 +1436,13 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(InventoryItemProjection, selected));
         ok &= c.RegisterArray<std::vector<std::string>>();
         ok &= register_struct<ActionProjection>(
-            c, NT_MEMBER(ActionProjection, verb_id), NT_MEMBER(ActionProjection, slot_id),
-            NT_MEMBER(ActionProjection, label), NT_MEMBER(ActionProjection, binding_order),
-            NT_MEMBER(ActionProjection, rank), NT_MEMBER(ActionProjection, primary),
-            NT_MEMBER(ActionProjection, enabled));
+            c, recorder, "ActionProjection", NT_MEMBER(ActionProjection, verb_id),
+            NT_MEMBER(ActionProjection, slot_id), NT_MEMBER(ActionProjection, label),
+            NT_MEMBER(ActionProjection, binding_order), NT_MEMBER(ActionProjection, rank),
+            NT_MEMBER(ActionProjection, primary), NT_MEMBER(ActionProjection, enabled));
         ok &= register_struct<TextLogEntryProjection>(
-            c, NT_MEMBER(TextLogEntryProjection, sequence), NT_MEMBER(TextLogEntryProjection, kind),
-            NT_MEMBER(TextLogEntryProjection, has_speaker),
+            c, recorder, "TextLogEntryProjection", NT_MEMBER(TextLogEntryProjection, sequence),
+            NT_MEMBER(TextLogEntryProjection, kind), NT_MEMBER(TextLogEntryProjection, has_speaker),
             NT_MEMBER(TextLogEntryProjection, speaker_id), NT_MEMBER(TextLogEntryProjection, text),
             NT_MEMBER(TextLogEntryProjection, body_rml),
             NT_MEMBER(TextLogEntryProjection, occurrence_id),
@@ -1316,7 +1450,8 @@ struct RuntimeUiDataModel::Impl {
         ok &= c.RegisterCustomDataVariableDefinition<core::PersistableValue>(
             Rml::MakeUnique<DialogueMetaDefinition>(Rml::DataVariableType::Struct));
         ok &= register_struct<DialogueWindowEntryProjection>(
-            c, NT_MEMBER(DialogueWindowEntryProjection, available),
+            c, recorder, "DialogueWindowEntryProjection",
+            NT_MEMBER(DialogueWindowEntryProjection, available),
             NT_MEMBER(DialogueWindowEntryProjection, sequence),
             NT_MEMBER(DialogueWindowEntryProjection, kind),
             NT_MEMBER(DialogueWindowEntryProjection, is_current),
@@ -1329,7 +1464,7 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(DialogueWindowEntryProjection, meta));
         ok &= c.RegisterArray<std::vector<DialogueWindowEntryProjection>>();
         ok &= register_struct<DialogueStageSlotProjection>(
-            c, NT_MEMBER(DialogueStageSlotProjection, id),
+            c, recorder, "DialogueStageSlotProjection", NT_MEMBER(DialogueStageSlotProjection, id),
             NT_MEMBER(DialogueStageSlotProjection, populated),
             NT_MEMBER(DialogueStageSlotProjection, character_id),
             NT_MEMBER(DialogueStageSlotProjection, profile_id),
@@ -1344,7 +1479,7 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(DialogueStageSlotProjection, speaker_sync),
             NT_MEMBER(DialogueStageSlotProjection, speaking));
         ok &= register_struct<DialogueMediaSlotProjection>(
-            c, NT_MEMBER(DialogueMediaSlotProjection, id),
+            c, recorder, "DialogueMediaSlotProjection", NT_MEMBER(DialogueMediaSlotProjection, id),
             NT_MEMBER(DialogueMediaSlotProjection, populated),
             NT_MEMBER(DialogueMediaSlotProjection, visible),
             NT_MEMBER(DialogueMediaSlotProjection, kind),
@@ -1364,19 +1499,22 @@ struct RuntimeUiDataModel::Impl {
         ok &= c.RegisterArray<std::vector<ActionProjection>>();
         ok &= c.RegisterArray<std::vector<TextLogEntryProjection>>();
         ok &= register_struct<RoomProjection>(
-            c, NT_MEMBER(RoomProjection, available), NT_MEMBER(RoomProjection, has_enabled_exits),
-            NT_MEMBER(RoomProjection, exits), NT_MEMBER(RoomProjection, objects));
+            c, recorder, "RoomProjection", NT_MEMBER(RoomProjection, available),
+            NT_MEMBER(RoomProjection, has_enabled_exits), NT_MEMBER(RoomProjection, exits),
+            NT_MEMBER(RoomProjection, objects));
         ok &= register_struct<InventoryProjection>(
-            c, NT_MEMBER(InventoryProjection, items), NT_MEMBER(InventoryProjection, presented_key),
+            c, recorder, "InventoryProjection", NT_MEMBER(InventoryProjection, items),
+            NT_MEMBER(InventoryProjection, presented_key),
             NT_MEMBER(InventoryProjection, player_available));
         ok &= register_struct<InteractionProjection>(
-            c, NT_MEMBER(InteractionProjection, has_selection),
+            c, recorder, "InteractionProjection", NT_MEMBER(InteractionProjection, has_selection),
             NT_MEMBER(InteractionProjection, selected_subject_kind),
             NT_MEMBER(InteractionProjection, selected_subject_id),
             NT_MEMBER(InteractionProjection, verb_menu_open),
             NT_MEMBER(InteractionProjection, actions));
         ok &= register_struct<CommandBuilderWatchedProjection>(
-            c, NT_MEMBER(CommandBuilderWatchedProjection, subject_kind),
+            c, recorder, "CommandBuilderWatchedProjection",
+            NT_MEMBER(CommandBuilderWatchedProjection, subject_kind),
             NT_MEMBER(CommandBuilderWatchedProjection, subject_id),
             NT_MEMBER(CommandBuilderWatchedProjection, live),
             NT_MEMBER(CommandBuilderWatchedProjection, available),
@@ -1387,7 +1525,7 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(CommandBuilderWatchedProjection, offers));
         ok &= c.RegisterArray<std::vector<CommandBuilderWatchedProjection>>();
         ok &= register_struct<CommandBuilderProjection>(
-            c, NT_MEMBER(CommandBuilderProjection, active),
+            c, recorder, "CommandBuilderProjection", NT_MEMBER(CommandBuilderProjection, active),
             NT_MEMBER(CommandBuilderProjection, occurrence),
             NT_MEMBER(CommandBuilderProjection, capture_revision),
             NT_MEMBER(CommandBuilderProjection, captured_subject_kind),
@@ -1399,20 +1537,23 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(CommandBuilderProjection, focused_slot),
             NT_MEMBER(CommandBuilderProjection, complete),
             NT_MEMBER(CommandBuilderProjection, watched));
-        ok &= register_struct<TextLogProjection>(c, NT_MEMBER(TextLogProjection, entries),
+        ok &= register_struct<TextLogProjection>(c, recorder, "TextLogProjection",
+                                                 NT_MEMBER(TextLogProjection, entries),
                                                  NT_MEMBER(TextLogProjection, can_rollback),
                                                  NT_MEMBER(TextLogProjection, can_rollforward));
         ok &= register_struct<DialogueProjection>(
-            c, NT_MEMBER(DialogueProjection, available), NT_MEMBER(DialogueProjection, id),
-            NT_MEMBER(DialogueProjection, foreground),
+            c, recorder, "DialogueProjection", NT_MEMBER(DialogueProjection, available),
+            NT_MEMBER(DialogueProjection, id), NT_MEMBER(DialogueProjection, foreground),
             NT_MEMBER(DialogueProjection, line_available),
             NT_MEMBER(DialogueProjection, presentation_mode),
             NT_MEMBER(DialogueProjection, window_entries),
             NT_MEMBER(DialogueProjection, previous_line), NT_MEMBER(DialogueProjection, choices),
             NT_MEMBER(DialogueProjection, stage_slots), NT_MEMBER(DialogueProjection, media_slots));
-        ok &= register_struct<SceneProjection>(c, NT_MEMBER(SceneProjection, choices));
+        ok &= register_struct<SceneProjection>(c, recorder, "SceneProjection",
+                                               NT_MEMBER(SceneProjection, choices));
         ok &= register_struct<GameplayProjection>(
-            c, NT_MEMBER(GameplayProjection, available), NT_MEMBER(GameplayProjection, ui_hidden),
+            c, recorder, "GameplayProjection", NT_MEMBER(GameplayProjection, available),
+            NT_MEMBER(GameplayProjection, ui_hidden),
             NT_MEMBER(GameplayProjection, auto_advance_active),
             NT_MEMBER(GameplayProjection, skip_active),
             NT_MEMBER(GameplayProjection, current_line_seen),
@@ -1428,27 +1569,27 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(GameplayProjection, inventory), NT_MEMBER(GameplayProjection, interaction),
             NT_MEMBER(GameplayProjection, command_builder),
             NT_MEMBER(GameplayProjection, text_log));
-        ok &= register_struct<ProjectProjection>(c, NT_MEMBER(ProjectProjection, title),
-                                                 NT_MEMBER(ProjectProjection, subtitle),
-                                                 NT_MEMBER(ProjectProjection, start_label));
+        ok &= register_struct<ProjectProjection>(
+            c, recorder, "ProjectProjection", NT_MEMBER(ProjectProjection, title),
+            NT_MEMBER(ProjectProjection, subtitle), NT_MEMBER(ProjectProjection, start_label));
         ok &= register_struct<ScaleProjection>(
-            c, NT_MEMBER(ScaleProjection, enabled), NT_MEMBER(ScaleProjection, value),
-            NT_MEMBER(ScaleProjection, minimum), NT_MEMBER(ScaleProjection, default_value),
-            NT_MEMBER(ScaleProjection, maximum));
+            c, recorder, "ScaleProjection", NT_MEMBER(ScaleProjection, enabled),
+            NT_MEMBER(ScaleProjection, value), NT_MEMBER(ScaleProjection, minimum),
+            NT_MEMBER(ScaleProjection, default_value), NT_MEMBER(ScaleProjection, maximum));
         ok &= register_struct<VolumeProjection>(
-            c, NT_MEMBER(VolumeProjection, master), NT_MEMBER(VolumeProjection, music),
-            NT_MEMBER(VolumeProjection, ambience), NT_MEMBER(VolumeProjection, voice),
-            NT_MEMBER(VolumeProjection, sfx));
+            c, recorder, "VolumeProjection", NT_MEMBER(VolumeProjection, master),
+            NT_MEMBER(VolumeProjection, music), NT_MEMBER(VolumeProjection, ambience),
+            NT_MEMBER(VolumeProjection, voice), NT_MEMBER(VolumeProjection, sfx));
         ok &= register_struct<InputActionProjection>(
-            c, NT_MEMBER(InputActionProjection, id),
+            c, recorder, "InputActionProjection", NT_MEMBER(InputActionProjection, id),
             NT_MEMBER(InputActionProjection, keyboard_first),
             NT_MEMBER(InputActionProjection, keyboard_second),
             NT_MEMBER(InputActionProjection, gamepad_first),
             NT_MEMBER(InputActionProjection, gamepad_second));
         ok &= c.RegisterArray<std::vector<InputActionProjection>>();
         ok &= register_struct<SettingsProjection>(
-            c, NT_MEMBER(SettingsProjection, ui_scale), NT_MEMBER(SettingsProjection, text_scale),
-            NT_MEMBER(SettingsProjection, volumes),
+            c, recorder, "SettingsProjection", NT_MEMBER(SettingsProjection, ui_scale),
+            NT_MEMBER(SettingsProjection, text_scale), NT_MEMBER(SettingsProjection, volumes),
             NT_MEMBER(SettingsProjection, text_reveal_speed),
             NT_MEMBER(SettingsProjection, text_reveal_instant),
             NT_MEMBER(SettingsProjection, auto_advance_delay_ms),
@@ -1466,8 +1607,8 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(SettingsProjection, capture_action),
             NT_MEMBER(SettingsProjection, capture_gamepad));
         ok &= register_struct<CheckpointProjection>(
-            c, NT_MEMBER(CheckpointProjection, available), NT_MEMBER(CheckpointProjection, ready),
-            NT_MEMBER(CheckpointProjection, retained),
+            c, recorder, "CheckpointProjection", NT_MEMBER(CheckpointProjection, available),
+            NT_MEMBER(CheckpointProjection, ready), NT_MEMBER(CheckpointProjection, retained),
             NT_MEMBER(CheckpointProjection, retained_revision),
             NT_MEMBER(CheckpointProjection, replay_structural_generations),
             NT_MEMBER(CheckpointProjection, replay_time_generations),
@@ -1476,16 +1617,16 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(CheckpointProjection, thumbnail_capture_pending),
             NT_MEMBER(CheckpointProjection, summary));
         ok &= register_struct<SaveSlotProjection>(
-            c, NT_MEMBER(SaveSlotProjection, kind), NT_MEMBER(SaveSlotProjection, number),
-            NT_MEMBER(SaveSlotProjection, label), NT_MEMBER(SaveSlotProjection, occupied),
-            NT_MEMBER(SaveSlotProjection, has_metadata),
+            c, recorder, "SaveSlotProjection", NT_MEMBER(SaveSlotProjection, kind),
+            NT_MEMBER(SaveSlotProjection, number), NT_MEMBER(SaveSlotProjection, label),
+            NT_MEMBER(SaveSlotProjection, occupied), NT_MEMBER(SaveSlotProjection, has_metadata),
             NT_MEMBER(SaveSlotProjection, play_time_ms),
             NT_MEMBER(SaveSlotProjection, project_version), NT_MEMBER(SaveSlotProjection, detail),
             NT_MEMBER(SaveSlotProjection, thumbnail_available),
             NT_MEMBER(SaveSlotProjection, thumbnail_url));
         ok &= c.RegisterArray<std::vector<SaveSlotProjection>>();
         ok &= register_struct<LocaleOptionProjection>(
-            c, NT_MEMBER(LocaleOptionProjection, locale),
+            c, recorder, "LocaleOptionProjection", NT_MEMBER(LocaleOptionProjection, locale),
             NT_MEMBER(LocaleOptionProjection, native_name),
             NT_MEMBER(LocaleOptionProjection, display_name),
             NT_MEMBER(LocaleOptionProjection, right_to_left),
@@ -1494,32 +1635,35 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(LocaleOptionProjection, active));
         ok &= c.RegisterArray<std::vector<LocaleOptionProjection>>();
         ok &= register_struct<LocaleChangeResultProjection>(
-            c, NT_MEMBER(LocaleChangeResultProjection, available),
+            c, recorder, "LocaleChangeResultProjection",
+            NT_MEMBER(LocaleChangeResultProjection, available),
             NT_MEMBER(LocaleChangeResultProjection, succeeded),
             NT_MEMBER(LocaleChangeResultProjection, requested_locale),
             NT_MEMBER(LocaleChangeResultProjection, diagnostic_code),
             NT_MEMBER(LocaleChangeResultProjection, message));
-        ok &= register_struct<ConfirmationProjection>(c, NT_MEMBER(ConfirmationProjection, active),
+        ok &= register_struct<ConfirmationProjection>(c, recorder, "ConfirmationProjection",
+                                                      NT_MEMBER(ConfirmationProjection, active),
                                                       NT_MEMBER(ConfirmationProjection, prompt));
-        ok &= register_struct<LicenseEntryProjection>(c, NT_MEMBER(LicenseEntryProjection, label),
-                                                      NT_MEMBER(LicenseEntryProjection, index),
-                                                      NT_MEMBER(LicenseEntryProjection, selected));
+        ok &= register_struct<LicenseEntryProjection>(
+            c, recorder, "LicenseEntryProjection", NT_MEMBER(LicenseEntryProjection, label),
+            NT_MEMBER(LicenseEntryProjection, index), NT_MEMBER(LicenseEntryProjection, selected));
         ok &= c.RegisterArray<std::vector<LicenseEntryProjection>>();
         ok &= register_struct<LicensesProjection>(
-            c, NT_MEMBER(LicensesProjection, engine), NT_MEMBER(LicensesProjection, project),
-            NT_MEMBER(LicensesProjection, selected_title),
+            c, recorder, "LicensesProjection", NT_MEMBER(LicensesProjection, engine),
+            NT_MEMBER(LicensesProjection, project), NT_MEMBER(LicensesProjection, selected_title),
             NT_MEMBER(LicensesProjection, selected_text), NT_MEMBER(LicensesProjection, empty),
             NT_MEMBER(LicensesProjection, engine_missing),
             NT_MEMBER(LicensesProjection, invalid_inventory));
-        ok &= register_struct<ProfileEntryProjection>(c, NT_MEMBER(ProfileEntryProjection, id),
-                                                      NT_MEMBER(ProfileEntryProjection, label),
-                                                      NT_MEMBER(ProfileEntryProjection, active));
+        ok &= register_struct<ProfileEntryProjection>(
+            c, recorder, "ProfileEntryProjection", NT_MEMBER(ProfileEntryProjection, id),
+            NT_MEMBER(ProfileEntryProjection, label), NT_MEMBER(ProfileEntryProjection, active));
         ok &= c.RegisterArray<std::vector<ProfileEntryProjection>>();
         ok &= register_struct<ShellProjection>(
-            c, NT_MEMBER(ShellProjection, available), NT_MEMBER(ShellProjection, screen),
-            NT_MEMBER(ShellProjection, game_active), NT_MEMBER(ShellProjection, status),
-            NT_MEMBER(ShellProjection, settings), NT_MEMBER(ShellProjection, active_locale),
-            NT_MEMBER(ShellProjection, locales), NT_MEMBER(ShellProjection, voice_locales),
+            c, recorder, "ShellProjection", NT_MEMBER(ShellProjection, available),
+            NT_MEMBER(ShellProjection, screen), NT_MEMBER(ShellProjection, game_active),
+            NT_MEMBER(ShellProjection, status), NT_MEMBER(ShellProjection, settings),
+            NT_MEMBER(ShellProjection, active_locale), NT_MEMBER(ShellProjection, locales),
+            NT_MEMBER(ShellProjection, voice_locales),
             NT_MEMBER(ShellProjection, locale_change_pending),
             NT_MEMBER(ShellProjection, locale_change_result),
             NT_MEMBER(ShellProjection, checkpoint), NT_MEMBER(ShellProjection, save_slots),
@@ -1530,7 +1674,7 @@ struct RuntimeUiDataModel::Impl {
         return ok;
     }
 
-    bool register_callbacks(Rml::DataModelConstructor& c)
+    bool register_callbacks(Rml::DataModelConstructor& c, SchemaRecorder* recorder)
     {
         const auto callback = [](auto function) {
             return [function](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
@@ -1542,111 +1686,109 @@ struct RuntimeUiDataModel::Impl {
                               const Rml::VariantList& args) { (void)function(event, args); };
         };
         bool ok = true;
-        ok &= c.BindEventCallback(
-            "ui_continue", callback([this](const auto&) { return gateway.action_continue(); }));
-        ok &= c.BindEventCallback("ui_vn_control", callback([this](const auto& args) {
-                                      return gateway.action_vn_control(
-                                          event_arg<std::string>(args, 0));
-                                  }));
-        ok &= c.BindEventCallback("ui_choose", callback([this](const auto& args) {
-                                      return gateway.action_choose(event_arg<std::string>(args, 0),
+        ok &= bind_callback(c, recorder, "ui_continue",
+                            callback([this](const auto&) { return gateway.action_continue(); }));
+        ok &= bind_callback(c, recorder, "ui_vn_control", callback([this](const auto& args) {
+                                return gateway.action_vn_control(event_arg<std::string>(args, 0));
+                            }));
+        ok &= bind_callback(c, recorder, "ui_choose", callback([this](const auto& args) {
+                                return gateway.action_choose(event_arg<std::string>(args, 0),
+                                                             event_arg<std::string>(args, 1));
+                            }));
+        ok &=
+            bind_callback(c, recorder, "ui_navigate_room", callback([this](const auto& args) {
+                              return gateway.action_navigate_room(event_arg<std::string>(args, 0));
+                          }));
+        ok &=
+            bind_callback(c, recorder, "ui_toggle_subject", callback([this](const auto& args) {
+                              return gateway.action_toggle_subject(event_arg<std::string>(args, 0),
                                                                    event_arg<std::string>(args, 1));
-                                  }));
-        ok &= c.BindEventCallback("ui_navigate_room", callback([this](const auto& args) {
-                                      return gateway.action_navigate_room(
-                                          event_arg<std::string>(args, 0));
-                                  }));
-        ok &= c.BindEventCallback("ui_toggle_subject", callback([this](const auto& args) {
-                                      return gateway.action_toggle_subject(
-                                          event_arg<std::string>(args, 0),
-                                          event_arg<std::string>(args, 1));
-                                  }));
-        ok &= c.BindEventCallback(
-            "ui_primary_activate", contextual_callback([this](Rml::Event& event, const auto& args) {
-                return gateway.action_primary_activate(
-                    event_arg<std::string>(args, 0), event_arg<std::string>(args, 1),
-                    trigger_context_from_event(event),
-                    presentation_parent_resolver ? presentation_parent_resolver(event)
-                                                 : std::nullopt);
+                          }));
+        ok &=
+            bind_callback(c, recorder, "ui_primary_activate",
+                          contextual_callback([this](Rml::Event& event, const auto& args) {
+                              return gateway.action_primary_activate(
+                                  event_arg<std::string>(args, 0), event_arg<std::string>(args, 1),
+                                  trigger_context_from_event(event),
+                                  presentation_parent_resolver ? presentation_parent_resolver(event)
+                                                               : std::nullopt);
+                          }));
+        ok &=
+            bind_callback(c, recorder, "ui_open_verb_menu",
+                          contextual_callback([this](Rml::Event& event, const auto& args) {
+                              return gateway.action_open_verb_menu(
+                                  event_arg<std::string>(args, 0), event_arg<std::string>(args, 1),
+                                  trigger_context_from_event(event),
+                                  presentation_parent_resolver ? presentation_parent_resolver(event)
+                                                               : std::nullopt);
+                          }));
+        ok &=
+            bind_callback(c, recorder, "ui_context_activate",
+                          contextual_callback([this](Rml::Event& event, const auto& args) {
+                              if (event.GetParameter<int>("button", -1) != 1)
+                                  return false;
+                              return gateway.action_open_verb_menu(
+                                  event_arg<std::string>(args, 0), event_arg<std::string>(args, 1),
+                                  trigger_context_from_event(event),
+                                  presentation_parent_resolver ? presentation_parent_resolver(event)
+                                                               : std::nullopt);
+                          }));
+        ok &= bind_callback(c, recorder, "ui_present_player_inventory",
+                            contextual_callback([this](Rml::Event& event, const auto&) {
+                                return gateway.action_present_player_inventory(
+                                    trigger_context_from_event(event));
+                            }));
+        ok &= bind_callback(c, recorder, "ui_clear_selection", callback([this](const auto&) {
+                                return gateway.action_clear_selection();
+                            }));
+        ok &= bind_callback(
+            c, recorder, "ui_invoke_interaction", callback([this](const auto& args) {
+                return gateway.action_invoke_interaction(event_arg<std::string>(args, 0));
             }));
-        ok &= c.BindEventCallback(
-            "ui_open_verb_menu", contextual_callback([this](Rml::Event& event, const auto& args) {
-                return gateway.action_open_verb_menu(
-                    event_arg<std::string>(args, 0), event_arg<std::string>(args, 1),
-                    trigger_context_from_event(event),
-                    presentation_parent_resolver ? presentation_parent_resolver(event)
-                                                 : std::nullopt);
+        ok &= bind_callback(c, recorder, "ui_command_builder_submit", callback([this](const auto&) {
+                                return gateway.action_submit_command_builder();
+                            }));
+        ok &= bind_callback(
+            c, recorder, "ui_command_builder_rebind", callback([this](const auto& args) {
+                return gateway.action_rebind_command_builder(event_arg<std::string>(args, 0));
             }));
-        ok &= c.BindEventCallback(
-            "ui_context_activate", contextual_callback([this](Rml::Event& event, const auto& args) {
-                if (event.GetParameter<int>("button", -1) != 1)
-                    return false;
-                return gateway.action_open_verb_menu(
-                    event_arg<std::string>(args, 0), event_arg<std::string>(args, 1),
-                    trigger_context_from_event(event),
-                    presentation_parent_resolver ? presentation_parent_resolver(event)
-                                                 : std::nullopt);
-            }));
-        ok &= c.BindEventCallback("ui_present_player_inventory",
-                                  contextual_callback([this](Rml::Event& event, const auto&) {
-                                      return gateway.action_present_player_inventory(
-                                          trigger_context_from_event(event));
-                                  }));
-        ok &= c.BindEventCallback("ui_clear_selection", callback([this](const auto&) {
-                                      return gateway.action_clear_selection();
-                                  }));
-        ok &= c.BindEventCallback("ui_invoke_interaction", callback([this](const auto& args) {
-                                      return gateway.action_invoke_interaction(
-                                          event_arg<std::string>(args, 0));
-                                  }));
-        ok &= c.BindEventCallback("ui_command_builder_submit", callback([this](const auto&) {
-                                      return gateway.action_submit_command_builder();
-                                  }));
-        ok &= c.BindEventCallback("ui_command_builder_rebind", callback([this](const auto& args) {
-                                      return gateway.action_rebind_command_builder(
-                                          event_arg<std::string>(args, 0));
-                                  }));
-        ok &= c.BindEventCallback("ui_command_builder_cancel", callback([this](const auto&) {
-                                      return gateway.action_cancel_command_builder();
-                                  }));
-        ok &= c.BindEventCallback("shell_start", callback([this](const auto&) {
-                                      return gateway.dispatch_shell_command(
-                                          core::RuntimeShellCommand{core::StartGameShellCommand{}});
-                                  }));
-        ok &= c.BindEventCallback("shell_pause", callback([this](const auto&) {
-                                      return gateway.dispatch_shell_command(
-                                          core::RuntimeShellCommand{core::OpenPauseShellCommand{}});
-                                  }));
-        ok &=
-            c.BindEventCallback("shell_resume", callback([this](const auto&) {
-                                    return gateway.dispatch_shell_command(
-                                        core::RuntimeShellCommand{core::ResumeGameShellCommand{}});
-                                }));
-        ok &=
-            c.BindEventCallback("shell_open_settings", callback([this](const auto&) {
-                                    return gateway.dispatch_shell_command(core::RuntimeShellCommand{
-                                        core::OpenSettingsShellCommand{}});
-                                }));
-        ok &= c.BindEventCallback("shell_open_save", callback([this](const auto&) {
-                                      return gateway.dispatch_shell_command(
-                                          core::RuntimeShellCommand{core::OpenSaveShellCommand{}});
-                                  }));
-        ok &= c.BindEventCallback("shell_open_load", callback([this](const auto&) {
-                                      return gateway.dispatch_shell_command(
-                                          core::RuntimeShellCommand{core::OpenLoadShellCommand{}});
-                                  }));
-        ok &=
-            c.BindEventCallback("shell_open_text_log", callback([this](const auto&) {
-                                    return gateway.dispatch_shell_command(
-                                        core::RuntimeShellCommand{core::OpenTextLogShellCommand{}});
-                                }));
-        ok &=
-            c.BindEventCallback("shell_open_licenses", callback([this](const auto&) {
-                                    return gateway.dispatch_shell_command(core::RuntimeShellCommand{
-                                        core::OpenLicensesShellCommand{}});
-                                }));
-        ok &= c.BindEventCallback(
-            "shell_select_license",
+        ok &= bind_callback(c, recorder, "ui_command_builder_cancel", callback([this](const auto&) {
+                                return gateway.action_cancel_command_builder();
+                            }));
+        ok &= bind_callback(c, recorder, "shell_start", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::StartGameShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_pause", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::OpenPauseShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_resume", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::ResumeGameShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_open_settings", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::OpenSettingsShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_open_save", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::OpenSaveShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_open_load", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::OpenLoadShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_open_text_log", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::OpenTextLogShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_open_licenses", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::OpenLicensesShellCommand{}});
+                            }));
+        ok &= bind_callback(
+            c, recorder, "shell_select_license",
             [this](Rml::DataModelHandle, Rml::Event& event, const Rml::VariantList& args) {
                 const auto index = event_slot_number_arg(args, 0);
                 if (index >= license_catalog.notices.size() || !licenses_open)
@@ -1660,8 +1802,8 @@ struct RuntimeUiDataModel::Impl {
                     }
                 }
             });
-        ok &= c.BindEventCallback(
-            "shell_scroll_license",
+        ok &= bind_callback(
+            c, recorder, "shell_scroll_license",
             [this](Rml::DataModelHandle, Rml::Event& event, const Rml::VariantList& args) {
                 if (!licenses_open || args.empty())
                     return;
@@ -1676,61 +1818,54 @@ struct RuntimeUiDataModel::Impl {
                 scroller->SetScrollTop(
                     std::max(0.0f, scroller->GetScrollTop() + (direction == 0 ? -amount : amount)));
             });
-        ok &= c.BindEventCallback("shell_open_debug", callback([this](const auto&) {
-                                      return gateway.dispatch_shell_command(
-                                          core::RuntimeShellCommand{core::OpenDebugShellCommand{}});
-                                  }));
+        ok &= bind_callback(c, recorder, "shell_open_debug", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::OpenDebugShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_close", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::CloseShellScreenCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_return_to_title", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(core::RuntimeShellCommand{
+                                    core::RequestReturnToTitleShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_quit", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::RequestQuitShellCommand{}});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_save_slot", callback([this](const auto& args) {
+                                return gateway.action_save_slot(event_slot_number_arg(args, 0));
+                            }));
+        ok &= bind_callback(c, recorder, "shell_rollback",
+                            callback([this](const auto&) { return gateway.action_rollback(); }));
         ok &=
-            c.BindEventCallback("shell_close", callback([this](const auto&) {
-                                    return gateway.dispatch_shell_command(
-                                        core::RuntimeShellCommand{core::CloseShellScreenCommand{}});
-                                }));
+            bind_callback(c, recorder, "shell_rollforward",
+                          callback([this](const auto&) { return gateway.action_rollback(true); }));
         ok &=
-            c.BindEventCallback("shell_return_to_title", callback([this](const auto&) {
-                                    return gateway.dispatch_shell_command(core::RuntimeShellCommand{
-                                        core::RequestReturnToTitleShellCommand{}});
-                                }));
+            bind_callback(c, recorder, "shell_text_log_jump", callback([this](const auto& args) {
+                              return gateway.action_text_log_jump(event_arg<std::string>(args, 0));
+                          }));
+        ok &= bind_callback(c, recorder, "shell_quicksave",
+                            callback([this](const auto&) { return gateway.action_quicksave(); }));
+        ok &= bind_callback(c, recorder, "shell_quickload",
+                            callback([this](const auto&) { return gateway.action_quickload(); }));
+        ok &= bind_callback(c, recorder, "shell_load_slot", callback([this](const auto& args) {
+                                return gateway.action_load_slot(event_arg<std::string>(args, 0),
+                                                                event_slot_number_arg(args, 1));
+                            }));
         ok &=
-            c.BindEventCallback("shell_quit", callback([this](const auto&) {
-                                    return gateway.dispatch_shell_command(
-                                        core::RuntimeShellCommand{core::RequestQuitShellCommand{}});
-                                }));
-        ok &=
-            c.BindEventCallback("shell_save_slot", callback([this](const auto& args) {
-                                    return gateway.action_save_slot(event_slot_number_arg(args, 0));
-                                }));
-        ok &= c.BindEventCallback(
-            "shell_rollback", callback([this](const auto&) { return gateway.action_rollback(); }));
-        ok &= c.BindEventCallback("shell_rollforward", callback([this](const auto&) {
-                                      return gateway.action_rollback(true);
-                                  }));
-        ok &= c.BindEventCallback("shell_text_log_jump", callback([this](const auto& args) {
-                                      return gateway.action_text_log_jump(
-                                          event_arg<std::string>(args, 0));
-                                  }));
-        ok &= c.BindEventCallback("shell_quicksave", callback([this](const auto&) {
-                                      return gateway.action_quicksave();
-                                  }));
-        ok &= c.BindEventCallback("shell_quickload", callback([this](const auto&) {
-                                      return gateway.action_quickload();
-                                  }));
-        ok &=
-            c.BindEventCallback("shell_load_slot", callback([this](const auto& args) {
-                                    return gateway.action_load_slot(event_arg<std::string>(args, 0),
-                                                                    event_slot_number_arg(args, 1));
-                                }));
-        ok &= c.BindEventCallback(
-            "shell_set_ui_scale", callback([this](const auto& args) {
-                return gateway.dispatch_shell_command(core::RuntimeShellCommand{
-                    core::SetRuntimeUiScaleShellCommand{event_arg<double>(args, 0)}});
-            }));
-        ok &= c.BindEventCallback(
-            "shell_set_text_scale", callback([this](const auto& args) {
+            bind_callback(c, recorder, "shell_set_ui_scale", callback([this](const auto& args) {
+                              return gateway.dispatch_shell_command(core::RuntimeShellCommand{
+                                  core::SetRuntimeUiScaleShellCommand{event_arg<double>(args, 0)}});
+                          }));
+        ok &= bind_callback(
+            c, recorder, "shell_set_text_scale", callback([this](const auto& args) {
                 return gateway.dispatch_shell_command(core::RuntimeShellCommand{
                     core::SetRuntimeTextScaleShellCommand{event_arg<double>(args, 0)}});
             }));
-        ok &= c.BindEventCallback(
-            "shell_set_locale", callback([this](const auto& args) {
+        ok &= bind_callback(
+            c, recorder, "shell_set_locale", callback([this](const auto& args) {
                 return gateway.dispatch_shell_command(core::RuntimeShellCommand{
                     core::RequestRuntimeLocaleShellCommand{event_arg<std::string>(args, 0)}});
             }));
@@ -1748,33 +1883,33 @@ struct RuntimeUiDataModel::Impl {
             return preference(core::RuntimeInputBindingEdit{kind, std::move(action), gamepad,
                                                             static_cast<std::uint32_t>(slot)});
         };
-        ok &=
-            c.BindEventCallback("shell_capture_binding", callback([binding_slot](const auto& args) {
-                                    return binding_slot(args, core::InputBindingEditKind::Capture);
-                                }));
-        ok &= c.BindEventCallback("shell_clear_binding", callback([binding_slot](const auto& args) {
-                                      return binding_slot(args,
-                                                          core::InputBindingEditKind::ClearSlot);
-                                  }));
-        ok &= c.BindEventCallback(
-            "shell_reset_action", callback([preference](const auto& args) {
+        ok &= bind_callback(c, recorder, "shell_capture_binding",
+                            callback([binding_slot](const auto& args) {
+                                return binding_slot(args, core::InputBindingEditKind::Capture);
+                            }));
+        ok &= bind_callback(c, recorder, "shell_clear_binding",
+                            callback([binding_slot](const auto& args) {
+                                return binding_slot(args, core::InputBindingEditKind::ClearSlot);
+                            }));
+        ok &= bind_callback(
+            c, recorder, "shell_reset_action", callback([preference](const auto& args) {
                 std::string action;
                 return args.size() == 1 && args[0].GetInto(action) &&
                        preference(core::RuntimeInputBindingEdit{
                            core::InputBindingEditKind::ResetAction, std::move(action)});
             }));
-        ok &= c.BindEventCallback("shell_reset_bindings", callback([preference](const auto& args) {
-                                      return args.empty() &&
-                                             preference(core::RuntimeInputBindingEdit{
-                                                 core::InputBindingEditKind::ResetAll});
-                                  }));
-        ok &= c.BindEventCallback("shell_cancel_capture", callback([preference](const auto& args) {
-                                      return args.empty() &&
-                                             preference(core::RuntimeInputBindingEdit{
-                                                 core::InputBindingEditKind::CancelCapture});
-                                  }));
-        ok &= c.BindEventCallback(
-            "shell_set_volume", callback([preference](const auto& args) {
+        ok &= bind_callback(c, recorder, "shell_reset_bindings",
+                            callback([preference](const auto& args) {
+                                return args.empty() && preference(core::RuntimeInputBindingEdit{
+                                                           core::InputBindingEditKind::ResetAll});
+                            }));
+        ok &= bind_callback(
+            c, recorder, "shell_cancel_capture", callback([preference](const auto& args) {
+                return args.empty() && preference(core::RuntimeInputBindingEdit{
+                                           core::InputBindingEditKind::CancelCapture});
+            }));
+        ok &= bind_callback(
+            c, recorder, "shell_set_volume", callback([preference](const auto& args) {
                 using Bus = core::RuntimeAudioVolumeBus;
                 if (args.size() != 2)
                     return false;
@@ -1791,30 +1926,30 @@ struct RuntimeUiDataModel::Impl {
                     return false;
                 return preference(core::RuntimeAudioVolumeChange{bus->second, volume});
             }));
-        ok &=
-            c.BindEventCallback("shell_set_reveal_speed", callback([preference](const auto& args) {
-                                    double speed;
-                                    if (args.size() != 1 || !args[0].GetInto(speed) ||
-                                        !std::isfinite(speed) || speed < 0.25 || speed > 4)
-                                        return false;
-                                    return preference(core::RuntimeTextRevealSpeedChange{speed});
-                                }));
-        ok &= c.BindEventCallback(
-            "shell_set_reveal_instant", callback([preference](const auto& args) {
+        ok &= bind_callback(c, recorder, "shell_set_reveal_speed",
+                            callback([preference](const auto& args) {
+                                double speed;
+                                if (args.size() != 1 || !args[0].GetInto(speed) ||
+                                    !std::isfinite(speed) || speed < 0.25 || speed > 4)
+                                    return false;
+                                return preference(core::RuntimeTextRevealSpeedChange{speed});
+                            }));
+        ok &= bind_callback(
+            c, recorder, "shell_set_reveal_instant", callback([preference](const auto& args) {
                 return args.empty() &&
                        preference(core::RuntimeTextRevealSpeedChange{core::InstantTextReveal{}});
             }));
-        ok &= c.BindEventCallback("shell_set_auto_delay", callback([preference](const auto& args) {
-                                      double delay;
-                                      if (args.size() != 1 || !args[0].GetInto(delay) ||
-                                          !std::isfinite(delay) || delay < 0 || delay > 10000 ||
-                                          std::floor(delay) != delay)
-                                          return false;
-                                      return preference(core::RuntimeAutoAdvanceDelayChange{
-                                          static_cast<std::uint32_t>(delay)});
-                                  }));
-        ok &= c.BindEventCallback(
-            "shell_set_playback_flag", callback([preference](const auto& args) {
+        ok &= bind_callback(
+            c, recorder, "shell_set_auto_delay", callback([preference](const auto& args) {
+                double delay;
+                if (args.size() != 1 || !args[0].GetInto(delay) || !std::isfinite(delay) ||
+                    delay < 0 || delay > 10000 || std::floor(delay) != delay)
+                    return false;
+                return preference(
+                    core::RuntimeAutoAdvanceDelayChange{static_cast<std::uint32_t>(delay)});
+            }));
+        ok &= bind_callback(
+            c, recorder, "shell_set_playback_flag", callback([preference](const auto& args) {
                 using Flag = core::RuntimePlaybackFlag;
                 if (args.size() != 2)
                     return false;
@@ -1831,38 +1966,38 @@ struct RuntimeUiDataModel::Impl {
                     return false;
                 return preference(core::RuntimePlaybackFlagChange{flag->second, enabled});
             }));
-        ok &= c.BindEventCallback(
-            "shell_set_subtitle_enabled", callback([preference](const auto& args) {
-                bool enabled = true;
-                if (args.size() != 1 || !args[0].GetInto(enabled))
-                    return false;
-                return preference(core::RuntimeSubtitleEnabledChange{enabled});
-            }));
-        ok &= c.BindEventCallback("shell_set_subtitle_scale",
-                                  callback([preference](const auto& args) {
-                                      double scale = 1.0;
-                                      if (args.size() != 1 || !args[0].GetInto(scale) ||
-                                          !std::isfinite(scale) || scale < 0.5 || scale > 2.5)
-                                          return false;
-                                      return preference(core::RuntimeSubtitleScaleChange{scale});
-                                  }));
-        ok &= c.BindEventCallback(
-            "shell_set_subtitle_bg_opacity", callback([preference](const auto& args) {
+        ok &= bind_callback(c, recorder, "shell_set_subtitle_enabled",
+                            callback([preference](const auto& args) {
+                                bool enabled = true;
+                                if (args.size() != 1 || !args[0].GetInto(enabled))
+                                    return false;
+                                return preference(core::RuntimeSubtitleEnabledChange{enabled});
+                            }));
+        ok &= bind_callback(c, recorder, "shell_set_subtitle_scale",
+                            callback([preference](const auto& args) {
+                                double scale = 1.0;
+                                if (args.size() != 1 || !args[0].GetInto(scale) ||
+                                    !std::isfinite(scale) || scale < 0.5 || scale > 2.5)
+                                    return false;
+                                return preference(core::RuntimeSubtitleScaleChange{scale});
+                            }));
+        ok &= bind_callback(
+            c, recorder, "shell_set_subtitle_bg_opacity", callback([preference](const auto& args) {
                 double opacity = 0.65;
                 if (args.size() != 1 || !args[0].GetInto(opacity) || !std::isfinite(opacity) ||
                     opacity < 0.0 || opacity > 1.0)
                     return false;
                 return preference(core::RuntimeSubtitleBackgroundOpacityChange{opacity});
             }));
-        ok &= c.BindEventCallback(
-            "shell_set_subtitle_outline", callback([preference](const auto& args) {
-                bool outline = true;
-                if (args.size() != 1 || !args[0].GetInto(outline))
-                    return false;
-                return preference(core::RuntimeSubtitleOutlineChange{outline});
-            }));
-        ok &= c.BindEventCallback(
-            "shell_set_voice_locale", callback([this, preference](const auto& args) {
+        ok &= bind_callback(c, recorder, "shell_set_subtitle_outline",
+                            callback([preference](const auto& args) {
+                                bool outline = true;
+                                if (args.size() != 1 || !args[0].GetInto(outline))
+                                    return false;
+                                return preference(core::RuntimeSubtitleOutlineChange{outline});
+                            }));
+        ok &= bind_callback(
+            c, recorder, "shell_set_voice_locale", callback([this, preference](const auto& args) {
                 std::string locale;
                 if (args.size() != 1 || !args[0].GetInto(locale) ||
                     (!locale.empty() &&
@@ -1873,12 +2008,12 @@ struct RuntimeUiDataModel::Impl {
                 return preference(core::RuntimeVoiceLocaleChange{
                     locale.empty() ? std::nullopt : std::optional<std::string>{std::move(locale)}});
             }));
-        ok &= c.BindEventCallback("shell_confirm", callback([this](const auto&) {
-                                      return gateway.dispatch_shell_command(
-                                          core::RuntimeShellCommand{core::ConfirmShellCommand{}});
-                                  }));
-        ok &= c.BindEventCallback(
-            "shell_profile_create", callback([this](const auto& args) {
+        ok &= bind_callback(c, recorder, "shell_confirm", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::ConfirmShellCommand{}});
+                            }));
+        ok &= bind_callback(
+            c, recorder, "shell_profile_create", callback([this](const auto& args) {
                 auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
                 const auto source = event_arg<std::string>(args, 2);
                 std::optional<core::PlayerProfileId> copy;
@@ -1893,29 +2028,29 @@ struct RuntimeUiDataModel::Impl {
                            core::RuntimeShellCommand{core::CreateProfileShellCommand{
                                std::move(id).value(), event_arg<std::string>(args, 1), copy}});
             }));
-        ok &= c.BindEventCallback(
-            "shell_profile_switch", callback([this](const auto& args) {
+        ok &= bind_callback(
+            c, recorder, "shell_profile_switch", callback([this](const auto& args) {
                 auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
                 return id && gateway.dispatch_shell_command(core::RuntimeShellCommand{
                                  core::SwitchProfileShellCommand{std::move(id).value()}});
             }));
-        ok &= c.BindEventCallback(
-            "shell_profile_rename", callback([this](const auto& args) {
+        ok &= bind_callback(
+            c, recorder, "shell_profile_rename", callback([this](const auto& args) {
                 auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
                 return id && gateway.dispatch_shell_command(
                                  core::RuntimeShellCommand{core::RenameProfileShellCommand{
                                      std::move(id).value(), event_arg<std::string>(args, 1)}});
             }));
-        ok &= c.BindEventCallback(
-            "shell_profile_delete", callback([this](const auto& args) {
+        ok &= bind_callback(
+            c, recorder, "shell_profile_delete", callback([this](const auto& args) {
                 auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
                 return id && gateway.dispatch_shell_command(core::RuntimeShellCommand{
                                  core::DeleteProfileShellCommand{std::move(id).value()}});
             }));
-        ok &= c.BindEventCallback("shell_cancel", callback([this](const auto&) {
-                                      return gateway.dispatch_shell_command(
-                                          core::RuntimeShellCommand{core::CancelShellCommand{}});
-                                  }));
+        ok &= bind_callback(c, recorder, "shell_cancel", callback([this](const auto&) {
+                                return gateway.dispatch_shell_command(
+                                    core::RuntimeShellCommand{core::CancelShellCommand{}});
+                            }));
         return ok;
     }
 };
@@ -1936,15 +2071,19 @@ bool RuntimeUiDataModel::attach_context(Rml::Context& context)
     auto constructor = context.CreateDataModel("noveltea");
     if (!constructor)
         return false;
-    if (!m_impl->register_types(constructor) ||
-        !constructor.Bind("project", &m_impl->projection.project) ||
-        !constructor.Bind("gameplay", &m_impl->projection.gameplay) ||
-        !constructor.Bind("shell", &m_impl->projection.shell) ||
-        !constructor.Bind("profile", &m_impl->projection.profile) ||
-        !m_impl->register_callbacks(constructor)) {
+    SchemaRecorder recorder;
+    SchemaRecorder* recorder_ptr = m_impl->schema.roots.empty() ? &recorder : nullptr;
+    if (!m_impl->register_types(constructor, recorder_ptr) ||
+        !bind_root(constructor, recorder_ptr, "project", &m_impl->projection.project) ||
+        !bind_root(constructor, recorder_ptr, "gameplay", &m_impl->projection.gameplay) ||
+        !bind_root(constructor, recorder_ptr, "shell", &m_impl->projection.shell) ||
+        !bind_root(constructor, recorder_ptr, "profile", &m_impl->projection.profile) ||
+        !m_impl->register_callbacks(constructor, recorder_ptr)) {
         context.RemoveDataModel("noveltea");
         return false;
     }
+    if (recorder_ptr)
+        m_impl->schema = recorder.finalize();
     m_impl->handles.push_back({&context, constructor.GetModelHandle()});
     return true;
 }
@@ -2658,6 +2797,11 @@ void RuntimeUiDataModel::clear_shell()
     m_impl->projection.shell.settings.text_scale.default_value =
         core::RuntimeUserSettings::default_text_scale;
     m_impl->dirty_all();
+}
+
+const RuntimeUiDataModelSchema& RuntimeUiDataModel::registered_schema() const noexcept
+{
+    return m_impl->schema;
 }
 
 } // namespace noveltea::ui::rmlui

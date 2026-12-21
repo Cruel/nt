@@ -43,7 +43,11 @@ Typical Game HUD usage is intentionally simple:
 
 Author-visible contract:
 
-- NovelTea updates only the first `nt-active-text` in the active `game-hud` system Layout document. Putting the tag in an arbitrary Layout does not opt that Layout into ActiveText delivery, and additional tags are not independent ActiveText instances.
+- NovelTea updates only the first `nt-active-text` in the currently selected ActiveText host document, with strict precedence:
+  1. Active Scene with text → the `scene-text` System Layout Role document. An active Scene without text yields **no** host (even if a preserved Dialogue has a line or Game HUD is mounted).
+  2. Active Dialogue with a line → the `dialogue` System Layout Role document (or the per-Dialogue `layout` override, which replaces the `dialogue` role while mounted). An active Dialogue without a line yields **no** host (it does not fall back to `game-hud`).
+  3. Exploration (no active Scene and no active Dialogue) → the `game-hud` System Layout Role document.
+  Putting the tag in an arbitrary Layout does not opt that Layout into ActiveText delivery, and additional tags in the host document are not independent ActiveText instances.
 - The element's RmlUi content box supplies the bounds used for ActiveText layout and hit testing. Give the host explicit/useful layout dimensions through normal RML/RCSS.
 - The host's computed text `color` and effective language are consumed by ActiveText. NovelTea's own ActiveText rich-text/font pipeline controls shaping and presentation; do not assume browser/RmlUi `font-family`, `font-size`, or authored child spans become the ActiveText glyph source.
 - The runtime owns the element's inner content. It clears authored inner RML when applying ActiveText state, so do not put persistent children, bindings, buttons, or author-owned rich markup inside `nt-active-text`.
@@ -86,7 +90,7 @@ Text Log uses the normal `noveltea` model:
 </section>
 ```
 
-`entry.body_rml` is the one NovelTea model field intentionally designed for `data-rml`. The list structure, metadata, visibility, classes, and surrounding controls remain ordinary authored RML/RCSS.
+`entry.body_rml` (along with `gameplay.dialogue.window_entries[].body_rml` and `gameplay.dialogue.previous_line.body_rml`) is intentionally designed for `data-rml`. The list structure, metadata, visibility, classes, and surrounding controls remain ordinary authored RML/RCSS.
 
 ## Choosing between data binding and a custom element
 

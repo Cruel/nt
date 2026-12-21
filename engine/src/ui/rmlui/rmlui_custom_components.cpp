@@ -618,9 +618,21 @@ RuntimeUiComponentRegistry::RuntimeUiComponentRegistry()
       m_active_text(std::make_unique<Rml::ElementInstancerGeneric<NtActiveTextElement>>()),
       m_map_view(std::make_unique<Rml::ElementInstancerGeneric<NtMapViewElement>>())
 {
-    Rml::Factory::RegisterElementInstancer("nt-tr", m_translation.get());
-    Rml::Factory::RegisterElementInstancer("nt-active-text", m_active_text.get());
-    Rml::Factory::RegisterElementInstancer("nt-map-view", m_map_view.get());
+    register_component("nt-tr", m_translation.get());
+    register_component("nt-active-text", m_active_text.get());
+    register_component("nt-map-view", m_map_view.get());
+}
+
+void RuntimeUiComponentRegistry::register_component(const char* tag,
+                                                    Rml::ElementInstancer* instancer)
+{
+    Rml::Factory::RegisterElementInstancer(tag, instancer);
+    m_tags.emplace_back(tag);
+}
+
+const std::vector<std::string>& RuntimeUiComponentRegistry::registered_tags() const noexcept
+{
+    return m_tags;
 }
 
 RuntimeUiComponentRegistry::~RuntimeUiComponentRegistry() = default;

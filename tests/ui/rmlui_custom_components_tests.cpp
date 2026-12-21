@@ -1,11 +1,19 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <noveltea/core/feature_view.hpp>
+#include <noveltea/core/json_access.hpp>
+
+#include <RmlUi/Core/Factory.h>
 
 #include "ui/rmlui/rmlui_custom_components.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
 
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <set>
+#include <sstream>
 #include <string>
 
 using namespace noveltea;
@@ -298,4 +306,57 @@ TEST_CASE("ActiveText typed snapshot remains data-only for direct rendering")
         CHECK(snapshot.body == "Plain direct text");
         CHECK(snapshot.rich_text.plain_text == "Plain direct text");
     }
+}
+
+TEST_CASE("RmlUi custom components match engine/contracts/rmlui-data-model.json bi-directionally")
+{
+    noveltea::test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+
+    const auto contract_path =
+        std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/contracts/rmlui-data-model.json";
+    std::ifstream input(contract_path);
+    REQUIRE(input.is_open());
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    std::string error;
+    auto contract = core::json_access::parse(buffer.str(), &error);
+    INFO("Contract parse error: " << error);
+    REQUIRE(contract.has_value());
+
+    RuntimeUiComponentRegistry registry;
+    std::set<std::string> live_tags(registry.registered_tags().begin(),
+                                    registry.registered_tags().end());
+    std::set<std::string> contract_tags;
+    for (const auto& component : contract->at("components").array_range())
+        contract_tags.insert(component.at("tag").as<std::string>());
+
+    std::string report;
+    for (const auto& tag : live_tags) {
+        if (!contract_tags.contains(tag))
+            report += "missing component in contract: " + tag + "\n";
+        CHECK(Rml::Factory::GetElementInstancer(tag) != nullptr);
+    }
+    for (const auto& tag : contract_tags) {
+        if (!live_tags.contains(tag))
+            report += "stale component in contract: " + tag + "\n";
+        CHECK(Rml::Factory::GetElementInstancer(tag) != nullptr);
+    }
+
+    // Ensure no raw RegisterElementInstancer call bypasses register_component.
+    std::ifstream source(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "engine/src/ui/rmlui/rmlui_custom_components.cpp");
+    REQUIRE(source.is_open());
+    std::ostringstream source_buffer;
+    source_buffer << source.rdbuf();
+    const auto source_text = source_buffer.str();
+    const std::regex raw_instancer(R"(RegisterElementInstancer\()");
+    std::ptrdiff_t raw_count = 0;
+    for (std::sregex_iterator it(source_text.begin(), source_text.end(), raw_instancer), end;
+         it != end; ++it)
+        ++raw_count;
+    CHECK(raw_count == 1);
+
+    INFO(report);
+    CHECK(report.empty());
 }

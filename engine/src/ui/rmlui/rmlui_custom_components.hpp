@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <noveltea/assets/typed_assets.hpp>
 #include <noveltea/core/feature_view.hpp>
@@ -112,10 +113,15 @@ public:
     RuntimeUiComponentRegistry(const RuntimeUiComponentRegistry&) = delete;
     RuntimeUiComponentRegistry& operator=(const RuntimeUiComponentRegistry&) = delete;
 
+    [[nodiscard]] const std::vector<std::string>& registered_tags() const noexcept;
+
 private:
+    void register_component(const char* tag, Rml::ElementInstancer* instancer);
+
     std::unique_ptr<Rml::ElementInstancer> m_translation;
     std::unique_ptr<Rml::ElementInstancer> m_active_text;
     std::unique_ptr<Rml::ElementInstancer> m_map_view;
+    std::vector<std::string> m_tags;
 };
 
 } // namespace noveltea::ui::rmlui
