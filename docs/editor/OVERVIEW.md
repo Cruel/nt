@@ -33,8 +33,6 @@ their visible category and message must use plain, localizable product language 
 - `docs/editor/CLI_PERFORMANCE.md` — native daemon validation profiling, reproducible size-scaling
   measurements, repeated source-proof/preparation costs, and optimization follow-up constraints.
 - `docs/editor/AGENT_KIT.md` — embedded/generated coding-agent guidance, schemas, versioning, and sync behavior.
-- [Agent Kit audit and public documentation proposal](plans/AGENT_KIT_AND_SITE.md) — gaps in
-  source-less authoring and proposed checks for separate agent and website guides.
 - `docs/editor/SCRIPTC_COMPATIBILITY.md` — archived ScriptC/QuickJS architecture and retirement
   notes; the current direct-C++ CLI contract is documented in `docs/editor/CLI.md`.
 - `docs/editor/NATIVE_CLI_CUTOVER_HANDOFF.md` — classified shipped/candidate/build-only CLI roots,
@@ -160,6 +158,7 @@ When changing ComfyUI workflows, update the user-facing import doc when behavior
 
 - `docs/archive/plans/EDITOR_IMPLEMENTATION_PLAN.md` — archived broad editor implementation plan.
 - `docs/archive/plans/EDITOR_MILESTONE_1_WORKBENCH_PLAN.md` — archived workbench-shell milestone plan.
+- `docs/archive/plans/AGENT_KIT_AND_SITE.md` — archived Agent Kit audit and public documentation proposal (implemented under `#895` / ADR `0022`, certified in `#904`).
 - `docs/architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md` — permanent cross-cutting contract
   for nested Features, the reusable React Hotspot editor, semantic pointer targets, and
   compiled/runtime integration.

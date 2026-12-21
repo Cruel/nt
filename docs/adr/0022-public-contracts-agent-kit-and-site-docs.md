@@ -1,6 +1,6 @@
 # Public Contract Registries, Agent Kit, and Website Documentation Architecture
 
-Status: proposed (2026-12-21; specification: `Cruel/nt#895`; follows `docs/editor/plans/AGENT_KIT_AND_SITE.md` and ADRs `0014`, `0019`, `0020`, and `0021`).
+Status: accepted (2026-12-21; specification: `Cruel/nt#895`; certified under `Cruel/nt#904`; follows archived `docs/archive/plans/AGENT_KIT_AND_SITE.md` and ADRs `0014`, `0019`, `0020`, and `0021`).
 
 ## Decision
 

@@ -42,7 +42,7 @@
       "watches": [
         {
           "input": "docs/adr/0022-public-contracts-agent-kit-and-site-docs.md",
-          "sha256": "e9f137701068d1000cee420eeeca8c1e9d559c2c0647ad23a41acac474520873"
+          "sha256": "923079f55fb6cad2c72f7327647592d7d6516cfa60e4c24a54861eec060200c1"
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",
