@@ -86,6 +86,17 @@ describe('compact schema reference', () => {
     expect(files['lua-api.md']).toContain('noveltea.presentation.play_video');
     expect(files['lua-api.md']).toContain('### Audio Playback, Desired Loops & Filters');
     expect(files['lua-api.md']).toContain('`audio._play`');
+    expect(Object.keys(website.contracts['stage-controller-api'].authority).sort()).toEqual([
+      'StageControllerActivity',
+      'StageControllerAmbient',
+    ]);
+    expect(files['stage-controller-api.md']).toContain('## Budgets {#budgets}');
+    expect(files['stage-controller-api.md']).toContain('`on_pointer_down(ctx: ControllerContext, event: PointerEvent)`');
+    expect(files['stage-controller-api.md']).toContain('`:finish(outcome: string, payload?: any)`');
+    const agentKit = createNovelTeaAgentKitPayload();
+    expect(agentKit.files['technical/STAGE_CONTROLLERS.md']).toContain('StageControllerAmbient');
+    expect(agentKit.files['types/noveltea.lua']).toContain('---@class ControllerContext');
+    expect(agentKit.files['types/noveltea.lua']).toContain('---@class StageControllerModule');
     expect(
       website.contracts.cli.sections.find(({ heading }) => heading === 'Commands')?.text,
     ).toContain('repair project');

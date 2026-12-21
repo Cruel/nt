@@ -1,0 +1,57 @@
+# Stage Controllers & Modal Stage Activities
+
+Use this guide when authoring a Stage Controller or modal Stage Activity module attached to a Stage Node. For exact callbacks, handle methods, dynamic members, option tables, event payloads, and engine budget constants, see the generated [`reference/stage-controller-api.md`](../reference/stage-controller-api.md) and LuaLS annotations in [`types/noveltea.lua`](../types/noveltea.lua).
+
+For sandbox, Lua 5.5 dialect, and non-controller runtime Lua rules, see [`technical/LUA.md`](LUA.md).
+
+## Isolation and execution budgets
+
+Each mounted controller occurrence runs in its own fresh import closure inside a presentation-owned controller VM. Entry modules and recursively imported helper modules never share state across occurrences or with gameplay Script Modules, and gameplay bootstrap hooks never run in the controller VM.
+
+Every synchronous callback runs under an engine-owned execution budget (1,000,000 instructions / 50 ms per call; see [`reference/stage-controller-api.md#budgets`](../reference/stage-controller-api.md#budgets)) with coroutines disabled. Budget exhaustion is reported even if a protected Lua call tries to catch it. An uncaught error or exhausted budget quarantines only the faulting occurrence; sibling occurrences remain live.
+
+## Ambient vs. Activity authority
+
+NovelTea grants one of two capability profiles per callback:
+
+- **`StageControllerAmbient`** (ordinary mounted controllers): grants gameplay queries and buffers gameplay mutations into one callback-local atomic batch. Durable `commit_*` handle methods are admitted on writable authored nodes. `ctx:finish` and `ctx:cancel` are denied.
+- **`StageControllerActivity`** (modal Stage Activities, secondary/background controllers while an Activity is open, preview Controllers, and Replay): grants read-only gameplay queries only. Gameplay mutations and durable `commit_*` methods are denied. Only the primary controller of the mounted modal Activity (or focused-preview Activity) may call `ctx:finish(outcome, payload)` or `ctx:cancel()`.
+
+In both authorities, disposable presentation overrides (transform, visibility, opacity, text, camera, material parameter, light, model clip/morph/wind, cursor, transient children, and `play_sfx`) do not enter the gameplay batch or write `SessionState`.
+
+## Atomic batch rollback and trailing transitions
+
+For `StageControllerAmbient`, buffered gameplay mutations validate against a candidate `SessionState` and the live Stage occurrence registry before publication:
+
+- Reads during the callback always observe the committed state, not earlier buffered writes.
+- Any invalid command or callback error discards the entire batch; an earlier Property write cannot commit if a later command fails.
+- A batch touching dynamic Stage mounts, Layout mounts, or desired audio retains its full predecessor for mandatory asset-admission rollback.
+- At most one trailing `noveltea.navigation.via_exit` or `noveltea.flow.*` transition is allowed per callback; any further authoritative command fails. A false navigation guard rejects the batch without running ordinary navigation rejection programs.
+- Awaited audio is unavailable in controllers; non-awaited audio releases only after batch admission.
+
+`ctx:emit_signal(name, payload)` buffers a typed Composition Signal against the controller's own mounted Composition instance (or its innermost containing instance). Read-only callbacks cannot buffer authoritative signals.
+
+## Save, rollback, and teardown
+
+- Disposable handles, transient children, cursor requests, and disposable SFX voices are never saved in `SessionState`. Save File writes and successful continuous Stage retention do not restart mounted controllers.
+- Rollback, actual unmount, or session replacement retires disposable handles and stops owned SFX voices even if the restored canonical Stage reuses the same occurrence IDs. A fresh controller environment mounts after rollback settles.
+- Retained Lua handles (`root`, `node`, `model_node`) are revalidated on every access; handle methods fail cleanly after retirement or destruction.
+- Controller callbacks are suspended while speculative Room state or presentation admission is pending.
+- Focus loss, UI admission loss, gameplay pause (for gameplay-clock controllers), unmount, and fault quarantine release pointer captures and remove cursor eligibility.
+
+## Resource allowlists and transient budgets
+
+Resource-creating or resource-referencing controller calls must stay within the owning occurrence's declared or statically inferred dependency allowlist; being present elsewhere in the Project or package is not enough:
+
+- `ctx:spawn_model`, `ctx:spawn_sprite`, `ctx:spawn_mesh`, `ctx:spawn_text`, and `ctx:spawn_composition` require directly admitted Assets, Animations, Materials, Text Styles, or Compositions. Asset-bound textures are readied transitively without becoming directly authorized spawn inputs.
+- External VRMA `clip_asset` libraries, `ctx.cursor.set_image` assets, `ctx:play_sfx` decoded Audio Assets, and `noveltea.stages.mount` destinations must each be admitted for the owning occurrence.
+- Expanded Composition nodes and included Model glTF nodes count against both the per-controller transient node budget (default 512, configurable via `maxTransientNodes`) and the global 2,048-node budget.
+- Each controller may own at most 64 live transient Models and 16 simultaneously active `play_sfx` voices. Rejected spawns or voices fail closed without modifying committed state or interrupting existing voices.
+
+## Remappable controls and input order
+
+Use Project Input Actions (`ctx.input:is_action_down(action)` and `on_action(ctx, action, pressed)`) instead of raw key polling for remappable controls. Literal action names are validated during native compilation; unknown dynamic names return `nil, "stage.unknown_input_action"`.
+
+Pointer events dispatch after UI and Layout Surface admission, with the innermost controller containing the hit Input Region receiving first refusal. Returning `true` consumes without capturing; calling `ctx:capture_pointer()` in `on_pointer_down` consumes and captures until `ctx:release_pointer()`, UI consumption, focus loss, pause, unmount, or fault.
+
+Parent-to-child sample merging gives the child controller precedence on overlapping disposable fields.

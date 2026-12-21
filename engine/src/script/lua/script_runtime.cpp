@@ -41,9 +41,9 @@ constexpr int static_hook_interval = 1000;
 constexpr std::uint32_t static_instruction_budget = 1'000'000;
 
 struct ControllerExecutionBudget {
-    std::uint32_t remaining = 1'000'000;
+    std::uint32_t remaining = stage_controller_instruction_budget;
     std::chrono::steady_clock::time_point deadline =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+        std::chrono::steady_clock::now() + stage_controller_call_time_budget;
     bool exhausted = false;
 };
 

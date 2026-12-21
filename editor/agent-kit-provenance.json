@@ -605,6 +605,23 @@
         }
       ]
     },
+    "technical/STAGE_CONTROLLERS.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Document Stage Controller and modal Stage Activity behavioral rules (isolation, Ambient vs. Activity authority, atomic batch rollback, save/rollback teardown, resource allowlists, and input routing) while delegating exact API shapes and budgets to engine/contracts/stage-controller-api.json.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "engine/contracts/stage-controller-api.json",
+            "engine/src/script/lua/bind_stage_controller.cpp",
+            "engine/src/script/lua/script_runtime.cpp",
+            "engine/include/noveltea/core/spatial_stage.hpp",
+            "engine/include/noveltea/script/stage_controller_context.hpp",
+            "docs/runtime/LUA_RUNTIME.md"
+          ]
+        }
+      ]
+    },
     "workflows/AUTHORING.md": {
       "reviewed": "2026-12-09",
       "strategy": "Keep one concise coding-agent operating procedure for file-first inspection/editing, canonical record initialization, transaction choice, workspace safety, localization mutation, coherent validation, and authored-Test execution.",

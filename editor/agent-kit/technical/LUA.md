@@ -2,7 +2,7 @@
 
 Use this reference when writing NovelTea Script Modules or Layout Lua. It covers NovelTea's dialect, sandbox, VM separation, lifecycle, yielding, and capability-profile behavior.
 
-For exact public function signatures, argument domains, return conventions, capability groups, profile matrices, and internal-helper classifications, see the generated [`reference/lua-api.md`](../reference/lua-api.md) and LuaLS type stubs in [`types/noveltea.lua`](../types/noveltea.lua).
+For exact public function signatures, argument domains, return conventions, capability groups, profile matrices, and internal-helper classifications, see the generated [`reference/lua-api.md`](../reference/lua-api.md) and LuaLS type stubs in [`types/noveltea.lua`](../types/noveltea.lua). For Stage Controller and modal Stage Activity modules, see [`technical/STAGE_CONTROLLERS.md`](STAGE_CONTROLLERS.md) and [`reference/stage-controller-api.md`](../reference/stage-controller-api.md).
 
 NovelTea uses separate Lua VMs for gameplay Script Modules and frontend/RmlUi Layout Lua. Each gameplay session receives a fresh Project VM and executes the Project's selected Bootstrap Module there. Layout Lua runs in the stable frontend VM instead, so Project-bootstrap globals are not visible to Layout scripts. The frontend VM executes NovelTea's engine-owned `system:/scripts/bootstrap.lua` during engine initialization; standard `Layout.*` helpers are therefore available to Layout Lua without importing an engine script. Engine/runtime capabilities remain native bindings.
 

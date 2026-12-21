@@ -3,6 +3,10 @@ import rmluiDataModelRegistry from '../../../../engine/contracts/rmlui-data-mode
 import stageAttachmentRegistry from '../../../../engine/contracts/stage-node-attachments.json';
 import nativeCliHelp from '../../../../tools/editor_tool/native_cli_help.txt?raw';
 import { luaApiContract, renderLuaApiMarkdown } from './lua-api-reference';
+import {
+  renderStageControllerApiMarkdown,
+  stageControllerApiContract,
+} from './stage-controller-api-reference';
 
 const cliHelp = nativeCliHelp.replaceAll('\r\n', '\n').trimEnd();
 
@@ -59,6 +63,10 @@ export const contractReference = {
     title: 'Runtime Lua API',
     ...luaApiContract,
   },
+  'stage-controller-api': {
+    title: 'Stage Controller API',
+    ...stageControllerApiContract,
+  },
   cli: {
     title: 'NovelTea CLI',
     help: cliHelp,
@@ -78,6 +86,7 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
     'stage-attachments': stage,
     'rmlui-data-model': rmlui,
     'lua-api': luaApi,
+    'stage-controller-api': stageControllerApi,
     cli,
   } = contractReference;
   const code = (value: string) => '`' + value + '`';
@@ -237,6 +246,7 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
       '',
     ].join('\n'),
     'lua-api.md': renderLuaApiMarkdown(luaApi),
+    'stage-controller-api.md': renderStageControllerApiMarkdown(stageControllerApi),
     'cli.md': [
       `# ${cli.title}`,
       '',

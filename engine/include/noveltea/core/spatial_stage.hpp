@@ -499,6 +499,8 @@ struct DropSurface {
 };
 
 inline constexpr std::uint32_t max_stage_transient_nodes = 2048;
+inline constexpr std::uint32_t default_stage_controller_transient_nodes = 512;
+inline constexpr std::uint32_t max_stage_controller_live_models = 64;
 
 enum class StageControllerEscapeBehavior {
     ShellPause,
@@ -530,7 +532,7 @@ struct StageControllerAttachment {
     LayoutClockDomain clock = LayoutClockDomain::Gameplay;
     std::optional<std::uint32_t> fixed_step_ms = std::nullopt;
     StageControllerEscapeBehavior escape_behavior = StageControllerEscapeBehavior::ShellPause;
-    std::uint32_t max_transient_nodes = 512;
+    std::uint32_t max_transient_nodes = default_stage_controller_transient_nodes;
     std::optional<StageActivityContract> activity_contract = std::nullopt;
     StageControllerDependencies dependencies = {};
     // Certified compiler evidence; assets here are specifically Image Assets.

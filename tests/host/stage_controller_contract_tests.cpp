@@ -1,0 +1,580 @@
+// Live parity between the Stage Controller Lua surface and
+// engine/contracts/stage-controller-api.json. Adding, renaming or removing a public handle member,
+// lifecycle export, budget or authority rule fails here unless the contract changes with it.
+#include "host/stage_controller_host.hpp"
+#include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/session_state.hpp"
+#include "noveltea/runtime/runtime_capabilities.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
+#include "noveltea/runtime/runtime_world.hpp"
+#include "noveltea/runtime_audio_adapter.hpp"
+#include "noveltea/script/script_runtime.hpp"
+#include "noveltea/script/stage_controller_context.hpp"
+#include "script/lua/script_runtime_internal.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <lua.hpp>
+#include <noveltea/core/json_access.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace noveltea::host {
+namespace {
+
+constexpr const char* context_type = "noveltea.stage-controller.context";
+constexpr const char* node_type = "noveltea.stage-controller.node";
+constexpr const char* model_node_type = "noveltea.stage-controller.model-node";
+
+jsoncons::json load_contract()
+{
+    const auto path =
+        std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/contracts/stage-controller-api.json";
+    std::ifstream input(path);
+    REQUIRE(input.good());
+    auto parsed = core::json_access::parse(input);
+    REQUIRE(parsed);
+    auto contract = std::move(parsed).value();
+    REQUIRE(contract.at("schema").as<std::string>() == "noveltea.contract.stage-controller-api");
+    return contract;
+}
+
+jsoncons::json minimal_project_document()
+{
+    const auto path = std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                      "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
+    std::ifstream input(path);
+    REQUIRE(input.good());
+    auto parsed = core::json_access::parse(input);
+    REQUIRE(parsed);
+    auto project = std::move(parsed).value();
+    project["resources"]["scripts"][0]["source"] =
+        jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}\n"}});
+    return project;
+}
+
+void add_module(jsoncons::json& project, const std::string& id, const std::string& source)
+{
+    project["resources"]["scripts"].push_back(jsoncons::json::object(
+        {{"id", id},
+         {"source", jsoncons::json::object({{"kind", "inline-lua"}, {"source", source}})}}));
+}
+
+std::set<std::string> method_names(const jsoncons::json& methods)
+{
+    std::set<std::string> names;
+    for (const auto& method : methods.array_range())
+        names.insert(method.at("name").as<std::string>());
+    return names;
+}
+
+std::set<std::string> string_keys(lua_State* state, int index)
+{
+    index = lua_absindex(state, index);
+    std::set<std::string> keys;
+    lua_pushnil(state);
+    while (lua_next(state, index) != 0) {
+        if (lua_type(state, -2) == LUA_TSTRING)
+            keys.insert(lua_tostring(state, -2));
+        lua_pop(state, 1);
+    }
+    return keys;
+}
+
+// Handle methods live in the metatable's __index: a plain table for nodes, a C closure over the
+// method table for the context (which also resolves dynamic members itself).
+std::set<std::string> live_handle_methods(lua_State* state, const char* type)
+{
+    REQUIRE(luaL_getmetatable(state, type) == LUA_TTABLE);
+    lua_getfield(state, -1, "__index");
+    std::set<std::string> names;
+    if (lua_iscfunction(state, -1)) {
+        REQUIRE(lua_getupvalue(state, -1, 1) != nullptr);
+        REQUIRE(lua_istable(state, -1));
+        names = string_keys(state, -1);
+        lua_pop(state, 1);
+    } else {
+        REQUIRE(lua_istable(state, -1));
+        names = string_keys(state, -1);
+    }
+    lua_pop(state, 2);
+    return names;
+}
+
+std::string group_name(runtime::RuntimeCapabilityGroup group)
+{
+    using G = runtime::RuntimeCapabilityGroup;
+    switch (group) {
+    case G::Definitions:
+        return "Definitions";
+    case G::Properties:
+        return "Properties";
+    case G::Flow:
+        return "Flow";
+    case G::Room:
+        return "Room";
+    case G::Character:
+        return "Character";
+    case G::Interactable:
+        return "Interactable";
+    case G::Presentation:
+        return "Presentation";
+    case G::Audio:
+        return "Audio";
+    case G::Map:
+        return "Map";
+    case G::Save:
+        return "Save";
+    case G::Game:
+        return "Game";
+    case G::Random:
+        return "Random";
+    case G::TextLog:
+        return "TextLog";
+    case G::Tooling:
+        return "Tooling";
+    case G::Cursor:
+        return "Cursor";
+    case G::Profile:
+        return "Profile";
+    case G::Count:
+        break;
+    }
+    return "Unknown";
+}
+
+std::set<std::string> groups_from_mask(std::uint64_t mask)
+{
+    std::set<std::string> names;
+    for (std::uint8_t i = 0; i < static_cast<std::uint8_t>(runtime::RuntimeCapabilityGroup::Count);
+         ++i) {
+        const auto group = static_cast<runtime::RuntimeCapabilityGroup>(i);
+        if ((mask & runtime::capability_bit(group)) != 0)
+            names.insert(group_name(group));
+    }
+    return names;
+}
+
+std::set<std::string> string_set(const jsoncons::json& array)
+{
+    std::set<std::string> values;
+    for (const auto& value : array.array_range())
+        values.insert(value.as<std::string>());
+    return values;
+}
+
+// Owns one decoded Project plus the capability issuer a controller callback needs.
+class Harness final {
+public:
+    explicit Harness(const jsoncons::json& document)
+        : m_decoded(core::decode_compiled_project(document, "stage-controller-contract.json"))
+    {
+        if (!m_decoded)
+            for (const auto& diagnostic : m_decoded.error())
+                UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(m_decoded);
+        auto state = core::SessionState::create(project());
+        REQUIRE(state);
+        m_state.emplace(std::move(state).value());
+        m_world.emplace(project(), *m_state);
+        m_gateway.emplace(project(), *m_state, *m_world,
+                          *runtime::CapabilityGeneration::from_number(1));
+        m_issuer.emplace(*m_gateway, m_gateway->generation());
+    }
+
+    [[nodiscard]] const core::CompiledProject& project() const { return m_decoded.value(); }
+    [[nodiscard]] const core::SessionState& state() const { return *m_state; }
+    [[nodiscard]] const runtime::RuntimeCapabilityIssuer& issuer() const { return *m_issuer; }
+
+private:
+    core::Result<core::CompiledProject, std::vector<core::Diagnostic>> m_decoded;
+    std::optional<core::SessionState> m_state;
+    std::optional<runtime::RuntimeWorld> m_world;
+    std::optional<runtime::RuntimeCommandGateway> m_gateway;
+    std::optional<runtime::RuntimeCapabilityIssuer> m_issuer;
+};
+
+std::string lua_type_for(const std::string& contract_type)
+{
+    if (contract_type == "ControllerContext" || contract_type == "ControllerNode")
+        return "userdata";
+    if (contract_type == "number" || contract_type == "string" || contract_type == "boolean" ||
+        contract_type == "table")
+        return contract_type;
+    if (contract_type == "PointerEvent")
+        return "table";
+    FAIL("Unmapped contract type " << contract_type);
+    return {};
+}
+
+} // namespace
+
+TEST_CASE("Stage Controller handle and dynamic members match the contract in the live VM",
+          "[stage-controller-contract]")
+{
+    const auto contract = load_contract();
+    Harness harness(minimal_project_document());
+    assets::AssetManager sources;
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&sources}));
+    REQUIRE(scripts.prepare_project_modules(harness.project()));
+    const auto environment = scripts.create_controller_environment();
+    REQUIRE(environment);
+    auto context = std::make_shared<script::StageControllerContext>(
+        core::StageOccurrenceId::from_number(1), &harness.project());
+    core::StageSnapshot snapshot;
+    core::StageEvaluationSamples samples;
+
+    const auto& handles = contract.at("handles");
+    std::set<std::string> dynamic_names;
+    for (const auto& member : handles.at("context").at("dynamicMembers").array_range())
+        dynamic_names.insert(member.at("name").as<std::string>());
+    REQUIRE(dynamic_names == std::set<std::string>{"cursor", "input", "inputs"});
+
+    const auto cursor_names = method_names(handles.at("cursor").at("methods"));
+    std::string cursor_set = "{";
+    for (const auto& name : cursor_names)
+        cursor_set += name + "=true,";
+    cursor_set += "}";
+    const std::string probe = "local ctx = __nt_controller_ctx\n"
+                              "assert(ctx.input == ctx)\n"
+                              "assert(ctx.inputs == nil)\n"
+                              "assert(ctx.not_a_documented_member == nil)\n"
+                              "assert(type(ctx.cursor) == 'table')\n"
+                              "local expected, count = " +
+                              cursor_set +
+                              ", 0\n"
+                              "for name, member in pairs(ctx.cursor) do\n"
+                              "    assert(expected[name] and type(member) == 'function', name)\n"
+                              "    count = count + 1\n"
+                              "end\n"
+                              "local wanted = 0\n"
+                              "for _ in pairs(expected) do wanted = wanted + 1 end\n"
+                              "assert(count == wanted)\n"
+                              "return true\n";
+    const auto invoked = scripts.invoke_controller_callback(
+        environment.value(), {.source = probe, .chunk_name = "controller-contract-probe"},
+        harness.issuer(), std::nullopt, context, &snapshot, &samples);
+    if (!invoked)
+        UNSCOPED_INFO(invoked.error().message);
+    REQUIRE(invoked);
+
+    lua_State* state = script::detail::ScriptRuntimeAccess::state(scripts);
+    REQUIRE(state != nullptr);
+    const auto context_live = live_handle_methods(state, context_type);
+    const auto node_live = live_handle_methods(state, node_type);
+    const auto model_node_live = live_handle_methods(state, model_node_type);
+
+    CHECK(context_live == method_names(handles.at("context").at("methods")));
+    CHECK(node_live == method_names(handles.at("node").at("methods")));
+    CHECK(model_node_live == method_names(handles.at("model_node").at("methods")));
+
+    // ctx.input aliases the context, so the documented input facet must be a subset of its methods.
+    for (const auto& method : handles.at("context").at("methods").array_range())
+        if (method.contains("facet"))
+            CHECK(method.at("facet").as<std::string>() == "input");
+
+    // Authority is derived from the handle's own naming convention: durable commands are the
+    // commit_* family, and modal completion is exclusive to finish/cancel.
+    for (const char* handle : {"node", "model_node", "context"}) {
+        for (const auto& method : handles.at(handle).at("methods").array_range()) {
+            const auto name = method.at("name").as<std::string>();
+            const auto authority = method.at("authority").as<std::string>();
+            INFO(handle << ":" << name);
+            if (name.starts_with("commit_")) {
+                CHECK(authority == "ambient-batch");
+                REQUIRE(method.contains("counterpart"));
+                CHECK(method_names(handles.at(handle).at("methods"))
+                          .contains(method.at("counterpart").as<std::string>()));
+            } else if (std::string(handle) == "context" && (name == "finish" || name == "cancel")) {
+                CHECK(authority == "activity-primary");
+            } else {
+                CHECK(authority == "any");
+            }
+        }
+    }
+}
+
+TEST_CASE("Stage Controller engine budgets equal the contract", "[stage-controller-contract]")
+{
+    const auto contract = load_contract();
+    const auto& budgets = contract.at("budgets");
+    CHECK(budgets.at("instructionsPerCall").as<std::uint64_t>() ==
+          script::stage_controller_instruction_budget);
+    CHECK(budgets.at("millisecondsPerCall").as<std::int64_t>() ==
+          script::stage_controller_call_time_budget.count());
+    CHECK(budgets.at("transientNodesPerController").as<std::uint64_t>() ==
+          core::default_stage_controller_transient_nodes);
+    CHECK(budgets.at("transientNodesGlobal").as<std::uint64_t>() ==
+          core::max_stage_transient_nodes);
+    CHECK(budgets.at("liveModelsPerController").as<std::uint64_t>() ==
+          core::max_stage_controller_live_models);
+    CHECK(budgets.at("sfxVoicesPerController").as<std::uint64_t>() ==
+          RuntimeAudioAdapter::max_controller_voices);
+    std::set<std::string> described;
+    for (const auto& entry : budgets.at("descriptions").object_range())
+        described.insert(std::string(entry.key()));
+    std::set<std::string> declared;
+    for (const auto& entry : budgets.object_range())
+        if (entry.key() != "descriptions")
+            declared.insert(std::string(entry.key()));
+    CHECK(described == declared);
+}
+
+TEST_CASE("Stage Controller authority profiles match the contract descriptors",
+          "[stage-controller-contract]")
+{
+    const auto contract = load_contract();
+    const std::vector<std::pair<std::string, runtime::RuntimeCapabilityProfile>> profiles{
+        {"StageControllerAmbient", runtime::RuntimeCapabilityProfile::StageControllerAmbient},
+        {"StageControllerActivity", runtime::RuntimeCapabilityProfile::StageControllerActivity}};
+    REQUIRE(contract.at("authority").size() == profiles.size());
+    for (const auto& [name, profile] : profiles) {
+        INFO(name);
+        const auto& entry = contract.at("authority").at(name);
+        const auto descriptor = runtime::describe(profile);
+        CHECK(entry.at("mayYield").as<bool>() == descriptor.may_yield);
+        CHECK(string_set(entry.at("queryGroups")) == groups_from_mask(descriptor.query_groups));
+        CHECK(string_set(entry.at("commandGroups")) == groups_from_mask(descriptor.command_groups));
+    }
+}
+
+namespace {
+
+// A Stage with one input-region child under the camera root and a controller on the child.
+struct ControllerStage {
+    jsoncons::json document = minimal_project_document();
+    std::string stage_id;
+
+    explicit ControllerStage(const std::string& script_id)
+    {
+        document["inputActions"] = jsoncons::json::object(
+            {{"move_right", jsoncons::json::object(
+                                {{"keyboard", jsoncons::json::array({"right"})},
+                                 {"gamepad", jsoncons::json::array({"gamepad_dpad_right"})}})}});
+        document["properties"].push_back(
+            jsoncons::json::object({{"id", "count"},
+                                    {"label", "Count"},
+                                    {"description", ""},
+                                    {"scope", "global"},
+                                    {"type", "integer"},
+                                    {"enumValues", jsoncons::json::array()},
+                                    {"nullable", false},
+                                    {"defaultValue", 7}}));
+        auto& stage = document["stages"][0];
+        stage["id"] = "controller-stage";
+        document["roomStageMounts"]["start"][0]["stage"]["id"] = "controller-stage";
+        stage_id = "controller-stage";
+        jsoncons::json child = jsoncons::json::object(
+            {{"id", "child"},
+             {"controller",
+              jsoncons::json::object(
+                  {{"script", jsoncons::json::object({{"kind", "script"}, {"id", script_id}})},
+                   {"fixedStepMs", 10}})}});
+        child["inputRegion"] = jsoncons::json::object(
+            {{"shape", "rect"},
+             {"rect",
+              jsoncons::json::object({{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}})}});
+        stage["nodes"][0]["children"] = jsoncons::json::array({child});
+    }
+};
+
+core::StageMount controller_mount(const core::SessionState& state, const std::string& stage_id)
+{
+    return core::StageMount{
+        {state.shell_presentation_owner(), core::StageMountSlotId::create("controller").value()},
+        core::StageId::create(stage_id).value()};
+}
+
+const core::MountedStageNode& find_node(const core::StageSnapshot& snapshot, std::string_view name)
+{
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            if (node.authored.path.back().text() == name)
+                return node;
+    FAIL("Missing Stage node " << name);
+    std::abort();
+}
+
+} // namespace
+
+TEST_CASE("Stage Controller lifecycle export dispatch matches the contract",
+          "[stage-controller-contract]")
+{
+    const auto contract = load_contract();
+    const auto& exports = contract.at("lifecycle").at("exports");
+
+    // Every contract export records its name and argument types when the host dispatches it.
+    std::string module = "local M = {}\n";
+    std::map<std::string, std::string> expected_arguments;
+    for (const auto& item : exports.array_range()) {
+        const auto name = item.at("name").as<std::string>();
+        std::string types;
+        for (const auto& param : item.at("params").array_range()) {
+            if (param.contains("optional") && param.at("optional").as<bool>())
+                continue;
+            types += (types.empty() ? "" : ",") + lua_type_for(param.at("type").as<std::string>());
+        }
+        expected_arguments[name] = types;
+        module += "M." + name +
+                  " = function(...)\n"
+                  "    local types = {}\n"
+                  "    for i = 1, select('#', ...) do types[i] = type((select(i, ...))) end\n"
+                  "    print('CB:" +
+                  name +
+                  ":' .. table.concat(types, ','))\n"
+                  "    local event = select(2, ...)\n"
+                  "    if type(event) == 'table' then\n";
+        for (const auto& field :
+             contract.at("events").at("PointerEvent").at("fields").array_range()) {
+            const auto presence = field.at("presence").as<std::string>();
+            if (presence == "always" || (presence == "wheel" && name == "on_wheel")) {
+                const auto field_name = field.at("name").as<std::string>();
+                const auto field_type = field.at("type").as<std::string>();
+                if (field_type.ends_with("|nil"))
+                    module += "        assert(event." + field_name + " == nil or type(event." +
+                              field_name + ") == 'userdata', '" + field_name + "')\n";
+                else
+                    module += "        assert(type(event." + field_name + ") == '" +
+                              lua_type_for(field_type) + "', '" + field_name + "')\n";
+            }
+        }
+        module += "    end\n"
+                  "    if '" +
+                  name + "' == 'on_fixed_update' or '" + name +
+                  "' == 'on_update' then assert(select(2, ...) > 0) end\n"
+                  "    return false\n"
+                  "end\n";
+    }
+    module += "return M\n";
+
+    ControllerStage fixture("controller");
+    add_module(fixture.document, "controller", module);
+    Harness harness(fixture.document);
+    assets::AssetManager sources;
+    std::vector<std::string> callbacks;
+    StageControllerHost host;
+    REQUIRE(
+        host.initialize(harness.project(), sources, [&](const script::ScriptDebugMessage& message) {
+            if (message.message.starts_with("CB:"))
+                callbacks.push_back(message.message);
+        }));
+
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*harness.project().spatial(),
+                                  {controller_mount(harness.state(), fixture.stage_id)}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& child = find_node(snapshot, "child");
+    core::StageEvaluationSamples samples;
+    core::RuntimeClock clock;
+    auto tick = clock.advance(0.020, false, false);
+    REQUIRE(tick);
+    auto frame = host.advance(snapshot, tick.value(), harness.issuer(), samples, false);
+    for (const auto& diagnostic : frame.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(frame.diagnostics.empty());
+
+    samples.controllers = host.samples();
+    const auto key_down = host.route_key(snapshot, core::StageControllerKey::Right, true, false,
+                                         harness.issuer(), samples);
+    CHECK(key_down.diagnostics.empty());
+    samples.controllers = host.samples();
+    const auto key_up = host.route_key(snapshot, core::StageControllerKey::Right, false, false,
+                                       harness.issuer(), samples);
+    CHECK(key_up.diagnostics.empty());
+    samples.controllers = host.samples();
+    const auto action =
+        host.route_action(snapshot, "move_right", true, false, harness.issuer(), samples);
+    CHECK(action.diagnostics.empty());
+
+    const core::SpatialHitResult hit{child.occurrence,
+                                     core::InputRegionId::create("child").value(),
+                                     {},
+                                     {},
+                                     std::nullopt,
+                                     std::nullopt,
+                                     std::nullopt};
+    for (const auto kind : {WorldPointerEventKind::MouseDown, WorldPointerEventKind::MouseMove,
+                            WorldPointerEventKind::MouseUp, WorldPointerEventKind::MouseWheel}) {
+        samples.controllers = host.samples();
+        WorldPointerEvent event{
+            .kind = kind, .reference_position = {10.f, 20.f}, .primary = true, .admitted = true};
+        if (kind == WorldPointerEventKind::MouseWheel)
+            event.wheel_delta = {0.25f, -2.f};
+        const auto routed =
+            host.route_pointer(snapshot, event, hit, false, harness.issuer(), samples);
+        CHECK(routed.diagnostics.empty());
+    }
+
+    std::map<std::string, std::string> observed;
+    for (const auto& callback : callbacks) {
+        const auto split = callback.find(':', 3);
+        REQUIRE(split != std::string::npos);
+        observed.emplace(callback.substr(3, split - 3), callback.substr(split + 1));
+    }
+    CHECK(observed == expected_arguments);
+}
+
+TEST_CASE("Stage Controller durable handle methods require Ambient authority",
+          "[stage-controller-contract]")
+{
+    const auto contract = load_contract();
+    const auto& authority = contract.at("authority");
+    REQUIRE(authority.at("StageControllerAmbient").at("durableHandleMethods").as<bool>());
+    REQUIRE_FALSE(authority.at("StageControllerActivity").at("durableHandleMethods").as<bool>());
+
+    // Both authorities run the same host; only the read-only flag changes the issued profile.
+    for (const bool ambient : {true, false}) {
+        INFO((ambient ? "StageControllerAmbient" : "StageControllerActivity"));
+        ControllerStage fixture("controller");
+        add_module(fixture.document, "controller",
+                   std::string(R"(
+            return {
+                on_mount = function(ctx)
+                    local root = assert(ctx:root())
+                    assert(root:set_position(1, 0, 0))
+                    assert(not ctx:finish('done'))
+                    assert(not ctx:cancel())
+                    )") +
+                       (ambient ? R"(
+                    assert(root:commit_transform())
+                    assert(Game.set_prop('count', 8))
+                    )"
+                                : R"(
+                    assert(not root:commit_transform())
+                    assert(not Game.set_prop('count', 9))
+                    )") +
+                       R"(
+                end,
+            }
+        )");
+        Harness harness(fixture.document);
+        assets::AssetManager sources;
+        StageControllerHost host;
+        REQUIRE(host.initialize(harness.project(), sources));
+        core::StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(*harness.project().spatial(),
+                                      {controller_mount(harness.state(), fixture.stage_id)}));
+        core::StageEvaluationSamples samples;
+        core::RuntimeClock clock;
+        auto tick = clock.advance(0.016, false, false);
+        REQUIRE(tick);
+        auto frame =
+            host.advance(occurrences.snapshot(), tick.value(), harness.issuer(), samples, !ambient);
+        for (const auto& diagnostic : frame.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        CHECK(frame.diagnostics.empty());
+        CHECK(frame.batches.empty() != ambient);
+        CHECK_FALSE(frame.activity_completion.has_value());
+        const auto& node = find_node(occurrences.snapshot(), "child");
+        REQUIRE(host.samples().contains(node.occurrence));
+        CHECK(host.samples().at(node.occurrence).transform.position == Vec3{1, 0, 0});
+    }
+}
+
+} // namespace noveltea::host

@@ -2176,7 +2176,7 @@ StageControllerTransientForest::spawn(const core::SpatialDefinitions& definition
             return transient_failure<core::StageOccurrenceId>(
                 "model.spawn_catalog", "Transient Model is missing its certified node count.");
     const auto [new_nodes, new_models] = weight(subtree.nodes);
-    if (new_nodes > limit || models + new_models > 64)
+    if (new_nodes > limit || models + new_models > core::max_stage_controller_live_models)
         return transient_failure<core::StageOccurrenceId>(
             "spatial.node_limit", "Transient Model node or occurrence budget exhausted.");
     const auto id = subtree.nodes.front().occurrence;

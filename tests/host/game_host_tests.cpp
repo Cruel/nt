@@ -4223,7 +4223,7 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
 }
 
 TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses background authority",
-          "[stage-activity][phase5a][profile]")
+          "[stage-activity][phase5a][profile][stage-controller-contract]")
 {
     using Json = jsoncons::json;
     assets::AssetManager assets;

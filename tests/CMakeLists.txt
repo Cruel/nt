@@ -343,6 +343,7 @@ add_executable(noveltea_host_tests
     host/host_characterization_tests.cpp
     host/host_contracts_tests.cpp
     host/host_input_router_tests.cpp
+    host/stage_controller_contract_tests.cpp
     host/stage_controller_runtime_tests.cpp
     host/layout_realizer_tests.cpp
     host/miniaudio_build_mode_tests.cpp
@@ -363,6 +364,7 @@ target_compile_definitions(noveltea_host_tests PRIVATE
 target_link_libraries(noveltea_host_tests PRIVATE
     noveltea_engine
     noveltea_jsoncons
+    Lua::Lua
     Catch2::Catch2WithMain
 )
 noveltea_attach_runtime_assets(noveltea_host_tests)

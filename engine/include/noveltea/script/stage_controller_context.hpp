@@ -8,12 +8,18 @@
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <functional>
 #include <string_view>
 #include <utility>
 
 namespace noveltea::script {
+
+// Engine-owned per-call Lua budget; engine/contracts/stage-controller-api.json mirrors it.
+inline constexpr std::uint32_t stage_controller_instruction_budget = 1'000'000;
+inline constexpr std::chrono::milliseconds stage_controller_call_time_budget{50};
 
 using ControllerSamples = std::map<core::StageOccurrenceId, core::StageControllerSample>;
 using ControllerSfx = std::function<core::Result<void, core::Diagnostic>(
