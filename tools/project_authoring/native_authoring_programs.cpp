@@ -524,6 +524,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             fields(step, {"owner", "action", "instanceId", "scope", "order", "clock"})));
         result.merge_or_update(
             static_cast<const Json&>(material_application(optional(step, "materialApplication"))));
+    } else if (type == "stage-playback") {
+        result.merge_or_update(
+            static_cast<const Json&>(fields(step, {"owner", "target", "command"})));
     } else if (type == "model-playback") {
         result.merge_or_update(static_cast<const Json&>(fields(
             step, {"owner",  "target",    "action",      "clip",        "loopMode",

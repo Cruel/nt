@@ -432,37 +432,10 @@ std::optional<SceneRuntimeWorldOperation> decode_scene_world_operation(Decoder& 
 
 } // namespace
 
-std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decoder,
-                                                                  const jsoncons::json& value,
-                                                                  std::string_view pointer)
+static std::optional<StageMotionInstructionTarget>
+decode_playback_target(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
 {
-    const auto* owner_value = decoder.member(value, "owner", pointer);
     const auto* target_value = decoder.member(value, "target", pointer);
-    const auto* action_value = decoder.member(value, "action", pointer);
-    auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
-                                                               pointer_child(pointer, "owner"))
-                             : std::nullopt;
-    auto action = action_value
-                      ? decoder.enumeration<ModelPlaybackAction>(
-                            *action_value, pointer_child(pointer, "action"),
-                            {{"play", ModelPlaybackAction::Play},
-                             {"pause", ModelPlaybackAction::Pause},
-                             {"resume", ModelPlaybackAction::Resume},
-                             {"seek", ModelPlaybackAction::Seek},
-                             {"stop", ModelPlaybackAction::Stop},
-                             {"override-node", ModelPlaybackAction::OverrideNode},
-                             {"clear-node-override", ModelPlaybackAction::ClearNodeOverride},
-                             {"set-layer", ModelPlaybackAction::SetLayer},
-                             {"set-morph-weight", ModelPlaybackAction::SetMorphWeight},
-                             {"clear-morph-weight", ModelPlaybackAction::ClearMorphWeight},
-                             {"set-node-visibility", ModelPlaybackAction::SetNodeVisibility},
-                             {"clear-node-visibility", ModelPlaybackAction::ClearNodeVisibility},
-                             {"set-gaze", ModelPlaybackAction::SetGaze},
-                             {"clear-gaze", ModelPlaybackAction::ClearGaze},
-                             {"set-ik", ModelPlaybackAction::SetIk},
-                             {"clear-ik", ModelPlaybackAction::ClearIk},
-                             {"set-expression", ModelPlaybackAction::SetExpression}})
-                      : std::nullopt;
     const auto target_path = pointer_child(pointer, "target");
     std::optional<StageMotionInstructionTarget> target;
     if (target_value && decoder.object(*target_value, target_path, {"slotId", "address"})) {
@@ -497,13 +470,109 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
             if (slot && instances && terminal) {
                 StageNodeAddress addr{std::move(*instances), std::move(*terminal)};
                 if (!valid_stage_node_address(addr))
-                    decoder.error(k_code_type, "Invalid Model playback target address.",
+                    decoder.error(k_code_type, "Invalid Stage playback target address.",
                                   address_path);
                 else
                     target = StageMotionInstructionTarget{std::move(*slot), std::move(addr)};
             }
         }
     }
+    return target;
+}
+
+static std::optional<StageMotionControl>
+decode_stage_control(Decoder& decoder, const jsoncons::json& value, std::string_view path)
+{
+    const auto* raw = decoder.member(value, "action", path);
+    if (!raw)
+        return std::nullopt;
+    auto action = decoder.string(*raw, pointer_child(path, "action"));
+    if (!action)
+        return std::nullopt;
+    const auto number = [&](const char* field) -> std::optional<double> {
+        const auto* item = decoder.member(value, field, path);
+        return item ? decoder.finite_number(*item, pointer_child(path, field)) : std::nullopt;
+    };
+    const auto integer = [&](const char* field) -> std::optional<std::uint32_t> {
+        const auto* item = decoder.member(value, field, path);
+        return item ? decoder.unsigned_integer<std::uint32_t>(*item, pointer_child(path, field))
+                    : std::nullopt;
+    };
+    if (*action == "set-range") {
+        if (!decoder.object(value, path, {"action", "startMs", "endMs"}))
+            return std::nullopt;
+        auto start = integer("startMs"), end = integer("endMs");
+        if (start && end && *start < *end)
+            return StageMotionRange{*start, *end};
+    } else if (*action == "set-speed") {
+        if (!decoder.object(value, path, {"action", "speed"}))
+            return std::nullopt;
+        auto speed = number("speed");
+        if (speed && *speed > 0 && *speed <= 64)
+            return StageMotionSpeed{*speed};
+    } else if (*action == "set-loop") {
+        if (!decoder.object(value, path, {"action", "loop"}))
+            return std::nullopt;
+        if (auto* field = decoder.member(value, "loop", path))
+            if (auto loop = decoder.boolean(*field, pointer_child(path, "loop")))
+                return StageMotionLoop{*loop};
+    } else if (*action == "seek-frame") {
+        if (!decoder.object(value, path, {"action", "frame"}))
+            return std::nullopt;
+        if (auto frame = integer("frame"))
+            return StageMotionSeekFrame{*frame};
+    } else if (*action == "seek") {
+        if (!decoder.object(value, path, {"action", "timeMs"}))
+            return std::nullopt;
+        if (auto time = number("timeMs"); time && *time >= 0)
+            return StageMotionSeekTime{*time};
+    } else if (decoder.object(value, path, {"action"})) {
+        if (*action == "play")
+            return StageMotionPlay{};
+        if (*action == "pause")
+            return StageMotionPause{};
+        if (*action == "resume")
+            return StageMotionResume{};
+        if (*action == "stop")
+            return StageMotionStop{};
+        if (*action == "restart")
+            return StageMotionRestart{};
+    }
+    decoder.error(k_code_type, "Invalid Stage playback command.", std::string(path));
+    return std::nullopt;
+}
+
+std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decoder,
+                                                                  const jsoncons::json& value,
+                                                                  std::string_view pointer)
+{
+    const auto* owner_value = decoder.member(value, "owner", pointer);
+    const auto* action_value = decoder.member(value, "action", pointer);
+    auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                               pointer_child(pointer, "owner"))
+                             : std::nullopt;
+    auto action = action_value
+                      ? decoder.enumeration<ModelPlaybackAction>(
+                            *action_value, pointer_child(pointer, "action"),
+                            {{"play", ModelPlaybackAction::Play},
+                             {"pause", ModelPlaybackAction::Pause},
+                             {"resume", ModelPlaybackAction::Resume},
+                             {"seek", ModelPlaybackAction::Seek},
+                             {"stop", ModelPlaybackAction::Stop},
+                             {"override-node", ModelPlaybackAction::OverrideNode},
+                             {"clear-node-override", ModelPlaybackAction::ClearNodeOverride},
+                             {"set-layer", ModelPlaybackAction::SetLayer},
+                             {"set-morph-weight", ModelPlaybackAction::SetMorphWeight},
+                             {"clear-morph-weight", ModelPlaybackAction::ClearMorphWeight},
+                             {"set-node-visibility", ModelPlaybackAction::SetNodeVisibility},
+                             {"clear-node-visibility", ModelPlaybackAction::ClearNodeVisibility},
+                             {"set-gaze", ModelPlaybackAction::SetGaze},
+                             {"clear-gaze", ModelPlaybackAction::ClearGaze},
+                             {"set-ik", ModelPlaybackAction::SetIk},
+                             {"clear-ik", ModelPlaybackAction::ClearIk},
+                             {"set-expression", ModelPlaybackAction::SetExpression}})
+                      : std::nullopt;
+    auto target = decode_playback_target(decoder, value, pointer);
     if (!owner || !action || !target)
         return std::nullopt;
 
@@ -2351,6 +2420,22 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                          std::move(*instance), std::move(material), *scope, *order, *clock,
                          std::move(material_parameters), std::move(material_textures)})
                    : std::nullopt;
+    }
+    if (*kind == "stage-playback") {
+        if (!SCENE_FIELDS("owner", "target", "command"))
+            return std::nullopt;
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* cmd = decoder.member(value, "command", pointer);
+        if (!owner_value || !cmd)
+            return std::nullopt;
+        auto owner =
+            decode_scene_presentation_owner(decoder, *owner_value, pointer_child(pointer, "owner"));
+        auto target = decode_playback_target(decoder, value, pointer);
+        auto control = decode_stage_control(decoder, *cmd, pointer_child(pointer, "command"));
+        if (!owner || !target || !control)
+            return std::nullopt;
+        return StagePlaybackInstruction{std::move(*id), std::move(condition), *owner,
+                                        std::move(*target), *control};
     }
     if (*kind == "model-playback") {
         SCENE_FIELDS("owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",

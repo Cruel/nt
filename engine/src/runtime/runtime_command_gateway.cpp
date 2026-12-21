@@ -2035,6 +2035,33 @@ RuntimeCommandGateway::set_stage_light(const core::StageId& stage, core::StageNo
     return enqueue(SetStageLightCommand{target->occurrence, target->key, patch});
 }
 
+core::Result<StageMotionPosition, core::Diagnostics> RuntimeCommandGateway::stage_playback(
+    core::PresentationOwner owner, const core::compiled::StageMotionInstructionTarget& target,
+    const PlaybackIdentity* expected, const StageMotionControl* control)
+{
+    using Result = core::Result<StageMotionPosition, core::Diagnostics>;
+    auto valid = require_gameplay_owner(m_project, m_state, owner);
+    if (!valid)
+        return Result::failure(valid.error());
+    const auto mount = resolve_model_playback_mount(m_project, m_state, owner, target.slot);
+    if (!mount || !m_services)
+        return Result::failure(gateway_error("playback.unavailable", "Stage mount unavailable."));
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner))
+        for (const auto& flow : m_state.flow_stack()) {
+            const auto* scene = std::get_if<core::SceneFrame>(&flow);
+            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
+            if (definition &&
+                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
+                return Result::failure(
+                    gateway_error("playback.isolated",
+                                  "An isolated Scene cannot control a continuous Room Stage."));
+        }
+    core::StageNodeKey key{mount->key, target.address};
+    const auto* node = core::mounted_stage_node(m_services->controller_stage_snapshot(), key);
+    if (!node)
+        return Result::failure(gateway_error("playback.unpublished", "Stage node is unavailable."));
+    return m_services->stage_playback(key, node->occurrence, expected, control);
+}
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
                                             core::compiled::ModelPlaybackCommand command)

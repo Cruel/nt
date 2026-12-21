@@ -2451,6 +2451,9 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     for (auto& [_, sprite] : frame.sprites) {
         sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
             sprite.scroll_started_at = sprite.automatic_started_at = epoch;
+        sprite.playback = {};
+        if (!sprite.resource.animation_frames.empty())
+            sprite.playback.identity = std::make_shared<PlaybackIdentity>();
         sprite.motion_anchor_ms.reset();
         sprite.motion_paused = false;
     }

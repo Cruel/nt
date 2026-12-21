@@ -1,4 +1,5 @@
 #pragma once
+#include "noveltea/core/stage_playback.hpp"
 
 #include "noveltea/core/audio_loop_range.hpp"
 
@@ -2266,6 +2267,13 @@ struct ModelPlaybackCommand {
     std::optional<double> expression_weight = std::nullopt;
     bool operator==(const ModelPlaybackCommand&) const = default;
 };
+struct StagePlaybackInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner;
+    StageMotionInstructionTarget target;
+    StageMotionControl command;
+};
 struct ModelPlaybackInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -2381,8 +2389,8 @@ using SceneInstruction =
                  PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
                  SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
                  MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
-                 AudioFilterInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
-                 PlayVideoInstruction>;
+                 AudioFilterInstruction, StagePlaybackInstruction, ModelPlaybackInstruction,
+                 SetStageLightInstruction, PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

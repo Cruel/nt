@@ -495,8 +495,15 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
     Rect background_uv{0, 0, 1, 1};
     if (source.background) {
         const auto& value = *source.background;
-        if (value.color)
+        if (value.color && (value.asset || value.material)) {
+            // A fitted raster can leave margins. Keep its full-canvas fill on a
+            // separate node so the playback target has just one drawable.
+            auto fill = make_node("desired-background-fill", PresentationPlane::WorldBackground);
+            visual(fill, {}, {}, full, parse_color(*value.color));
+            stage.nodes.push_back(std::move(fill));
+        } else if (value.color) {
             visual(background, {}, {}, full, parse_color(*value.color));
+        }
         const auto raster = image(value.asset);
         const auto fitted =
             fit_canvas_raster(logical, visual_size(catalog, raster, logical), value.fit);
@@ -946,22 +953,24 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                             room.owner, room.room,           room.definition, overlay,     {},
                             {},         room.output_visible, room.origins,    &no_geometry};
                         auto projected = lower_room(catalog, source, false);
+                        if (room.background_override) {
+                            const auto hide_background =
+                                [&](const auto& self, std::vector<StageNode>& nodes) -> void {
+                                for (auto& authored_node : nodes) {
+                                    if (authored_node.canvas.plane ==
+                                        PresentationPlane::WorldBackground)
+                                        authored_node.visible = false;
+                                    self(self, authored_node.children);
+                                }
+                            };
+                            hide_background(hide_background, stage.nodes);
+                        }
                         for (auto& node : projected.nodes) {
                             if (node.id.text() == "camera")
                                 continue;
                             if (node.id.text() == "background") {
                                 if (!room.background_override)
                                     continue;
-                                const auto hide_background =
-                                    [&](const auto& self, std::vector<StageNode>& nodes) -> void {
-                                    for (auto& authored_node : nodes) {
-                                        if (authored_node.canvas.plane ==
-                                            PresentationPlane::WorldBackground)
-                                            authored_node.visible = false;
-                                        self(self, authored_node.children);
-                                    }
-                                };
-                                hide_background(hide_background, stage.nodes);
                                 node.id = identifier<StageNodeId>("desired-background");
                             }
                             if (std::ranges::any_of(stage.nodes, [&](const auto& existing) {

@@ -779,6 +779,27 @@ template<class T> core::StrongId<T> make_id(std::string value)
 
 class FakePresentationRuntime final : public runtime::PresentationRuntimePort {
 public:
+    std::map<std::string, StageMotionPosition> playback;
+    core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId,
+                   const PlaybackIdentity* expected, const StageMotionControl* control) override
+    {
+        using Result = core::Result<StageMotionPosition, core::Diagnostics>;
+        auto& position = playback[key.mount.slot.text()];
+        if (!position.identity)
+            position.identity = std::make_shared<PlaybackIdentity>();
+        if (expected && expected != position.identity.get())
+            return Result::failure({{"playback.stale", "Replaced playback."}});
+        if (control) {
+            if (const auto* seek = std::get_if<StageMotionSeekTime>(control))
+                position.time_ms = seek->time_ms;
+            else if (std::holds_alternative<StageMotionPause>(*control))
+                position.paused = true;
+            else
+                return Result::failure({{"playback.unsupported", "Unsupported test command."}});
+        }
+        return Result::success(position);
+    }
     std::function<core::ModelPoseInputMap(const core::StageSnapshot&)> model_pose_source;
     [[nodiscard]] core::ModelPoseInputMap
     model_pose_inputs(const core::StageSnapshot& snapshot) const override
@@ -7370,6 +7391,58 @@ TEST_CASE("runtime Lua Material Parameters and postprocess effects stay semantic
     REQUIRE(cleared.diagnostics.empty());
     CHECK(fixture.session->presentation_state().material_parameters().empty());
     CHECK(fixture.session->presentation_state().postprocess_effects().empty());
+}
+
+TEST_CASE("Scene and Lua Stage playback target independent mounted occurrences")
+{
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["resources"]["animations"] =
+            core::json_access::parse(
+                R"([{"id":"rain","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence","markers":[],"frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":100}]}]}])")
+                .value();
+        document["stages"].push_back(core::json_access::parse(R"({
+ "id":"rain-stage","space":"canvas-2d","nodes":[{"id":"camera","camera":{"projection":"canvas-2d"}},
+ {"id":"rain","bounds":{"x":0,"y":0,"width":64,"height":32},"visual":{"kind":"animation","animation":{"kind":"animation","id":"rain"},"motionId":null,"playback":null}}],
+ "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},"target":{"kind":"viewport"}}]})")
+                                         .value());
+        document["sessionStages"] =
+            core::json_access::parse(
+                R"([{"slotId":"left","stage":{"kind":"stage","id":"rain-stage"}},{"slotId":"right","stage":{"kind":"stage","id":"rain-stage"}}])")
+                .value();
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["program"]["events"] = scene_events(core::json_access::parse(R"([
+ {"id":"seek","kind":"stage-playback","owner":"runtime-session","target":{"slotId":"left","address":{"compositionInstances":[],"terminal":["rain"]}},"command":{"action":"seek","timeMs":35}},
+ {"id":"hold","kind":"wait-input","skippable":false}])")
+                                                        .value());
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+        document["flowPrediction"] = nullptr;
+    });
+    auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    for (const auto& diag : started.diagnostics)
+        UNSCOPED_INFO(diag.code + " " + diag.message);
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    REQUIRE(fixture.presentation.playback.at("left").time_ms == 35);
+    REQUIRE(execute_session_lua(fixture, R"(
+ local function get(slot)
+ return assert(noveltea.presentation.stage_playback(slot,{terminal={'rain'}},{owner='session'}))
+ end
+ local left=get('left')
+ local right=get('right')
+ assert(left:status().position_ms==35)
+ assert(right:seek(70))
+ assert(right:pause())
+ assert(right:status().state=='paused' and right:status().position_ms==70)
+ assert(left:status().state=='playing' and left:status().position_ms==35)
+ assert(not right:seek_frame(-1))
+ assert(not left:set_speed(0))
+ assert(not noveltea.presentation.stage_playback('missing',{terminal={'rain'}},{owner='session'}))
+ saved_playback=left
+ )",
+                                "stage-playback"));
+    fixture.presentation.playback.erase("left");
+    REQUIRE(execute_session_lua(
+        fixture, "local ok,err=saved_playback:pause(); assert(not ok and err)", "stale-playback"));
 }
 
 TEST_CASE("runtime Lua motion selection settles into owner-scoped semantic desired presentation")

@@ -279,8 +279,7 @@ or a stale prior frame as success. While a finite motion owns an occurrence, tra
 pause/restart/seek controls are rejected rather than mutating the underlying playback anchor.
 
 `StageTransitionBackend::control_motion` targets one live `StageSpriteKey` (mounted Stage Node
-occurrence and Visual attachment) with typed pause, resume, restart, seek-time, or seek-frame
-commands; `StagePresentationBackend::motion_position` exposes motion time
+occurrence and Visual attachment) with [Stage playback controls](#stage-playback-controls). `StagePresentationBackend::motion_position` exposes motion time
 and frame index/count when the concrete representation supports frame addressing. The current
 prepared-video representation supports indexed frame seek and introspection; future opaque
 video representations may expose only time-based seeking. Deferred video endpoints are accepted
@@ -288,10 +287,9 @@ by semantic motion selection, snapshot projection, and save-state validation so 
 select known markers and `end`; the backend checks actual timing when media is prepared.
 Static Visuals fail with `Unsupported`, absent occurrences with
 `MissingOccurrence`, and non-finite/out-of-bounds addressing with `InvalidPosition`, without
-mutating prior realization. Restart uses the authored initial marker and preserves pause status.
+mutating prior realization.
 Compatible publication/prepared swaps retain control anchors; selection replacement, disposal,
-reset/load/reconstruction discard them. These are host/backend controls, not new durable Lua
-commands. Finite named-motion operations are separate coordinator-owned requests and transient
+reset/load/reconstruction discard them. Finite named-motion operations are separate coordinator-owned requests and transient
 controls cannot override them.
 
 Custom Interactable Hotspots may own motion-local normalized rectangle tracks without putting
@@ -381,3 +379,27 @@ persistent VP9/WebM path and adds separate native-decoder and GPU smoke coverage
 [Native opaque Animation video](../assets/NATIVE_VIDEO.md). Platform-specific hardware playback
 and manual focused Room preview interaction still require verification; acceptance of the earlier
 tracer does not establish those newer guarantees.
+
+### Stage playback controls
+
+A Scene `stage-playback` Event uses the same `owner` and `target` as Model playback
+(`slotId` plus `address.compositionInstances` and `address.terminal`). Its `command`
+has an `action` of `play`, `pause`, `resume`, `stop`, `restart`, `seek` (with `timeMs`),
+`seek-frame` (with `frame`), `set-speed` (with `speed`), `set-loop` (with `loop`) or
+`set-range` (with `startMs` and `endMs`). Commands return immediately.
+
+Lua uses `noveltea.presentation.stage_playback(slot, address, options?)` with the usual
+Stage address (`composition_instances`, `terminal`) and presentation owner (default Current Room).
+The returned handle supports `:play()`, `:pause()`, `:resume()`, `:stop()`, `:restart()`,
+`:seek(ms)`, `:seek_frame(index)`, `:set_speed(rate)`, `:set_loop(boolean)` and
+`:set_range(start_ms, end_ms)`. Mutations return true. `:status()` returns
+`position_ms`, `duration_ms`, `speed`, `loop`, `state` (playing, paused, stopped or completed)
+and, when indexed, `frame` and `frame_count`. Failures return nil and a diagnostic.
+Replacement or disposal invalidates the handle. A finite operation excludes direct control.
+
+A range selects a nonempty half-open interval in whole milliseconds within the authored
+motion or placement trim and resets position to zero. Seek time starts at that selected
+origin. Frame zero is the first overlapping sample, including a partially trimmed frame.
+Indexed video uses actual sample durations, including variable frame rates. Unindexed
+video rejects frame requests. Speed must be finite in (0, 64]. Stop holds zero, Restart
+plays from zero, and Play resumes or starts over after completion.

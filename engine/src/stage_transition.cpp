@@ -1596,6 +1596,47 @@ DirectCanvasDemand StageTransitionBackend::direct_canvas_demand(
     return demand;
 }
 
+core::Result<StageMotionPosition, core::Diagnostics> StageTransitionBackend::stage_playback(
+    const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+    const PlaybackIdentity* expected, const StageMotionControl* control,
+    const core::RuntimeClockUpdate& clock)
+{
+    using Result = core::Result<StageMotionPosition, core::Diagnostics>;
+    const auto* frame = m_stages.frame();
+    const auto* node =
+        frame && frame->snapshot ? core::mounted_stage_node(*frame->snapshot, key) : nullptr;
+    if (node && node->occurrence == occurrence) {
+        for (std::size_t i = 0; i < node->attachments.size(); ++i) {
+            if (!std::holds_alternative<core::Visual>(node->attachments[i]))
+                continue;
+            StageSpriteKey sprite{occurrence, i};
+            auto position = m_stages.motion_position(sprite, clock);
+            if (!position || !position.value().identity ||
+                (expected && position.value().identity.get() != expected))
+                break;
+            if (control) {
+                auto changed = control_motion(sprite, *control, clock);
+                if (!changed) {
+                    switch (changed.error()) {
+                    case StageMotionControlError::FiniteOperationActive:
+                        return Result::failure(
+                            {{"playback.busy", "A finite operation owns this visual."}});
+                    case StageMotionControlError::InvalidPosition:
+                        return Result::failure(
+                            {{"playback.invalid", "Invalid playback position, range or speed."}});
+                    default:
+                        return Result::failure(
+                            {{"playback.unsupported", "Unsupported Stage playback request."}});
+                    }
+                }
+                position = m_stages.motion_position(sprite, clock);
+            }
+            if (position)
+                return Result::success(position.value());
+        }
+    }
+    return Result::failure({{"playback.stale", "Stage playback is absent or has been replaced."}});
+}
 core::Result<bool, StageMotionControlError>
 StageTransitionBackend::control_motion(StageSpriteKey key, const StageMotionControl& control,
                                        const core::RuntimeClockUpdate& clock)

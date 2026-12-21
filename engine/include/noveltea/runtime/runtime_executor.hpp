@@ -519,6 +519,7 @@ private:
     core::Diagnostics m_flow_diagnostics;
     std::string m_room_presentation_locale;
     bool m_room_presentation_dirty = true;
+    std::optional<std::pair<core::FlowFrameId, core::SceneStepId>> m_playback_publication_retry;
     std::optional<PendingPresentationOperation> m_pending_presentation_operation;
     std::optional<core::SessionState> m_pending_presentation_source_state;
     std::optional<core::RoomPresentationResolution> m_pending_presentation_source_room;

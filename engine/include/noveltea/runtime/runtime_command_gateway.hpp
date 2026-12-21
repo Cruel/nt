@@ -26,6 +26,13 @@ class RuntimeProfileProgression;
 class RuntimeCommandGatewayServices {
 public:
     virtual ~RuntimeCommandGatewayServices() = default;
+    [[nodiscard]] virtual core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(const core::StageNodeKey&, core::StageOccurrenceId, const PlaybackIdentity*,
+                   const StageMotionControl*)
+    {
+        return core::Result<StageMotionPosition, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Stage playback is unavailable."}});
+    }
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) = 0;
@@ -346,6 +353,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> set_stage_light(const core::StageId& stage,
                                                                         core::StageNodePath path,
                                                                         core::LightOverride patch);
+    [[nodiscard]] core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(core::PresentationOwner owner,
+                   const core::compiled::StageMotionInstructionTarget& target,
+                   const PlaybackIdentity* expected, const StageMotionControl* control);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command);

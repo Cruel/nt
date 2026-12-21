@@ -1,3 +1,4 @@
+import { stagePlaybackCommandSchema } from './stage-playback';
 import { z } from 'zod';
 import { compositionSchemas } from './authoring-composition-contract';
 import { narrativeRefsField } from './authoring-narrative-references';
@@ -92,6 +93,7 @@ export const sceneStepTypeValues = [
   'stage-motion',
   'set-composition-inputs',
   'set-stage-light',
+  'stage-playback',
   'model-playback',
   'play-video',
   'transition-group',
@@ -794,6 +796,13 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   stageMotionStepSchema,
   setCompositionInputsStepSchema,
   setStageLightStepSchema,
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('stage-playback'),
+    owner: z.enum(scenePresentationOwnerValues),
+    target: stageMotionTargetSchema,
+    command: stagePlaybackCommandSchema,
+  }),
   modelPlaybackStepSchema,
   playVideoStepSchema,
   transitionGroupStepSchema,
@@ -1118,6 +1127,14 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         owner: 'active-room',
         target: { slotId: 'default', address: { compositionInstances: [], terminal: ['light'] } },
         patch: { enabled: true },
+      };
+    case 'stage-playback':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        command: { action: 'play' },
       };
     case 'model-playback':
       return {

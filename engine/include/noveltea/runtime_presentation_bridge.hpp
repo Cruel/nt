@@ -72,6 +72,18 @@ public:
     {
         return m_drop_mask_source ? m_drop_mask_source(snapshot) : core::DropMaskLookup{};
     }
+    using StagePlayback = std::function<core::Result<StageMotionPosition, core::Diagnostics>(
+        const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+        const PlaybackIdentity* expected, const StageMotionControl* control)>;
+    void bind_stage_playback(StagePlayback playback) { m_stage_playback = std::move(playback); }
+    core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+                   const PlaybackIdentity* expected, const StageMotionControl* control) override
+    {
+        if (m_stage_playback)
+            return m_stage_playback(key, occurrence, expected, control);
+        return PresentationRuntimePort::stage_playback(key, occurrence, expected, control);
+    }
     void bind_model_pose_source(
         std::function<core::ModelPoseInputMap(const core::StageSnapshot&)> source)
     {
@@ -177,6 +189,7 @@ public:
     }
 
 private:
+    StagePlayback m_stage_playback;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot) override;
     [[nodiscard]] core::Result<void, core::Diagnostics> commit_pending_mandatory_snapshot();

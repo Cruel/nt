@@ -23,28 +23,12 @@ struct StageSpriteKey {
     auto operator<=>(const StageSpriteKey&) const = default;
 };
 
-struct StageMotionPause {};
-struct StageMotionResume {};
-struct StageMotionRestart {};
-struct StageMotionSeekTime {
-    double time_ms;
-};
-struct StageMotionSeekFrame {
-    std::size_t frame_index;
-};
-using StageMotionControl = std::variant<StageMotionPause, StageMotionResume, StageMotionRestart,
-                                        StageMotionSeekTime, StageMotionSeekFrame>;
-enum class StageMotionControlError {
-    MissingOccurrence,
-    Unsupported,
-    InvalidPosition,
-    FiniteOperationActive
-};
-struct StageMotionPosition {
-    double time_ms = 0;
-    std::size_t frame_index = 0;
-    std::size_t frame_count = 0;
-    bool paused = false;
+struct StagePlaybackOverrides {
+    std::optional<StageMotionRange> range = {};
+    std::optional<double> speed = {};
+    std::optional<bool> loop = {};
+    bool stopped = false;
+    std::shared_ptr<const PlaybackIdentity> identity = {};
 };
 
 struct PreparedSpriteTrackFrame {
@@ -86,6 +70,7 @@ struct StageSpriteResource {
     long double motion_phase_ms = 0;
     std::optional<long double> motion_anchor_ms = std::nullopt;
     bool motion_paused = false;
+    StagePlaybackOverrides playback = {};
 };
 
 struct RealizedStageOutput {
@@ -232,7 +217,7 @@ struct RealizedStageFrame {
     // leases or decoders. A reappearance resumes its elapsed phase without keeping an
     // invisible video decoder alive. Removing the node drops the anchor.
     struct DormantMotion {
-        core::compiled::AnimationVisual source;
+        core::compiled::Visual source;
         core::LayoutClockDomain clock;
         std::optional<std::chrono::microseconds> started_at;
         std::optional<long double> anchor_ms;
@@ -240,6 +225,7 @@ struct RealizedStageFrame {
         std::string resource_key;
         std::uint64_t initial_ms = 0;
         std::optional<std::pair<std::uint64_t, std::uint64_t>> loop_ms;
+        StagePlaybackOverrides playback = {};
     };
     std::map<StageSpriteKey, DormantMotion> dormant_motions;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;

@@ -1401,6 +1401,12 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         // Install the package's gate first so that realization is deferred
         // until both exact revisions have their mandatory leases.
         m_game_host.runtime_presentation().bind_mandatory_asset_gate(&m_mandatory_assets);
+        m_game_host.runtime_presentation().bind_stage_playback(
+            [this](const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+                   const PlaybackIdentity* expected, const StageMotionControl* control) {
+                return m_stage_transitions.stage_playback(key, occurrence, expected, control,
+                                                          m_runtime_clock.current());
+            });
         m_game_host.runtime_presentation().bind_model_pose_source(
             [this](const core::StageSnapshot& snapshot) {
                 core::ModelPoseInputMap result;
@@ -1621,6 +1627,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
     const auto detach_resources = [this]() {
         (void)m_game_host.runtime_presentation().bind_snapshot_backend({});
         m_game_host.runtime_presentation().bind_drop_mask_source({});
+        m_game_host.runtime_presentation().bind_stage_playback({});
         m_game_host.runtime_presentation().bind_model_pose_source({});
         m_game_host.runtime_presentation().bind_presentation_id_allocator({});
         m_game_host.runtime_presentation().bind_audio_id_allocator({});

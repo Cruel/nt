@@ -10,6 +10,10 @@ namespace noveltea {
 // output batches through the same RenderHost passes as an ordinary Stage.
 class StageTransitionBackend final : public PresentationTransitionBackend {
 public:
+    core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+                   const PlaybackIdentity* expected, const StageMotionControl* control,
+                   const core::RuntimeClockUpdate& clock);
     using PublicationAdmission = std::function<core::Result<void, core::Diagnostics>()>;
     using WholeStageAdmission =
         std::function<bool(WorldTransitionVisualKind, const std::function<bool()>&)>;

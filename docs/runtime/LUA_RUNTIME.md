@@ -402,6 +402,9 @@ The current capability surface includes:
   repetition and a positive forward marker interval. These are reconstructible desired intent, not
   pause/seek controls.
   Character targets and static images are not admitted for mutable motion selection.
+- `noveltea.presentation.stage_playback(slot, address, options)` resolves a live direct video
+  or raster Animation occurrence. See [Stage playback controls](../engine/ANIMATION.md#stage-playback-controls)
+  for handle methods, frame availability and clip-relative time.
 - `noveltea.presentation.play_motion(interactable, motion, policy, options)` and
   `play_motion_and_wait(...)` request one finite once-only named motion on a visible placed
   Interactable occurrence. Policy uses the same once-only shape as motion selection

@@ -952,6 +952,19 @@ RuntimeCapabilitySet::set_stage_light(const core::StageId& stage, core::StageNod
                           });
 }
 
+core::Result<StageMotionPosition, core::Diagnostics> RuntimeCapabilitySet::stage_playback(
+    core::PresentationOwner owner, const core::compiled::StageMotionInstructionTarget& target,
+    const PlaybackIdentity* expected, const StageMotionControl* control) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<StageMotionPosition, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Stage playback requires gameplay authority."}});
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage playback"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->stage_playback(std::move(owner), target, expected,
+                                                             control);
+                          });
+}
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::apply_model_playback(core::PresentationOwner owner,
                                            core::compiled::ModelPlaybackCommand command) const

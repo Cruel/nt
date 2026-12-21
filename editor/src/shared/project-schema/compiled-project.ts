@@ -1,3 +1,4 @@
+import { stagePlaybackCommandSchema } from './stage-playback';
 import { z } from 'zod';
 import { projectInputActionsSchema } from './input-actions';
 import { nativeOperation } from './native-schema-operations';
@@ -2141,6 +2142,19 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     scope: z.enum(['world', 'full-game-viewport']),
     order: z.number().int(),
     clock: z.enum(['gameplay', 'unscaled-presentation']),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('stage-playback'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    command: stagePlaybackCommandSchema,
   }),
   strict({
     ...sceneInstructionCommon,

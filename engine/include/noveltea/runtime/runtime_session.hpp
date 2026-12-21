@@ -425,6 +425,12 @@ private:
                   bool speech_sync, bool duck) override;
     [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
     seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) override;
+    core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+                   const PlaybackIdentity* expected, const StageMotionControl* control) override
+    {
+        return m_presentation.stage_playback(key, occurrence, expected, control);
+    }
     [[nodiscard]] const core::StageSnapshot& controller_stage_snapshot() const noexcept override
     {
         return m_stage_occurrences.snapshot();

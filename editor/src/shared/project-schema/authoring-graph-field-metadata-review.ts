@@ -377,6 +377,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:target|parameters)(?:\/|$)|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:parameter|easing|clock|scope|order)$|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/value\/(?:\*|r|g|b|a)$/,
     OWNER,
   ],
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/command\//, OWNER],
   // #679 adds the canonical `stage-motion` Scene cue (`ambient` / `once`) at the preserved
   // authoring schema version. Mode, persistence, playback rate, await, and track ref leaves
   // all affect the owning Scene's compiled presentation program and dependency graph.
@@ -1944,7 +1945,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: 'dfa9122a',
-    scenes: '6b326b88',
+    scenes: '03b4432a',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',

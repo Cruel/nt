@@ -1,3 +1,8 @@
+import { playbackTargets } from '@/editors/scenes/StagePlaybackFields';
+import {
+  defaultStageData,
+  defaultCompositionData,
+} from '../../shared/project-schema/authoring-spatial';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SceneEditor } from '@/editors/scenes/SceneEditor';
@@ -10,7 +15,11 @@ import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
-import { defaultSceneData, defaultSceneStep } from '../../shared/project-schema/authoring-scenes';
+import {
+  defaultSceneData,
+  defaultSceneStep,
+  sceneStepDataSchema,
+} from '../../shared/project-schema/authoring-scenes';
 import {
   admitNativeRendererCommandFixture,
   holdFirstNativeProjectPatch,
@@ -73,6 +82,52 @@ function loadTimelineScene() {
 }
 
 describe('SceneEditor', () => {
+  it('picks separate nested Stage video placements and validates playback commands', () => {
+    const project = createAuthoringProject();
+    const scene = defaultSceneData('Opening');
+    const stage = defaultStageData();
+    const composition = defaultCompositionData();
+    composition.nodes.push({
+      id: 'screen',
+      visual: {
+        kind: 'video',
+        video: { $ref: { collection: 'assets', id: 'clip' } },
+        startMs: 30000,
+        endMs: 45000,
+        autoplay: true,
+        speed: 1,
+        loop: true,
+      },
+    });
+    project.compositions.panel = { id: 'panel', label: 'Panel', data: composition };
+    for (const id of ['left', 'right'])
+      stage.nodes.push({ id, composition: { $ref: { collection: 'compositions', id: 'panel' } } });
+    project.stages.wall = { id: 'wall', label: 'Wall', data: stage };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
+    ];
+    const choices = playbackTargets(project, scene, 'runtime-session');
+    expect([...choices.keys()]).toEqual(['main / left:screen', 'main / right:screen']);
+    const step = {
+      ...defaultSceneStep('stage-playback'),
+      owner: 'runtime-session',
+      target: choices.get('main / right:screen'),
+    };
+    expect(sceneStepDataSchema.parse(step)).toMatchObject({
+      command: { action: 'play' },
+      target: {
+        slotId: 'main',
+        address: { compositionInstances: [['right']], terminal: ['screen'] },
+      },
+    });
+    for (const command of [
+      { action: 'set-speed', speed: 0 },
+      { action: 'set-range', startMs: 5, endMs: 5 },
+      { action: 'seek', timeMs: 1, frame: 0 },
+    ]) {
+      expect(sceneStepDataSchema.safeParse({ ...step, command }).success).toBe(false);
+    }
+  });
   it('authors Model playback with a qualified occurrence and removes stale action fields through native history', async () => {
     const project = createAuthoringProject();
     const data = defaultSceneData('Opening');

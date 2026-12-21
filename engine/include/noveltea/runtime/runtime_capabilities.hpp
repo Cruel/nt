@@ -412,6 +412,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_light(const core::StageId& stage, core::StageNodePath path,
                     core::LightOverride patch) const;
+    [[nodiscard]] core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(core::PresentationOwner owner,
+                   const core::compiled::StageMotionInstructionTarget& target,
+                   const PlaybackIdentity* expected, const StageMotionControl* control) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command) const;

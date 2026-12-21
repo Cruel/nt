@@ -1966,6 +1966,63 @@ TEST_CASE("Stage Sprite motion controls retain compatible epochs and reset on re
     CHECK(world.motion_position(key, clock).error() == StageMotionControlError::MissingOccurrence);
 }
 
+TEST_CASE("Stage playback clips address variable duration samples and reject stale handles")
+{
+    MotionWorldResources resources;
+    auto video = std::make_shared<DeferredVideoStream>();
+    video->final_ready = true;
+    resources.inspection_video = video;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    StageTransitionBackend transitions(world);
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(1, "inspect"), {640, 360}));
+    auto key = world.frame()->sprites.begin()->first;
+    RuntimeClockUpdate clock;
+    world.realize(clock);
+    auto status = [&] { return world.motion_position(key, clock).value(); };
+    const auto identity = status().identity;
+    REQUIRE(identity);
+    REQUIRE(transitions.control_motion(key, StageMotionRange{30, 80}, clock));
+    REQUIRE(transitions.control_motion(key, StageMotionSeekTime{5}, clock));
+    CHECK(video->requested_time_ms == 35);
+    CHECK(status().duration_ms == 50);
+    CHECK(status().frame_count == 2);
+    REQUIRE(transitions.control_motion(key, StageMotionSeekFrame{1}, clock));
+    CHECK(status().time_ms == 10);
+    CHECK(video->requested_time_ms == 40);
+    CHECK_FALSE(transitions.control_motion(key, StageMotionRange{40, 40}, clock));
+    CHECK_FALSE(transitions.control_motion(key, StageMotionSpeed{0}, clock));
+    CHECK_FALSE(transitions.control_motion(key, StageMotionSpeed{65}, clock));
+    CHECK_FALSE(transitions.control_motion(key, StageMotionSeekTime{51}, clock));
+    CHECK(status().time_ms == 10);
+    REQUIRE(transitions.control_motion(key, StageMotionStop{}, clock));
+    CHECK(status().stopped);
+    CHECK(video->requested_time_ms == 30);
+    REQUIRE(transitions.control_motion(key, StageMotionLoop{false}, clock));
+    REQUIRE(transitions.control_motion(key, StageMotionSpeed{2}, clock));
+    REQUIRE(transitions.control_motion(key, StageMotionRestart{}, clock));
+    clock.gameplay_time += std::chrono::milliseconds{25};
+    world.realize(clock);
+    CHECK(status().completed);
+    CHECK(status().time_ms == 50);
+    CHECK(video->requested_time_ms == 79);
+    REQUIRE(transitions.control_motion(key, StageMotionPlay{}, clock));
+    CHECK(status().time_ms == 0);
+    const auto& stages = world.frame()->snapshot->stages;
+    const core::MountedStageNode* node = nullptr;
+    for (const auto& stage : stages)
+        for (const auto& candidate : stage.nodes)
+            if (candidate.occurrence == key.node)
+                node = &candidate;
+    REQUIRE(node);
+    const auto address = node->key;
+    REQUIRE(transitions.stage_playback(address, key.node, identity.get(), nullptr, clock));
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(2, "open"), {640, 360}));
+    StageMotionControl pause = StageMotionPause{};
+    CHECK_FALSE(transitions.stage_playback(address, key.node, identity.get(), &pause, clock));
+    CHECK_FALSE(status().paused);
+}
+
 TEST_CASE("video motion time controls remain available without frame-addressing capability")
 {
     MotionWorldResources resources;

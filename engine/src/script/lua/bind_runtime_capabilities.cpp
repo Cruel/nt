@@ -2969,6 +2969,120 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     noveltea["models"] = models;
 
     sol::table presentation = lua.create_table();
+    presentation.set_function(
+        "stage_playback",
+        [binding](std::string slot, sol::table address, sol::optional<sol::table> options,
+                  sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::StageMountSlotId>(std::move(slot));
+            auto path = parse_stage_node_address(address);
+            auto owner = parse_presentation_owner_options(options);
+            if (!parsed || !path || !owner)
+                return failure(
+                    view, invalid("playback.target", "Invalid Stage playback target or owner."));
+            auto invoke = [binding,
+                           target =
+                               core::compiled::StageMotionInstructionTarget{
+                                   std::move(parsed).value(), std::move(*path)},
+                           scope = owner.value().scope, room = owner.value().room](
+                              const PlaybackIdentity* expected, const StageMotionControl* control) {
+                return with_presentation_command(
+                    binding, runtime::RuntimeCapabilityGroup::Presentation, scope, room,
+                    [&](const runtime::RuntimeCapabilitySet& caps,
+                        core::PresentationOwner resolved) {
+                        return caps.stage_playback(std::move(resolved), target, expected, control);
+                    });
+            };
+            auto current = invoke(nullptr, nullptr);
+            if (!current)
+                return failure(view, current.error());
+            auto handle = view.create_table();
+            for (std::string method :
+                 {"status", "play", "pause", "resume", "restart", "stop", "seek", "seek_frame",
+                  "set_speed", "set_loop", "set_range"}) {
+                handle.set_function(
+                    method,
+                    [invoke, identity = current.value().identity,
+                     method](sol::table, sol::variadic_args args,
+                             sol::this_state caller) -> ObjectResult {
+                        sol::state_view vm(caller);
+                        auto bad = [&] {
+                            return failure(vm, invalid("playback.arguments",
+                                                       "Invalid Stage playback arguments."));
+                        };
+                        auto number = [&](int index) -> std::optional<double> {
+                            if (args[index].get_type() != sol::type::number)
+                                return std::nullopt;
+                            const double n = args[index];
+                            return std::isfinite(n) ? std::optional{n} : std::nullopt;
+                        };
+                        auto integer = [&](int index) -> std::optional<std::uint32_t> {
+                            auto n = number(index);
+                            if (!n || *n < 0 || *n > UINT32_MAX || std::trunc(*n) != *n)
+                                return std::nullopt;
+                            return static_cast<std::uint32_t>(*n);
+                        };
+                        std::optional<StageMotionControl> control;
+                        if (method == "set_range" && args.size() == 2) {
+                            auto start = integer(0), end = integer(1);
+                            if (!start || !end)
+                                return bad();
+                            control = StageMotionRange{*start, *end};
+                        } else if (method == "set_loop" && args.size() == 1 &&
+                                   args[0].get_type() == sol::type::boolean)
+                            control = StageMotionLoop{static_cast<bool>(args[0])};
+                        else if (method == "seek_frame" && args.size() == 1) {
+                            auto frame = integer(0);
+                            if (!frame)
+                                return bad();
+                            control = StageMotionSeekFrame{*frame};
+                        } else if ((method == "seek" || method == "set_speed") &&
+                                   args.size() == 1) {
+                            auto value = number(0);
+                            if (!value)
+                                return bad();
+                            if (method == "seek")
+                                control = StageMotionSeekTime{*value};
+                            else
+                                control = StageMotionSpeed{*value};
+                        } else if (args.size() != 0)
+                            return bad();
+                        else if (method == "play")
+                            control = StageMotionPlay{};
+                        else if (method == "pause")
+                            control = StageMotionPause{};
+                        else if (method == "resume")
+                            control = StageMotionResume{};
+                        else if (method == "stop")
+                            control = StageMotionStop{};
+                        else if (method == "restart")
+                            control = StageMotionRestart{};
+                        else if (method != "status")
+                            return bad();
+                        auto result = invoke(identity.get(), control ? &*control : nullptr);
+                        if (!result)
+                            return failure(vm, result.error());
+                        if (control)
+                            return ObjectResult{sol::make_object(vm, true), nil(vm)};
+                        const auto& pos = result.value();
+                        auto status = vm.create_table();
+                        status["position_ms"] = pos.time_ms;
+                        status["duration_ms"] = pos.duration_ms;
+                        status["speed"] = pos.speed;
+                        status["loop"] = pos.loop;
+                        status["state"] = pos.stopped     ? "stopped"
+                                          : pos.paused    ? "paused"
+                                          : pos.completed ? "completed"
+                                                          : "playing";
+                        if (pos.frame_count) {
+                            status["frame"] = pos.frame_index;
+                            status["frame_count"] = pos.frame_count;
+                        }
+                        return ObjectResult{sol::make_object(vm, status), nil(vm)};
+                    });
+            }
+            return ObjectResult{sol::make_object(view, handle), nil(view)};
+        });
     sol::table cursor = lua.create_table();
     cursor.set_function(
         "set", [binding](std::string name, sol::this_state state) -> MutationResult {

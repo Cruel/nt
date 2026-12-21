@@ -275,6 +275,14 @@ struct PresentationAcceptance {
 class PresentationRuntimePort {
 public:
     virtual ~PresentationRuntimePort() = default;
+    [[nodiscard]] virtual core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(const core::StageNodeKey&, core::StageOccurrenceId, const PlaybackIdentity*,
+                   const StageMotionControl*)
+    {
+        return core::Result<StageMotionPosition, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Stage playback is unavailable."}});
+    }
+
     [[nodiscard]] virtual core::DropMaskLookup drop_masks(const core::StageSnapshot&) const
     {
         return {};

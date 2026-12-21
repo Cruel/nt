@@ -4857,7 +4857,9 @@ TEST_CASE("raster Animation playback is occurrence-local and survives unrelated 
         clock.unscaled_presentation_time += std::chrono::milliseconds{75};
         backend.realize(clock);
         CHECK(backend.motion_position(occurrence, clock).value().frame_index == 1);
+        REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clock));
         REQUIRE(transitions.control_motion(occurrence, StageMotionRestart{}, clock));
+        CHECK_FALSE(backend.motion_position(occurrence, clock).value().paused);
         CHECK(backend.motion_position(occurrence, clock).value().frame_index == 0);
         REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clock));
         backend.reset();
@@ -6600,6 +6602,66 @@ TEST_CASE("prepared video motions decouple ranges, canvases, alpha, playheads, a
     REQUIRE(fr.value().video_content_rect.has_value());
     CHECK(fr.value().video_content_rect->x == Catch::Approx(0.375f));
     CHECK(fr.value().video_content_rect->width == Catch::Approx(0.25f));
+    SECTION("two placements seek independently within a direct source trim")
+    {
+        auto footage = fr_video;
+        footage.samples = {{30000}, {5000}, {10000}};
+        const compiled::VideoAnimationSourceRange trim{30000, 45000};
+        std::vector<assets::StructuredAssetLeaseRecord> samples;
+        samples.push_back(seed_lease(footage, trim));
+        assets.set_supplemental_leases_on_owner(
+            assets::StructuredAssetLeaseSet(std::move(samples)));
+        resolver.bind_catalog({.prepared_videos = {footage}});
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        StageNode left{.id = id<StageNodeId>("left")};
+        left.attachments.emplace_back(core::Visual{
+            .source = compiled::VideoVisual{localized_id, 30000, 45000, false, 1.0, false},
+            .bounds = {0, 0, 50, 50}});
+        auto right = left;
+        right.id = id<StageNodeId>("right");
+        SpatialDefinitions definitions;
+        const auto stage = id<StageId>("clips");
+        definitions.stages.emplace(stage, Stage{stage,
+                                                StageSpace::Canvas2D,
+                                                {camera, left, right},
+                                                {{{{}, {camera.id}}, ViewportOutput{}}}});
+        const StageMount mount{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                                id<StageMountSlotId>("main")},
+                               stage};
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(definitions, {mount}));
+        auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        StagePresentationBackend backend(resolver);
+        REQUIRE(
+            backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
+        StageTransitionBackend transitions(backend);
+        const auto& nodes = snapshot->stages.front().nodes;
+        StageMotionControl seek = StageMotionSeekTime{5000};
+        auto moved =
+            transitions.stage_playback(nodes[1].key, nodes[1].occurrence, nullptr, &seek, {});
+        REQUIRE(moved);
+        CHECK(moved.value().time_ms == 5000);
+        CHECK(moved.value().frame_index == 1);
+        CHECK(moved.value().duration_ms == 15000);
+        auto other =
+            transitions.stage_playback(nodes[2].key, nodes[2].occurrence, nullptr, nullptr, {});
+        REQUIRE(other);
+        CHECK(other.value().frame_index == 0);
+        CHECK(other.value().time_ms == 0);
+        CHECK(other.value().paused);
+        for (bool visible : {false, true}) {
+            definitions.stages.at(stage).nodes[1].visible = visible;
+            REQUIRE(occurrences.recompose(definitions, {mount}));
+            REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                      PresentationSnapshotRevision::from_number(visible ? 3 : 2),
+                                      {100, 100}));
+        }
+        auto restored = transitions.stage_playback(nodes[1].key, nodes[1].occurrence,
+                                                   moved.value().identity.get(), nullptr, {});
+        REQUIRE(restored);
+        CHECK(restored.value().time_ms == 5000);
+    }
 }
 
 TEST_CASE("world hotspot capture revalidates release containment and presentation generation")

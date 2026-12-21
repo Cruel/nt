@@ -3204,6 +3204,25 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);
                     return core::FlowPresentationBoundaryOutcome{};
+                } else if constexpr (std::is_same_v<T, core::compiled::StagePlaybackInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    auto applied = m_gateway.stage_playback(*owner.value_if(), value.target,
+                                                            nullptr, &value.command);
+                    // A Scene can reach its first command before its Stage has been published.
+                    // Yield once at this cursor so a genuinely missing target still faults.
+                    const auto cursor = std::pair{frame->frame_id, step};
+                    if (!applied && !applied.error().empty() &&
+                        applied.error().front().code == "playback.unpublished" &&
+                        m_playback_publication_retry != cursor) {
+                        m_playback_publication_retry = cursor;
+                        return core::FlowPresentationBoundaryOutcome{};
+                    }
+                    m_playback_publication_retry.reset();
+                    if (!applied)
+                        return fault(applied.error());
+                    return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
                 } else if constexpr (std::is_same_v<T, core::compiled::ModelPlaybackInstruction>) {
                     const auto& command = value.command;
                     auto resolved_owner =

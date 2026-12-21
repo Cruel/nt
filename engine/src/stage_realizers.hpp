@@ -89,6 +89,7 @@ bool fixed_sprite_sample_ready(const Sprites& sprites, std::uint64_t time_ms);
 core::Result<StageMotionPosition, StageMotionControlError>
 sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClockUpdate& clock);
 struct SpriteMotionAnchor {
+    StagePlaybackOverrides playback;
     long double phase_ms;
     bool paused;
     std::chrono::microseconds time;

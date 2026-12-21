@@ -27,7 +27,7 @@ Current Scene authoring is an ordered sequence of stable semantic Events. The Ev
 SetBackground, ActorCue, CallScene, StartDetachedScene, CallDialogue, ResumeDialogue, ShowText, AudioCue, AudioFilter,
 SetVariable, GameplayEffectBatch, RuntimeWorldTransaction, DirectedRoomChange, NavigationAttempt,
 CallInteraction, RunLua, Wait, ConditionalBranch, Choice, SetLayout, MaterialParameter,
-PostprocessEffect, TransitionGroup, and Comment. Comment is editor-only and
+PostprocessEffect, StagePlayback, TransitionGroup, and Comment. Comment is editor-only and
 removed by compilation. Every runtime Event has a stable ID, an editor-visible timeline track,
 explicit start and duration values, and zero or more completion dependencies on earlier enabled
 runtime Events. Each operation contains only fields valid for its variant, including condition, wait,
@@ -37,6 +37,25 @@ In physical Scene YAML, Event, Input and Outcome labels default to their own IDs
 default to `{ trackId: main, startMs: 0, durationMs: 0 }`; authors may omit the whole timeline or
 any default member. Stable IDs and operation discriminators stay explicit, as do non-default
 gameplay policies. The normalized model retains the expanded labels and timeline values.
+
+### Stage playback
+
+Choose **Stage playback**, select the presentation owner, then pick a mount slot and node.
+The picker includes nested Composition instances. Each command applies immediately to the
+selected visual. [Stage playback controls](ANIMATION.md#stage-playback-controls) describes
+the actions shared with Lua. For example, this Event seeks five seconds into the clip
+on the left screen.
+
+```yaml
+type: stage-playback
+owner: active-room
+target:
+  slotId: wall
+  address:
+    compositionInstances: [[left]]
+    terminal: [screen]
+command: { action: seek, timeMs: 5000 }
+```
 
 ### Audio Filter
 
@@ -208,7 +227,9 @@ typed terminal action.
 Current presentation-changing Scene actions include:
 
 - `SetBackground`, which selects a new background and carries a local `none`, `fade`, or `cut` visual
-  policy plus duration, wait-for-completion, and skippable fields;
+  policy plus duration, wait-for-completion, and skippable fields. A background color behind
+  a fitted raster occupies a separate node so each node has one drawable.
+- [StagePlayback](#stage-playback), which controls the current visual on one mounted node.
 - `ActorCue`, which changes one actor slot and carries a local `none`, `fade`, or `slide` visual policy
   plus duration, wait-for-completion, and skippable fields;
 - `SetLayout`, which shows, hides, or swaps one logical Layout slot and carries `none` or `fade` plus

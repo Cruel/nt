@@ -1,3 +1,4 @@
+import { StagePlaybackFields, playbackTargets } from './StagePlaybackFields';
 import {
   SemanticIdInput,
   SemanticNumberInput,
@@ -177,6 +178,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'set-layout'
       | 'material-parameter'
       | 'postprocess-effect'
+      | 'stage-playback'
       | 'stage-motion'
       | 'set-composition-inputs'
       | 'set-stage-light'
@@ -193,6 +195,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'set-layout' ||
     step.type === 'material-parameter' ||
     step.type === 'postprocess-effect' ||
+    step.type === 'stage-playback' ||
     step.type === 'stage-motion' ||
     step.type === 'set-composition-inputs' ||
     step.type === 'set-stage-light' ||
@@ -470,6 +473,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
   ): SceneStepData | null => {
     const step = defaultSceneStep(type, label) as SceneStepData;
     if (id) step.id = id;
+    if (step.type === 'stage-playback') {
+      for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
+        const target = playbackTargets(project, data, owner).values().next().value;
+        if (target) return { ...step, owner, target };
+      }
+      return step;
+    }
     if (step.type === 'mount-stage') {
       const id = Object.keys(project.stages)[0];
       return id ? { ...step, stage: { $ref: { collection: 'stages', id } } } : null;
@@ -1457,6 +1467,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   )}
                 </Select>
               </Label>
+            )}
+            {selected.type === 'stage-playback' && (
+              <StagePlaybackFields
+                project={project}
+                scene={data}
+                sceneId={sceneId}
+                step={selected}
+                replace={replaceStep}
+              />
             )}
             {selected.type === 'model-playback' && (
               <ModelPlaybackFields
