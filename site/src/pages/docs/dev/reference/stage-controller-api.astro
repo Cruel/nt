@@ -1,0 +1,27 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import DocsReferenceIntro from '../../../../components/DocsReferenceIntro.astro';
+import StageControllerApiReference from '../../../../components/reference/StageControllerApiReference.astro';
+
+const headings = [
+  { depth: 2, slug: 'execution', text: 'Execution' },
+  { depth: 2, slug: 'return-conventions', text: 'Return conventions' },
+  { depth: 2, slug: 'budgets', text: 'Budgets' },
+  { depth: 2, slug: 'authority', text: 'Authority profiles' },
+  { depth: 2, slug: 'lifecycle', text: 'Lifecycle exports' },
+  { depth: 2, slug: 'handles', text: 'Handles' },
+  { depth: 2, slug: 'events', text: 'Events' },
+  { depth: 2, slug: 'options', text: 'Option tables' },
+];
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Stage Controller API',
+    description: 'Generated Stage Controller execution rules, budgets, authority profiles, lifecycle exports, handles, events, and options.',
+  }}
+  headings={headings}
+>
+  <DocsReferenceIntro />
+  <StageControllerApiReference />
+</StarlightPage>

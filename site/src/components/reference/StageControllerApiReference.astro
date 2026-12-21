@@ -1,0 +1,245 @@
+---
+import { formatParams, getDocsChannel, getReferenceData, slugifyHeading } from '../../lib/reference';
+
+const { docsRoot } = getDocsChannel();
+const { reference } = getReferenceData();
+const controller = reference.contracts['stage-controller-api'];
+---
+
+<div class="contract-ref">
+  <p class="contract-ref__meta">
+    Generated from <code>engine/contracts/stage-controller-api.json</code> · <a href={`${docsRoot}/reference/`}>All reference topics</a>
+  </p>
+
+  <section id="execution">
+    <h2>Execution</h2>
+    <p>{controller.execution.description}</p>
+    <ul>
+      <li><strong>Coroutines:</strong> {controller.execution.coroutines ? 'enabled' : 'disabled'}</li>
+      <li><strong>Import isolation:</strong> {controller.execution.importIsolation}</li>
+      <li><strong>Fault quarantine:</strong> {controller.execution.faultQuarantine}</li>
+    </ul>
+  </section>
+
+  <section id="return-conventions">
+    <h2>Return conventions</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Convention</th>
+          <th>Shape</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(controller.returnConventions).map(([name, shape]) => (
+          <tr>
+            <td><code>{name}</code></td>
+            <td><code>{shape}</code></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="budgets">
+    <h2>Budgets</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Budget</th>
+          <th>Value</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(controller.budgets)
+          .filter(([key]) => key !== 'descriptions')
+          .map(([key, value]) => (
+            <tr>
+              <td><code>{key}</code></td>
+              <td><code>{String(value)}</code></td>
+              <td>{controller.budgets.descriptions[key] ?? ''}</td>
+            </tr>
+          ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="authority">
+    <h2>Authority profiles</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Profile</th>
+          <th>Yield?</th>
+          <th>Durable handle methods?</th>
+          <th><code>finish</code>/<code>cancel</code>?</th>
+          <th>Query groups</th>
+          <th>Command groups</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(controller.authority).map(([name, profile]) => (
+          <tr>
+            <td><code>{name}</code></td>
+            <td>{profile.mayYield ? 'Yes' : 'No'}</td>
+            <td>{profile.durableHandleMethods ? 'Yes' : 'No'}</td>
+            <td>{profile.finishAdmitted ? 'Yes' : 'No'}</td>
+            <td>{profile.queryGroups.join(', ') || '—'}</td>
+            <td>{profile.commandGroups.join(', ') || '—'}</td>
+            <td>{profile.description}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="lifecycle">
+    <h2>Lifecycle exports</h2>
+    <p>Delta time unit: <code>{controller.lifecycle.dtUnit}</code>. {controller.lifecycle.consumption}</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Export</th>
+          <th>Consumes?</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        {controller.lifecycle.exports.map((item) => (
+          <tr>
+            <td><code>{item.name}({formatParams(item.params)})</code></td>
+            <td>{item.consumes ? 'Yes' : 'No'}</td>
+            <td>{item.description}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="handles">
+    <h2>Handles</h2>
+    {Object.entries(controller.handles).map(([handleKey, handle]) => (
+      <article id={slugifyHeading(`handle-${handleKey}`)}>
+        <h3><code>{handle.luaType}</code></h3>
+        <p>{handle.description}</p>
+        {handle.global && <p>Callback global: <code>{handle.global}</code>.</p>}
+        {handle.dynamicMembers && handle.dynamicMembers.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Type</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {handle.dynamicMembers.map((member) => (
+                <tr>
+                  <td><code>{member.name}</code></td>
+                  <td><code>{member.type}</code></td>
+                  <td>{member.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <table>
+          <thead>
+            <tr>
+              <th>Method</th>
+              <th>Return convention</th>
+              <th>Authority</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {handle.methods.map((method) => (
+              <tr>
+                <td><code>:{method.name}({formatParams(method.params)})</code></td>
+                <td><code>{method.returnConvention}</code></td>
+                <td><code>{method.authority}</code></td>
+                <td>
+                  {method.description}
+                  {method.facet ? ` Facet: ${method.facet}.` : ''}
+                  {method.counterpart ? ` Durable counterpart of ${method.counterpart}.` : ''}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </article>
+    ))}
+  </section>
+
+  <section id="events">
+    <h2>Events</h2>
+    {Object.entries(controller.events).map(([eventName, eventDef]) => (
+      <article id={slugifyHeading(`event-${eventName}`)}>
+        <h3><code>{eventName}</code></h3>
+        <p>{eventDef.description}</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Type</th>
+              <th>Presence</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {eventDef.fields.map((field) => (
+              <tr>
+                <td><code>{field.name}</code></td>
+                <td><code>{field.type}</code></td>
+                <td><code>{field.presence ?? 'always'}</code></td>
+                <td>{field.description}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </article>
+    ))}
+  </section>
+
+  <section id="options">
+    <h2>Option tables</h2>
+    {Object.entries(controller.options).map(([optionName, optionDef]) => (
+      <article id={slugifyHeading(`option-${optionName}`)}>
+        <h3><code>{optionName}</code></h3>
+        <p>{optionDef.description}</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Type</th>
+              <th>Required?</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {optionDef.fields.map((field) => (
+              <tr>
+                <td><code>{field.name}</code></td>
+                <td><code>{field.type}</code></td>
+                <td>{field.required ? 'Yes' : 'No'}</td>
+                <td>{field.description}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </article>
+    ))}
+  </section>
+</div>
+
+<style>
+  .contract-ref__meta {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  article {
+    margin-block: 1.5rem;
+  }
+</style>

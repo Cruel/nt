@@ -1,0 +1,25 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import DocsReferenceIntro from '../../../../components/DocsReferenceIntro.astro';
+import RmlUiDataModelReference from '../../../../components/reference/RmlUiDataModelReference.astro';
+
+const headings = [
+  { depth: 2, slug: 'data-rml-allowlist', text: 'data-rml allowlist' },
+  { depth: 2, slug: 'roots', text: 'Model roots' },
+  { depth: 2, slug: 'projection-types', text: 'Projection types' },
+  { depth: 2, slug: 'callbacks', text: 'Callbacks' },
+  { depth: 2, slug: 'components', text: 'Custom components' },
+  { depth: 2, slug: 'internal-bindings', text: 'Internal bindings' },
+];
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'RmlUi data model & callbacks',
+    description: 'Generated noveltea data model roots, projection types, callbacks, and nt-* custom components.',
+  }}
+  headings={headings}
+>
+  <DocsReferenceIntro />
+  <RmlUiDataModelReference />
+</StarlightPage>

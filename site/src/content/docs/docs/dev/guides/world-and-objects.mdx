@@ -1,0 +1,53 @@
+---
+title: Rooms, objects, inventories, and maps
+description: Build explorable Rooms, Exits, Features, stackable and unique Interactable Instances, Inventories, and Maps.
+sidebar:
+  order: 3
+---
+
+The explorable world in NovelTea is anchored by **Rooms** and exact semantic subjects. Visual scenery and map lines point *at* that world model rather than creating a second hidden graph.
+
+## Rooms, Exits, and Features
+
+A **Room** is a semantic place owning:
+
+- **Exits** — the authoritative navigation edges to other Rooms.
+- **Features** — stable sub-parts of the Room (such as a mural, a hearth, or a keyhole) that can hold Traits/Properties and participate in Interactions.
+- **Lifecycle rules** — entry/exit Conditions and programs for ordinary exploration navigation.
+- **An ordered Stage stack** — the 2D or 3D visual layers rendered while the player is in the Room, plus `regionBindings` that connect Stage Input Regions to Room Features, Exits, or exact subjects.
+
+Directed story transitions (for example from a Scene) remain distinct from ordinary player exploration navigation.
+
+## Interactable Definitions and live Instances
+
+Every interactive item starts from an **Interactable Definition** (`records/interactables/<id>.yaml`) and enters play as one or more **Interactable Instances** (declared initially in `project.yaml` or created at runtime).
+
+- A **non-stackable** Definition always has quantity `1`. Creating quantity `N` produces `N` distinct quantity-one Instances.
+- A **stackable** Definition allows positive integer quantities on one Instance up to its stack limit.
+- Two Instances from the same Definition remain distinct identities until an explicit merge operation combines them.
+- Always use the built-in **quantity** field for stack counts—do not mirror quantity in a separate custom Property.
+
+Room Stage mounts claim Stage Nodes as placement slots (`slotClaims`) and assign exact Interactable occupants. The Instance's **Location** stays the single source of truth for whether the item is in the Room; the slot only supplies where to draw it. A **Drop Surface** claim lets a Room accept dynamic player drops at Stage-root coordinates.
+
+## Inventories and Location ownership
+
+An **Inventory** is an owner-local container belonging to a Character, Room, or Interactable—never a standalone global list. References therefore name both the owner and the local Inventory ID.
+
+Membership is determined by each Interactable Instance's **Location**:
+
+- `unplaced` — exists semantically without appearing in a Room or container.
+- Room — placed directly in that Room.
+- Inventory — inside a specific owner's Inventory.
+
+Moving an item changes that one authoritative Location. Your Inventory UI can sort, filter, or group rows however you like without altering gameplay identity.
+
+## Maps project Room topology
+
+A **Map** (`records/maps/<id>.yaml`) gives players a visual overview of your world. Map Locations reference Rooms, and Map Connections reference reciprocal **Room Exits**. Because endpoints come from Exits, a Map never drifts out of sync with actual navigation—drawing a line on a Map cannot accidentally invent a shortcut the Room graph forbids.
+
+## See also
+
+- [Rooms reference](../../reference/records/rooms/)
+- [Interactables reference](../../reference/records/interactables/)
+- [Maps reference](../../reference/records/maps/)
+- [Shared authoring types](../../reference/common/)

@@ -219,3 +219,44 @@ test('rejects .cpp entries inside sources.areas and watches in provenance manife
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('site target allows unwatched conceptual guides while rejecting orphan entries', () => {
+  const root = makeFixtureRoot();
+  try {
+    mkdirSync(path.join(root, 'site/src/content/docs/docs/dev/guides'), { recursive: true });
+    writeFileSync(path.join(root, 'site/src/content/docs/docs/dev/guides/overview.mdx'), '# Overview\n');
+    writeFileSync(path.join(root, 'site/src/content/docs/docs/dev/guides/audio.mdx'), '# Audio\n');
+    const siteProvenance = {
+      sources: {
+        noveltea: { kind: 'repository', repository: 'https://github.com/Cruel/nt.git', revision: 'HEAD' },
+      },
+      documents: {
+        'audio.mdx': {
+          reviewed: '2026-12-21',
+          strategy: 'Audio section watch.',
+          sources: [{ source: 'noveltea', areas: ['engine/contracts/lua-api.json'] }],
+          watches: [
+            {
+              input: 'engine/contracts/lua-api.json#namespaces.audio',
+              sha256: computeWatchFingerprint(root, 'engine/contracts/lua-api.json#namespaces.audio'),
+            },
+          ],
+        },
+      },
+    };
+    const siteProvPath = path.join(root, 'site/docs-provenance.json');
+    writeFileSync(siteProvPath, JSON.stringify(siteProvenance, null, 2) + '\n');
+
+    const okResult = checkProvenanceTarget(root, 'site');
+    assert.equal(okResult.ok, true);
+    assert.equal(okResult.checkedDocuments, 1);
+
+    siteProvenance.documents['deleted.mdx'] = siteProvenance.documents['audio.mdx'];
+    writeFileSync(siteProvPath, JSON.stringify(siteProvenance, null, 2) + '\n');
+    const orphanResult = checkProvenanceTarget(root, 'site');
+    assert.equal(orphanResult.ok, false);
+    assert.ok(orphanResult.errors.some((e) => e.includes('Orphan provenance entry') && e.includes('deleted.mdx')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

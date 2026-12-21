@@ -1,0 +1,31 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import { getDocsChannel, getReferenceData, slugifyHeading } from '../../lib/reference';
+
+const { docsRoot } = getDocsChannel();
+const { reference } = getReferenceData();
+const cli = reference.contracts.cli;
+---
+
+<div class="contract-ref">
+  <p class="contract-ref__meta">
+    Generated from <code>tools/editor_tool/native_cli_help.txt</code> · <a href={`${docsRoot}/reference/`}>All reference topics</a>
+  </p>
+
+  {cli.sections.map((section) => (
+    <section id={slugifyHeading(section.heading)}>
+      <h2>{section.heading}</h2>
+      <Code code={section.text} lang="text" />
+    </section>
+  ))}
+</div>
+
+<style>
+  .contract-ref__meta {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  section {
+    margin-block: 1.5rem;
+  }
+</style>

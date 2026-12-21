@@ -1,0 +1,24 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import DocsReferenceIntro from '../../../../components/DocsReferenceIntro.astro';
+import LuaApiReference from '../../../../components/reference/LuaApiReference.astro';
+
+const headings = [
+  { depth: 2, slug: 'return-conventions', text: 'Return conventions' },
+  { depth: 2, slug: 'profiles', text: 'Invocation capability profiles' },
+  { depth: 2, slug: 'handle-types', text: 'Handle types' },
+  { depth: 2, slug: 'namespaces', text: 'Namespaces' },
+  { depth: 2, slug: 'internal-helpers', text: 'Internal helpers' },
+];
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Runtime Lua API',
+    description: 'Generated runtime Lua capability profiles, handle types, namespaces, and internal helpers.',
+  }}
+  headings={headings}
+>
+  <DocsReferenceIntro />
+  <LuaApiReference />
+</StarlightPage>

@@ -26,7 +26,7 @@ Custom marketing pages and Starlight share the tokens in `src/styles/tokens.css`
 
 `/docs/dev` always renders from the current checkout and is visibly marked unreleased/unstable. Before a public release exists, `/docs` renders the same development channel.
 
-For production builds with a public release, the site workflow checks out the exact release tag separately and builds that revision with `NOVELTEA_DOCS_RENDER_CHANNEL=latest` and `NOVELTEA_DOCS_RELEASE_VERSION=<tag>`. `scripts/promote-release-docs.mjs` then promotes only that release-rendered documentation tree (plus its hashed Astro assets) to `/docs`, leaving the master-derived `/docs/dev` tree untouched. This keeps hand-authored docs and generated schema reference tied to the same released revision and leaves `/docs/<version>` available for future historical channels.
+For production builds with a public release, the site workflow checks out the exact release tag separately and builds that revision with `NOVELTEA_DOCS_RENDER_CHANNEL=latest` and `NOVELTEA_DOCS_RELEASE_VERSION=<tag>`. `scripts/promote-release-docs.mjs` verifies `site/docs-provenance.json` against that exact `.site-release-source` checkout via `scripts/contracts/check-docs-drift.mjs --target site --root <release-source-root>` before promoting only that release-rendered documentation tree (plus its hashed Astro assets) to `/docs`, leaving the master-derived `/docs/dev` tree untouched. On `/docs/dev`, the drift check runs advisory only. This keeps creator guides and generated reference pages tied to the same released revision and leaves `/docs/<version>` available for future historical channels.
 
 ## Downloads and public releases
 

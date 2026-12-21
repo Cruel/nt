@@ -1,0 +1,83 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import { getDocsChannel, getReferenceData, slugifyHeading } from '../../lib/reference';
+
+const { docsRoot } = getDocsChannel();
+const { reference } = getReferenceData();
+const stage = reference.contracts['stage-attachments'];
+---
+
+<div class="contract-ref">
+  <p class="contract-ref__meta">
+    Generated from <code>engine/contracts/stage-node-attachments.json</code> · <a href={`${docsRoot}/reference/`}>All reference topics</a>
+  </p>
+
+  <section id="space-rules">
+    <h2>Coordinate spaces and billboards</h2>
+    <ul>
+      {Object.entries(stage.spaceRules).map(([space, rule]) => (
+        <li><code>{space}</code> {rule.billboard ? 'supports' : 'disallows'} billboards.</li>
+      ))}
+    </ul>
+  </section>
+
+  <section id="attachment-rules">
+    <h2>Attachment rules</h2>
+    <p>Choose at most one attachment in each exclusivity group. Explicit conflicts apply in both directions.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Attachment</th>
+          <th>YAML fields</th>
+          <th>Spaces</th>
+          <th>Cardinality</th>
+          <th>Group</th>
+          <th>Conflicts</th>
+          <th>Requires</th>
+          <th>Billboard</th>
+        </tr>
+      </thead>
+      <tbody>
+        {stage.attachments.map((rule) => (
+          <tr>
+            <td><code>{rule.id}</code></td>
+            <td>{rule.fields.length ? rule.fields.map((field) => <code>{field} </code>) : '—'}</td>
+            <td>{rule.spaces.map((space) => <code>{space} </code>)}</td>
+            <td>{rule.cardinality}</td>
+            <td>{rule.group || '—'}</td>
+            <td>{rule.conflicts.length ? rule.conflicts.map((item) => <code>{item} </code>) : '—'}</td>
+            <td>{rule.requires.length ? rule.requires.map((item) => <code>{item} </code>) : '—'}</td>
+            <td>{rule.billboard ? 'Yes' : 'No'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    <p>
+      See the <a href={`${docsRoot}/reference/records/stages/#minimal-yaml-source`}>checked Canvas Stage example</a> for sibling backdrop and text Nodes.
+    </p>
+  </section>
+
+  {stage.attachments.some((rule) => 'pairing' in rule && rule.pairing) && (
+    <section id="overlay-pairings">
+      <h2>Overlay pairings</h2>
+      {stage.attachments
+        .filter((rule) => 'pairing' in rule && rule.pairing)
+        .map((rule) => (
+          <article id={slugifyHeading(`pairing-${rule.id}`)}>
+            <h3><code>{rule.id}</code> overlay pairing</h3>
+            <Code code={JSON.stringify(rule.pairing, null, 2)} lang="json" />
+          </article>
+        ))}
+    </section>
+  )}
+</div>
+
+<style>
+  .contract-ref__meta {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  article {
+    margin-block: 1.5rem;
+  }
+</style>

@@ -1,0 +1,48 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import { getDocsChannel, getReferenceData, slugifyHeading } from '../../lib/reference';
+
+const { docsRoot } = getDocsChannel();
+const { reference } = getReferenceData();
+const materials = reference.contracts.materials;
+---
+
+<div class="contract-ref">
+  <p class="contract-ref__meta">
+    Generated from <code>engine/contracts/materials.json</code> · <a href={`${docsRoot}/reference/`}>All reference topics</a>
+  </p>
+
+  <section id="roles">
+    <h2>Shader roles and reserved renderer inputs</h2>
+    {materials.roles.map((role) => (
+      <article id={slugifyHeading(`role-${role.id}`)}>
+        <h3><code>{role.id}</code></h3>
+        <Code code={JSON.stringify(role.reservedInterface, null, 2)} lang="json" />
+      </article>
+    ))}
+  </section>
+
+  <section id="presets">
+    <h2>Built-in presets</h2>
+    {materials.presets.map((preset) => (
+      <article id={slugifyHeading(`preset-${preset.id}`)}>
+        <h3>{preset.label} (<code>{preset.id}</code>)</h3>
+        <p>Role: <code>{preset.role}</code>. Parameters with their types and defaults, and sampler policies.</p>
+        <Code
+          code={JSON.stringify({ parameters: preset.parameters, samplers: preset.samplers }, null, 2)}
+          lang="json"
+        />
+      </article>
+    ))}
+  </section>
+</div>
+
+<style>
+  .contract-ref__meta {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  article {
+    margin-block: 1.5rem;
+  }
+</style>

@@ -1,0 +1,24 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import DocsReferenceIntro from '../../../../components/DocsReferenceIntro.astro';
+import CliReference from '../../../../components/reference/CliReference.astro';
+import { getReferenceData, slugifyHeading } from '../../../../lib/reference';
+
+const { reference } = getReferenceData();
+const headings = reference.contracts.cli.sections.map((section) => ({
+  depth: 2,
+  slug: slugifyHeading(section.heading),
+  text: section.heading,
+}));
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'CLI commands',
+    description: 'Generated command syntax and flags for the standalone noveltea CLI.',
+  }}
+  headings={headings}
+>
+  <DocsReferenceIntro />
+  <CliReference />
+</StarlightPage>

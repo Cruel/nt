@@ -1,0 +1,57 @@
+---
+title: Characters, Dialogues, Scenes, and VN flow
+description: Author persistent Characters, branching Dialogues, Scenes, Rollback, Player Profiles, and custom Dialogue Layouts.
+sidebar:
+  order: 7
+---
+
+import DocExampleExcerpt from '../../../../../components/DocExampleExcerpt.astro';
+
+NovelTea separates **who is speaking**, **the conversation graph**, and **ordered story orchestration**:
+
+- **Characters** (`records/characters/<id>.yaml`) are persistent actors. Presentation Profiles, Poses, Expressions, Appearances, and Gestures define how they look on screen without duplicating actor identity.
+- **Dialogues** (`records/dialogues/<id>.yaml`) own conversation graphs made of Sequence, Choice, Redirect, and Comment blocks, with retained Dialogue Windows, Stage/Media Slots, and structured sparse `cues` for line-local presentation.
+- **Scenes** (`records/scenes/<id>.yaml`) own ordered story/presentation programs—staging Rooms visually, playing media, calling Dialogues or child Scenes, mutating gameplay state, running Lua, launching Stage Activities, and ending through explicit terminal actions.
+
+## Staging vs. world state
+
+Showing a Character in a Dialogue Stage Slot or Scene actor slot is strictly presentation—it never changes that Character's world Location. Similarly, a Scene that visually stages a Room beneath its content does *not* make that Room the Current Room, run exploration lifecycle hooks, or enable exploration interaction.
+
+When a Scene calls a Dialogue, cooperative handoff can suspend the exact Dialogue position, return control to the waiting Scene, and later resume right where the conversation paused.
+
+### Detached Scene lifetimes
+
+A detached Scene runs concurrently with foreground Flow under one explicit owner:
+
+- `flow` — ends when the initiating Flow finishes.
+- `active-room` — requires a Current Room and ends when the player leaves it.
+- `runtime-session` — survives both Flow and Room changes until the session ends (and remains saveable as part of checkpoint state).
+
+## Player Profiles, Rollback, and Input Actions
+
+Visual-novel games benefit from built-in player-loop primitives:
+
+- **Player Profiles:** Store player-wide preferences (`voiceLocale`, text speed, volume sliders, seen lines) outside individual save slots.
+- **Rollback & Rollforward:** Step backward and forward through conversation checkpoints cleanly; Disposable handles and audio ramps rebuild safely.
+- **Dialogue Windows & Input Actions:** Configure retained reading history and rebindable advance/skip/rollback/menu actions.
+
+## Replacing the Dialogue System Layout
+
+You can override NovelTea's built-in Dialogue UI with a custom Layout bound to the `noveltea` RmlUi data model. Here is the checked configuration from `tests/doc-examples/custom-dialogue-layout/`:
+
+<DocExampleExcerpt project="custom-dialogue-layout" file="project.yaml" title="Assigning a custom Dialogue System Layout in project.yaml" />
+
+<DocExampleExcerpt project="custom-dialogue-layout" file="records/dialogues/intro.yaml" title="Minimal Dialogue record" />
+
+<DocExampleExcerpt project="custom-dialogue-layout" file="records/layouts/reader/layout.yaml" title="Layout metadata record" />
+
+<DocExampleExcerpt project="custom-dialogue-layout" file="records/layouts/reader/layout.rml" title="Custom Dialogue RML template" />
+
+<DocExampleExcerpt project="custom-dialogue-layout" file="records/layouts/reader/layout.rcss" title="Custom Dialogue RCSS stylesheet" />
+
+## See also
+
+- [Characters reference](../../reference/records/characters/)
+- [Dialogues reference](../../reference/records/dialogues/)
+- [Scenes reference](../../reference/records/scenes/)
+- [RmlUi data model & callbacks](../../reference/rmlui-data-model/)

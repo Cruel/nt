@@ -347,7 +347,7 @@ menu UI witness uses a fresh runtime, as do the other isolated interaction UI pa
 Interaction UI Tests use the built-in semantic Verb/slot selectors documented in
 `editor/agent-kit/technical/LAYOUTS.md`; no menu position is contractual. Direct `run-interaction`
 success proves complete-command behavior, not Offer discovery. Public semantics live in
-`docs/public/concepts/interactions.md`, not this inventory.
+`site/src/content/docs/docs/dev/guides/interactions.mdx` (and `editor/agent-kit/guides/interactions.md`), not this inventory.
 
 Useful checks from the repository root:
 

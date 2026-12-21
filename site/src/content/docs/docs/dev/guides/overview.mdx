@@ -1,0 +1,52 @@
+---
+title: How NovelTea works
+description: A creator-first mental model of how projects, rooms, stages, story flow, UI, and tests fit together.
+sidebar:
+  order: 1
+---
+
+NovelTea separates **what your game means**, **how a single playthrough changes**, and **how it looks on screen**. Once you see those three layers clearly, every tool in the Editor and every file in your Project folder clicks into place.
+
+## The three layers
+
+1. **Authored Project (your game's source):** Durable YAML records, Lua scripts, RML/RCSS Layouts, and imported assets. Opening your game in the Editor or running `noveltea validate` checks this source. Playthroughs never rewrite your authored files.
+2. **Runtime State (one playthrough):** Mutable values while someone plays—where objects are, how many items are in a bag, which Room the player is in, which Dialogue line is active, and saved checkpoints.
+3. **Presentation (what is drawn and heard):** 2D Canvases, 3D Worlds, Character poses and animations, Materials, Layouts, and audio playback. A Character can appear in a Dialogue without moving in the world; a Scene can show a Room backdrop without entering it.
+
+When you are unsure where something belongs, ask: *"Should this survive a camera cut, a UI redesign, or a reload?"* Durable facts belong in the authored model and runtime state; appearance belongs in Stages, Materials, and Layouts.
+
+## How a game is organized
+
+| Concept | What you use it for |
+| --- | --- |
+| **Project** | Game-wide settings, startup entrypoint (Room, Scene, or Dialogue), localization policy, and initial world registry. |
+| **Rooms & Maps** | Explorable locations and their Exits. Maps present that Room graph visually without inventing a second graph. |
+| **Stages & Compositions** | 2D Canvas or 3D World scene trees—backgrounds, props, cameras, lighting, anchors, and reusable node subtrees. |
+| **Characters** | Persistent actors with reusable presentation profiles, poses, expressions, and gestures. |
+| **Interactables & Inventories** | Reusable object Definitions, exact live Instances with Location and quantity, and owner-local containers. |
+| **Verbs & Interactions** | Player command vocabulary, Offer discovery menus, and the rules that execute commands. |
+| **Dialogues & Scenes** | Branching conversations (Dialogues) and ordered story/presentation sequences (Scenes). |
+| **Layouts & Materials** | Authored RmlUi interfaces and reusable rendering/shader appearances. |
+| **Audio & Video** | Managed music/ambience/voice/SFX, DSP filters, speech reactivity, and silent or synchronized video playback. |
+| **Authored Tests** | Repeatable playthrough scripts that drive your game through real semantic actions and check outcomes. |
+
+## Working in the Editor and CLI
+
+Most creators build day to day in the **NovelTea Editor**, which previews scenes live, validates links as you edit, and saves clean sparse YAML files. Everything you author is also plain, version-control-friendly text that the standalone **`noveltea` CLI** can validate, format, test headlessly, and export.
+
+- Use `noveltea validate` to check references, schemas, and cross-record rules without touching your files.
+- Use `noveltea fmt --strip-defaults` to keep YAML concise while preserving comments.
+- Use `noveltea test run` to execute Authored Tests automatically in CI or from your terminal.
+
+## Where to go next
+
+- [Project structure, identity, and state](../project-model/) — files, IDs, Definitions vs. Instances, Traits/Properties, Script Modules, and save tiers.
+- [Rooms, objects, inventories, and maps](../world-and-objects/) — building explorable spaces and item ownership.
+- [Stages, 2D/3D layout, and characters](../spatial-and-3d/) — coordinates, cameras, lighting, Materials, and rigged 3D/VRM models.
+- [Stage Controllers and modal activities](../stage-controllers/) — interactive mini-games and ambient stage logic in Lua.
+- [Verbs, Offers, and Interaction Rules](../interactions/) — player commands, discovery menus, and resolution rules.
+- [Characters, Dialogues, Scenes, and VN flow](../story-and-vn/) — story orchestration, Rollback, Profiles, and custom Dialogue UI.
+- [Audio, speech reactivity, and video](../audio-and-video/) — looping music, Voice Ducking, filters, lip-sync, and cinematics.
+- [Layouts, typography, materials, and localization](../presentation-and-localization/) — UI styling, fonts, shaders, and multi-language projects.
+- [Testing your game with Authored Tests](../authored-tests/) — repeatable verification without brittle coordinate clicks.
+- [Reference](../../reference/) — complete generated schemas, checked YAML examples, engine contracts, APIs, and CLI flags.

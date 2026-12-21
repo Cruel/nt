@@ -1,0 +1,214 @@
+---
+import {
+  formatRmlUiFieldType,
+  getDocsChannel,
+  getReferenceData,
+  slugifyHeading,
+  type RmlUiContractField,
+} from '../../lib/reference';
+
+const { docsRoot } = getDocsChannel();
+const { reference } = getReferenceData();
+const rmlui = reference.contracts['rmlui-data-model'];
+const profileRoot = rmlui.roots.profile as unknown as RmlUiContractField;
+const projectionTypes = Object.entries(rmlui.types).map(([typeName, typeDef]) => ({
+  typeName,
+  description: typeDef.description,
+  fields: Object.entries(typeDef.fields as Readonly<Record<string, RmlUiContractField>>),
+}));
+---
+
+<div class="contract-ref">
+  <p class="contract-ref__meta">
+    Generated from <code>engine/contracts/rmlui-data-model.json</code> · <a href={`${docsRoot}/reference/`}>All reference topics</a>
+  </p>
+
+  <p>
+    Every RuntimeUI-owned RmlUi context exposes a read-only model named <code>noveltea</code>.
+    Opt in on a root element with <code>data-model="noveltea"</code>.
+  </p>
+
+  <section id="data-rml-allowlist">
+    <h2><code>data-rml</code> allowlist</h2>
+    <ul>
+      {rmlui.dataRmlAllowlist.map((entry) => <li><code>{entry}</code></li>)}
+    </ul>
+  </section>
+
+  <section id="roots">
+    <h2>Model roots</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Root</th>
+          <th>Type</th>
+          <th>Visibility</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(rmlui.roots).map(([name, root]) => (
+          <tr>
+            <td><code>{name}</code></td>
+            <td><code>{formatRmlUiFieldType(root as RmlUiContractField)}</code></td>
+            <td>{root.visibility}</td>
+            <td>{root.description}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+
+    {profileRoot.fields && (
+      <article id="profile-fields">
+        <h3><code>profile</code> fields</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Type</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(profileRoot.fields).map(([name, field]) => (
+              <tr>
+                <td><code>profile.{name}</code></td>
+                <td><code>{formatRmlUiFieldType(field)}</code></td>
+                <td>{field.description ?? ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </article>
+    )}
+  </section>
+
+  <section id="projection-types">
+    <h2>Projection types</h2>
+    {projectionTypes.map(({ typeName, description, fields }) => (
+      <article id={slugifyHeading(`type-${typeName}`)}>
+        <h3><code>{typeName}</code></h3>
+        <p>{description}</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Type</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fields.map(([fieldName, field]) => (
+              <tr>
+                <td><code>{fieldName}</code></td>
+                <td><code>{formatRmlUiFieldType(field)}</code></td>
+                <td>{field.description ?? ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </article>
+    ))}
+  </section>
+
+  <section id="callbacks">
+    <h2>Callbacks</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Callback</th>
+          <th>Domain</th>
+          <th>Description</th>
+          <th>Prerequisites / disallowed contexts</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rmlui.callbacks.map((cb) => {
+          const signature = `${cb.name}(${cb.arguments
+            .map((arg) => {
+              const optional = 'optional' in arg && arg.optional ? '?' : '';
+              const domain =
+                'enum' in arg && arg.enum
+                  ? arg.enum.map((value) => JSON.stringify(value)).join(' | ')
+                  : arg.type;
+              return `${arg.name}${optional}: ${domain}`;
+            })
+            .join(', ')})`;
+          return (
+            <tr>
+              <td><code>{signature}</code></td>
+              <td>{cb.domain}</td>
+              <td>{cb.description}</td>
+              <td>{cb.prerequisites} Disallowed: {cb.disallowedContexts}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="components">
+    <h2>Custom components</h2>
+    {rmlui.components.map((component) => (
+      <article id={slugifyHeading(`component-${component.tag}`)}>
+        <h3><code>&lt;{component.tag}&gt;</code></h3>
+        <p>{component.description}</p>
+        {component.attributes.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Attribute</th>
+                <th>Visibility</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {component.attributes.map((attr) => (
+                <tr>
+                  <td><code>{attr.name}</code></td>
+                  <td>{'internal' in attr && attr.internal ? 'internal' : 'public'}</td>
+                  <td>{attr.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <ul>
+          {component.rules.map((rule) => <li>{rule}</li>)}
+        </ul>
+      </article>
+    ))}
+  </section>
+
+  <section id="internal-bindings">
+    <h2>Internal bindings</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Kind</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rmlui.internalBindings.map((binding) => (
+          <tr>
+            <td><code>{binding.name}</code></td>
+            <td>{binding.kind}</td>
+            <td>{binding.description}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<style>
+  .contract-ref__meta {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  article {
+    margin-block: 1.5rem;
+  }
+</style>

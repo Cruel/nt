@@ -1,0 +1,43 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import type { GetStaticPaths } from 'astro';
+import type { NovelTeaSchemaReferenceDocument } from '../../../../../../../editor/src/shared/project-schema/schema-reference';
+import DocsReferenceIntro from '../../../../../components/DocsReferenceIntro.astro';
+import SchemaDocumentReference from '../../../../../components/reference/SchemaDocumentReference.astro';
+import { getReferenceData, slugifyHeading } from '../../../../../lib/reference';
+
+export const getStaticPaths: GetStaticPaths = () => {
+  const { recordDocuments } = getReferenceData();
+  return recordDocuments.map((document) => ({
+    params: { family: document.id.slice('records/'.length) },
+    props: { document },
+  }));
+};
+
+const { document } = Astro.props as { document: NovelTeaSchemaReferenceDocument };
+const family = document.id.slice('records/'.length);
+const headings = [
+  ...(document.yamlExamples.length > 0
+    ? [
+        { depth: 2, slug: 'yaml-examples', text: 'Checked YAML examples' },
+        ...document.yamlExamples.map((example: { title: string }) => ({
+          depth: 3,
+          slug: slugifyHeading(example.title),
+          text: example.title,
+        })),
+      ]
+    : []),
+  { depth: 2, slug: 'shape-and-constraints', text: 'Shape and constraints' },
+];
+---
+
+<StarlightPage
+  frontmatter={{
+    title: document.title,
+    description: `Generated schema and checked YAML examples for records/${family}.`,
+  }}
+  headings={headings}
+>
+  <DocsReferenceIntro />
+  <SchemaDocumentReference document={document} />
+</StarlightPage>

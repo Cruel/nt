@@ -6,10 +6,28 @@ const routes = [
   ["index.html", "Build worlds that respond."],
   ["docs/index.html", "NovelTea documentation"],
   ["docs/dev/index.html", "NovelTea documentation"],
-  ["docs/dev/concepts/overview/index.html", "NovelTea separates durable game meaning"],
-  ["docs/dev/concepts/world-and-objects/index.html", "exact live object identity"],
-  ["docs/dev/concepts/spatial-presentation/index.html", "Choose the presentation owner"],
-  ["docs/dev/reference/index.html", "Project workspace manifest"],
+  ["docs/dev/guides/overview/index.html", "NovelTea separates"],
+  ["docs/dev/guides/project-model/index.html", "Four-way state separation"],
+  ["docs/dev/guides/world-and-objects/index.html", "Interactable Definitions and live Instances"],
+  ["docs/dev/guides/spatial-and-3d/index.html", "VRM 1.0"],
+  ["docs/dev/guides/stage-controllers/index.html", "StageControllerActivity"],
+  ["docs/dev/guides/interactions/index.html", "Discovery is separate from execution"],
+  ["docs/dev/guides/story-and-vn/index.html", "Replacing the Dialogue System Layout"],
+  ["docs/dev/guides/audio-and-video/index.html", "Speaker-attributed Speech Signals"],
+  ["docs/dev/guides/presentation-and-localization/index.html", "Localization keeps identity stable"],
+  ["docs/dev/guides/authored-tests/index.html", "Running Tests from the CLI"],
+  ["docs/dev/reference/index.html", "Workspace files"],
+  ["docs/dev/reference/project/index.html", "Project workspace manifest"],
+  ["docs/dev/reference/common/index.html", "Shared authoring types"],
+  ["docs/dev/reference/records/interactables/index.html", "aggregate creation of quantity N creates N distinct quantity-one Instances"],
+  ["docs/dev/reference/records/rooms/index.html", "Inline Canvas with background, camera and Interactable slot"],
+  ["docs/dev/reference/records/stages/index.html", "Shared 3D Stage with two camera poses"],
+  ["docs/dev/reference/materials/index.html", "postprocess-tint"],
+  ["docs/dev/reference/stage-attachments/index.html", "Attachment rules"],
+  ["docs/dev/reference/rmlui-data-model/index.html", "shell_set_subtitle_scale"],
+  ["docs/dev/reference/lua-api/index.html", "noveltea.presentation.play_video"],
+  ["docs/dev/reference/stage-controller-api/index.html", "StageControllerAmbient"],
+  ["docs/dev/reference/cli/index.html", "repair project"],
   ["examples/dev/index.html", "See the project model in motion."],
   [
     "download/index.html",
@@ -76,25 +94,58 @@ test("development docs expose persistent channel navigation", async () => {
   assert.match(html, /Unreleased/);
 });
 
-test("generated development schema reference exposes human and raw canonical output", async () => {
-  const html = await readFile(
+test("split development reference exposes inline checked YAML, contracts, and raw schemas without Agent Kit redirects", async () => {
+  const indexHtml = await readFile(
     new URL("../dist/docs/dev/reference/index.html", import.meta.url),
     "utf8",
   );
-  assert.match(html, /Unreleased development channel/);
-  assert.match(html, /Raw JSON Schema/);
-  assert.match(html, /Shape and constraints/);
-  assert.match(html, /quantity: integer &gt;= 1/);
-  assert.match(html, /aggregate creation of quantity N creates N distinct quantity-one Instances/);
-  assert.match(html, /Unplaced key Instance/);
-  assert.match(html, /Inline Canvas with background, camera and Interactable slot/);
-  assert.match(html, /Bind a scenic door region to a Room Exit/);
-  assert.match(html, /Shared 3D Stage with two camera poses/);
+  assert.match(indexHtml, /Unreleased generated reference/);
+  assert.match(indexHtml, /\/docs\/dev\/reference\/project\//);
+  assert.match(indexHtml, /\/docs\/dev\/reference\/records\/rooms\//);
+  assert.match(indexHtml, /\/docs\/dev\/reference\/materials\//);
+  assert.match(indexHtml, /\/docs\/dev\/reference\/stage-attachments\//);
+  assert.match(indexHtml, /\/docs\/dev\/reference\/rmlui-data-model\//);
+  assert.match(indexHtml, /\/docs\/dev\/reference\/lua-api\//);
+  assert.match(indexHtml, /\/docs\/dev\/reference\/stage-controller-api\//);
+  assert.match(indexHtml, /\/docs\/dev\/reference\/cli\//);
+  assert.doesNotMatch(indexHtml, /Agent Kit/i);
+
+  const projectHtml = await readFile(
+    new URL("../dist/docs/dev/reference/project/index.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(projectHtml, /Raw JSON Schema/);
+  assert.match(projectHtml, /Shape and constraints/);
+  assert.match(projectHtml, /quantity: integer (?:&gt;|>)= 1/);
+  assert.match(projectHtml, /Unplaced key Instance/);
+  assert.match(projectHtml, /\/docs\/dev\/reference\/raw\/project\.schema\.json/);
+
+  const verbsHtml = await readFile(
+    new URL("../dist/docs/dev/reference/records/verbs/index.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(verbsHtml, /Checked YAML examples/);
+  assert.match(verbsHtml, /Authored discovery and direct-run example/);
+  assert.match(verbsHtml, /inspect-objects/);
+
+  const roomsHtml = await readFile(
+    new URL("../dist/docs/dev/reference/records/rooms/index.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(roomsHtml, /Bind a scenic door region to a Room Exit/);
   assert.match(
-    html,
+    roomsHtml,
     /beforeEnter\/beforeLeave run before the Room switch commits and therefore admit only immediate commands/,
   );
-  assert.match(html, /\/docs\/dev\/reference\/raw\/project\.schema\.json/);
+
+  // Confirm no reference page sends readers to the Agent Kit for YAML or schemas.
+  const refRoot = new URL("../dist/docs/dev/reference/", import.meta.url);
+  const refFiles = await readdir(refRoot, { recursive: true });
+  for (const rel of refFiles) {
+    if (!rel.endsWith(".html")) continue;
+    const html = await readFile(new URL(rel, refRoot), "utf8");
+    assert.doesNotMatch(html, /Agent Kit/i, `unexpected Agent Kit reference in ${rel}`);
+  }
 
   const raw = JSON.parse(
     await readFile(
@@ -110,27 +161,32 @@ test("generated development schema reference exposes human and raw canonical out
   assert.ok(raw.properties.export);
 });
 
-test("development concept pages render the canonical shared authoring source", async () => {
-  const canonical = await readFile(
-    new URL("../../docs/public/concepts/interactions.md", import.meta.url),
+test("creator guides embed verified excerpts from tests/doc-examples and omit retired concept routes", async () => {
+  const controllerSource = await readFile(
+    new URL("../../tests/doc-examples/stage-activity-puzzle/scripts/activity.lua", import.meta.url),
     "utf8",
   );
-  const marker =
-    "Hotspot owns pointer geometry, input ordering, highlight presentation, a Condition, and a semantic";
-  assert.match(canonical, new RegExp(marker));
+  const controllerGuide = await readFile(
+    new URL("../dist/docs/dev/guides/stage-controllers/index.html", import.meta.url),
+    "utf8",
+  );
+  const firstLine = controllerSource.trim().split("\n")[0];
+  assert.match(controllerGuide, new RegExp(firstLine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 
-  const html = await readFile(
-    new URL("../dist/docs/dev/concepts/interactions/index.html", import.meta.url),
-    "utf8",
+  const devDocsFiles = await readdir(new URL("../dist/docs/dev/", import.meta.url), {
+    recursive: true,
+  });
+  assert.equal(
+    devDocsFiles.some((entry) => entry.startsWith("concepts/")),
+    false,
+    "retired /docs/dev/concepts/* routes must not be emitted",
   );
-  assert.match(html, new RegExp(marker));
-  assert.match(html, /Project schema reference/);
 });
 
 if (process.env.NOVELTEA_DOCS_RELEASE_VERSION) {
   test("latest reference is composed from release-rendered output", async () => {
     const html = await readFile(
-      new URL("../dist/docs/reference/index.html", import.meta.url),
+      new URL("../dist/docs/reference/project/index.html", import.meta.url),
       "utf8",
     );
     assert.match(html, /Latest release/);
@@ -138,13 +194,13 @@ if (process.env.NOVELTEA_DOCS_RELEASE_VERSION) {
     assert.doesNotMatch(html, /Unreleased development channel/);
   });
 
-  test("latest concepts are composed from release-rendered canonical output", async () => {
+  test("latest guides are composed from release-rendered output", async () => {
     const html = await readFile(
-      new URL("../dist/docs/concepts/overview/index.html", import.meta.url),
+      new URL("../dist/docs/guides/overview/index.html", import.meta.url),
       "utf8",
     );
-    assert.match(html, /NovelTea separates durable game meaning/);
-    assert.doesNotMatch(html, /\/docs\/dev\/concepts\//);
+    assert.match(html, /NovelTea separates/);
+    assert.doesNotMatch(html, /\/docs\/dev\/guides\//);
   });
 }
 

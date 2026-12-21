@@ -1,0 +1,213 @@
+---
+import { formatParams, getDocsChannel, getReferenceData, slugifyHeading } from '../../lib/reference';
+
+const { docsRoot } = getDocsChannel();
+const { reference } = getReferenceData();
+const luaApi = reference.contracts['lua-api'];
+const profileCount = Object.keys(luaApi.profiles).length;
+---
+
+<div class="contract-ref">
+  <p class="contract-ref__meta">
+    Generated from <code>engine/contracts/lua-api.json</code> · <a href={`${docsRoot}/reference/`}>All reference topics</a>
+  </p>
+
+  <section id="return-conventions">
+    <h2>Return conventions</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Convention</th>
+          <th>Shape</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(luaApi.returnConventions).map(([name, shape]) => (
+          <tr>
+            <td><code>{name}</code></td>
+            <td><code>{shape}</code></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="profiles">
+    <h2>Invocation capability profiles</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Profile</th>
+          <th>Visibility</th>
+          <th>Yield?</th>
+          <th>Room draft?</th>
+          <th>Query groups</th>
+          <th>Command groups</th>
+          <th>Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(luaApi.profiles).map(([name, profile]) => (
+          <tr>
+            <td><code>{name}</code></td>
+            <td>{profile.visibility}</td>
+            <td>{profile.mayYield ? 'Yes' : 'No'}</td>
+            <td>{profile.admitsRoomCompositionDraft ? 'Yes' : 'No'}</td>
+            <td>{profile.queryGroups.join(', ') || '—'}</td>
+            <td>
+              {profile.commandGroups.length
+                ? `${profile.commandGroups.join(', ')}${profile.profileCommandLease ? ' (+ Profile via lease)' : ''}`
+                : '—'}
+            </td>
+            <td>{profile.notes}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="handle-types">
+    <h2>Handle types</h2>
+    {Object.entries(luaApi.types).map(([typeName, typeDef]) => (
+      <article id={slugifyHeading(`type-${typeName}`)}>
+        <h3><code>{typeName}</code></h3>
+        <p>{typeDef.description}</p>
+        {Object.keys(typeDef.fields).length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Field</th>
+                <th>Type</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(typeDef.fields).map(([fieldName, field]) => (
+                <tr>
+                  <td><code>{fieldName}</code></td>
+                  <td><code>{field.type}</code></td>
+                  <td>{field.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {typeDef.methods.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th>Return convention</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {typeDef.methods.map((method) => (
+                <tr>
+                  <td><code>:{method.name}({formatParams(method.params)})</code></td>
+                  <td><code>{method.returnConvention}</code></td>
+                  <td>{method.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </article>
+    ))}
+  </section>
+
+  <section id="namespaces">
+    <h2>Namespaces</h2>
+    {Object.entries(luaApi.namespaces).map(([nsKey, ns]) => (
+      <article id={slugifyHeading(nsKey)}>
+        <h3>{ns.title}</h3>
+        <p>VM: <code>{ns.vm}</code>. {ns.description}</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Return</th>
+              <th>Access</th>
+              <th>Yield</th>
+              <th>Profiles</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ns.symbols.map((symbol) => {
+              const signature =
+                symbol.kind === 'field' ? symbol.name : `${symbol.name}(${formatParams(symbol.params)})`;
+              const access = symbol.capabilityGroup
+                ? `${symbol.access}(${symbol.capabilityGroup})`
+                : symbol.access;
+              const ret =
+                symbol.returns.length > 0
+                  ? symbol.returns.map((r) => `${r.name}: ${r.type}`).join(', ')
+                  : 'none';
+              const profiles =
+                symbol.profiles.length === profileCount
+                  ? 'all'
+                  : symbol.profiles.join(', ') || '—';
+              return (
+                <tr>
+                  <td>
+                    <code>{signature}</code>
+                    {symbol.aliases && symbol.aliases.length > 0 && (
+                      <span> (alias: {symbol.aliases.map((alias) => <code>{alias} </code>)})</span>
+                    )}
+                    {symbol.binding === 'compile-time' && <span> [compile-time]</span>}
+                  </td>
+                  <td><code>{ret}</code></td>
+                  <td><code>{access}</code></td>
+                  <td>{symbol.yields ? 'Yes' : 'No'}</td>
+                  <td>{profiles}</td>
+                  <td>{symbol.description}{symbol.notes ? ` ${symbol.notes}` : ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </article>
+    ))}
+  </section>
+
+  <section id="internal-helpers">
+    <h2>Internal helpers</h2>
+    <p>These symbols exist for engine, compiler, and bootstrap internals and are not public authoring APIs.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Symbol</th>
+          <th>Kind</th>
+          <th>VM</th>
+          <th>Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        {luaApi.internalHelpers.map((helper) => (
+          <tr>
+            <td>
+              <code>{helper.name}</code>
+              {helper.aliases && helper.aliases.length > 0 && (
+                <span> (alias: {helper.aliases.map((alias) => <code>{alias} </code>)})</span>
+              )}
+            </td>
+            <td><code>{helper.kind}</code></td>
+            <td><code>{helper.vm}</code></td>
+            <td>{helper.reason}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<style>
+  .contract-ref__meta {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  article {
+    margin-block: 1.5rem;
+  }
+</style>

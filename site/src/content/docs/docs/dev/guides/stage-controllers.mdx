@@ -1,0 +1,49 @@
+---
+title: Stage Controllers and modal activities
+description: Write isolated Lua controllers for live Stage motion, 3D articulation, input handling, and modal mini-games.
+sidebar:
+  order: 5
+---
+
+import DocExampleExcerpt from '../../../../../components/DocExampleExcerpt.astro';
+
+A **Stage Controller** is a file-backed Lua module attached to a Stage occurrence. It runs in a sandboxed, non-yielding VM with strict resource budgets so live animations, procedural effects, and mini-games stay responsive and cannot corrupt your save state.
+
+## Ambient vs. modal Activity
+
+NovelTea gives Stage Controllers two distinct authority profiles:
+
+- **Ambient (`StageControllerAmbient`):** Runs continuously alongside normal exploration or dialogue (for example, swaying foliage, blinking indicators, character gaze/morph updates, or reactive particles). It can mutate transient controller-owned Nodes and presentation overrides, but cannot mutate durable gameplay state or finish an activity.
+- **Activity (`StageControllerActivity`):** Launched modally by a Scene or Interaction (for example, a lockpicking puzzle, card mini-game, or rhythm challenge). While active, it receives prioritized pointer/key/action input, can read/commit approved state, and completes explicitly by calling `ctx:finish(outcome, payload)`.
+
+## Safety, budgets, and teardown
+
+- Every controller callback runs under engine-owned execution budgets (instruction and time caps, transient Node limits, live model limits, and SFX voice limits). See the exact numbers in the [Stage Controller API reference](../../reference/stage-controller-api/#budgets).
+- A fault in a controller is quarantined rather than crashing the whole player.
+- Coroutines are disabled inside controllers; use `on_fixed_update(ctx, dt)` or `on_update(ctx, dt)` for frame-stepped motion.
+- Transient controller Nodes and handles are Disposable—save/load and Rollback tear them down and remount cleanly from authoritative state.
+
+## Worked example: modal Stage Activity
+
+This checked mini-game example from `tests/doc-examples/stage-activity-puzzle/` mounts a Stage with an Activity controller, handles input, updates a score variable, and finishes with an outcome that the calling Scene handles:
+
+<DocExampleExcerpt project="stage-activity-puzzle" file="records/variables/score.yaml" title="Score variable record" />
+
+<DocExampleExcerpt project="stage-activity-puzzle" file="records/stages/activity.yaml" title="Stage with attached Activity controller" />
+
+<DocExampleExcerpt project="stage-activity-puzzle" file="records/scripts/activity.yaml" title="File-backed Script Module record" />
+
+<DocExampleExcerpt project="stage-activity-puzzle" file="scripts/activity.lua" title="Activity controller Lua implementation" />
+
+<DocExampleExcerpt project="stage-activity-puzzle" file="records/scenes/start.yaml" title="Scene launching the Stage Activity and handling its outcome" />
+
+## Verifying controller Lua
+
+Headless CLI playback simulates Stage Activity outcomes for fast story/flow testing without executing controller Lua. To verify actual controller Lua execution, input handling, and 3D articulation, run live `GameHost` tests (as covered in `tests/doc-examples/`).
+
+## See also
+
+- [Stage Controller API reference](../../reference/stage-controller-api/)
+- [Stages reference](../../reference/records/stages/)
+- [Script Modules reference](../../reference/records/scripts/)
+- [Testing your game with Authored Tests](../authored-tests/)

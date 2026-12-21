@@ -1,0 +1,51 @@
+---
+title: Layouts, typography, materials, and localization
+description: Style runtime UI with RmlUi Layouts, configure fonts and Text Styles in typography.yaml, apply Materials, and localize text and media safely.
+sidebar:
+  order: 9
+---
+
+Presentation stays decoupled from gameplay state: **Layouts** present UI from projected data models, **Typography** owns font stacks and Text Styles, **Materials** own reusable rendering appearance, and **Localization** swaps text and media without altering game identity.
+
+## Layouts and RmlUi
+
+A **Layout** lives under `records/layouts/<id>/` with `layout.yaml` plus companion `layout.rml`, `layout.rcss`, and optional `layout.lua` files.
+
+- Opt into the read-only `noveltea` data model with `data-model="noveltea"`.
+- Mutate game state only through admitted callbacks—never treat DOM or local component state as authoritative save state.
+- System Layout overrides replace the entire behavior of that role (bindings, focus/input handling, custom `nt-*` components, and callbacks), not just its skin.
+
+Inspect every projected root, type, callback, `data-rml` allowlist entry, and custom `nt-*` component in the generated [RmlUi data model & callbacks reference](../../reference/rmlui-data-model/).
+
+## Typography (`typography.yaml`)
+
+`typography.yaml` is the single home for **Font Families** (regular plus optional bold/italic Asset faces) and reusable **Text Styles**.
+
+- Default and fallback font stacks reference **Font Families**, not raw font Assets.
+- Font faces use bare Asset IDs in YAML.
+- Text Styles support inheritance and per-locale overrides.
+- Stage Text and ActiveText share inline formatting (including `[icon=...]` image spans); Stage Text omits dialogue pacing and object links.
+
+## Assets, Materials, and shaders
+
+- **Assets** (`records/assets/<id>.yaml`) identify imported media files (images, audio, video, fonts, 3D models).
+- **Materials** (`records/materials/<id>.yaml`) declare reusable rendering appearance rooted in a built-in engine preset or another Material. Per-Node or per-surface `materialApplication` overrides tweak parameters and textures for that occurrence.
+- **Shader source** is referenced by Materials; each Material role defines renderer-owned inputs and sampler rules. See the generated [Material contracts reference](../../reference/materials/).
+
+## Localization keeps identity stable
+
+NovelTea localizes by **stable Message ID**, never by matching English prose strings:
+
+- Structured player text derives stable identities from its owning record/field; reusable phrases use explicitly named Messages.
+- Managed free-form text in Lua and RML receives durable Message identity without cluttering source code with tracking IDs.
+- Target translations are sparse and inherit from declared parent locales when present.
+- Localized media maps locale-specific physical files beneath a single base Asset ID, so Rooms, Scenes, and Dialogues never fork per language.
+- Engine-owned UI text lives in a reserved system Message namespace that projects may selectively override.
+
+## See also
+
+- [Layouts reference](../../reference/records/layouts/)
+- [Typography reference](../../reference/typography/)
+- [Localization reference](../../reference/localization/)
+- [Material contracts](../../reference/materials/)
+- [RmlUi data model & callbacks](../../reference/rmlui-data-model/)

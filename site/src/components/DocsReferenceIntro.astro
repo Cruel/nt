@@ -5,15 +5,15 @@ const releaseVersion = import.meta.env.NOVELTEA_DOCS_RELEASE_VERSION?.trim();
 
 {isLatest ? (
   <p>
-    This generated reference comes from the canonical authoring codecs at the exact NovelTea release
-    revision{releaseVersion ? ` for ${releaseVersion}` : ''}. Use the linked raw JSON Schemas when you
-    need the exact mechanical contract.
+    This generated reference comes from NovelTea's canonical authoring schemas, engine contract
+    registries, and CLI help at the exact release revision{releaseVersion ? ` for ${releaseVersion}` : ''}.
+    Checked YAML examples are rendered inline on each page, with raw JSON Schemas linked for exact validation.
   </p>
 ) : (
   <aside class="docs-reference-notice">
     <strong>Unreleased generated reference.</strong> This reference describes current NovelTea
-    development behavior. It is generated from the same canonical authoring codecs that produce the
-    Agent Kit schemas and may change before a public release.
+    development behavior. It is generated directly from the canonical authoring schemas, engine
+    contract registries, and CLI help, and may change before a public release.
   </aside>
 )}
 

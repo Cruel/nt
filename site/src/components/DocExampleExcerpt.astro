@@ -1,0 +1,15 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import { getDocExampleExcerpt } from '../lib/doc-examples';
+
+interface Props {
+  project: string;
+  file: string;
+  title?: string;
+}
+
+const { project, file, title } = Astro.props;
+const excerpt = getDocExampleExcerpt(project, file);
+---
+
+<Code code={excerpt.text.trimEnd()} lang={excerpt.language} title={title ?? `${project}/${file}`} />

@@ -1,0 +1,112 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import type { NovelTeaSchemaReferenceDocument } from '../../../../editor/src/shared/project-schema/schema-reference';
+import {
+  renderSchemaNotation,
+  schemaDocumentationEntries,
+} from '../../../../editor/src/shared/project-schema/schema-reference-model';
+import { getDocsChannel, getReferenceData, slugifyHeading } from '../../lib/reference';
+
+interface Props {
+  document: NovelTeaSchemaReferenceDocument;
+}
+
+const { document } = Astro.props;
+const { docsRoot, isLatest, releaseVersion } = getDocsChannel();
+const { reference, shared } = getReferenceData();
+const docEntries = schemaDocumentationEntries(document.model, {
+  omitDefinitions: shared.definitionNames,
+});
+const notation = renderSchemaNotation(document.model, {
+  omitDefinitions: shared.definitionNames,
+});
+---
+
+<div class="schema-doc">
+  <p class="schema-doc__meta">
+    Project Workspace v{reference.projectWorkspaceVersion} ·{' '}
+    {isLatest ? `Latest release${releaseVersion ? ` ${releaseVersion}` : ''}` : 'Unreleased development channel'} ·{' '}
+    <a href={`${docsRoot}/reference/raw/${document.rawSchemaPath}`}>Raw JSON Schema</a> ·{' '}
+    <a href={`${docsRoot}/reference/common/`}>Shared authoring types</a> ·{' '}
+    <a href={`${docsRoot}/reference/`}>All reference topics</a>
+  </p>
+
+  <p>
+    Structural notation describes tracked YAML source: <code>?</code> permits omission,
+    <code>? ... = value</code> gives an omission default, and unmarked fields are required.
+    Collection- and registry-qualified references use bare IDs in YAML. Run read-only{' '}
+    <code>noveltea validate</code> for cross-record and contextual constraints.
+  </p>
+
+  {document.yamlExamples.length > 0 && (
+    <section id="yaml-examples">
+      <h2>Checked YAML examples</h2>
+      {document.yamlExamples.map((example) => (
+        <article class="schema-doc__example" id={slugifyHeading(example.title)}>
+          <h3>{example.title}</h3>
+          <p>{example.description}</p>
+          <Code code={example.yaml} lang="yaml" />
+        </article>
+      ))}
+    </section>
+  )}
+
+  <section id="shape-and-constraints">
+    <h2>Shape and constraints</h2>
+    <Code code={notation} lang="text" />
+  </section>
+
+  {docEntries.length > 0 && (
+    <section id="field-documentation">
+      <h2>Field documentation and semantics</h2>
+      {docEntries.map(({ path, documentation }) => (
+        <article class="schema-doc__entry" id={slugifyHeading(path)}>
+          <h3><code>{path}</code></h3>
+          {documentation.description && <p>{documentation.description}</p>}
+          {(documentation.notes?.length ||
+            documentation.constraints?.length ||
+            documentation.lifecycle?.length ||
+            documentation.status ||
+            documentation.related?.length) && (
+            <ul>
+              {documentation.notes?.map((note) => <li>{note}</li>)}
+              {documentation.constraints?.map((note) => (
+                <li><strong>Constraint:</strong> {note}</li>
+              ))}
+              {documentation.lifecycle?.map((note) => (
+                <li><strong>Lifecycle:</strong> {note}</li>
+              ))}
+              {documentation.status && (
+                <li><strong>Status:</strong> {documentation.status}</li>
+              )}
+              {documentation.related && documentation.related.length > 0 && (
+                <li><strong>Related:</strong> {documentation.related.join(', ')}</li>
+              )}
+            </ul>
+          )}
+          {documentation.examples?.map((example) => (
+            <div class="schema-doc__json-example">
+              <h4>{example.title} (normalized JSON)</h4>
+              {example.source && <p>Source: <code>{example.source}</code></p>}
+              <Code code={JSON.stringify(example.value, null, 2)} lang="json" />
+            </div>
+          ))}
+        </article>
+      ))}
+    </section>
+  )}
+</div>
+
+<style>
+  .schema-doc__meta {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  .schema-doc__example,
+  .schema-doc__entry {
+    margin-block: 1.5rem;
+  }
+  .schema-doc__json-example {
+    margin-block: 1rem;
+  }
+</style>

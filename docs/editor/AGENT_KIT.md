@@ -15,7 +15,7 @@ Under [Compatibility Version Policy](../architecture/SCHEMA_VERSION_POLICY.md), 
 
 ## Source and generated content
 
-`editor/agent-kit/` is the sole checked-in hand-authored prose root for the Agent Kit (replacing the retired shared `docs/public/concepts/` input, which remains temporarily on disk only until the website cutover completes). It contains:
+`editor/agent-kit/` is the sole checked-in hand-authored prose root for the Agent Kit. It contains:
 
 - `GUIDE.md` — concise task and diagnostic router across the synced kit;
 - `guides/` — terse, invariant-first coding-agent guides covering project model/state tiers, spatial/3D/humanoid, Stage Controllers, interactions, story/VN/Profiles/Rollback, audio/video (including shipped Cinematic Playback), presentation/localization, and authored Tests;

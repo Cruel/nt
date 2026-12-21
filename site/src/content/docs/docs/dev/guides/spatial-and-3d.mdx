@@ -1,0 +1,58 @@
+---
+title: Stages, 2D/3D layout, and characters
+description: Work with 2D Canvases, 3D Worlds, cameras, Room mounts, Materials, prepared 3D Models, and VRM/VRMA humanoid characters.
+sidebar:
+  order: 4
+---
+
+import DocExampleExcerpt from '../../../../../components/DocExampleExcerpt.astro';
+
+A **Stage** is a spatial root containing a hierarchy of **Stage Nodes** with transforms and attachments (visuals, text, meshes, cameras, input regions, anchors, or Layouts). Child Nodes inherit their parent's transform.
+
+## Choosing the right Stage setup
+
+- **Inline Stage (most 2D Rooms):** Put a Canvas Stage directly inside your Room's `stages` list. It defaults to slot ID `default`, creates a default Camera if you omit one, and lets a `background` shorthand fill the reference frame.
+- **Standalone Stage (`records/stages/<id>.yaml`):** Share one Stage across multiple Rooms or author complex 3D sets independently. Standalone Stages default to `room-local` (fresh occurrence each Room visit); mark one `continuous` to preserve its live occurrence across Rooms that mount it (for example, keeping ambient snow or camera interpolation running while walking between adjacent hallways).
+- **Layered Stages:** Mount a 3D World Stage beneath a 2D Canvas Stage in the same Room's ordered `stages` stack.
+
+## Coordinates, cameras, and attachments
+
+- **2D Canvas:** Y-down in logical reference units (e.g., `1920 × 1080`). Visuals sort by plane (`background`, `content`, `overlay`) and integer `painterOrder`. A Canvas camera's `position` is a **pan offset from the reference center**—`(0, 0, 0)` frames the center of the canvas.
+- **3D World:** Right-handed, Y-up in meters. World cameras look along local `−Z`.
+- **Attachment exclusivity:** Each Node can hold only compatible attachments (for example, at most one primary visual/text/mesh attachment). Check the generated [Stage Node attachments reference](../../reference/stage-attachments/) for exact space rules, exclusivity groups, and conflicts.
+
+### Linking visuals to gameplay
+
+- **Room `slotClaims`:** Bind Node paths to stable placement IDs and exact Interactable occupants.
+- **Stage `cast` entries:** Attach a Character occurrence (with presentation selectors) to a Node path without changing the Character's world Location.
+- **Input Regions & `regionBindings`:** Define hit shapes (`bounds`, `rect`, `normalized-rect`, `polygon`, or 3D `box`) on Nodes, then bind them in the Room to a Feature, Exit, exact subject, or inert `none`.
+- **Drop Surfaces:** Mark admissible resting geometry so dropped Interactables commit their Stage-root transform and Location cleanly.
+- **Compositions & Motion Tracks:** Package reusable parameterized Node subtrees into Compositions with explicit inputs and signals, and use Motion Tracks for seekable presentation timelines.
+
+## 3D lighting, Materials, and rigged Models
+
+World3D Stages support physically based Materials, directional/point/spot lighting, and shadows configured through Material records and per-Node `materialApplication` overrides.
+
+For animated 3D assets (`.glb`/`.gltf`) and humanoid characters (**VRM 1.0** with **VRMA 1.0** animations, **MToon** shading, **SpringBones**, and look-at/IK):
+
+1. Import the model under `assets/models/` and declare its `records/assets/<id>.yaml` record.
+2. Mount it on a Stage Node in a 3D World Stage.
+3. Drive clips, morph targets, and gaze direction cleanly from a Stage Controller script.
+
+Here is the checked example from `tests/doc-examples/model-articulation/`:
+
+<DocExampleExcerpt project="model-articulation" file="records/assets/animated.yaml" title="Animated GLB asset record" />
+
+<DocExampleExcerpt project="model-articulation" file="records/assets/bone-gaze.yaml" title="VRM humanoid asset record" />
+
+<DocExampleExcerpt project="model-articulation" file="records/stages/studio.yaml" title="3D Stage mounting animated and humanoid models" />
+
+<DocExampleExcerpt project="model-articulation" file="scripts/animation-control.lua" title="Stage Controller driving clip playback, morph weight, and gaze" />
+
+## See also
+
+- [Stages reference](../../reference/records/stages/)
+- [Compositions reference](../../reference/records/compositions/)
+- [Motion Tracks reference](../../reference/records/motion-tracks/)
+- [Stage Node attachments contract](../../reference/stage-attachments/)
+- [Material contracts](../../reference/materials/)

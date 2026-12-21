@@ -1,0 +1,69 @@
+---
+title: Project structure, identity, and state
+description: How a NovelTea Project stores files, tracks stable IDs, reuses configuration, separates state tiers, and packages licenses.
+sidebar:
+  order: 2
+---
+
+A NovelTea **Project** is a directory anchored by `project.yaml`. It declares game-wide settings, your startup entrypoint (a Room, Scene, or Dialogue), localization policy, initial Interactable Instances, and pointers to reusable record collections.
+
+## Tracked workspace layout
+
+When you create a Project in the Editor or inspect it in Git, you will see focused YAML owners rather than one giant monolithic file:
+
+- `project.yaml` — game metadata, startup entrypoint, System Layout assignments, export/runtime settings, and initial registries.
+- `traits.yaml` — reusable Property-backed Trait declarations.
+- `typography.yaml` — Font Families (regular, bold, italic Asset faces) and reusable Text Styles.
+- `i18n/` — localization policy, Messages, sparse locale translations, and localized Asset mappings.
+- `records/<collection>/<id>.yaml` — sparse YAML files for Rooms, Stages, Characters, Interactables, Verbs, Interactions, Dialogues, Scenes, Maps, Scripts, Tests, and more.
+- `records/layouts/<id>/layout.yaml` — Layout metadata paired with companion `layout.rml`, `layout.rcss`, and optional `layout.lua` files.
+- `scripts/*.lua` — canonical Lua source files referenced by Script Module records.
+
+### Stable IDs and clean YAML
+
+Every top-level record has a stable `id` matching its filename. Labels are for players and editors—renaming a label is always safe, while changing an `id` changes identity and requires updating references.
+
+In tracked YAML, single-target references use **bare IDs** (for example `room: hallway` rather than a wrapper object). Qualified references appear only where a value is polymorphic, such as Composition resource values. Declared defaults can be omitted safely because source codecs expand them on read—run `noveltea fmt --strip-defaults` to keep hand-edited files compact while preserving comments.
+
+## Definitions, Instances, and occurrences
+
+NovelTea distinguishes three terms that keep gameplay logic clean:
+
+- **Definition:** Reusable blueprint configuration. An Interactable Definition declares visual presentation, stackability, Features, Inventories, Traits, and Property defaults without being a live object.
+- **Instance:** One exact live object created from a Definition. It owns its live Location, quantity, enabled/visible state, Trait deltas, and local Properties.
+- **Occurrence:** A visual appearance of an existing identity inside a specific context—for example, placing an Interactable Instance into a Room Stage slot, or showing a Character in a Dialogue Stage Slot. Showing an occurrence never creates a second object or moves its Location.
+
+## Archetypes, Traits, and Properties
+
+Pick the lightest reuse tool for the job:
+
+- **Archetype** — broad same-kind structural inheritance (Room from Room, Character from Character, Interactable from Interactable) with JSON Pointer overrides.
+- **Trait** — a named capability/configuration contract (such as `locked` or `readable`) that can be attached across records and matched by Interaction selectors.
+- **Property** — a typed semantic value owned by a concrete identity or Feature. Two owners can both have a `condition` Property without sharing one global value.
+- **Variable** — genuinely global Project-wide state shared across the entire playthrough.
+
+Behavior belongs in Interactions, Dialogues, Scenes, or Lua—not inside Traits, Archetypes, or Properties.
+
+## File-backed Script Modules
+
+Reusable Lua modules are always **file-backed**: each `records/scripts/<id>.yaml` record points to a `scripts/<id>.lua` file using `kind: project-file`. Keeping Lua in real `.lua` files gives you normal editor syntax highlighting, diffs, and LuaLS type checking. Inline Lua snippets remain available where designed—for example in TextContent `lua` expressions, Condition predicates, and Scene/Dialogue/Command `run-lua` actions.
+
+## Four-way state separation
+
+Keeping state in the right tier prevents bugs with saves, Rollback, and settings:
+
+1. **Profile state:** Player-wide preferences and persistent meta-progression (display/audio settings, text speed, voice locale, seen-line memory) that survive across playthroughs and Rollback.
+2. **Save state:** Durable playthrough state captured in save slots (current Room, Properties, Locations, quantities, story progress, desired audio and active filters, committed Layout State Slots).
+3. **Rollback state:** Checkpoint snapshots along the active visual-novel history so players can step backward and forward consistently.
+4. **Disposable state:** Ephemeral presentation caches and live handles (in-flight audio ramps, seek positions, DSP delay lines, reactive visual drivers, Command Builder drafts, live Stage Controller handles) that are rebuilt safely on load or reset.
+
+## Distribution notices and licenses
+
+Project-wide **Distribution Notices** reference plain-text `.txt` or `.md` files inside the Project and are always bundled into exported packages under `licenses/`. Asset-level notices with purpose `distribution-notice` are bundled only when that Asset is actually included in the export. Exported players also ship their own engine/library license texts, accessible through the built-in **Licenses** menu from the title or pause screen.
+
+## See also
+
+- [Project workspace manifest reference](../../reference/project/)
+- [Traits reference](../../reference/traits/)
+- [Script modules reference](../../reference/records/scripts/)
+- [Variables reference](../../reference/records/variables/)

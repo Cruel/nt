@@ -1,0 +1,93 @@
+---
+import { contractTopicLinks, getDocsChannel, getReferenceData } from '../../lib/reference';
+
+const { docsRoot } = getDocsChannel();
+const { reference, workspaceDocuments, recordDocuments } = getReferenceData();
+const contracts = contractTopicLinks(docsRoot);
+---
+
+<div class="reference-index">
+  <p class="reference-index__meta">
+    Project Workspace v{reference.projectWorkspaceVersion} · Generated directly from NovelTea's canonical authoring schemas, engine contract registries, and native CLI help.
+  </p>
+
+  <section>
+    <h2>How to read the notation</h2>
+    <p>
+      Structural notation describes tracked YAML source rather than normalized runtime JSON:
+      <code>?</code> permits omission, <code>? ... = value</code> identifies an omission default,
+      and unmarked fields are required. Collection-qualified and registry-qualified single-target
+      references in record YAML use bare IDs; polymorphic Composition resource values retain their
+      explicit identity. Numbers are finite. Checked YAML examples on each page show tracked source;
+      annotated JSON fragments show normalized values. Run read-only <code>noveltea validate</code>
+      for contextual and cross-record constraints.
+    </p>
+  </section>
+
+  <section>
+    <h2>Workspace files</h2>
+    <ul>
+      {workspaceDocuments.map((document) => (
+        <li>
+          <a href={`${docsRoot}/reference/${document.id}/`}>{document.title}</a>
+          {' '}— <code>{document.rawSchemaPath.replace(/\.schema\.json$/, '.yaml')}</code>
+          {' '}(<a href={`${docsRoot}/reference/raw/${document.rawSchemaPath}`}>JSON Schema</a>)
+        </li>
+      ))}
+      <li>
+        <a href={`${docsRoot}/reference/common/`}>Shared authoring types</a>
+        {' '}— reusable IDs, references, Conditions, Gameplay Commands, and spatial types shared across records.
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Record families</h2>
+    <ul class="reference-index__grid">
+      {recordDocuments.map((document) => {
+        const family = document.id.slice('records/'.length);
+        const pathHint =
+          family === 'layouts' ? `records/layouts/<id>/layout.yaml` : `records/${family}/<id>.yaml`;
+        return (
+          <li>
+            <a href={`${docsRoot}/reference/records/${family}/`}><strong>{document.title}</strong></a>
+            <br />
+            <code>{pathHint}</code>
+          </li>
+        );
+      })}
+    </ul>
+  </section>
+
+  <section>
+    <h2>Engine, scripting, UI, and CLI contracts</h2>
+    <ul>
+      {contracts.map((topic) => (
+        <li>
+          <a href={topic.href}><strong>{topic.title}</strong></a> — {topic.description}
+        </li>
+      ))}
+    </ul>
+  </section>
+</div>
+
+<style>
+  .reference-index__meta {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  .reference-index__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 0.75rem 1.25rem;
+    list-style: none;
+    padding-inline-start: 0;
+  }
+  .reference-index__grid li {
+    margin-block: 0;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--sl-color-hairline-light);
+    border-radius: 0.5rem;
+    background: var(--sl-color-bg-nav);
+  }
+</style>

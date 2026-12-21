@@ -1,0 +1,53 @@
+---
+title: Testing your game with Authored Tests
+description: Write repeatable semantic playthrough tests with stable IDs, typed expectations, UI clicks, and CLI verification.
+sidebar:
+  order: 10
+---
+
+import DocExampleExcerpt from '../../../../../components/DocExampleExcerpt.astro';
+
+An **Authored Test** (`records/tests/<id>.yaml`) replays a sequence of real player inputs against your Project's normal compiled entrypoint and checks the resulting runtime state. Because steps address stable semantic IDs instead of pixel coordinates, your tests keep passing when layouts or art change.
+
+## Semantic steps and `ui-click`
+
+Authored Tests support typed inputs including:
+
+- Flow and navigation: `continue`, `fast-forward`, Dialogue choice edge ID, Scene choice option ID, Room `navigate` (Exit ID).
+- World interaction: subject selection, Primary Activate, Open Verb Menu, clearing selection, and direct `run-interaction` with named slot bindings.
+- Persistence and time: `save` and `load` using `autosave` or `slot-N` (e.g., `slot-3`), and explicit `tick` when behavior genuinely depends on advancing logical game time.
+- Authored UI seam: `ui-click`, which targets a visible RuntimeUI document and stable selector (prefer IDs or dedicated test attributes) and dispatches real RmlUi pointer input.
+
+Every enabled step automatically settles at a zero-duration runtime boundary before the next step runs or expectations evaluate—do **not** insert zero-purpose `tick` steps just to wait for synchronous continuations.
+
+## Expectations and diagnostics
+
+Steps and `finalExpectations` can assert settled authoritative state: Properties, current Room, Character/Interactable Locations, Interactable quantities, Traits, enabled/visible state, active Scene or Dialogue, mounted Layout presence or committed State Slots, RuntimeUI element presence/visibility (`ui-element`), notifications, save outcomes, and diagnostic codes.
+
+- Tests do **not** run arbitrary assertion Lua or invent a private starting setup—keep game setup inside ordinary Project records.
+- For `ui-click`, `handled` means pointer dispatch succeeded; uncaught Layout Lua errors still produce error diagnostics and fail the test even with zero expectations.
+- Layout `state` expectations observe explicitly committed State Slots (requiring exactly one live Slot for the named Layout). Reading a default state without committing does not create a Slot.
+- Real error diagnostics always fail playback; warning-only diagnostics can be asserted cleanly with `diagnostic` expectations.
+
+## Running Tests from the CLI
+
+```sh
+noveltea validate
+noveltea test run
+noveltea test run <test-id>
+noveltea test run --verify-spatial
+```
+
+A failing test verdict exits with status `6` and retains the structured report for diagnosis. Note that headless CLI playback simulates Stage Activity outcomes without executing controller Lua; verify live controller Lua through `GameHost` tests when authoring Stage Controllers.
+
+## Example Test record
+
+This checked Test from `tests/doc-examples/stage-activity-puzzle/` drives the Project entrypoint to completion and asserts the expected outcome:
+
+<DocExampleExcerpt project="stage-activity-puzzle" file="records/tests/example.yaml" title="Authored Test record" />
+
+## See also
+
+- [Tests reference (with checked YAML examples)](../../reference/records/tests/)
+- [CLI commands reference](../../reference/cli/)
+- [Stage Controllers and modal activities](../stage-controllers/)

@@ -1,0 +1,70 @@
+---
+title: Verbs, Offers, and Interaction Rules
+description: Design player commands with named slots, Offer discovery menus, structural rule resolution, fallback chains, and Command Builder flows.
+sidebar:
+  order: 6
+---
+
+NovelTea resolves **what the player meant** separately from **where they clicked**. A **Verb** defines a command and its named slots; an **Interaction Rule** decides what happens when a complete command runs; **Offers** populate subject-first menus so players can discover available Verbs.
+
+## Subjects and selectors
+
+Live command subjects are:
+
+- **Characters**
+- **Exact live Interactable Instances** (not reusable Definitions)
+- **Owner-qualified Features** (a Feature on a specific Room or exact Interactable Instance)
+
+Both world subjects permitted by the current Room's Reachability policy and visible, enabled Inventory-held items can be targeted. Selectors let Verbs and Rules match broadly or narrowly: `any-subject`, subject family, Trait, Interactable Definition, reusable Interactable Feature, qualified identity pattern (e.g., `interactable:key-*`), or exact identity.
+
+## Named slots and binding order
+
+Every complete command binds each Verb slot once by name (`{ slotId, subject }`). Array order inside a Rule never changes meaning. Meanwhile, `bindingOrder` controls the **progressive selection order** for the player (for instance, *"Show `{object}` to `{recipient}`"* asks for `object` first, then `recipient`), and localized labels can freely reorder placeholders.
+
+## Discovery is separate from execution
+
+- **Offers** (declared on a Verb or derived from a Rule) control what appears in a subject-first Verb Menu. Setting `offer: null` hides a Rule from menus without blocking direct execution.
+- **Guards** and **priority** control which Rule *executes* once all slots are filled—they never filter Offer discovery.
+- **Offer Conditions** are independent discovery predicates that inspect only the offered starting slot.
+
+When resolving Offers for a single Verb, NovelTea ranks exact identity over qualified patterns (longer prefix wins), over Trait/Definition/Feature class, over family, over `any-subject`. Ties break by lower `rank`, then stable ID. If the winning Offer's Condition is false, that Verb is **suppressed** rather than falling back to a broader Offer.
+
+- **Left-click / tap (Primary Activate):** Runs a unique immediately-complete primary Offer, or opens the ordinary Verb Menu if none/multiple match.
+- **Right-click (Open Verb Menu):** Always opens the menu without auto-running a primary Offer.
+
+## Complete-command resolution and fallback
+
+When a full command is submitted, NovelTea:
+
+1. Validates Verb availability, live subject eligibility, and slot selectors.
+2. Matches Rules by Verb and named slot selectors.
+3. Sorts matches by **structural containment** (narrower selector space before broader).
+4. Evaluates Guards in the narrowest tier; if none pass, moves to the next broader tier.
+5. Within the winning tier, picks the highest `priority` (equal highest priority is an ambiguity error—declaration order never breaks ties).
+
+If a Rule returns `unhandled` (before committing any work) or no Rule matches, NovelTea falls back through:
+
+**Rule → Verb `defaultProgram` → Project `undefinedInteractionProgram` → Engine localized response ("Nothing happens.")**
+
+Consecutive immediate mutations execute atomically; a runtime error aborts without fallback and without rewinding already-committed work after an observable/yielding boundary.
+
+## Multi-slot Command Builder
+
+Multi-slot Verbs like *"Use `{item}` on `{target}`"* open a transient **Command Builder** draft:
+
+1. Picking the Offer seeds its starting slot.
+2. The Builder focuses the next unbound slot in `bindingOrder`.
+3. Clicking eligible world, Inventory, or Feature subjects captures them into the focused slot.
+4. Players can click a filled slot to rebind it, submit once complete, or cancel safely.
+
+Drafts are Disposable—they never enter save files.
+
+## Reachability and Input Regions
+
+Stage Input Regions only provide hit geometry and highlight visuals; Room `regionBindings` point them at semantic subjects or Exits. Reachability checks run for Offer discovery *and* command execution: Current-Room presence defaults to full access, while objects visible across a continuous Stage in another Room default to visual-only unless a Reachability rule allows distant Verbs or an approach Exit.
+
+## See also
+
+- [Verbs reference (with checked sparse YAML examples)](../../reference/records/verbs/)
+- [Interactions reference (with checked sparse YAML examples)](../../reference/records/interactions/)
+- [Shared authoring types (Conditions & Gameplay Commands)](../../reference/common/)

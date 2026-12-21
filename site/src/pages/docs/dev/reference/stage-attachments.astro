@@ -1,0 +1,22 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import DocsReferenceIntro from '../../../../components/DocsReferenceIntro.astro';
+import StageAttachmentsReference from '../../../../components/reference/StageAttachmentsReference.astro';
+
+const headings = [
+  { depth: 2, slug: 'space-rules', text: 'Coordinate spaces and billboards' },
+  { depth: 2, slug: 'attachment-rules', text: 'Attachment rules' },
+  { depth: 2, slug: 'overlay-pairings', text: 'Overlay pairings' },
+];
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Stage Node attachments',
+    description: 'Generated 2D/3D Stage Node attachment compatibility, exclusivity groups, conflicts, and pairings.',
+  }}
+  headings={headings}
+>
+  <DocsReferenceIntro />
+  <StageAttachmentsReference />
+</StarlightPage>

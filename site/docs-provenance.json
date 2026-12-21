@@ -1,0 +1,328 @@
+{
+  "sources": {
+    "noveltea": {
+      "kind": "repository",
+      "repository": "https://github.com/Cruel/nt.git",
+      "revision": "a2247779ec8cbbc101979d4cf1c1c91e80eba85e"
+    }
+  },
+  "documents": {
+    "project-model.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering Project workspace layout, Definitions/Instances/occurrences, Archetypes/Traits/Properties, file-backed Script Modules, four-way state separation, and Distribution Notices.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
+            "editor/src/shared/project-schema/authoring-project.ts",
+            "editor/src/shared/project-schema/authoring-script-modules.ts",
+            "editor/src/shared/project-workspace/sparse-record-yaml-source.ts"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
+          "sha256": "b3ff67d3f45141130021c94d2d1651963e57243eeba136163e5b2c83c2d66199"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-project.ts",
+          "sha256": "eec076a62152cb6e2571285e6fa9eeca15ca827924be780f5f34bb8b05fda14a"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-script-modules.ts",
+          "sha256": "006d11a3d0877b496eee9b8ce18e56c7f056534d80f6781aacb7d3082fbd440e"
+        },
+        {
+          "input": "editor/src/shared/project-workspace/sparse-record-yaml-source.ts",
+          "sha256": "a9eb0089b23853b78f6a692382c1b28f2f2afff970f9dd24854188a393632326"
+        }
+      ]
+    },
+    "world-and-objects.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering Rooms, Exits, Features, Interactable Definitions/Instances, Inventories, Location ownership, and Map projections.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "editor/src/shared/project-schema/authoring-rooms.ts",
+            "editor/src/shared/project-schema/authoring-interactables.ts",
+            "editor/src/shared/project-schema/authoring-maps.ts"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "editor/src/shared/project-schema/authoring-rooms.ts",
+          "sha256": "3a3b0bb03418fa5681d5a5dcb890d5fd1aa74960529f9c2d79a089de6fc63be9"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-interactables.ts",
+          "sha256": "4a3753886638a888af52e81d9944624dda97ae9443eaf5693e7896a7f38ca66b"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-maps.ts",
+          "sha256": "3d64d050b81ee83a7a3b81469319ac3c02d517105ed6fdaf504549509dfb27b9"
+        }
+      ]
+    },
+    "spatial-and-3d.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering 2D Canvas and 3D World Stages, cameras, attachment exclusivity, Room mounts, World3D lighting/Materials, prepared Models, and VRM/VRMA/MToon characters.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "docs/adr/0013-prepared-models-and-animation-evaluators.md",
+            "docs/adr/0015-world3d-lighting-materials-and-shadows.md",
+            "docs/adr/0016-skinned-morphed-models-and-3d-characters.md",
+            "docs/adr/0017-humanoid-characters-vrm-vrma-mtoon.md",
+            "docs/adr/0019-stage-node-attachment-registry-and-exclusivity.md",
+            "engine/contracts/materials.json",
+            "engine/contracts/stage-node-attachments.json"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+          "sha256": "21b476684132a03a1cefc760bd5938f8124f6059468f29b95edc50d7cace0835"
+        },
+        {
+          "input": "docs/adr/0013-prepared-models-and-animation-evaluators.md",
+          "sha256": "74d3aed7abd0d839999d8b36ebf6c022d864605ec78add177b83e21973a60212"
+        },
+        {
+          "input": "docs/adr/0015-world3d-lighting-materials-and-shadows.md",
+          "sha256": "77ba7a95114e01585722f36beb87987fb1891ac329df3c0a08b1c0a50e36135e"
+        },
+        {
+          "input": "docs/adr/0016-skinned-morphed-models-and-3d-characters.md",
+          "sha256": "455d37d1cdbd4047943d870115dd2b866494390511646db3fb287176cbf0e5db"
+        },
+        {
+          "input": "docs/adr/0017-humanoid-characters-vrm-vrma-mtoon.md",
+          "sha256": "2ed37da5024719930dcbdb0239e1144ac503d4fe0cc40014c12b3ba8504ed89a"
+        },
+        {
+          "input": "docs/adr/0019-stage-node-attachment-registry-and-exclusivity.md",
+          "sha256": "d186de2a9f5f1b55063853ad74ef28aaf846f7bd12209646306e833c212966cd"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-spatial.ts",
+          "sha256": "6b1b16ffa7e4dbff70bd52b8a27df92ede61e13d47701f33b321feb2a504db57"
+        },
+        {
+          "input": "engine/contracts/materials.json#roles[id=engine-3d]",
+          "sha256": "017710975fc2404f424e7df4ed114d57a8b88653ae53d5f4c1269d44b3e01a7e"
+        },
+        {
+          "input": "engine/contracts/stage-node-attachments.json",
+          "sha256": "dfc404f401f09966aacec236f3eb742bfab3eb8924679b047a920457d7cfc067"
+        }
+      ]
+    },
+    "stage-controllers.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering Ambient vs. Activity Stage Controllers, budgets, fault quarantine, teardown, and worked modal activity excerpt.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0010-stage-controllers-and-activities.md",
+            "engine/contracts/stage-controller-api.json"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0010-stage-controllers-and-activities.md",
+          "sha256": "f65246ab76b98ced410641e8d9dec73168ef389712cede76b14daec8bb330fd4"
+        },
+        {
+          "input": "engine/contracts/stage-controller-api.json#authority",
+          "sha256": "90c1acabe670b4f89986bfd918d4944c84b7df89d7da8842de12e70680557331"
+        },
+        {
+          "input": "engine/contracts/stage-controller-api.json#budgets",
+          "sha256": "1b96a90c52629b476a4b11965f0610e10696733e32901c30057c52fe46f573df"
+        }
+      ]
+    },
+    "interactions.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering Verbs, subjects, selectors, named slots, Offer discovery vs. execution authority, structural rule resolution, fallback, Command Builder, and Reachability.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "editor/src/shared/project-schema/authoring-verbs.ts",
+            "editor/src/shared/project-schema/authoring-interactions.ts"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+          "sha256": "21b476684132a03a1cefc760bd5938f8124f6059468f29b95edc50d7cace0835"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-interactions.ts",
+          "sha256": "366e74293e5afc5d707ec00adb796ed97114968c533c476bc7aacbc001ddf660"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-verbs.ts",
+          "sha256": "82eed78fdfd9bf57aed8a2c6572c1e0e152a1ccfe65e0fb98ec4c767cfdbea14"
+        }
+      ]
+    },
+    "story-and-vn.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering Characters, Dialogues, Scenes, detached lifetimes, Player Profiles, Rollback/Rollforward, and custom Dialogue System Layouts.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
+            "editor/src/shared/project-schema/authoring-characters.ts",
+            "editor/src/shared/project-schema/authoring-dialogues.ts",
+            "editor/src/shared/project-schema/authoring-scenes.ts",
+            "engine/contracts/lua-api.json",
+            "engine/contracts/rmlui-data-model.json"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
+          "sha256": "b3ff67d3f45141130021c94d2d1651963e57243eeba136163e5b2c83c2d66199"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-characters.ts",
+          "sha256": "0f62b6a256c0669d190baa02a1f97e833c0df6ed92faf323da94687a4922184a"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-dialogues.ts",
+          "sha256": "ef8cba5f5dfa95fc1034cd856aa9f5beb20b17c930aad840a6365b82e2b7bede"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-scenes.ts",
+          "sha256": "ffc7d99c98124bf480342290b92bde11b79d46b8d0f9506723f935338cb7fb22"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.profile",
+          "sha256": "51ca1a27d06bab30b261d912f825dd17022f01efdaa44151b3a663556f59ca3a"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.rollback",
+          "sha256": "f82f1396919fafca9343e7195fcfb752fe71e593c8185c87ff071b1afc335d14"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#roots.profile",
+          "sha256": "615b3048dd0997686274e72314126721d3459b5636910b025ea316d23838027a"
+        }
+      ]
+    },
+    "audio-and-video.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering Audio Purpose buses, intro/loop markers, smooth Voice Ducking, Audio Filters, Speech Signals, silent video visuals, and synchronized Cinematic Playback.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0012-audio-dsp-looping-and-speech-reactivity.md",
+            "docs/adr/0020-video-assets-and-playback.md",
+            "docs/adr/0021-video-preparation.md",
+            "engine/contracts/lua-api.json"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0012-audio-dsp-looping-and-speech-reactivity.md",
+          "sha256": "b129fdde3c3a1d3d9ebd935db1bfb970a546ca50c8f083f6f6c4eebcb427d1ad"
+        },
+        {
+          "input": "docs/adr/0020-video-assets-and-playback.md",
+          "sha256": "f97e6f3fe94df75584c57e7f6a18da8c1579a003e5c2e3e0f2d7293882d383dd"
+        },
+        {
+          "input": "docs/adr/0021-video-preparation.md",
+          "sha256": "01ac1685cdc85bdb317383a20ab42bcf95d4b5737d517d746a3a3273a118a6fe"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.audio",
+          "sha256": "01387b3fe1cccecccd4eca5f1f31f471949e05debf5c72b480785f7e26252b9e"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.presentation",
+          "sha256": "9b16844b5d86f53158ad3a101c93ed9196ac761d822ff3961fab1d6068a2d361"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.StagePlaybackHandle",
+          "sha256": "a95ea6c9b982621a7c14183cc7fe896cc2dfd7c656b1225816bb729e1772b72c"
+        }
+      ]
+    },
+    "presentation-and-localization.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering RmlUi Layouts, typography.yaml, Assets/Materials/shaders, and stable Message/localized media identity.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
+            "editor/src/shared/project-schema/authoring-layouts.ts",
+            "editor/src/shared/project-schema/authoring-localization.ts",
+            "engine/contracts/rmlui-data-model.json"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
+          "sha256": "68fc888a3edb089e0b25b0759acd040eba02b63a7c7e30ecbf8508d47683c1b8"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-layouts.ts",
+          "sha256": "555e1473426b0a55003e4e86dd141aec550cde3e505d3098c9c2145e38ec2f13"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-localization.ts",
+          "sha256": "48a9b5f100ac304918e6659758565d55cd85bb5bf8babf4065566506ac67c502"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#components",
+          "sha256": "dc1f41bf184ee52633ef5d73d4a3ad66ef6a2422b75b3aec397b29a15c00803b"
+        }
+      ]
+    },
+    "authored-tests.mdx": {
+      "reviewed": "2026-12-21",
+      "strategy": "Creator guide covering semantic Authored Test steps, ui-click, zero-duration settle, typed expectations, diagnostic rules, Layout State Slot rules, and CLI execution.",
+      "sources": [
+        {
+          "source": "noveltea",
+          "areas": [
+            "editor/src/shared/project-schema/authoring-tests.ts",
+            "tools/editor_tool/native_cli_help.txt"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "editor/src/shared/project-schema/authoring-tests.ts",
+          "sha256": "e463d92acebc2533f8b70a159ffd5946198093d5a3716c66181953f7968bcaf4"
+        },
+        {
+          "input": "tools/editor_tool/native_cli_help.txt",
+          "sha256": "4c5a12bc38ec9a7745470f25653de09313054e9eb6b82fda3fe6f41077263e41"
+        }
+      ]
+    }
+  }
+}

@@ -182,6 +182,10 @@ jobs:
         if: ${{ inputs.deploy && env.CLOUDFLARE_API_TOKEN != '' }}
         run: pnpm -C site run test:browser
 
+      - name: Check development documentation drift (advisory)
+        continue-on-error: true
+        run: node scripts/contracts/check-docs-drift.mjs --target site
+
       - name: Build exact release documentation
         if: ${{ steps.release-docs.outputs.release_tag != '' }}
         env:
@@ -196,6 +200,7 @@ jobs:
           .site-release-source/site/dist
           site/dist
           "${{ steps.release-docs.outputs.release_tag }}"
+          .site-release-source
 
       - name: Test deployable static site contract
         run: pnpm -C site run test

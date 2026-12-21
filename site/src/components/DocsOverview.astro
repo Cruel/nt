@@ -7,7 +7,7 @@ const docsRoot = isLatest ? '/docs' : '/docs/dev';
 {isLatest ? (
   <p>
     These docs describe the latest public NovelTea release{releaseVersion ? ` (${releaseVersion})` : ''}.
-    They are rendered from that release's exact source revision so hand-authored guidance and generated
+    They are rendered from that release's exact source revision so creator guides and generated
     reference stay aligned with the released tooling.
   </p>
 ) : (
@@ -18,35 +18,26 @@ const docsRoot = isLatest ? '/docs' : '/docs/dev';
 )}
 
 <p>
-  NovelTea is a narrative-game engine and editor built around portable project data, a native runtime,
-  Lua scripting, and export targets including desktop and Web.
+  NovelTea is a narrative-game engine and editor built around portable YAML/Lua/RML project files,
+  a native runtime, and export targets including desktop and Web.
 </p>
 
-<h2>What belongs here</h2>
+<h2>Start building</h2>
 
-<p>
-  The public documentation focuses on authors using NovelTea rather than the engine's internal
-  implementation. The Authoring model section provides the stable shared concepts; the generated
-  Project schema reference provides exact current structure. Audience-specific tutorials and workflow
-  guidance can build on those two layers without duplicating them.
-</p>
+<ul>
+  <li><a href={`${docsRoot}/guides/overview/`}>Creator guides</a> — practical walkthroughs covering the authoring model, project structure, Rooms and Interactables, 2D/3D Stages, Stage Controllers, Verbs and Interactions, story/VN flow, audio and video, UI/localization, and Authored Tests.</li>
+  <li><a href={`${docsRoot}/reference/`}>Reference</a> — split per-topic generated documentation for workspace files, all 19 record families (with checked sparse YAML examples inline), Materials, Stage Node attachments, RmlUi data model and callbacks, Runtime Lua API, Stage Controller API, and CLI commands.</li>
+  <li><a href="/examples/">Examples</a> — interactive playable demos in the browser.</li>
+  <li><a href="/download/">Downloads</a> — current public-build availability and desktop editor/CLI downloads.</li>
+</ul>
 
 <h2>Channel status</h2>
 
 <p>
   {isLatest
-    ? 'This is the Latest channel. Use Dev when you intentionally want documentation for current master development.'
+    ? 'This is the Latest channel. Switch to Dev when you intentionally want documentation for current master development.'
     : 'This is the Dev channel and tracks current master development rather than a compatibility promise.'}
 </p>
-
-<h2>Next places to visit</h2>
-
-<ul>
-  <li><a href={`${docsRoot}/concepts/overview/`}>Authoring model</a> — canonical concepts shared with the Agent Kit, covering identity, ownership, state, world objects, interactions, story flow, presentation, localization, and Tests.</li>
-  <li><a href={`${docsRoot}/reference/`}>Project schema reference</a> — generated human-readable Project Workspace and record reference with raw schemas available for exact constraints.</li>
-  <li><a href="/examples/">Examples</a> — the latest public release, or the development channel before the first release.</li>
-  <li><a href="/download/">Downloads</a> — current public-build availability and editor/CLI downloads.</li>
-</ul>
 
 <style>
   .docs-development-notice {

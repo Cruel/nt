@@ -224,7 +224,7 @@ const TARGET_CONFIGS = {
   site: {
     provenanceFile: 'site/docs-provenance.json',
     docsDir: 'site/src/content/docs/docs/dev/guides',
-    requireExactInventory: true,
+    requireExactInventory: false,
   },
 };
 
@@ -272,25 +272,25 @@ export function checkProvenanceTarget(rootDir, targetName) {
   const sources = provenance.sources && typeof provenance.sources === 'object' ? provenance.sources : null;
   const docPaths = Object.keys(provenance.documents).sort(CODE_POINT_COMPARE);
 
-  if (config.requireExactInventory) {
-    const docsAbs = path.join(rootDir, ...config.docsDir.split('/'));
-    try {
-      const actualDocs = listDocFiles(docsAbs);
-      const actualSet = new Set(actualDocs);
-      const provSet = new Set(docPaths);
+  const docsAbs = path.join(rootDir, ...config.docsDir.split('/'));
+  try {
+    const actualDocs = listDocFiles(docsAbs);
+    const actualSet = new Set(actualDocs);
+    const provSet = new Set(docPaths);
+    if (config.requireExactInventory) {
       for (const rel of actualDocs) {
         if (!provSet.has(rel)) {
           errors.push(`Missing provenance entry for '${config.docsDir}/${rel}'.`);
         }
       }
-      for (const rel of docPaths) {
-        if (!actualSet.has(rel)) {
-          errors.push(`Orphan provenance entry '${rel}' has no matching file under '${config.docsDir}/'.`);
-        }
-      }
-    } catch (error) {
-      errors.push(error.message);
     }
+    for (const rel of docPaths) {
+      if (!actualSet.has(rel)) {
+        errors.push(`Orphan provenance entry '${rel}' has no matching file under '${config.docsDir}/'.`);
+      }
+    }
+  } catch (error) {
+    errors.push(error.message);
   }
 
   for (const docPath of docPaths) {

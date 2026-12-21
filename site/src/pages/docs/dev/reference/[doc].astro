@@ -1,0 +1,42 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import type { GetStaticPaths } from 'astro';
+import type { NovelTeaSchemaReferenceDocument } from '../../../../../../editor/src/shared/project-schema/schema-reference';
+import DocsReferenceIntro from '../../../../components/DocsReferenceIntro.astro';
+import SchemaDocumentReference from '../../../../components/reference/SchemaDocumentReference.astro';
+import { getReferenceData, slugifyHeading } from '../../../../lib/reference';
+
+export const getStaticPaths: GetStaticPaths = () => {
+  const { workspaceDocuments } = getReferenceData();
+  return workspaceDocuments.map((document) => ({
+    params: { doc: document.id },
+    props: { document },
+  }));
+};
+
+const { document } = Astro.props as { document: NovelTeaSchemaReferenceDocument };
+const headings = [
+  ...(document.yamlExamples.length > 0
+    ? [
+        { depth: 2, slug: 'yaml-examples', text: 'Checked YAML examples' },
+        ...document.yamlExamples.map((example: { title: string }) => ({
+          depth: 3,
+          slug: slugifyHeading(example.title),
+          text: example.title,
+        })),
+      ]
+    : []),
+  { depth: 2, slug: 'shape-and-constraints', text: 'Shape and constraints' },
+];
+---
+
+<StarlightPage
+  frontmatter={{
+    title: document.title,
+    description: `Generated reference for ${document.rawSchemaPath.replace(/\.schema\.json$/, '.yaml')}.`,
+  }}
+  headings={headings}
+>
+  <DocsReferenceIntro />
+  <SchemaDocumentReference document={document} />
+</StarlightPage>

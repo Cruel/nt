@@ -1,0 +1,21 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import DocsReferenceIntro from '../../../../components/DocsReferenceIntro.astro';
+import MaterialsReference from '../../../../components/reference/MaterialsReference.astro';
+
+const headings = [
+  { depth: 2, slug: 'roles', text: 'Shader roles and reserved renderer inputs' },
+  { depth: 2, slug: 'presets', text: 'Built-in presets' },
+];
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Material contracts',
+    description: 'Generated Material shader roles, reserved renderer inputs, presets, and sampler policies.',
+  }}
+  headings={headings}
+>
+  <DocsReferenceIntro />
+  <MaterialsReference />
+</StarlightPage>

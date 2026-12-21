@@ -624,6 +624,15 @@ export function createNovelTeaSchemaReferenceDocuments(): readonly NovelTeaSchem
   return schemaReferenceDocumentsCache;
 }
 
+export function createNovelTeaSharedReference() {
+  const definitions = sharedReferenceDefinitions();
+  return {
+    definitions,
+    definitionNames: new Set(Object.keys(definitions)),
+    documentationEntries: sharedReferenceDocumentationEntries(),
+  };
+}
+
 export function createNovelTeaWebsiteSchemaReference(): NovelTeaWebsiteSchemaReference {
   return {
     schema: 'noveltea.website.schema-reference',

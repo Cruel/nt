@@ -1,0 +1,50 @@
+---
+title: Audio, speech reactivity, and video
+description: Author looping music, smooth Voice Ducking, Audio Filters, speaker-attributed Speech Signals, silent video visuals, and synchronized cinematics.
+sidebar:
+  order: 8
+---
+
+import DocExampleExcerpt from '../../../../../components/DocExampleExcerpt.astro';
+
+NovelTea manages audio and video with explicit separation between **durable desired playback** (persisted in saves and Rollback) and **Disposable runtime transport** (smooth ramps, delay lines, seek cursors, and live RMS meters).
+
+## Audio playback, looping, and ducking
+
+- **Audio Purpose buses:** Route cues to `music`, `ambience`, `voice`, `sound-effect`, or isolated `ui-sound` buses.
+- **Continuous intro-to-loop markers (`audioLoop`):** Declare millisecond `{ startMs, endMs }` loop points directly on an audio Asset so an intro flows seamlessly into a repeating loop without click artifacts. Localized Asset variants inherit the loop metadata safely with clamping.
+- **Smooth Voice Ducking:** Active voice cues smoothly duck `music` and `ambience` orthogonally to user volume sliders using configurable `attackMs`, `releaseMs`, and `holdMs` (with per-cue `duck: false` opt-out for barks or non-dialogue audio).
+- **Audio Filters (`HPF → LPF → Reverb`):** Apply owner-scoped filters to a bus or exact desired audio instance from Scenes, Dialogues, or Lua (`noveltea.audio.set_filter`, `clear_filter`, `filter_state`). Live order changes crossfade smoothly.
+- **Seeking:** `noveltea.audio.seek` updates the Disposable playback cursor without mutating durable desired audio records.
+
+## Speaker-attributed Speech Signals
+
+Every speaking Character and `speech-reactive` visual driver can subscribe to the unified **Speech Signal** (`auto | voice | text | always`). It combines pre-volume, pre-filter voice RMS with live ActiveText delivery cadence:
+
+- Set `speechSync: false` on non-speech vocal cues (such as grunts or laughs) so they do not drive lip-sync.
+- Use `auto` to prioritize active voice audio while falling back cleanly to text delivery cadence for unvoiced lines.
+
+## Worked example: attributed speech and filtered looping music
+
+This checked example from `tests/doc-examples/audio-voice-speech/` defines a speaker Character, declares a voice Asset, and orchestrates playback and audio filtering inside a Scene:
+
+<DocExampleExcerpt project="audio-voice-speech" file="records/characters/hero.yaml" title="Speaker Character record" />
+
+<DocExampleExcerpt project="audio-voice-speech" file="records/assets/voice.yaml" title="Voice Asset record" />
+
+<DocExampleExcerpt project="audio-voice-speech" file="records/scenes/start.yaml" title="Scene combining voice playback, speech attribution, and audio filtering" />
+
+## Silent video vs. synchronized cinematics
+
+NovelTea distinguishes two video workflows:
+
+- **Silent looping/decorative video:** Use video Assets inside Stage Nodes or Animations for moving backgrounds, monitors, or ambient loops.
+- **Synchronized Cinematic Playback:** Use the shipped cinematic playback Lua API (`noveltea.presentation.play_video`, `play_video_and_wait`, `set_video_volume`, `set_video_muted`, and `stage_playback` handles) for audio-synced cutscenes with playback control.
+
+Check exact signatures, return conventions, and capability-profile permissions in the generated [Runtime Lua API reference](../../reference/lua-api/#audio) and [presentation namespace](../../reference/lua-api/#presentation).
+
+## See also
+
+- [Runtime Lua API reference](../../reference/lua-api/)
+- [Assets reference](../../reference/records/assets/)
+- [Scenes reference](../../reference/records/scenes/)
