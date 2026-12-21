@@ -2,6 +2,7 @@ import materialRegistry from '../../../../engine/contracts/materials.json';
 import rmluiDataModelRegistry from '../../../../engine/contracts/rmlui-data-model.json';
 import stageAttachmentRegistry from '../../../../engine/contracts/stage-node-attachments.json';
 import nativeCliHelp from '../../../../tools/editor_tool/native_cli_help.txt?raw';
+import { luaApiContract, renderLuaApiMarkdown } from './lua-api-reference';
 
 const cliHelp = nativeCliHelp.replaceAll('\r\n', '\n').trimEnd();
 
@@ -54,6 +55,10 @@ export const contractReference = {
     title: 'RmlUi noveltea data model',
     ...rmluiDataModelRegistry,
   },
+  'lua-api': {
+    title: 'Runtime Lua API',
+    ...luaApiContract,
+  },
   cli: {
     title: 'NovelTea CLI',
     help: cliHelp,
@@ -72,6 +77,7 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
     materials,
     'stage-attachments': stage,
     'rmlui-data-model': rmlui,
+    'lua-api': luaApi,
     cli,
   } = contractReference;
   const code = (value: string) => '`' + value + '`';
@@ -230,6 +236,7 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
       ),
       '',
     ].join('\n'),
+    'lua-api.md': renderLuaApiMarkdown(luaApi),
     'cli.md': [
       `# ${cli.title}`,
       '',

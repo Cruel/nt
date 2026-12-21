@@ -2,6 +2,7 @@
 
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/flow_executor.hpp"
+#include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/script/script_runtime.hpp"
@@ -13,8 +14,11 @@
 #include <noveltea/core/json_access.hpp>
 #include <sol/sol.hpp>
 
+#include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -2152,4 +2156,488 @@ TEST_CASE("ScriptRuntime shutdown is idempotent and supports reinitialization")
     CHECK_FALSE(fixture.runtime.is_initialized());
     REQUIRE(fixture.runtime.initialize({&fixture.sources}));
     CHECK(fixture.runtime.is_initialized());
+}
+
+namespace {
+
+jsoncons::json load_lua_api_contract()
+{
+    const auto path = std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/contracts/lua-api.json";
+    std::ifstream input(path);
+    REQUIRE(input.good());
+    auto parsed = core::json_access::parse(input);
+    REQUIRE(parsed);
+    return std::move(parsed).value();
+}
+
+std::string capability_group_name(runtime::RuntimeCapabilityGroup group)
+{
+    using G = runtime::RuntimeCapabilityGroup;
+    switch (group) {
+    case G::Definitions:
+        return "Definitions";
+    case G::Properties:
+        return "Properties";
+    case G::Flow:
+        return "Flow";
+    case G::Room:
+        return "Room";
+    case G::Character:
+        return "Character";
+    case G::Interactable:
+        return "Interactable";
+    case G::Presentation:
+        return "Presentation";
+    case G::Audio:
+        return "Audio";
+    case G::Map:
+        return "Map";
+    case G::Save:
+        return "Save";
+    case G::Game:
+        return "Game";
+    case G::Random:
+        return "Random";
+    case G::TextLog:
+        return "TextLog";
+    case G::Tooling:
+        return "Tooling";
+    case G::Cursor:
+        return "Cursor";
+    case G::Profile:
+        return "Profile";
+    case G::Count:
+        break;
+    }
+    return "Unknown";
+}
+
+std::set<std::string> group_names_from_mask(std::uint64_t mask)
+{
+    std::set<std::string> names;
+    for (std::uint8_t i = 0; i < static_cast<std::uint8_t>(runtime::RuntimeCapabilityGroup::Count);
+         ++i) {
+        const auto group = static_cast<runtime::RuntimeCapabilityGroup>(i);
+        if ((mask & runtime::capability_bit(group)) != 0)
+            names.insert(capability_group_name(group));
+    }
+    return names;
+}
+
+std::set<std::string> collect_runtime_vm_symbols(lua_State* state)
+{
+    sol::state_view lua(state);
+    std::set<std::string> symbols;
+    std::function<void(const std::string&, const sol::table&)> walk = [&](const std::string& prefix,
+                                                                          const sol::table& table) {
+        for (const auto& [key, value] : table) {
+            if (key.get_type() != sol::type::string)
+                continue;
+            const auto name = prefix + "." + key.as<std::string>();
+            if (value.get_type() == sol::type::table) {
+                walk(name, value.as<sol::table>());
+            } else {
+                symbols.insert(name);
+            }
+        }
+    };
+
+    for (const char* top : {"noveltea", "Game", "audio", "Text", "Data", "Debug", "os", "hooks"}) {
+        const sol::object obj = lua[top];
+        if (obj.valid() && obj.get_type() == sol::type::table)
+            walk(top, obj.as<sol::table>());
+    }
+    for (const char* global : {"print", "__noveltea_traceback"}) {
+        const sol::object obj = lua[global];
+        if (obj.valid() && obj != sol::lua_nil)
+            symbols.insert(global);
+    }
+    const sol::object math_obj = lua["math"];
+    if (math_obj.valid() && math_obj.get_type() == sol::type::table) {
+        const sol::table math = math_obj.as<sol::table>();
+        for (const char* name : {"random", "randomseed"}) {
+            const sol::object fn = math[name];
+            if (fn.valid() && fn != sol::lua_nil)
+                symbols.insert(std::string("math.") + name);
+        }
+    }
+    return symbols;
+}
+
+struct ContractSymbolSets {
+    std::set<std::string> live_runtime;
+    std::set<std::string> internal_runtime;
+};
+
+ContractSymbolSets expected_runtime_symbols(const jsoncons::json& contract)
+{
+    ContractSymbolSets out;
+    for (const auto& ns_entry : contract.at("namespaces").object_range()) {
+        for (const auto& sym : ns_entry.value().at("symbols").array_range()) {
+            const auto vm = sym.at("vm").as<std::string>();
+            const auto binding = sym.at("binding").as<std::string>();
+            if (binding != "live")
+                continue;
+            if (vm != "runtime" && vm != "all")
+                continue;
+            out.live_runtime.insert(sym.at("name").as<std::string>());
+            if (sym.contains("aliases")) {
+                for (const auto& alias : sym.at("aliases").array_range())
+                    out.live_runtime.insert(alias.as<std::string>());
+            }
+        }
+    }
+    for (const auto& helper : contract.at("internalHelpers").array_range()) {
+        const auto vm = helper.at("vm").as<std::string>();
+        if (vm != "runtime" && vm != "all")
+            continue;
+        out.internal_runtime.insert(helper.at("name").as<std::string>());
+        if (helper.contains("aliases")) {
+            for (const auto& alias : helper.at("aliases").array_range())
+                out.internal_runtime.insert(alias.as<std::string>());
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Lua API contract matches RuntimeCapabilityProfile descriptors and symbol matrices",
+          "[script][contract]")
+{
+    const auto contract = load_lua_api_contract();
+    REQUIRE(contract.at("schema").as<std::string>() == "noveltea.contract.lua-api");
+
+    const std::vector<std::pair<std::string, runtime::RuntimeCapabilityProfile>> profiles = {
+        {"GameplayScript", runtime::RuntimeCapabilityProfile::GameplayScript},
+        {"OnGameReady", runtime::RuntimeCapabilityProfile::OnGameReady},
+        {"SynchronousExpression", runtime::RuntimeCapabilityProfile::SynchronousExpression},
+        {"RoomComposition", runtime::RuntimeCapabilityProfile::RoomComposition},
+        {"GameplayLayoutEvent", runtime::RuntimeCapabilityProfile::GameplayLayoutEvent},
+        {"ShellLayoutEvent", runtime::RuntimeCapabilityProfile::ShellLayoutEvent},
+        {"StaticLayoutInitialization",
+         runtime::RuntimeCapabilityProfile::StaticLayoutInitialization},
+        {"Tooling", runtime::RuntimeCapabilityProfile::Tooling},
+    };
+
+    const auto& contract_profiles = contract.at("profiles");
+    REQUIRE(contract_profiles.size() == profiles.size());
+
+    for (const auto& [name, profile] : profiles) {
+        INFO("profile=" << name);
+        REQUIRE(contract_profiles.contains(name));
+        const auto& entry = contract_profiles.at(name);
+        const auto descriptor = runtime::describe(profile);
+        CHECK(entry.at("mayYield").as<bool>() == descriptor.may_yield);
+        CHECK(entry.at("admitsRoomCompositionDraft").as<bool>() ==
+              descriptor.admits_room_composition_draft);
+
+        std::set<std::string> contract_queries;
+        for (const auto& g : entry.at("queryGroups").array_range())
+            contract_queries.insert(g.as<std::string>());
+        CHECK(contract_queries == group_names_from_mask(descriptor.query_groups));
+
+        std::set<std::string> contract_commands;
+        for (const auto& g : entry.at("commandGroups").array_range())
+            contract_commands.insert(g.as<std::string>());
+        CHECK(contract_commands == group_names_from_mask(descriptor.command_groups));
+    }
+
+    // Verify every symbol's declared profile matrix matches its access/group/yield rule.
+    for (const auto& ns_entry : contract.at("namespaces").object_range()) {
+        for (const auto& sym : ns_entry.value().at("symbols").array_range()) {
+            const auto sym_name = sym.at("name").as<std::string>();
+            const auto access = sym.at("access").as<std::string>();
+            const bool yields = sym.at("yields").as<bool>();
+            std::set<std::string> actual;
+            for (const auto& p : sym.at("profiles").array_range())
+                actual.insert(p.as<std::string>());
+
+            if (access == "query" || access == "command") {
+                const auto group = sym.at("capabilityGroup").as<std::string>();
+                std::set<std::string> expected;
+                for (const auto& [name, profile] : profiles) {
+                    const auto& p_entry = contract_profiles.at(name);
+                    if (yields && !p_entry.at("mayYield").as<bool>())
+                        continue;
+                    const auto& groups =
+                        access == "query" ? p_entry.at("queryGroups") : p_entry.at("commandGroups");
+                    bool allowed = false;
+                    for (const auto& g : groups.array_range())
+                        if (g.as<std::string>() == group)
+                            allowed = true;
+                    if (access == "command" && group == "Profile" &&
+                        p_entry.contains("profileCommandLease") &&
+                        p_entry.at("profileCommandLease").as<bool>())
+                        allowed = true;
+                    if (allowed)
+                        expected.insert(name);
+                }
+                if (sym_name == "noveltea.rollback.block")
+                    expected = {"GameplayScript"};
+                INFO("symbol=" << sym_name);
+                CHECK(actual == expected);
+            } else if (access == "draft") {
+                INFO("symbol=" << sym_name);
+                CHECK(actual == std::set<std::string>{"RoomComposition"});
+            }
+        }
+    }
+}
+
+TEST_CASE("Live ScriptRuntime VM visibility matches engine/contracts/lua-api.json across all "
+          "non-controller profiles",
+          "[script][contract]")
+{
+    const auto contract = load_lua_api_contract();
+    const auto expected = expected_runtime_symbols(contract);
+    std::set<std::string> expected_all = expected.live_runtime;
+    expected_all.insert(expected.internal_runtime.begin(), expected.internal_runtime.end());
+
+    const auto project = load_script_project();
+    auto state = core::SessionState::create(project).value();
+    runtime::RuntimeWorld world(project, state);
+    runtime::RuntimeCommandGateway gateway(project, state, world,
+                                           *runtime::CapabilityGeneration::from_number(1));
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    core::RoomPresentationDraft draft;
+    runtime::RoomCompositionDraftAccess draft_access(draft);
+
+    const std::vector<std::pair<std::string, runtime::RuntimeCapabilitySet>> profile_sets = {
+        {"GameplayScript", issuer.issue(runtime::RuntimeCapabilityProfile::GameplayScript).value()},
+        {"OnGameReady", issuer.issue(runtime::RuntimeCapabilityProfile::OnGameReady).value()},
+        {"SynchronousExpression",
+         issuer.issue(runtime::RuntimeCapabilityProfile::SynchronousExpression).value()},
+        {"RoomComposition", issuer.issue_room_composition(draft_access)},
+        {"GameplayLayoutEvent",
+         issuer.issue(runtime::RuntimeCapabilityProfile::GameplayLayoutEvent).value()},
+        {"ShellLayoutEvent",
+         issuer.issue(runtime::RuntimeCapabilityProfile::ShellLayoutEvent).value()},
+        {"StaticLayoutInitialization",
+         issuer.issue(runtime::RuntimeCapabilityProfile::StaticLayoutInitialization).value()},
+        {"Tooling", issuer.issue(runtime::RuntimeCapabilityProfile::Tooling).value()},
+    };
+
+    for (const auto& [name, caps] : profile_sets) {
+        INFO("profile=" << name);
+        RuntimeFixture fixture;
+        REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+        fixture.runtime.replace_runtime_capabilities(caps);
+        const auto live =
+            collect_runtime_vm_symbols(script::detail::ScriptRuntimeAccess::state(fixture.runtime));
+        std::vector<std::string> undocumented;
+        std::vector<std::string> stale;
+        for (const auto& s : live)
+            if (!expected_all.contains(s))
+                undocumented.push_back(s);
+        for (const auto& s : expected_all)
+            if (!live.contains(s))
+                stale.push_back(s);
+        CHECK(undocumented.empty());
+        CHECK(stale.empty());
+    }
+
+    // Confirm GameplayIdentityReference exposes the contracted fields and methods.
+    RuntimeFixture id_fixture;
+    REQUIRE(id_fixture.runtime.initialize({&id_fixture.sources}));
+    id_fixture.runtime.replace_runtime_capabilities(
+        issuer.issue(runtime::RuntimeCapabilityProfile::GameplayScript).value());
+    REQUIRE(id_fixture.runtime.execute(R"(
+        local ref, err = noveltea.project.feature('room', 'foyer', 'door')
+        assert(ref ~= nil and err == nil, err)
+        assert(type(ref.kind) == 'string' and type(ref.id) == 'string')
+        assert(type(ref.prop) == 'function')
+        assert(type(ref.set_prop) == 'function')
+        assert(type(ref.unset_prop) == 'function')
+        assert(type(ref.location) == 'function')
+        assert(type(ref.set_location) == 'function')
+    )"));
+
+    // Confirm StaticLayoutInitialization removes os, hooks, and coroutine from the live VM.
+    RuntimeFixture static_fixture;
+    REQUIRE(static_fixture.runtime.initialize({&static_fixture.sources}));
+    REQUIRE(static_fixture.runtime.begin_static_initialization());
+    static_fixture.runtime.replace_runtime_capabilities(
+        issuer.issue(runtime::RuntimeCapabilityProfile::StaticLayoutInitialization).value());
+    REQUIRE(static_fixture.runtime.execute(R"(
+        assert(coroutine == nil)
+        assert(os == nil)
+        assert(hooks == nil)
+        assert(type(noveltea.project.room) == 'function')
+    )"));
+}
+
+TEST_CASE("Live ScriptRuntime execution authority enforces profile permissions, yield rules, and "
+          "return conventions",
+          "[script][contract]")
+{
+    const auto project = load_script_project();
+    auto state = core::SessionState::create(project).value();
+    runtime::RuntimeWorld world(project, state);
+    runtime::RuntimeCommandGateway gateway(project, state, world,
+                                           *runtime::CapabilityGeneration::from_number(1));
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    core::RoomPresentationDraft draft;
+    runtime::RoomCompositionDraftAccess draft_access(draft);
+
+    const auto run_with = [&](const runtime::RuntimeCapabilitySet& caps, const char* script) {
+        RuntimeFixture fixture;
+        REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+        fixture.runtime.replace_runtime_capabilities(caps);
+        auto result = fixture.runtime.execute(script, "authority_test");
+        INFO((result ? "" : result.error().message));
+        CHECK(result.has_value());
+    };
+
+    // OnGameReady is strictly read-only across every command group, including video & rollback.
+    run_with(issuer.issue(runtime::RuntimeCapabilityProfile::OnGameReady).value(), R"(
+        local ok, err, outcome
+        ok, err = Game.set_prop('flag', true)
+        assert(ok == false and type(err) == 'string')
+        ok, err = audio.play('snd', 'sound-effect')
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.rollback.block()
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.presentation.set_video_volume(0.5)
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.presentation.set_video_muted(true)
+        assert(ok == false and type(err) == 'string')
+        ok, err, outcome = noveltea.presentation.play_video('intro', { wait = false })
+        assert(ok == false and type(err) == 'string' and outcome == 'failed')
+        ok, err = noveltea.room_presentation.set_character_visible('hero', true)
+        assert(ok == false and type(err) == 'string')
+        local id
+        id, err = noveltea.instances.create('room', 'compiled', 'foyer')
+        assert(id == nil and type(err) == 'string')
+        local paused, perr = Game.paused()
+        assert(type(paused) == 'boolean' and perr == nil)
+    )");
+
+    // SynchronousExpression rejects mutations even though tables are visible.
+    run_with(issuer.issue(runtime::RuntimeCapabilityProfile::SynchronousExpression).value(), R"(
+        local ok, err
+        ok, err = Game.set_prop('flag', true)
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.random.seed(1)
+        assert(ok == false and type(err) == 'string')
+        ok, err = audio.play('snd', 'sound-effect')
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.layouts.set('hud', 'alt')
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.stages.mount('main', 'stage-a')
+        assert(ok == false and type(err) == 'string')
+        local v, present, gerr = Game.prop('nonexistent')
+        assert(v == nil and present == false and gerr == nil)
+    )");
+
+    // ShellLayoutEvent allows Game/Save/Profile queries and Game/Save/Cursor commands only.
+    run_with(issuer.issue(runtime::RuntimeCapabilityProfile::ShellLayoutEvent).value(), R"(
+        local ok, err
+        ok, err = Game.set_prop('flag', true)
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.flow.end_flow()
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.layouts.set('hud', 'alt')
+        assert(ok == false and type(err) == 'string')
+        ok, err = audio.play('snd', 'sound-effect')
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.stages.mount('main', 'stage-a')
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.rollback.block()
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.presentation.set_video_volume(0.5)
+        assert(ok == false and type(err) == 'string')
+        local paused, perr = Game.paused()
+        assert(type(paused) == 'boolean' and perr == nil)
+    )");
+
+    // GameplayLayoutEvent rejects Profile writes without a LayoutProfileWriteScope lease and
+    // rejects rollback.block because it is restricted strictly to GameplayScript.
+    run_with(issuer.issue(runtime::RuntimeCapabilityProfile::GameplayLayoutEvent).value(), R"(
+        local ok, err = noveltea.profile.unlock('ending-a')
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.profile.clear('score')
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.rollback.block()
+        assert(ok == false and type(err) == 'string')
+    )");
+    run_with(issuer.issue_layout_profile_event(nullptr), R"(
+        local ok, err = noveltea.profile.unlock('ending-a')
+        assert(ok == false and type(err) == 'string')
+    )");
+    run_with(issuer.issue(runtime::RuntimeCapabilityProfile::Tooling).value(), R"(
+        local ok, err = noveltea.rollback.block()
+        assert(ok == false and type(err) == 'string')
+    )");
+
+    // RoomComposition rejects gameplay commands while granting draft mutations.
+    run_with(issuer.issue_room_composition(draft_access), R"(
+        local ok, err = Game.set_prop('flag', true)
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.flow.end_flow()
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.room_presentation.set_character_visible('hero', true)
+        assert(ok == false and err:find('draft', 1, true) ~= nil, err)
+        ok, err = noveltea.stage_presentation.set_node_visible('default', 'door', false)
+        assert(ok == false and err:find('Stage', 1, true) ~= nil, err)
+    )");
+
+    // Return-convention and video argument validation under GameplayScript.
+    run_with(issuer.issue(runtime::RuntimeCapabilityProfile::GameplayScript).value(), R"(
+        local ok, err, outcome
+        local v, present, perr = noveltea.properties.get('room', 'nonexistent', 'p')
+        assert(v == nil and present == false and type(perr) == 'string', tostring(perr))
+        ok, err = noveltea.presentation.set_video_volume(1.5)
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.presentation.set_video_volume(-0.1)
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.presentation.set_video_volume(0/0)
+        assert(ok == false and type(err) == 'string')
+        ok, err = noveltea.presentation.set_video_muted(true, 'invalid id!')
+        assert(ok == false and type(err) == 'string')
+        ok, err, outcome = noveltea.presentation.play_video_and_wait('invalid id!')
+        assert(ok == false and type(err) == 'string' and outcome == 'failed')
+        local handle, herr = noveltea.presentation.stage_playback('invalid slot!', {})
+        assert(handle == nil and type(herr) == 'string')
+    )");
+    CHECK(gateway.command_queue().empty());
+
+    // Valid GameplayScript calls pass capability authority (cinematic controls require a live
+    // session service; rollback.block records a rollback barrier impact).
+    run_with(issuer.issue(runtime::RuntimeCapabilityProfile::GameplayScript).value(), R"(
+        local ok, err = noveltea.presentation.set_video_volume(0.5)
+        assert(ok == false and err:find('session service', 1, true) ~= nil, tostring(err))
+        ok, err = noveltea.presentation.set_video_muted(true)
+        assert(ok == false and err:find('session service', 1, true) ~= nil, tostring(err))
+        ok, err = noveltea.rollback.block()
+        assert(ok == true and err == nil, tostring(err))
+        ok, err = noveltea.text_log.clear()
+        assert(ok == true and err == nil, tostring(err))
+    )");
+    CHECK(gateway.take_mutation_impacts().contains(runtime::MutationImpact::RollbackBarrier));
+
+    // Yield-disallowed profiles cannot start yielding script invocations.
+    core::FlowExecutor flow(project, state);
+    auto allocated = flow.block_top(core::FlowBlockerKind::Script);
+    REQUIRE(allocated);
+    const auto* script_blocker = std::get_if<core::ScriptFlowBlocker>(allocated.value_if());
+    REQUIRE(script_blocker != nullptr);
+    for (const auto profile : {runtime::RuntimeCapabilityProfile::OnGameReady,
+                               runtime::RuntimeCapabilityProfile::SynchronousExpression,
+                               runtime::RuntimeCapabilityProfile::GameplayLayoutEvent,
+                               runtime::RuntimeCapabilityProfile::ShellLayoutEvent}) {
+        RuntimeFixture fixture;
+        REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+        runtime::ScriptInvocationRequest request{
+            .source = "return true",
+            .chunk_name = "yield_gate_test",
+            .owner = script_blocker->owner,
+            .invocation = script_blocker->handle,
+            .source_context = gateway.current_source_context(),
+            .result_kind = runtime::ScriptInvocationResultKind::None,
+        };
+        auto started = fixture.runtime.invoke(request, issuer.issue(profile).value());
+        CHECK_FALSE(started.has_value());
+    }
+    (void)flow.cancel_blocker(script_blocker->owner, script_blocker->handle);
 }

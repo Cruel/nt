@@ -82,6 +82,10 @@ describe('compact schema reference', () => {
     expect(files['rmlui-data-model.md']).toContain('shell_set_subtitle_scale');
     expect(files['rmlui-data-model.md']).toContain('gameplay.dialogue.previous_line.body_rml');
     expect(files['rmlui-data-model.md']).toContain('`<nt-active-text>`');
+    expect(Object.keys(website.contracts['lua-api'].profiles)).toHaveLength(8);
+    expect(files['lua-api.md']).toContain('noveltea.presentation.play_video');
+    expect(files['lua-api.md']).toContain('### Audio Playback, Desired Loops & Filters');
+    expect(files['lua-api.md']).toContain('`audio._play`');
     expect(
       website.contracts.cli.sections.find(({ heading }) => heading === 'Commands')?.text,
     ).toContain('repair project');

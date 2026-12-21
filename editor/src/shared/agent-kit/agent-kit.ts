@@ -5,6 +5,7 @@ import {
   createNovelTeaRawSchemaFiles,
   createNovelTeaCompactReferenceFiles,
 } from '../project-schema/schema-reference';
+import { renderLuaApiStubs } from '../project-schema/lua-api-reference';
 export {
   createNovelTeaCompactReferenceFiles,
   createNovelTeaRawSchemaFiles,
@@ -273,6 +274,7 @@ export function createNovelTeaAgentKitPayload(
     files[`schemas/${relativePath}`] = text;
   for (const [relativePath, text] of Object.entries(createNovelTeaCompactReferenceFiles()))
     files[`reference/${relativePath}`] = text;
+  files['types/noveltea.lua'] = renderLuaApiStubs();
   for (const [relativePath, text] of Object.entries(systemLayoutSourceFiles))
     files[`system-layouts/${relativePath}`] = text;
   files['system-layouts/manifest.json'] = systemLayoutManifestText(systemLayoutSourceFiles);

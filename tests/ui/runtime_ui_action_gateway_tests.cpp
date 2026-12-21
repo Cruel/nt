@@ -1,17 +1,23 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <noveltea/core/json_access.hpp>
 #include <noveltea/runtime_ui_contracts.hpp>
 
 #include "ui/rmlui/runtime_ui_action_gateway.hpp"
+#include "ui/runtime_ui_lifecycle_fixture.hpp"
 
 #include <bit>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <optional>
+#include <set>
 #include <utility>
 #include <variant>
 
 #include <lua.hpp>
+#include <sol/sol.hpp>
 
 namespace {
 
@@ -738,4 +744,93 @@ TEST_CASE("RuntimeUiActionGateway rejects stale hidden and disabled typed gamepl
 
     binder.set_lua_state(nullptr);
     lua_close(state);
+}
+
+TEST_CASE("Frontend UI Lua bindings match engine/contracts/lua-api.json bi-directionally")
+{
+    const auto path = std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/contracts/lua-api.json";
+    std::ifstream input(path);
+    REQUIRE(input.good());
+    auto parsed = noveltea::core::json_access::parse(input);
+    REQUIRE(parsed);
+    const auto& contract = parsed.value();
+
+    std::set<std::string> expected_frontend;
+    std::set<std::string> expected_game_all;
+    for (const auto& ns_entry : contract.at("namespaces").object_range()) {
+        for (const auto& sym : ns_entry.value().at("symbols").array_range()) {
+            const auto name = sym.at("name").as<std::string>();
+            const auto vm = sym.at("vm").as<std::string>();
+            if (ns_entry.key() == "game")
+                expected_game_all.insert(name);
+            if (vm == "frontend")
+                expected_frontend.insert(name);
+        }
+    }
+
+    noveltea::test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    RecordingRuntimeUiInputSink sink;
+    fixture.runtime_ui().bind_input_sink(&sink);
+    struct SinkCleanup {
+        noveltea::RuntimeUI& ui;
+        ~SinkCleanup() { ui.bind_input_sink(nullptr); }
+    } cleanup{fixture.runtime_ui()};
+    lua_State* state = fixture.lua_state();
+    REQUIRE(state != nullptr);
+    sol::state_view lua(state);
+
+    std::set<std::string> live_frontend;
+    std::set<std::string> live_game;
+    const auto collect_table = [](const std::string& prefix, const sol::table& table,
+                                  std::set<std::string>& out) {
+        for (const auto& [key, value] : table) {
+            if (key.get_type() != sol::type::string)
+                continue;
+            const auto key_name = key.as<std::string>();
+            if (value.get_type() != sol::type::table)
+                out.insert(prefix + "." + key_name);
+        }
+    };
+    const sol::table game = lua["Game"];
+    REQUIRE(game["ui"].get_type() == sol::type::table);
+    REQUIRE(game["shell"].get_type() == sol::type::table);
+    REQUIRE(lua["Layout"].get_type() == sol::type::table);
+    collect_table("Game", game, live_game);
+    collect_table("Game.ui", game["ui"], live_frontend);
+    collect_table("Game.shell", game["shell"], live_frontend);
+    collect_table("Layout", lua["Layout"], live_frontend);
+    for (const char* name : {"start", "mount_context"}) {
+        if (game[name].valid() && game[name] != sol::lua_nil)
+            live_frontend.insert(std::string("Game.") + name);
+    }
+
+    std::vector<std::string> undocumented;
+    std::vector<std::string> stale;
+    for (const auto& s : live_frontend)
+        if (!expected_frontend.contains(s))
+            undocumented.push_back(s);
+    for (const auto& s : expected_frontend)
+        if (!live_frontend.contains(s))
+            stale.push_back(s);
+    for (const auto& s : live_game)
+        if (!expected_game_all.contains(s))
+            undocumented.push_back(s);
+    for (const auto& s : expected_game_all)
+        if (!live_game.contains(s))
+            stale.push_back(s);
+    INFO("undocumented count=" << undocumented.size() << " stale count=" << stale.size());
+    CHECK(undocumented.empty());
+    CHECK(stale.empty());
+
+    // Verify frontend return conventions and authority boundaries.
+    REQUIRE(luaL_dostring(state, R"(
+        assert(type(Game.shell.state()) == 'table')
+        assert(Game.mount_context() == nil)
+        assert(type(Game.start()) == 'boolean')
+        assert(type(Game.ui.continue()) == 'boolean')
+        assert(type(Game.shell.pause()) == 'boolean')
+        local ok = pcall(Layout.clamp_to_viewport, nil, 0, 0, -1)
+        assert(not ok)
+    )") == LUA_OK);
 }

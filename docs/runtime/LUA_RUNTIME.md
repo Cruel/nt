@@ -366,291 +366,43 @@ Authored scripts and Layout events access gameplay solely through Lua bindings o
 typed values, then return explicit success, failure, or yield outcomes. Missing, disallowed, and
 stale capability generations fail without dereferencing replaced runtime state.
 
-The gateway covers approved runtime behavior such as:
+The complete machine-checked inventory of public runtime, Layout, and Shell Lua namespaces,
+signatures, argument domains, return conventions, yield rules, capability-profile matrices, and
+internal-helper classifications lives in
+[`engine/contracts/lua-api.json`](../../engine/contracts/lua-api.json). Rendered authoring
+references and LuaLS stubs are generated into `.noveltea/agent/reference/lua-api.md` and
+`.noveltea/agent/types/noveltea.lua`; see
+[`editor/agent-kit/technical/LUA.md`](../../editor/agent-kit/technical/LUA.md) for sandbox, VM
+separation, lifecycle, and yielding behavior.
 
-- typed variable/property reads and writes;
-- Room, Character, and Interactable Gameplay Instance creation, cloning, structural editing,
-  provenance inspection, and destruction;
-- room, scene, dialogue, and interaction requests;
-- interactable location/inventory changes;
-- presentation, layout, transition, and audio requests;
-- typed view/query helpers and user communication;
-- script invocation/yield continuation through owned flow handles.
+Parity and execution-authority invariants across all eight non-controller
+`RuntimeCapabilityProfile` values are enforced by `noveltea_script_lua_tests`
+(`tests/script/script_runtime_tests.cpp`) and `noveltea_ui_tests`
+(`tests/ui/runtime_ui_action_gateway_tests.cpp`).
 
-The current capability surface includes:
+Key implementation boundaries:
 
-- `noveltea.instances.create`, `replace_configuration`, `clear_configuration`, `retarget_exit`,
-  `destroy`, and `provenance` for session-owned Gameplay Instances;
-- `noveltea.interactables.location`, `set_location`, `quantity`, `create_quantity`, `split`, `merge`,
-  `transfer`, `add_quantity`, and exact/definition-filtered aggregate transfer/consume/query helpers
-  for checked exact Interactable Instance state;
-- `noveltea.random.seed`, `noveltea.random.integer`, and `noveltea.random.number`; Lua's
-  `math.random` and `math.randomseed` are wrappers over the same saved session generator;
-- `noveltea.map.activate(map_id, connection_id)` for exact Exit-backed Map navigation;
-- `noveltea.layouts.get`, `set`, and `clear` for reserved gameplay Layout slots;
-- `noveltea.layouts.mount`, `unmount`, and `mounted` for stable custom gameplay Layout instances;
-- `noveltea.presentation.set_background`, `clear_background`, and `background`;
-- `noveltea.presentation.set_actor`, `clear_actor`, and `actor`;
-- `noveltea.presentation.set_prop`, `clear_prop`, and `prop`;
-- `noveltea.presentation.set_environment`, `clear_environment`, `stop_environments`, and
-  `environment` for scoped, reconstructible long-lived visual modes;
-- `noveltea.presentation.set_motion_selection(target, motion, policy, options)` and
-  `clear_motion_selection(target, options)` address `{kind='interactable', id=...}` or
-  `{kind='interactable-definition', id=...}` with normal Presentation owner options. Policy requires
-  `['repeat']='once'|'loop'`, positive finite `rate`, `clock='gameplay'|'unscaled-presentation'`, and
-  optional `initial_marker` and `loop_range={start='marker', ['end']='marker'}`. A range requires loop
-  repetition and a positive forward marker interval. These are reconstructible desired intent, not
-  pause/seek controls.
-  Character targets and static images are not admitted for mutable motion selection.
-- `noveltea.presentation.stage_playback(slot, address, options)` resolves a live direct video
-  or raster Animation occurrence. See [Stage playback controls](../engine/ANIMATION.md#stage-playback-controls)
-  for handle methods, frame availability and clip-relative time.
-- `noveltea.presentation.play_motion(interactable, motion, policy, options)` and
-  `play_motion_and_wait(...)` request one finite once-only named motion on a visible placed
-  Interactable occurrence. Policy uses the same once-only shape as motion selection
-  (`repeat='once'`, positive finite `rate`, gameplay/unscaled clock, optional `initial_marker`;
-  `loop_range` is rejected). Options accept `skippable` (default true), normal Presentation
-  owner fields for an optional `transition_motion` plus required `transition_policy` desired
-  target committed before finite realization, and the usual `owner`/`room` selection. The
-  `_and_wait` form suspends the yielding invocation until the exact operation completes; backend
-  failure cancels the invocation with a typed diagnostic.
-- `noveltea.presentation.play_video(asset, options)` and `play_video_and_wait(asset, options)` play
-  a synchronized fullscreen Fit cinematic Video Asset once, defaulting to blocking completion
-  (`wait=true`), initiating Scene Invocation ownership (`owner='scene'`), embedded audio
-  (`audio_source='embedded'`, or `'external'` with `audio_asset`), `volume=1.0`, `muted=false`,
-  and pausing prior Music and Ambience (`background_audio_mix='pause'|'duck'|'continue'`).
-  Returns `(ok, err, outcome)` with `outcome='completed'|'failed'|'started'`; playback failure
-  surfaces a warning diagnostic and resolves the Lua caller safely without faulting the session.
-  Runtime volume and mute updates use `noveltea.presentation.set_video_volume(volume, video?)` and
-  `noveltea.presentation.set_video_muted(muted, video?)`. See `docs/runtime/CINEMATIC_PLAYBACK.md`.
-- `noveltea.presentation.set_material_selection`, `clear_material_selection`, and
-  `material_selection` for temporary runtime Interactable Material-selection overrides. Selection
-  targets are `{kind='interactable-definition', id='...'}` or `{kind='interactable', id='...'}`;
-  Instance runtime selection outranks the authored Instance Material override, which outranks
-  Definition runtime selection. Clearing reveals the next lower selection without mutating authored
-  data or deleting Material-keyed parameter state;
-- `noveltea.presentation.set_material_parameter`, `bind_material_parameter`,
-  `clear_material_parameter`, and `material_parameter` for typed runtime Material parameter state.
-  The temporary target vocabulary accepts `{kind='material'}` for Material-wide state,
-  `{kind='interactable-definition', id='...'}` for Definition state, and
-  `{kind='interactable', id='...'}` for one concrete Interactable Instance, in addition to the
-  existing presentation-occurrence targets. These commands validate against the certified Material
-  interface, reject renderer-owned inputs, remain keyed by Material identity while dormant, and
-  persist through normal save/checkpoint state;
-- `noveltea.presentation.cursor.set`, `set_image`, `hide`, and `clear` for transient cursor intent;
-  ordinary gameplay Lua owns the Runtime Session request, while Layout Lua owns a request scoped to
-  the exact live Layout Mount occurrence. Visible Mount requests compose by presentation stacking,
-  automatically disappear on occurrence replacement/unmount, and temporarily outrank the gameplay
-  request without clearing it;
-- `Game.pause`, `Game.resume`, and `Game.paused` for semantic gameplay pause;
-- `Game.locale()` for the current runtime locale; locale selection is shell/player preference state rather than a gameplay mutation and is not restored from save data;
-- `audio.play`, `audio.play_and_wait`, `audio.stop`, and `audio.stop_and_wait` for transient
-  playback;
-- `audio.play_ui` for explicitly disposable UI-only sound;
-- `audio.set_loop`, `audio.set_music`, `audio.clear_loop`, `audio.clear_purpose`, and `audio.state` for
-  scoped reconstructible desired audio;
-- `noveltea.text_log.append` and `noveltea.text_log.clear`.
-- `noveltea.rollback.block()` clears earlier rollback and rollforward history at the
-  next admitted Gameplay Lua transaction. It is not admitted by read-only Hydration,
-  expression, Shell, or Stage Controller capability profiles.
-
-Mutation functions return `ok, error`. Query functions return `value, error`; a legitimate absent
-value is represented by `nil, nil`. Stable project IDs are used instead of file paths, resource
-aliases, indexes, or generic JSON records.
-
-`noveltea.instances.create(kind, source_kind, source_id, options)` accepts `room`, `character`, or
-`interactable`. Room and Character creation use `source_kind` values `archetype`, `compiled`, or
-`effective`: `compiled` selects an immutable same-kind Project definition, while `effective`
-snapshots the current structural configuration of a live Gameplay Instance. Interactable creation
-instead requires `source_kind='definition'`, where `source_id` is an Interactable definition ID;
-Archetype/compiled/effective sources are reserved for explicit structural replacement. Character
-and Interactable creation accepts `room`, `enabled`, and `visible` options; omitting `room` creates
-the identity Unplaced. Interactable creation additionally accepts `presentation_none=true` when a
-Room Location should intentionally have no resolved occurrence. Creation validates its source and
-initial connection before publishing the new identity and advances the deterministic session
-allocator only for an admitted allocation.
-
-`replace_configuration` applies a validated structural overlay without changing mutable Location or
-ordinary runtime state. `clear_configuration` validates the transition back to immutable birth
-configuration before removing the overlay. `retarget_exit` is the targeted Room-topology edit.
-`destroy` is non-cascading. Declared Rooms and Characters cannot be destroyed. Declared
-Interactable Instances may be destroyed just like runtime-created Interactables; their authored
-identity then remains a valid stale/tombstoned identity for references and save restoration rather
-than being recreated implicitly. Runtime-created identities remain live while Flow, topology,
-Location/Inventory, provenance, or other lifecycle-critical ownership references depend on them.
-Room presentation occurrences are not ownership and do not prevent Interactable destruction.
-`provenance` reports `declared`, `archetype`, `compiled-definition`, or `clone`, with source
-identity/Archetype metadata where applicable.
-
-`noveltea.project.room(id)`, `character(id)`, and `interactable(id)` now return typed gameplay identity references rather than copied definition summaries. `noveltea.project.feature(owner_kind, owner_id, feature_id)` returns the corresponding qualified Feature identity reference. A reference stores only its semantic kind and stable ID(s); methods such as `prop`, `set_prop`, `unset_prop`, `location`, and `set_location` resolve through the `runtime::RuntimeCapabilitySet` active at the moment of the call. Retaining a reference in Lua therefore retains identity only: it cannot retain an old command gateway, session object, or prior invocation authority.
-
-Scoped presentation owner options select `scene`, `session`, `current-room`, or a named `room`.
-Scene ownership resolves the nearest active Scene frame, including while that Scene is blocked in a
-child Dialogue. Reusing the same owner and stable instance ID deterministically replaces one desired
-record; exact clear/unmount calls remove that record.
-Matching query helpers return the authoritative desired record or `nil, nil` when it is absent.
-
-`noveltea.layouts.mount(instance, layout, options)` carries a typed Layout ID plus plane, local order,
-clock, input mode, gameplay-pause policy, visibility, Escape dismissal, and composition group. The
-closed decoder accepts only the declared policy vocabulary. Mount and unmount may additionally admit
-a non-awaiting fade through `transition='fade'`, positive `duration_ms`, and `skippable`; runtime
-allocates the canonical operation ID and routes the operation through the presentation coordinator.
-The API cannot expose an RmlUi document, renderer object, backend handle, or arbitrary
-completion-operation ID. Mounted intent is saved and reconstructed through the existing presentation
-snapshot path; transient fade progress is not.
-
-`noveltea.stages.mount(slot, stageId, options)` creates or replaces a standalone authored Stage
-at the selected owner and slot. The default owner is `current-room`; `session`, `scene`, and
-`room` (with a Room ID) are also supported. A Session-owned Stage remains mounted across Room
-changes. The optional policy fields are `order` (signed integer), `bounds` (normalized viewport
-rectangle with `x`, `y`, `width`, and `height`), `visible`, `admits_input`, and
-`during_modal_activity` (`hide` or `visible`, default `hide`). Equal-order mounts retain their
-original insertion order on replacement and after loading a Save.
-
-```lua
-local ok, err = noveltea.stages.mount('compass', 'compass-stage', {
-  owner = 'session',
-  order = 10,
-  bounds = {x = 0.75, y = 0, width = 0.25, height = 0.25},
-  admits_input = true,
-})
-assert(ok, err)
-```
-
-Mount and unmount queue gameplay commands; `noveltea.stages.mounted(slot, options)` reads the
-committed desired mount (or returns `nil, nil` when absent), and `noveltea.stages.unmount(slot,
-options)` removes it. The projection is admitted atomically with its resources. Session overlays
-sit above Room and Scene Stages but below Screen UI: an eligible overlay Region hit consumes
-the pointer, whereas a viewport miss continues to the Stages underneath. Declare literal Stage
-IDs directly as the second argument; computed Stage IDs must be listed as typed Stage record
-targets in the script record or gameplay Lua step's `additionalDependencies.targets`.
-
-`noveltea.stages.set_light(stageId, nodePath, patch)` queues a durable Light
-override for a unique active gameplay World3D Stage instance. `nodePath` is a
-slash-separated authored node path. Ambiguous or missing targets are rejected.
-The patch accepts `enabled`, `color` and `groundColor` (hex sRGB strings),
-`intensity`, `range`, `innerConeAngleDeg` and `outerConeAngleDeg`, subject to the
-Light kind and its bounds. Omitted fields retain earlier overrides; `{}` clears
-the override. Stage and Room resolve hooks may use `draft:set_light(nodePath,
-patch)` to change the derived Light instead (an optional first slot argument
-disambiguates Room drafts). Resolve changes are recomputed, not saved.
-
-The corresponding authored fields are `sessionStages` in `project.yaml` and `mount-stage` /
-`unmount-stage` Scene instructions. They use `slotId`, `stage`, `order`, `bounds`,
-`visible`, `admitsInput`, and `duringModalActivity`, with the ordinary Scene presentation
-owner vocabulary for instructions. A Save contains the required `presentation.desiredMountedStages`
-array, including when empty; the mount sequence is derived from the saved array, not persisted as
-an extra field.
-
-`noveltea.models.command(slot, address, options)` queues durable Model Clip playback or
-Model Node overrides for an already mounted Stage Node. `address.terminal` is an array of
-Stage Node IDs; `address.composition_instances` optionally supplies the nested Composition
-instance paths. Ownership defaults to `current-room` and uses the ordinary presentation owner
-options. Clip and Model Node selectors accept an admitted binding/name or a zero-based resolved
-index. The command returns the ordinary `ok, err` pair and is admitted with the Stage candidate.
-An inherited Scene or Dialogue invocation resolves to the actual mounted foreground Stage;
-invocation aliases do not create independent clip writers for the same physical Model occurrence.
-
-For external VRMA playback, supply `clip_asset` on play, pause, resume, seek or
-clip-specific stop. Declare dynamically referenced libraries in Lua
-`additionalDependencies` as asset record dependencies. The compiler resolves
-compatible library catalogs against the target rig; package inclusion alone
-does not make a library resident for a mounted occurrence.
-
-```lua
-local target = { terminal = {'door-model'} }
-assert(noveltea.models.command('world', target, {
-  action = 'play', clip = 'open', loop_mode = 'once', clock = 'gameplay',
-}))
-assert(noveltea.models.command('world', target, {
-  action = 'seek', clip = 'open', seconds = 0.5,
-}))
-```
-
-Actions are `play`, `pause`, `resume`, `seek`, `stop` (omit `clip` to stop all),
-`override-node`, `clear-node-override`, `set-layer`, `set-morph-weight`,
-`clear-morph-weight`, `set-node-visibility`, and `clear-node-visibility`. Play accepts `loop_mode`, `clock`, `rate`,
-`paused`, and `replace`; node overrides use `node`, `transform` (`position`, `rotation_deg`,
-and/or `scale` numeric triples), and optional `additive`. Writes respect excluded clips and
-locked Model Nodes. This is the durable gameplay API; controller-local disposable playback
-uses the separate Stage Controller contract.
-
-Clip commands may select `layer` (0–7). Layer 0 retains disjoint-channel writers; other
-layers have one active clip. Play and set-layer accept `mode` (override/additive),
-`weight` (0–1), and `mask` (an array of Model Node bindings/names, including their
-subtrees). Omitted policy fields retain the current policy, and an empty mask clears it.
-Play with `replace=true` and `fade_ms` (integer 0–10000) crossfades displaced
-writers visually. In-flight fades are disposable: authoritative picking and Save/Load
-use the settled clip, and Semantic Skip snaps to that clip.
-Stop with an explicit layer and no clip stops just that layer. Morph override commands
-use `morph_target` and, for set, `morph_weight` (-4–4). Visibility override commands
-use `node` and, for set, `visible`; false hides the node's mesh subtree without removing
-its transform. Morph selectors require an admitted morph binding catalogue.
-The equivalent named functions on `noveltea.models` accept the same slot/address
-pair, followed by the layer or selector, the value for set operations, and optional
-owner options: `set_layer`, `set_morph_weight`, `clear_morph_weight`,
-`set_node_visibility`, and `clear_node_visibility`.
-
-Humanoid commands use `set-gaze` (`gaze`), `clear-gaze`, `set-ik` (`ik`),
-`clear-ik`, and `set-expression` (`expression`, `expression_weight`, in [0,1]).
-Gaze kinds are `none`, `activeCamera`, `worldPoint`, `stageNode`, and `anchor`;
-world points supply `position={x,y,z}`, Stage Nodes supply `address`, and anchors
-supply `anchor`. IK accepts one to four chains, replacing the desired chain list.
-Bindings are canonical limb names or explicit prepared node indices. Clear
-operations remove desired overrides and reveal authored defaults; explicit gaze
-`none` suppresses clip gaze. Named helpers `set_gaze`, `clear_gaze`, `set_ik`,
-`clear_ik`, and `set_expression` use the same slot/address and owner options.
-`smooth_ms` is an exponential visual damping time constant in milliseconds;
-authoritative solving and picking are immediate. For non-VRM Models,
-`gazeBinding: {head: "head", neck: "neck", chest: "chest"}` selects a writable
-ancestral chain using authored Model Node selectors (only head is required).
-Explicit glTF joints aim along local +Z with +Y up. VRM Models use their
-canonical bone bindings and prepared rest orientations.
-
-Stage and Room resolve hooks can call `draft:model_command(nodePath, options)`
-or `draft:model_command(slot, nodePath, options)` with the humanoid actions above.
-These commands derive a new Model attachment per resolution; clip and pointer
-commands are not admitted on this draft API. Gameplay desired overrides retain
-higher precedence; derived resolve writes are never saved.
-
-Background, scoped actor, prop, environment, custom Layout, and desired-audio calls all use the same
-typed owner model and `RuntimeCommandGateway`. `set_environment` additionally accepts an optional
-image Asset, deterministic `stop_key`, normalized bounds, world plane/order, gameplay or
-unscaled-presentation clock, UV scroll rate, opacity, and visibility. `stop_environments` removes
-every matching stop key within the selected owner. Layout-event Lua uses the same semantic surface.
-These APIs select engine-owned desired behavior; they do not run an endless Lua coroutine or expose
-backend handles.
-
-Gameplay cursor calls are deliberately different from reconstructible desired-presentation records.
-`cursor.set(name)` accepts system/semantic cursor names, `none`, or a Project named cursor ID; `auto`
-is not a gameplay target. `cursor.set_image(assetId, options)` resolves a stable Image Asset ID and
-accepts optional `hotspot_x`/`hotspot_y` source-image pixel coordinates, defaulting to the image
-center. Hotspots must remain inside the source image. Dynamic cursor images larger than 128x128 are
-fit proportionally to that portable bound without upscaling smaller images, preserve Asset sampling,
-and scale their hotspot with the realized image while clamping the mapped hotspot inside the realized
-image. Cursor calls are synchronous, non-awaiting presentation intent and never introduce Flow or
-checkpoint barriers. Invalid requests leave the caller's prior intent intact. `set_image` issues the
-normal asynchronous Asset request and leaves the current effective cursor in place while that request
-is pending; readiness replaces it atomically. Terminal Asset preparation or backend realization
-failure records a diagnostic, uses the semantic native fallback, and does not fail gameplay or retry a
-permanent failure indefinitely.
-
-Outside a Layout callback, the cursor override is owned by the current Runtime Session rather than a
-Scene, Room, Dialogue, or other gameplay scope. It therefore survives ordinary gameplay presentation
-changes but is cleared when that session ends or is replaced. During Layout invocation, the same API
-infers the exact live Layout Mount occurrence instead: its request follows that Mount's visibility and
-presentation order and is discarded on unmount or occurrence replacement. Focused Layout previews
-issue a cursor-only command capability and execute dedicated Layout Lua under the exact synthetic Mount
-occurrence, preserving the same ownership rule without granting unrelated gameplay mutations. In
-either scope, `cursor.clear()` removes only the caller's inferred owner and reveals the next eligible
-centralized cursor request. Runtime Session and Mount cursor intent plus native cursor realization are transient
-host presentation state: they are not serialized into SaveState/checkpoints or gameplay recordings and
-are reconstructed only by gameplay/Layout behavior that requests them again.
-
-There is no dispatcher-backed second `Game.*` implementation. `GameBinding`,
-`bind_game_session`, `bind_runtime_host`, `bind_runtime_command_dispatcher`, generic entity
-tables, arbitrary save JSON access, and `RuntimeScriptExecutor` were deleted during the completed
-typed-runtime capability cutover.
+- Mutation functions return `(ok, error)`; query functions return `(value, error)` with `nil, nil`
+  for legitimate absence; `Game.prop`/`noveltea.properties.get*` return `(value, present, error)`;
+  `play_video*` returns `(ok, error, outcome)`; `Game.ui.*` and `Game.shell.*` return plain booleans
+  (or a state table for `Game.shell.state()`).
+- Cinematic video playback (`play_video`, `play_video_and_wait`, `set_video_volume`,
+  `set_video_muted`) defaults to `wait=true`, Scene ownership, and embedded audio; see
+  `docs/runtime/CINEMATIC_PLAYBACK.md`.
+- Stage playback handles (`noveltea.presentation.stage_playback`) resolve live direct video or
+  raster Animation occurrences; see
+  [Stage playback controls](../engine/ANIMATION.md#stage-playback-controls).
+- Gameplay cursor calls (`noveltea.presentation.cursor.*`) are transient host presentation state
+  scoped to the Runtime Session (gameplay Lua) or exact live Layout Mount occurrence (Layout Lua).
+  They are never serialized into SaveState/checkpoints or gameplay recordings.
+- Dynamic Stage mounts persist in `presentation.desiredMountedStages` and require literal Stage IDs
+  or `additionalDependencies.targets`. `noveltea.models` durable commands operate on mounted Stage
+  Nodes; Stage/Room resolve drafts expose `set_light` and humanoid `model_command` writes that are
+  recomputed and never saved.
+- There is no dispatcher-backed second `Game.*` implementation. `GameBinding`,
+  `bind_game_session`, `bind_runtime_host`, `bind_runtime_command_dispatcher`, generic entity
+  tables, arbitrary save JSON access, and `RuntimeScriptExecutor` were deleted during the completed
+  typed-runtime capability cutover.
 
 ## Structured Data Assets
 

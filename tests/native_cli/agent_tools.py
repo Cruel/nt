@@ -56,8 +56,16 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     assert active_text.read_bytes() == (source / 'editor/agent-kit/technical/ACTIVE_TEXT.md').read_bytes()
     assert '[font=family-id]' in active_text.read_text()
     assert 'technical/ACTIVE_TEXT.md' in (agent / 'reference/common.md').read_text()
-    assert {'reference/materials.md', 'reference/rmlui-data-model.md', 'reference/stage-attachments.md', 'reference/cli.md'} <= files.keys()
+    assert {'reference/materials.md', 'reference/rmlui-data-model.md', 'reference/lua-api.md', 'reference/stage-attachments.md', 'reference/cli.md', 'types/noveltea.lua'} <= files.keys()
     assert 'shell_set_subtitle_scale' in (agent / 'reference/rmlui-data-model.md').read_text(encoding='utf-8')
+    lua_ref = (agent / 'reference/lua-api.md').read_text(encoding='utf-8')
+    lua_stubs = (agent / 'types/noveltea.lua').read_text(encoding='utf-8')
+    assert 'noveltea.presentation.play_video' in lua_ref
+    assert 'noveltea.presentation.stage_playback' in lua_ref
+    assert 'Game.ui.submit_command_builder' in lua_ref
+    assert 'Game.shell.create_profile' in lua_ref
+    assert '---@meta' in lua_stubs
+    assert 'function noveltea.presentation.play_video(' in lua_stubs
     assert 'u_tint' in (agent / 'reference/materials.md').read_text(encoding='utf-8')
     assert (source / 'tools/editor_tool/native_cli_help.txt').read_text(encoding='utf-8').strip() in (
         agent / 'reference/cli.md').read_text(encoding='utf-8')
