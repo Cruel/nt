@@ -369,6 +369,10 @@ target_link_libraries(noveltea_host_tests PRIVATE
 )
 if(TARGET noveltea-runtime-cache-publish-certify AND NOT CMAKE_CROSSCOMPILING
         AND NOVELTEA_ENABLE_MODEL_VRM AND NOVELTEA_ENABLE_OZZ_ANIMATION)
+    # The focused documentation build also runs the CLI Model render.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_dependencies(noveltea_host_tests noveltea-stage-engine-worker)
+    endif()
     set(_example_root "${CMAKE_CURRENT_BINARY_DIR}/doc-examples")
     target_compile_definitions(noveltea_host_tests PRIVATE NOVELTEA_DOC_EXAMPLES="${_example_root}")
     foreach(_example IN ITEMS stage-activity-puzzle model-articulation audio-voice-speech)
