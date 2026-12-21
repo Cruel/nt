@@ -10,6 +10,10 @@ current vocabulary is generated directly from the workspace schemas:
 
 ## Core invariants
 
+- **Start with a valid step.** Run `noveltea entity create tests arrival` to seed the Test.
+  Even with only final expectations, a Test requires at least one step with a nonempty label.
+  Keep the generated zero-second `tick` to check initial state. If you rename the `start` step,
+  update `data.preview.selectedStepId` too. Set `data.displayName` for a warning-free record.
 - **Stable identities over coordinates:** Address Dialogue choice edge IDs, Scene choice option IDs,
   Room Exit IDs, exact Interactable Instance IDs, Verb IDs with named slot bindings, and canonical
   save slot IDs (`autosave`, `slot-N`, or quick-save steps). Labels and list order are never stable
@@ -18,8 +22,8 @@ current vocabulary is generated directly from the workspace schemas:
   belongs in normal authoring content or the semantic flow the test drives. Test records are
   tooling-only (excluded from gameplay compilation).
 - **Zero-duration settle:** Playback performs a zero-duration runtime drain after every enabled
-  input step before evaluating expectations or accepting the next input. Use `tick` only when
-  behavior genuinely depends on advancing logical time.
+  input step before evaluating expectations or accepting the next input. Use a positive
+  `tick.deltaSeconds` only when behavior depends on advancing logical time.
 - **Isolated player state:** Headless playback starts with isolated player/profile state so runs do
   not mutate or depend on a developer's real saves, unlocks, seen ledger, or settings. Rollback
   history capture is enabled during `noveltea test run` only when the Test uses rollback/rollforward

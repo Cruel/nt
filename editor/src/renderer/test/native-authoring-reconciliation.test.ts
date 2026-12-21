@@ -35,7 +35,6 @@ const workerScript = path.resolve(
 // changing source authority and assertions according to wall-clock timing.
 const deterministicPollIntervalMs = 0;
 
-
 // Windows fork crashes can bypass Vitest's per-test result reporting. Emit
 // direct stderr markers only in CI so a native worker exit identifies the
 // active test rather than falsely implicating the whole reconciliation suite.
@@ -132,14 +131,19 @@ describe.skipIf(!addon || !cli)('file-backed Script Module authoring', () => {
       { op: 'replace', path: '/entrypoint', value: { kind: 'room', id: 'start' } },
     ]);
     expect(edit.accepted, edit.error).toBe(true);
-    const savedLua = 'return { origin = "Editor" }\n';
-    const saved = await working.saveOwners(['project', 'rooms/start', scriptOwner], {
-      assetTransition: {
-        kind: 'source-files',
-        files: [{ path: relative, expectedRevision: 'absent', contents: savedLua }],
-      },
-    });
+    const saved = await working.saveOwners(['project', 'rooms/start', scriptOwner]);
     expect(saved.accepted, saved.error).toBe(true);
+    expect(await readFile(path.join(root, relative), 'utf8')).toBe('return {}\n');
+    expect(command(inProject('validate'))).toMatchObject({ success: true, diagnostics: [] });
+
+    const savedLua = 'return { origin = "Editor" }\n';
+    const edited = await working.stageTextSource(relative, savedLua);
+    expect(edited.accepted, edited.error).toBe(true);
+    const written = await working.saveOwners([], {
+      textPaths: [relative],
+      textContents: { [relative]: savedLua },
+    });
+    expect(written.accepted, written.error).toBe(true);
 
     await bridge.closeAndWait();
     const reopened = new NativeAuthoringWorkingProject(bridge);
@@ -277,11 +281,17 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     ]);
     expect(edited.accepted, edited.error).toBe(true);
     const expression = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
-      { op: 'replace', path: '/stages/lab-humanoid-models/data/nodes/0/model/expressionWeights', value: { angry: 0.1, surprised: 0.9 } },
+      {
+        op: 'replace',
+        path: '/stages/lab-humanoid-models/data/nodes/0/model/expressionWeights',
+        value: { angry: 0.1, surprised: 0.9 },
+      },
     ]);
     expect(expression.accepted, expression.error).toBe(true);
     const result = await working.validateWorking();
-    expect(result.diagnostics.filter((d) => d.message.includes('Cannot project working YAML source'))).toEqual([]);
+    expect(
+      result.diagnostics.filter((d) => d.message.includes('Cannot project working YAML source')),
+    ).toEqual([]);
   }, 120_000);
   it('saves the Feature Lab Properties & Traits room without treating Interaction warnings as blockers', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-room-save-'));

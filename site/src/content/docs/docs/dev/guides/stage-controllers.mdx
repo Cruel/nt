@@ -13,8 +13,8 @@ A **Stage Controller** is a file-backed Lua module attached to a Stage occurrenc
 
 NovelTea gives Stage Controllers two distinct authority profiles:
 
-- **Ambient (`StageControllerAmbient`):** Runs continuously alongside normal exploration or dialogue (for example, swaying foliage, blinking indicators, character gaze/morph updates, or reactive particles). It can mutate transient controller-owned Nodes and presentation overrides, but cannot mutate durable gameplay state or finish an activity.
-- **Activity (`StageControllerActivity`):** Launched modally by a Scene or Interaction (for example, a lockpicking puzzle, card mini-game, or rhythm challenge). While active, it receives prioritized pointer/key/action input, can read/commit approved state, and completes explicitly by calling `ctx:finish(outcome, payload)`.
+- **Ambient (`StageControllerAmbient`):** Runs continuously alongside normal exploration or dialogue (for example, swaying foliage, blinking indicators, character gaze/morph updates, or reactive particles). It can submit an approved gameplay mutation batch and call durable `commit_*` methods on writable authored Nodes. It cannot finish an Activity.
+- **Activity (`StageControllerActivity`):** Launched modally by a Scene or Interaction (for example, a lockpicking puzzle, card mini-game, or rhythm challenge). While active, it receives prioritized input and has read-only access to gameplay state. Only the primary Activity controller may finish or cancel the Activity. Use `ctx:finish(outcome, payload)` to return the result to the caller, which applies any durable rewards.
 
 ## Safety, budgets, and teardown
 
@@ -25,7 +25,7 @@ NovelTea gives Stage Controllers two distinct authority profiles:
 
 ## Worked example: modal Stage Activity
 
-This checked mini-game example from `tests/doc-examples/stage-activity-puzzle/` mounts a Stage with an Activity controller, handles input, updates a score variable, and finishes with an outcome that the calling Scene handles:
+This checked mini-game example from `tests/doc-examples/stage-activity-puzzle/` mounts a Stage with an Activity controller, handles input, and returns an outcome. The calling Scene updates the score.
 
 <DocExampleExcerpt project="stage-activity-puzzle" file="records/variables/score.yaml" title="Score variable record" />
 

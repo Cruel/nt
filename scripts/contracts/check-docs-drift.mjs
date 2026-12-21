@@ -160,6 +160,25 @@ function collectFilesRecursive(baseDir, currentDir, out) {
   }
 }
 
+// A projection includes the nested object and array item types reachable from it.
+function withProjectionTypes(target, types) {
+  const referenced = Object.create(null);
+  function visit(value) {
+    if (!value || typeof value !== 'object') return;
+    const { ref } = value;
+    if (typeof ref === 'string' && !Object.hasOwn(referenced, ref)) {
+      if (!types || !Object.hasOwn(types, ref)) {
+        throw new Error(`Unknown RmlUi projection type '${ref}'.`);
+      }
+      referenced[ref] = types[ref];
+      visit(types[ref]);
+    }
+    for (const child of Object.values(value)) visit(child);
+  }
+  visit(target);
+  return Object.keys(referenced).length ? { target, referenced } : target;
+}
+
 export function computeWatchFingerprint(rootDir, rawInput) {
   const { filePath, pointer } = validateWatchInputEligibility(rawInput);
   const absPath = path.join(rootDir, ...filePath.split('/'));
@@ -200,7 +219,10 @@ export function computeWatchFingerprint(rootDir, rawInput) {
       throw new Error(`Failed to parse JSON for '${rawInput}': ${error.message}`);
     }
     const target = pointer === null ? parsed : resolveContractPointer(parsed, pointer, filePath);
-    return sha256Hex(JSON.stringify(canonicalizeJson(target)));
+    const watched = pointer !== null && filePath === 'engine/contracts/rmlui-data-model.json'
+      ? withProjectionTypes(target, parsed.types)
+      : target;
+    return sha256Hex(JSON.stringify(canonicalizeJson(watched)));
   }
 
   return sha256Hex(normalizeText(content));

@@ -1929,38 +1929,49 @@ int cursor_set_image(lua_State* state)
     return 1;
 }
 
+int context_input(lua_State* state)
+{
+    lua_pushvalue(state, 1);
+    return 1;
+}
+
+int context_inputs(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto* inputs = handle ? handle->context->activity_inputs() : nullptr;
+    if (!inputs) {
+        lua_pushnil(state);
+        return 1;
+    }
+    lua_newtable(state);
+    for (const auto& [name, value] : *inputs) {
+        push_activity_value(state, value);
+        lua_setfield(state, -2, name.c_str());
+    }
+    return 1;
+}
+
+int context_cursor(lua_State* state)
+{
+    lua_newtable(state);
+    for (const auto& method : std::array<luaL_Reg, 3>{
+             {{"set", cursor_set}, {"set_image", cursor_set_image}, {"clear", cursor_clear}}}) {
+        lua_pushvalue(state, 1);
+        lua_pushcclosure(state, method.func, 1);
+        lua_setfield(state, -2, method.name);
+    }
+    return 1;
+}
+
 int context_index(lua_State* state)
 {
-    std::size_t size = 0;
-    const auto* key = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
-    if (key && std::string_view(key, size) == "input") {
-        lua_pushvalue(state, 1);
-        return 1;
+    lua_pushvalue(state, 2);
+    lua_rawget(state, lua_upvalueindex(2));
+    if (auto getter = lua_tocfunction(state, -1)) {
+        lua_pop(state, 1);
+        return getter(state);
     }
-    if (key && std::string_view(key, size) == "inputs") {
-        const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
-        const auto* inputs = handle ? handle->context->activity_inputs() : nullptr;
-        if (!inputs) {
-            lua_pushnil(state);
-            return 1;
-        }
-        lua_newtable(state);
-        for (const auto& [name, value] : *inputs) {
-            push_activity_value(state, value);
-            lua_setfield(state, -2, name.c_str());
-        }
-        return 1;
-    }
-    if (key && std::string_view(key, size) == "cursor") {
-        lua_newtable(state);
-        for (const auto& method : std::array<luaL_Reg, 3>{
-                 {{"set", cursor_set}, {"set_image", cursor_set_image}, {"clear", cursor_clear}}}) {
-            lua_pushvalue(state, 1);
-            lua_pushcclosure(state, method.func, 1);
-            lua_setfield(state, -2, method.name);
-        }
-        return 1;
-    }
+    lua_pop(state, 1);
     lua_pushvalue(state, 2);
     lua_rawget(state, lua_upvalueindex(1));
     return 1;
@@ -1975,8 +1986,14 @@ void metatable(lua_State* state, const char* name, lua_CFunction gc, const luaL_
         lua_setfield(state, -2, "__metatable");
         lua_newtable(state);
         luaL_setfuncs(state, methods, 0);
-        if (std::string_view(name) == context_type)
-            lua_pushcclosure(state, context_index, 1);
+        if (std::string_view(name) == context_type) {
+            static constexpr luaL_Reg getters[] = {{"input", context_input},
+                                                   {"inputs", context_inputs},
+                                                   {"cursor", context_cursor},
+                                                   {nullptr, nullptr}};
+            luaL_newlib(state, getters);
+            lua_pushcclosure(state, context_index, 2);
+        }
         lua_setfield(state, -2, "__index");
     }
     lua_pop(state, 1);

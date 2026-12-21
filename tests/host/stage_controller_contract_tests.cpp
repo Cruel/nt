@@ -88,13 +88,13 @@ std::set<std::string> string_keys(lua_State* state, int index)
 
 // Handle methods live in the metatable's __index: a plain table for nodes, a C closure over the
 // method table for the context (which also resolves dynamic members itself).
-std::set<std::string> live_handle_methods(lua_State* state, const char* type)
+std::set<std::string> live_handle_methods(lua_State* state, const char* type, int upvalue = 1)
 {
     REQUIRE(luaL_getmetatable(state, type) == LUA_TTABLE);
     lua_getfield(state, -1, "__index");
     std::set<std::string> names;
     if (lua_iscfunction(state, -1)) {
-        REQUIRE(lua_getupvalue(state, -1, 1) != nullptr);
+        REQUIRE(lua_getupvalue(state, -1, upvalue) != nullptr);
         REQUIRE(lua_istable(state, -1));
         names = string_keys(state, -1);
         lua_pop(state, 1);
@@ -234,7 +234,6 @@ TEST_CASE("Stage Controller handle and dynamic members match the contract in the
     std::set<std::string> dynamic_names;
     for (const auto& member : handles.at("context").at("dynamicMembers").array_range())
         dynamic_names.insert(member.at("name").as<std::string>());
-    REQUIRE(dynamic_names == std::set<std::string>{"cursor", "input", "inputs"});
 
     const auto cursor_names = method_names(handles.at("cursor").at("methods"));
     std::string cursor_set = "{";
@@ -270,6 +269,7 @@ TEST_CASE("Stage Controller handle and dynamic members match the contract in the
     const auto node_live = live_handle_methods(state, node_type);
     const auto model_node_live = live_handle_methods(state, model_node_type);
 
+    CHECK(live_handle_methods(state, context_type, 2) == dynamic_names);
     CHECK(context_live == method_names(handles.at("context").at("methods")));
     CHECK(node_live == method_names(handles.at("node").at("methods")));
     CHECK(model_node_live == method_names(handles.at("model_node").at("methods")));
@@ -408,6 +408,13 @@ TEST_CASE("Stage Controller lifecycle export dispatch matches the contract",
 {
     const auto contract = load_contract();
     const auto& exports = contract.at("lifecycle").at("exports");
+
+    std::set<std::string_view> registered(std::begin(controller_callback_names),
+                                          std::end(controller_callback_names));
+    std::set<std::string_view> declared;
+    for (const auto& item : exports.array_range())
+        declared.insert(item.at("name").as<std::string_view>());
+    CHECK(registered == declared);
 
     // Every contract export records its name and argument types when the host dispatches it.
     std::string module = "local M = {}\n";

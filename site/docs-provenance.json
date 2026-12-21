@@ -223,7 +223,11 @@
         },
         {
           "input": "engine/contracts/rmlui-data-model.json#roots.profile",
-          "sha256": "615b3048dd0997686274e72314126721d3459b5636910b025ea316d23838027a"
+          "sha256": "59a8cfeecc768571429bbaa459ca85ea15d2a0d592716bf68d61056446f5d2e9"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#types.DialogueProjection",
+          "sha256": "8170c919a84e7fb5ac5d76cf4a5c758ac3bea1956032fa2cd52ddaa954eb7fb0"
         }
       ]
     },
@@ -256,15 +260,47 @@
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.audio",
-          "sha256": "01387b3fe1cccecccd4eca5f1f31f471949e05debf5c72b480785f7e26252b9e"
+          "sha256": "7ead4426d57d108410b6bcb7e15011f477ca753ac5c9f66befc3556a74525aed"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.presentation",
-          "sha256": "9b16844b5d86f53158ad3a101c93ed9196ac761d822ff3961fab1d6068a2d361"
+          "sha256": "0666c85d30fd1e86233f0c536f4babc29c9d6d932740cd90e72ec7c856661c69"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioFilterBus",
+          "sha256": "685b6498b66a753708168c259b77965075f61d79724ecc156086bc2c317262bf"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioFilterInstance",
+          "sha256": "9b4ffddd8fc1431d2a23d1400bf1fd05d9162ad69115dd1f893ef381fc1dca7c"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioLoopOptions",
+          "sha256": "8e271deb506d524042c82024fcf50b23acbc055641442f23bf48edc069f323fa"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioPassFilter",
+          "sha256": "3129f76fd5ab10ef39d663220ffb58a0648854d799bd609fc73fa7f706c60d81"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioPlayOptions",
+          "sha256": "1b5415dc1ca468744c0331de60622b2267f0929f5cee722e5e709df37a2eb0b9"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioReverbFilter",
+          "sha256": "beb0788a9a4a6f34372825d92f6f06eb539cbde114f0503ca0abb782c6415fd3"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.StageNodeAddress",
+          "sha256": "2ff01d1645e548b8073d7dc3aaf6a462ac087f18b1b9581ffb81db98dde678e0"
         },
         {
           "input": "engine/contracts/lua-api.json#types.StagePlaybackHandle",
           "sha256": "a95ea6c9b982621a7c14183cc7fe896cc2dfd7c656b1225816bb729e1772b72c"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.StagePlaybackOptions",
+          "sha256": "9af741d1eb20e60abcb4c7b980fd89ebf81847ed3ec43ce01e53b75983e89691"
         }
       ]
     },

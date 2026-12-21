@@ -1,3 +1,4 @@
+import { markdownRow } from './markdown-table';
 import materialRegistry from '../../../../engine/contracts/materials.json';
 import rmluiDataModelRegistry from '../../../../engine/contracts/rmlui-data-model.json';
 import stageAttachmentRegistry from '../../../../engine/contracts/stage-node-attachments.json';
@@ -136,9 +137,17 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
       '',
       '| Attachment | YAML fields | Spaces | Cardinality | Group | Conflicts | Requires | Billboard |',
       '| --- | --- | --- | --- | --- | --- | --- | --- |',
-      ...stage.attachments.map(
-        (rule) =>
-          `| ${code(rule.id)} | ${names(rule.fields)} | ${names(rule.spaces)} | ${rule.cardinality} | ${rule.group || '—'} | ${names(rule.conflicts)} | ${names(rule.requires)} | ${rule.billboard ? 'Yes' : 'No'} |`,
+      ...stage.attachments.map((rule) =>
+        markdownRow(
+          code(rule.id),
+          names(rule.fields),
+          names(rule.spaces),
+          rule.cardinality,
+          rule.group || '—',
+          names(rule.conflicts),
+          names(rule.requires),
+          rule.billboard ? 'Yes' : 'No',
+        ),
       ),
       '',
       ...stage.attachments.flatMap((rule) =>
@@ -162,26 +171,32 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
       '',
       '| Root | Type | Visibility | Description |',
       '| --- | --- | --- | --- |',
-      ...Object.entries(rmlui.roots).map(
-        ([name, root]) =>
-          `| ${code(name)} | ${code(formatRmlUiFieldType(root as RmlUiContractField))} | ${root.visibility} | ${root.description} |`,
+      ...Object.entries(rmlui.roots).map(([name, root]) =>
+        markdownRow(
+          code(name),
+          code(formatRmlUiFieldType(root as RmlUiContractField)),
+          root.visibility,
+          root.description,
+        ),
       ),
       '',
-      ...(
-        (rmlui.roots.profile as unknown as RmlUiContractField).fields
-          ? [
-              '### `profile` fields',
-              '',
-              '| Field | Type | Description |',
-              '| --- | --- | --- |',
-              ...Object.entries((rmlui.roots.profile as unknown as RmlUiContractField).fields!).map(
-                ([name, field]) =>
-                  `| ${code(`profile.${name}`)} | ${code(formatRmlUiFieldType(field))} | ${field.description ?? ''} |`,
-              ),
-              '',
-            ]
-          : []
-      ),
+      ...((rmlui.roots.profile as unknown as RmlUiContractField).fields
+        ? [
+            '### `profile` fields',
+            '',
+            '| Field | Type | Description |',
+            '| --- | --- | --- |',
+            ...Object.entries((rmlui.roots.profile as unknown as RmlUiContractField).fields!).map(
+              ([name, field]) =>
+                markdownRow(
+                  code(`profile.${name}`),
+                  code(formatRmlUiFieldType(field)),
+                  field.description ?? '',
+                ),
+            ),
+            '',
+          ]
+        : []),
       '## Projection types',
       '',
       ...Object.entries(rmlui.types).flatMap(([typeName, typeDef]) => [
@@ -193,7 +208,11 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
         '| --- | --- | --- |',
         ...Object.entries(typeDef.fields as Readonly<Record<string, RmlUiContractField>>).map(
           ([fieldName, field]) =>
-            `| ${code(fieldName)} | ${code(formatRmlUiFieldType(field))} | ${field.description ?? ''} |`,
+            markdownRow(
+              code(fieldName),
+              code(formatRmlUiFieldType(field)),
+              field.description ?? '',
+            ),
         ),
         '',
       ]),
@@ -212,7 +231,12 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
             return `${arg.name}${optional}: ${domain}`;
           })
           .join(', ')})`;
-        return `| ${code(sig)} | ${cb.domain} | ${cb.description} | ${cb.prerequisites} Disallowed: ${cb.disallowedContexts} |`;
+        return markdownRow(
+          code(sig),
+          cb.domain,
+          cb.description,
+          `${cb.prerequisites} Disallowed: ${cb.disallowedContexts}`,
+        );
       }),
       '',
       '## Custom components',
@@ -226,9 +250,12 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
           ? [
               '| Attribute | Visibility | Description |',
               '| --- | --- | --- |',
-              ...component.attributes.map(
-                (attr) =>
-                  `| ${code(attr.name)} | ${'internal' in attr && attr.internal ? 'internal' : 'public'} | ${attr.description} |`,
+              ...component.attributes.map((attr) =>
+                markdownRow(
+                  code(attr.name),
+                  'internal' in attr && attr.internal ? 'internal' : 'public',
+                  attr.description,
+                ),
               ),
               '',
             ]
@@ -240,8 +267,8 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
       '',
       '| Name | Kind | Description |',
       '| --- | --- | --- |',
-      ...rmlui.internalBindings.map(
-        (binding) => `| ${code(binding.name)} | ${binding.kind} | ${binding.description} |`,
+      ...rmlui.internalBindings.map((binding) =>
+        markdownRow(code(binding.name), binding.kind, binding.description),
       ),
       '',
     ].join('\n'),

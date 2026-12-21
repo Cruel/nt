@@ -79,15 +79,47 @@
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.audio",
-          "sha256": "01387b3fe1cccecccd4eca5f1f31f471949e05debf5c72b480785f7e26252b9e"
+          "sha256": "7ead4426d57d108410b6bcb7e15011f477ca753ac5c9f66befc3556a74525aed"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.presentation",
-          "sha256": "9b16844b5d86f53158ad3a101c93ed9196ac761d822ff3961fab1d6068a2d361"
+          "sha256": "0666c85d30fd1e86233f0c536f4babc29c9d6d932740cd90e72ec7c856661c69"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioFilterBus",
+          "sha256": "685b6498b66a753708168c259b77965075f61d79724ecc156086bc2c317262bf"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioFilterInstance",
+          "sha256": "9b4ffddd8fc1431d2a23d1400bf1fd05d9162ad69115dd1f893ef381fc1dca7c"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioLoopOptions",
+          "sha256": "8e271deb506d524042c82024fcf50b23acbc055641442f23bf48edc069f323fa"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioPassFilter",
+          "sha256": "3129f76fd5ab10ef39d663220ffb58a0648854d799bd609fc73fa7f706c60d81"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioPlayOptions",
+          "sha256": "1b5415dc1ca468744c0331de60622b2267f0929f5cee722e5e709df37a2eb0b9"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.AudioReverbFilter",
+          "sha256": "beb0788a9a4a6f34372825d92f6f06eb539cbde114f0503ca0abb782c6415fd3"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.StageNodeAddress",
+          "sha256": "2ff01d1645e548b8073d7dc3aaf6a462ac087f18b1b9581ffb81db98dde678e0"
         },
         {
           "input": "engine/contracts/lua-api.json#types.StagePlaybackHandle",
           "sha256": "a95ea6c9b982621a7c14183cc7fe896cc2dfd7c656b1225816bb729e1772b72c"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.StagePlaybackOptions",
+          "sha256": "9af741d1eb20e60abcb4c7b980fd89ebf81847ed3ec43ce01e53b75983e89691"
         }
       ]
     },
@@ -222,7 +254,8 @@
             "docs/adr/0017-humanoid-characters-vrm-vrma-mtoon.md",
             "docs/adr/0019-stage-node-attachment-registry-and-exclusivity.md",
             "engine/contracts/stage-node-attachments.json",
-            "engine/contracts/materials.json"
+            "engine/contracts/materials.json",
+            "engine/contracts/lua-api.json"
           ]
         }
       ],
@@ -258,6 +291,34 @@
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
           "sha256": "6b1b16ffa7e4dbff70bd52b8a27df92ede61e13d47701f33b321feb2a504db57"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.models",
+          "sha256": "1aaaad574980a81a43a3bb053ce617b29be31adaf4c2dd3a4a18d1a7448d98e9"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.ModelCommand",
+          "sha256": "e6d74aee038567a3892b2b5edae20822e68e3d4fc8e158caf837b989333aa8d0"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.ModelGazeIntent",
+          "sha256": "404f6dc66eabc3ece7cf6756fce138069670588961b17268d865ebe9df67271d"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.ModelIkChain",
+          "sha256": "c2e895fb7afb4464b818bf7e2bb018ec8ab0648cba3023586695ed1020da1451"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.ModelLayerOptions",
+          "sha256": "3d27ae9818bd23e858e28a4ee51da58c2e4e23c8f58c8025da948dc52369db1c"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.ModelOwnerOptions",
+          "sha256": "4555ad483841b101f812074e01261222c5a6ff9b974d35151043358113e30ea6"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.StageNodeAddress",
+          "sha256": "2ff01d1645e548b8073d7dc3aaf6a462ac087f18b1b9581ffb81db98dde678e0"
         },
         {
           "input": "engine/contracts/materials.json#roles[id=engine-3d]",
@@ -339,7 +400,11 @@
         },
         {
           "input": "engine/contracts/rmlui-data-model.json#roots.profile",
-          "sha256": "615b3048dd0997686274e72314126721d3459b5636910b025ea316d23838027a"
+          "sha256": "59a8cfeecc768571429bbaa459ca85ea15d2a0d592716bf68d61056446f5d2e9"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#types.DialogueProjection",
+          "sha256": "8170c919a84e7fb5ac5d76cf4a5c758ac3bea1956032fa2cd52ddaa954eb7fb0"
         }
       ]
     },
@@ -420,12 +485,36 @@
           "sha256": "208eb05603e855ba2e2de40e7ce2321e45cb13d7b83fd3d36b69450dfc90c0d0"
         },
         {
+          "input": "engine/contracts/lua-api.json#internalHelpers",
+          "sha256": "2b12bee25e691c63d44584b1c9f9b9c47c0a8d26860f79f62115e545b3ee56b7"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.models",
+          "sha256": "1aaaad574980a81a43a3bb053ce617b29be31adaf4c2dd3a4a18d1a7448d98e9"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.modules",
+          "sha256": "a8de1948fd7b6a8614a9cdbe9fce346c525116c861b8a449cb68b491d256f35f"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.os",
+          "sha256": "247afa606e529df6136b76d83852293fa40651eb8029cee7eaa39cb93c34cc4c"
+        },
+        {
           "input": "engine/contracts/lua-api.json#profiles",
           "sha256": "01e9f77d6aa73cf6a30e461064be80987efb3888e846aeafa8df6880541c1f4f"
         },
         {
           "input": "engine/contracts/lua-api.json#returnConventions",
           "sha256": "a5bcdada36c2cd7cc48e009d0c82a7f7a959f08e9eae1772313f62c8a63b85f3"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.ModelCommand",
+          "sha256": "e6d74aee038567a3892b2b5edae20822e68e3d4fc8e158caf837b989333aa8d0"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.StageNodeAddress",
+          "sha256": "2ff01d1645e548b8073d7dc3aaf6a462ac087f18b1b9581ffb81db98dde678e0"
         }
       ]
     },
@@ -590,6 +679,18 @@
         {
           "input": "engine/contracts/rmlui-data-model.json#components",
           "sha256": "dc1f41bf184ee52633ef5d73d4a3ad66ef6a2422b75b3aec397b29a15c00803b"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#types.DialogueProjection",
+          "sha256": "8170c919a84e7fb5ac5d76cf4a5c758ac3bea1956032fa2cd52ddaa954eb7fb0"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#types.InventoryProjection",
+          "sha256": "cf2f9c5ae2a51cd557a2afac4216bb2c957930df8526338cd3dc94158917fd6a"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#types.TextLogProjection",
+          "sha256": "46aa6c2687e996e3c26474ec842361b70634735369c0d32bc1b22034d19a92e9"
         }
       ]
     },
@@ -623,7 +724,7 @@
         },
         {
           "input": "engine/contracts/rmlui-data-model.json#roots",
-          "sha256": "a94c15d0f2be45bbf64688dd82ae5819e8cc40d3f0861aeae488a482da4e2811"
+          "sha256": "f752992f953cf2425a5d7af8e666fb60b4552b1c0f13bd93bc4b75ec3efd2384"
         }
       ]
     },
@@ -636,7 +737,9 @@
           "areas": [
             "cmake/NovelTeaRmlUi.cmake",
             "cmake/NovelTeaLua.cmake",
-            "editor/src/shared/project-schema/authoring-layouts.ts"
+            "editor/src/shared/project-schema/authoring-layouts.ts",
+            "engine/contracts/rmlui-data-model.json",
+            "engine/contracts/lua-api.json"
           ]
         },
         {
@@ -688,6 +791,26 @@
         {
           "input": "editor/src/shared/project-schema/authoring-layouts.ts",
           "sha256": "555e1473426b0a55003e4e86dd141aec550cde3e505d3098c9c2145e38ec2f13"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.game",
+          "sha256": "d7274af1ea8868717e284bab166708675074fdb306de3d4a4d6370980569e467"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.game_shell",
+          "sha256": "d469d81910a7271b4103c274dea1f1d2c77fb58f8aa34efe5d9790e23d9a8f85"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.game_ui",
+          "sha256": "fd1642f465427f03813cf01da83a33a51e2860328957f6254c7ae7b3baff0153"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.layout",
+          "sha256": "3d1766810a0ead1777e84cbc92c88b693b3c5708c2e3bb48f9ffe5b107725b68"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#types.InventoryProjection",
+          "sha256": "cf2f9c5ae2a51cd557a2afac4216bb2c957930df8526338cd3dc94158917fd6a"
         }
       ]
     },

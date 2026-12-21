@@ -74,6 +74,10 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     lua_stubs = (agent / 'types/noveltea.lua').read_text(encoding='utf-8')
     assert 'noveltea.presentation.play_video' in lua_ref
     assert 'noveltea.presentation.stage_playback' in lua_ref
+    assert 'composition_instances' in lua_ref and 'ModelCommand' in lua_ref
+    assert 'hooks.register(' in lua_ref and 'import(module_id:' in lua_ref
+    assert '---@field composition_instances? string[][]' in lua_stubs
+    assert '---@param options? AudioPlayOptions' in lua_stubs
     assert 'Game.ui.submit_command_builder' in lua_ref
     assert 'Game.shell.create_profile' in lua_ref
     assert '## Budgets {#budgets}' in controller_ref

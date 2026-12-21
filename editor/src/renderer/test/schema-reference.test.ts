@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { z } from 'zod';
-import nativeAgentSource from '../../../../tools/editor_tool/native_cli_agent.cpp?raw';
 import { authoringRecordSchemas } from '../../shared/project-schema/authoring-records';
 import { createNovelTeaAgentKitPayload } from '../../shared/agent-kit/agent-kit';
 import {
@@ -33,14 +32,8 @@ describe('compact schema reference', () => {
     }
   });
 
-  it('keeps repair recognition aligned with the workspace and reference collections', () => {
-    const nativeInventory = nativeAgentSource.match(/repair_record_collections\[\] = \{([^}]+)\}/);
-    expect(nativeInventory).not.toBeNull();
-    const nativeCollections = [...nativeInventory![1]!.matchAll(/"([^"]+)"/g)].map(
-      (entry) => entry[1]!,
-    );
+  it('keeps workspace and reference collections aligned', () => {
     const authoringCollections = Object.keys(authoringRecordSchemas).sort();
-    expect(nativeCollections.sort()).toEqual(authoringCollections);
     expect(
       Object.keys(schemaSources)
         .filter((path) => path.startsWith('records/'))
@@ -91,12 +84,32 @@ describe('compact schema reference', () => {
       'StageControllerAmbient',
     ]);
     expect(files['stage-controller-api.md']).toContain('## Budgets {#budgets}');
-    expect(files['stage-controller-api.md']).toContain('`on_pointer_down(ctx: ControllerContext, event: PointerEvent)`');
+    expect(files['stage-controller-api.md']).toContain(
+      '`on_pointer_down(ctx: ControllerContext, event: PointerEvent)`',
+    );
     expect(files['stage-controller-api.md']).toContain('`:finish(outcome: string, payload?: any)`');
     const agentKit = createNovelTeaAgentKitPayload();
     expect(agentKit.files['technical/STAGE_CONTROLLERS.md']).toContain('StageControllerAmbient');
     expect(agentKit.files['types/noveltea.lua']).toContain('---@class ControllerContext');
     expect(agentKit.files['types/noveltea.lua']).toContain('---@class StageControllerModule');
+    const stubs = agentKit.files['types/noveltea.lua'];
+    expect(stubs).toContain('---@field composition_instances? string[][]');
+    expect(stubs).toContain('---@param options ModelCommand');
+    expect(stubs).toContain('---@param options? AudioPlayOptions');
+    expect(stubs).toContain('function hooks.register(');
+    expect(stubs).toContain('function import(');
+    for (const file of ['lua-api.md', 'rmlui-data-model.md', 'stage-controller-api.md']) {
+      let width = 0;
+      for (const line of files[file]!.split('\n')) {
+        if (!line.startsWith('|')) {
+          width = 0;
+          continue;
+        }
+        const columns = line.split(/(?<!\\)\|/).length;
+        width ||= columns;
+        expect(columns, file + ' ' + line).toBe(width);
+      }
+    }
     expect(
       website.contracts.cli.sections.find(({ heading }) => heading === 'Commands')?.text,
     ).toContain('repair project');

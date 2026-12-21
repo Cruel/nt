@@ -260,3 +260,28 @@ test('site target allows unwatched conceptual guides while rejecting orphan entr
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('projection watches follow nested array types, tolerate cycles and ignore unrelated types', (t) => {
+  const root = makeFixtureRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = 'engine/contracts/rmlui-data-model.json';
+  const contract = {
+    roots: { gameplay: { ref: 'Gameplay' } },
+    types: {
+      Gameplay: { items: { kind: 'array', items: { ref: 'Item' } } },
+      Item: { label: 'string', parent: { ref: 'Gameplay' } },
+      Shell: { volume: 'number' },
+    },
+  };
+  function fingerprint() {
+    writeFileSync(path.join(root, file), JSON.stringify(contract));
+    return computeWatchFingerprint(root, file + '#roots.gameplay');
+  }
+  const initial = fingerprint();
+  contract.types.Shell.volume = 'integer';
+  assert.equal(fingerprint(), initial);
+  contract.types.Item.label = 'integer';
+  assert.notEqual(fingerprint(), initial);
+  delete contract.types.Item;
+  assert.throws(fingerprint, /Unknown RmlUi projection type 'Item'/);
+});

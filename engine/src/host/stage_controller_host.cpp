@@ -211,11 +211,12 @@ void StageControllerHost::retire_unmounted(const core::StageSnapshot& snapshot)
 std::optional<bool> StageControllerHost::invoke(
     Occurrence& occurrence, const core::MountedStageNode& node, const core::StageSnapshot& snapshot,
     const core::StageEvaluationSamples& samples, const runtime::RuntimeCapabilityIssuer& issuer,
-    bool read_only, std::string_view callback, std::string_view args,
+    bool read_only, ControllerCallback callback, std::string_view args,
     StageControllerFrameResult& result)
 {
     if (occurrence.faulted || occurrence.activity_settled || result.terminal())
         return std::nullopt;
+    const auto name = controller_callback_names[static_cast<std::size_t>(callback)];
     const auto& attachment = occurrence.attachment;
     const bool preview_primary = m_preview_activity == node.occurrence;
     const bool primary =
@@ -223,10 +224,10 @@ std::optional<bool> StageControllerHost::invoke(
         (preview_primary || (snapshot.activity && node.key.mount == snapshot.activity->mount));
     std::string source =
         "(function() local entry = import(" + lua_literal(attachment.script.text()) + ")\n";
-    source += "local callback = entry." + std::string(callback) + "\n";
+    source += "local callback = entry." + std::string(name) + "\n";
     source += "if callback == nil then return false end; assert(type(callback) == 'function'); "
               "return callback(__nt_controller_ctx";
-    if (primary && callback == "on_mount") {
+    if (primary && callback == ControllerCallback::Mount) {
         source += ", __nt_controller_ctx.inputs";
     } else if (!args.empty()) {
         source += ", ";
@@ -234,7 +235,8 @@ std::optional<bool> StageControllerHost::invoke(
     }
     source += ") == true end)()";
     occurrence.context->set_motion_sample(m_motion_samples);
-    occurrence.context->prepare_pointer_capture(callback == "on_pointer_down" && !m_capture,
+    occurrence.context->prepare_pointer_capture(callback == ControllerCallback::PointerDown &&
+                                                    !m_capture,
                                                 m_capture && m_capture->owner == node.occurrence);
     if (m_counters)
         ++m_counters->first;
@@ -242,7 +244,8 @@ std::optional<bool> StageControllerHost::invoke(
     // parent-first frame accumulator. Reconstruct the Model channels without
     // this owner so a stop/replace cannot resurrect an earlier clip sample.
     std::optional<core::StageEvaluationSamples> event_samples;
-    if (callback != "on_mount" && callback != "on_fixed_update" && callback != "on_update" &&
+    if (callback != ControllerCallback::Mount && callback != ControllerCallback::FixedUpdate &&
+        callback != ControllerCallback::Update &&
         std::ranges::any_of(occurrence.context->samples(), [](const auto& entry) {
             return !entry.second.model_clip_nodes.empty() ||
                    !entry.second.model_clip_morphs.empty() ||
@@ -289,7 +292,7 @@ std::optional<bool> StageControllerHost::invoke(
     auto invoked = m_scripts.invoke_controller_callback(
         occurrence.environment,
         {.source = std::move(source),
-         .chunk_name = "controller:" + attachment.script.text() + ":" + std::string(callback),
+         .chunk_name = "controller:" + attachment.script.text() + ":" + std::string(name),
          .owner = std::nullopt,
          .invocation = std::nullopt,
          .source_context = {},
@@ -480,18 +483,18 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
             occurrence.context->clear_light_samples();
         if (!occurrence.mounted) {
             occurrence.mounted = true;
-            if (!invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_mount", {},
-                        result))
+            if (!invoke(occurrence, node, snapshot, samples, issuer, read_only,
+                        ControllerCallback::Mount, {}, result))
                 continue;
         }
         const auto before = result.batches.size();
         for (std::uint32_t step = 0;
              step < schedule.fixed_steps && !occurrence.faulted && !result.terminal(); ++step)
-            (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_fixed_update",
-                         seconds(schedule.fixed_delta), result);
+            (void)invoke(occurrence, node, snapshot, samples, issuer, read_only,
+                         ControllerCallback::FixedUpdate, seconds(schedule.fixed_delta), result);
         if (!occurrence.faulted && !result.terminal() && schedule.frame_delta.count() > 0)
-            (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_update",
-                         seconds(schedule.frame_delta), result);
+            (void)invoke(occurrence, node, snapshot, samples, issuer, read_only,
+                         ControllerCallback::Update, seconds(schedule.frame_delta), result);
         if (occurrence.faulted)
             continue;
         const bool mutated = result.batches.size() != before;
@@ -772,7 +775,7 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
             continue;
         samples.controllers = m_samples;
         auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
-                               down ? "on_key_down" : "on_key_up",
+                               down ? ControllerCallback::KeyDown : ControllerCallback::KeyUp,
                                lua_literal(core::stage_controller_key_name(key)), result);
         rebuild_samples(snapshot);
         if (result.terminal() || (consumed && (*consumed || escape))) {
@@ -820,7 +823,7 @@ StageControllerHost::route_action(const core::StageSnapshot& snapshot, std::stri
             continue;
         samples.controllers = m_samples;
         const auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
-                                     "on_action", args, result);
+                                     ControllerCallback::Action, args, result);
         rebuild_samples(snapshot);
         if (result.terminal() || (consumed && *consumed)) {
             result.consumed = true;
@@ -859,10 +862,10 @@ StageControllerFrameResult StageControllerHost::route_pointer(
     if ((down || up) && !event.primary && !event.secondary)
         return result;
     const bool wheel = event.kind == WorldPointerEventKind::MouseWheel;
-    const auto callback = wheel  ? "on_wheel"
-                          : down ? "on_pointer_down"
-                          : up   ? "on_pointer_up"
-                                 : "on_pointer_move";
+    const auto callback = wheel  ? ControllerCallback::Wheel
+                          : down ? ControllerCallback::PointerDown
+                          : up   ? ControllerCallback::PointerUp
+                                 : ControllerCallback::PointerMove;
     const auto eligible = [&](const Occurrence& occurrence) {
         return occurrence.mounted && !occurrence.faulted &&
                (!gameplay_paused ||

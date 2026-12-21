@@ -24,6 +24,21 @@ Exact shapes and rules live in:
   `dropSurface` claims commit a Stage-root transform and Location on drop; dropped instances do not
   follow subsequent surface motion.
 
+## Addressing a Model from gameplay Lua
+
+Use a Stage slot and a `StageNodeAddress`. Each path is a dense array of IDs. For example, if the
+session owns slot `left` and the Model on node `prop` has a morph named `smile`, use
+
+```lua
+local address = {terminal = {"prop"}}
+assert(noveltea.models.set_morph_weight("left", address, "smile", 0.5, {owner = "session"}))
+```
+
+For nested Compositions, add `composition_instances` in outermost-first order. See
+[the Lua reference](../reference/lua-api.md) for `ModelCommand`, layer options, gaze targets,
+and two-bone IK chains. These calls operate on a mounted Model. Stage Controllers use their own
+[handle methods](../reference/stage-controller-api.md).
+
 ## Stage Node attachment exclusivity
 
 - Do **not** memorize attachment conflicts—check

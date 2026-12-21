@@ -67,7 +67,7 @@ const profileCount = Object.keys(luaApi.profiles).length;
   </section>
 
   <section id="handle-types">
-    <h2>Handle types</h2>
+    <h2>Argument and handle types</h2>
     {Object.entries(luaApi.types).map(([typeName, typeDef]) => (
       <article id={slugifyHeading(`type-${typeName}`)}>
         <h3><code>{typeName}</code></h3>
@@ -84,7 +84,7 @@ const profileCount = Object.keys(luaApi.profiles).length;
             <tbody>
               {Object.entries(typeDef.fields).map(([fieldName, field]) => (
                 <tr>
-                  <td><code>{fieldName}</code></td>
+                  <td><code>{fieldName}{field.optional ? '?' : ''}</code></td>
                   <td><code>{field.type}</code></td>
                   <td>{field.description}</td>
                 </tr>

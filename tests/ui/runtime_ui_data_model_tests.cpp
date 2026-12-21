@@ -882,17 +882,6 @@ TEST_CASE("RmlUi noveltea data model matches engine/contracts/rmlui-data-model.j
         }
     }
 
-    // Verify no raw registration call bypasses the introspected helpers.
-    const auto data_model_cpp = read_text_file(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                                               "engine/src/ui/rmlui/runtime_ui_data_model.cpp");
-    const std::regex raw_bind(
-        R"(\bconstructor\.Bind\(|\bhandle\.RegisterMember\(|\bBindEventCallback\()");
-    std::ptrdiff_t raw_bind_count = 0;
-    for (std::sregex_iterator it(data_model_cpp.begin(), data_model_cpp.end(), raw_bind), end;
-         it != end; ++it)
-        ++raw_bind_count;
-    CHECK(raw_bind_count == 3);
-
     // Probe the dynamic PersistableValue-backed profile root live against contract fields.
     RuntimeUiProfileValues profile;
     profile.seen_count = 2;

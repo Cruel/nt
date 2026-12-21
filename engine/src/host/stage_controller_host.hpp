@@ -6,7 +6,31 @@
 #include "noveltea/script/stage_controller_context.hpp"
 #include "noveltea/world_presentation.hpp"
 
+#include <iterator>
+#include <string_view>
+
 namespace noveltea::host {
+
+enum class ControllerCallback {
+    Mount,
+    FixedUpdate,
+    Update,
+    KeyDown,
+    KeyUp,
+    Action,
+    PointerDown,
+    PointerMove,
+    PointerUp,
+    Wheel,
+    Count
+};
+
+inline constexpr std::string_view controller_callback_names[] = {
+    "on_mount",  "on_fixed_update", "on_update",       "on_key_down",   "on_key_up",
+    "on_action", "on_pointer_down", "on_pointer_move", "on_pointer_up", "on_wheel",
+};
+static_assert(std::size(controller_callback_names) ==
+              static_cast<std::size_t>(ControllerCallback::Count));
 
 struct StageControllerFrameResult {
     std::vector<core::ControllerCommandBatchInput> batches;
@@ -119,7 +143,7 @@ private:
     invoke(Occurrence& occurrence, const core::MountedStageNode& node,
            const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
            const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
-           std::string_view callback, std::string_view args, StageControllerFrameResult& result);
+           ControllerCallback callback, std::string_view args, StageControllerFrameResult& result);
     void rebuild_samples(const core::StageSnapshot& snapshot);
     void suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot);
     struct PointerCapture {

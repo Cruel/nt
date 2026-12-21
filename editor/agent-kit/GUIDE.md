@@ -30,6 +30,7 @@ in the root `AGENTS.md`.
 | Task | Read first | Generated contract / witness |
 | --- | --- | --- |
 | Identity, state tiers (Profile vs. Save vs. Rollback vs. Disposable), Script Modules | [`guides/project-model.md`](guides/project-model.md) | [`reference/project.md`](reference/project.md), [`reference/traits.md`](reference/traits.md), [`reference/records/scripts.md`](reference/records/scripts.md) |
+| Lua calls, module imports, Bootstrap hooks, permissions, and option tables | [`technical/LUA.md`](technical/LUA.md) | [`reference/lua-api.md`](reference/lua-api.md), [`types/noveltea.lua`](types/noveltea.lua) |
 | Rooms, Stages, attachment exclusivity, World3D lights/shadows, Models, VRM/VRMA/MToon | [`guides/spatial-and-3d.md`](guides/spatial-and-3d.md) | [`reference/stage-attachments.md`](reference/stage-attachments.md), [`reference/materials.md`](reference/materials.md), [`examples/model-articulation.md`](examples/model-articulation.md) |
 | Stage Controllers & modal Stage Activities | [`guides/stage-controllers.md`](guides/stage-controllers.md), [`technical/STAGE_CONTROLLERS.md`](technical/STAGE_CONTROLLERS.md) | [`reference/stage-controller-api.md`](reference/stage-controller-api.md), [`types/noveltea.lua`](types/noveltea.lua), [`examples/stage-activity-puzzle.md`](examples/stage-activity-puzzle.md) |
 | Verbs, Offers, Interactions, Command Builder, Reachability | [`guides/interactions.md`](guides/interactions.md) | [`reference/records/verbs.md`](reference/records/verbs.md), [`reference/records/interactions.md`](reference/records/interactions.md) |

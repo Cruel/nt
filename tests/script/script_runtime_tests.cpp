@@ -8,6 +8,7 @@
 #include "noveltea/script/script_runtime.hpp"
 #include "script/lua/script_runtime_internal.hpp"
 #include "fake_script_source.hpp"
+#include "script/lua_contract.hpp"
 #include "frozen_wall_clock.hpp"
 
 #include <lua.hpp>
@@ -2224,79 +2225,36 @@ std::set<std::string> group_names_from_mask(std::uint64_t mask)
     return names;
 }
 
-std::set<std::string> collect_runtime_vm_symbols(lua_State* state)
+std::set<std::string> expected_runtime_symbols(const jsoncons::json& contract,
+                                               const std::string& profile)
 {
-    sol::state_view lua(state);
-    std::set<std::string> symbols;
-    std::function<void(const std::string&, const sol::table&)> walk = [&](const std::string& prefix,
-                                                                          const sol::table& table) {
-        for (const auto& [key, value] : table) {
-            if (key.get_type() != sol::type::string)
-                continue;
-            const auto name = prefix + "." + key.as<std::string>();
-            if (value.get_type() == sol::type::table) {
-                walk(name, value.as<sol::table>());
-            } else {
-                symbols.insert(name);
-            }
-        }
-    };
-
-    for (const char* top : {"noveltea", "Game", "audio", "Text", "Data", "Debug", "os", "hooks"}) {
-        const sol::object obj = lua[top];
-        if (obj.valid() && obj.get_type() == sol::type::table)
-            walk(top, obj.as<sol::table>());
-    }
-    for (const char* global : {"print", "__noveltea_traceback"}) {
-        const sol::object obj = lua[global];
-        if (obj.valid() && obj != sol::lua_nil)
-            symbols.insert(global);
-    }
-    const sol::object math_obj = lua["math"];
-    if (math_obj.valid() && math_obj.get_type() == sol::type::table) {
-        const sol::table math = math_obj.as<sol::table>();
-        for (const char* name : {"random", "randomseed"}) {
-            const sol::object fn = math[name];
-            if (fn.valid() && fn != sol::lua_nil)
-                symbols.insert(std::string("math.") + name);
-        }
-    }
-    return symbols;
-}
-
-struct ContractSymbolSets {
-    std::set<std::string> live_runtime;
-    std::set<std::string> internal_runtime;
-};
-
-ContractSymbolSets expected_runtime_symbols(const jsoncons::json& contract)
-{
-    ContractSymbolSets out;
-    for (const auto& ns_entry : contract.at("namespaces").object_range()) {
-        for (const auto& sym : ns_entry.value().at("symbols").array_range()) {
-            const auto vm = sym.at("vm").as<std::string>();
-            const auto binding = sym.at("binding").as<std::string>();
-            if (binding != "live")
-                continue;
-            if (vm != "runtime" && vm != "all")
-                continue;
-            out.live_runtime.insert(sym.at("name").as<std::string>());
-            if (sym.contains("aliases")) {
-                for (const auto& alias : sym.at("aliases").array_range())
-                    out.live_runtime.insert(alias.as<std::string>());
-            }
-        }
-    }
-    for (const auto& helper : contract.at("internalHelpers").array_range()) {
-        const auto vm = helper.at("vm").as<std::string>();
+    std::set<std::string> out;
+    const auto add = [&](const jsoncons::json& symbol) {
+        const auto vm = symbol.at("vm").as<std::string>();
         if (vm != "runtime" && vm != "all")
-            continue;
-        out.internal_runtime.insert(helper.at("name").as<std::string>());
-        if (helper.contains("aliases")) {
-            for (const auto& alias : helper.at("aliases").array_range())
-                out.internal_runtime.insert(alias.as<std::string>());
+            return;
+        // Unrestricted functions are callable wherever they are visible. Other
+        // profiles describe authority and may leave a rejecting function installed.
+        if (symbol.contains("access") && symbol.at("access") == "always") {
+            const auto visible = symbol.at("profiles").array_range();
+            if (std::find(visible.begin(), visible.end(), profile) == visible.end())
+                return;
         }
-    }
+        if (symbol.contains("hiddenIn"))
+            for (const auto& hidden : symbol.at("hiddenIn").array_range())
+                if (hidden == profile)
+                    return;
+        out.insert(symbol.at("name").as<std::string>());
+        if (symbol.contains("aliases"))
+            for (const auto& alias : symbol.at("aliases").array_range())
+                out.insert(alias.as<std::string>());
+    };
+    for (const auto& ns : contract.at("namespaces").object_range())
+        for (const auto& sym : ns.value().at("symbols").array_range())
+            if (sym.at("binding") == "live")
+                add(sym);
+    for (const auto& helper : contract.at("internalHelpers").array_range())
+        add(helper);
     return out;
 }
 
@@ -2390,9 +2348,6 @@ TEST_CASE("Live ScriptRuntime VM visibility matches engine/contracts/lua-api.jso
           "[script][contract]")
 {
     const auto contract = load_lua_api_contract();
-    const auto expected = expected_runtime_symbols(contract);
-    std::set<std::string> expected_all = expected.live_runtime;
-    expected_all.insert(expected.internal_runtime.begin(), expected.internal_runtime.end());
 
     const auto project = load_script_project();
     auto state = core::SessionState::create(project).value();
@@ -2422,19 +2377,20 @@ TEST_CASE("Live ScriptRuntime VM visibility matches engine/contracts/lua-api.jso
         INFO("profile=" << name);
         RuntimeFixture fixture;
         REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+        if (name == "StaticLayoutInitialization")
+            REQUIRE(fixture.runtime.begin_static_initialization());
         fixture.runtime.replace_runtime_capabilities(caps);
         const auto live =
-            collect_runtime_vm_symbols(script::detail::ScriptRuntimeAccess::state(fixture.runtime));
-        std::vector<std::string> undocumented;
-        std::vector<std::string> stale;
-        for (const auto& s : live)
-            if (!expected_all.contains(s))
-                undocumented.push_back(s);
-        for (const auto& s : expected_all)
-            if (!live.contains(s))
-                stale.push_back(s);
-        CHECK(undocumented.empty());
-        CHECK(stale.empty());
+            test::noveltea_lua_symbols(script::detail::ScriptRuntimeAccess::state(fixture.runtime));
+        const auto expected = expected_runtime_symbols(contract, name);
+        for (const auto& symbol : live) {
+            CAPTURE(symbol);
+            CHECK(expected.contains(symbol));
+        }
+        for (const auto& symbol : expected) {
+            CAPTURE(symbol);
+            CHECK(live.contains(symbol));
+        }
     }
 
     // Confirm GameplayIdentityReference exposes the contracted fields and methods.

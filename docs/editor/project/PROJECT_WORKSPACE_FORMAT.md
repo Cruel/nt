@@ -308,8 +308,9 @@ Script Module file sources use `{ "kind": "project-file", "path": "scripts/...lu
 are safe project-relative `scripts/` paths and remain `project-file` sources after workspace assembly;
 the file bytes are read through the Project source authority when analysis, compilation, preview, or
 localization requires them. Persisted `inline-lua` Script Module source is rejected.
-New Script Module records default to `scripts/<id>.lua`. CLI creation seeds a missing file in the
-record transaction. In the editor, use the Project Files view to create or edit the Lua file.
+New Script Module records default to `scripts/<id>.lua`. The CLI and editor seed a missing default
+file with `return {}` in the same transaction as the record. Existing Lua files retain their contents.
+Open the Lua file from the Script Module editor or the Project Files view.
 File presence never grants autorun behavior. `bootstrapModule` names the one Script Module imported synchronously in each
 fresh Project VM.
 

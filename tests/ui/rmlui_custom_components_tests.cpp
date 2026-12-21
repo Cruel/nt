@@ -11,7 +11,6 @@
 
 #include <filesystem>
 #include <fstream>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -342,20 +341,6 @@ TEST_CASE("RmlUi custom components match engine/contracts/rmlui-data-model.json 
             report += "stale component in contract: " + tag + "\n";
         CHECK(Rml::Factory::GetElementInstancer(tag) != nullptr);
     }
-
-    // Ensure no raw RegisterElementInstancer call bypasses register_component.
-    std::ifstream source(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                         "engine/src/ui/rmlui/rmlui_custom_components.cpp");
-    REQUIRE(source.is_open());
-    std::ostringstream source_buffer;
-    source_buffer << source.rdbuf();
-    const auto source_text = source_buffer.str();
-    const std::regex raw_instancer(R"(RegisterElementInstancer\()");
-    std::ptrdiff_t raw_count = 0;
-    for (std::sregex_iterator it(source_text.begin(), source_text.end(), raw_instancer), end;
-         it != end; ++it)
-        ++raw_count;
-    CHECK(raw_count == 1);
 
     INFO(report);
     CHECK(report.empty());

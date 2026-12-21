@@ -96,6 +96,18 @@ A function can therefore exist in the Lua table but fail because the current inv
 - `StaticLayoutInitialization` forbids `coroutine`, `os`, `hooks`, `string.dump`, and `collectgarbage`, and enforces a strict instruction budget.
 - `Tooling` is an engine/editor-owned profile; do not depend on it in shipped game code.
 
+## Reading the generated API
+
+Look up the call in [the Lua reference](../reference/lua-api.md). The Profiles column lists when a
+call is allowed. A function can exist in the VM and still reject an unauthorized call. The
+Script Modules and Bootstrap section documents the separate rules for `import` and `hooks.register`.
+
+For table parameters, use the named type in that reference or [the LuaLS stubs](../types/noveltea.lua).
+A trailing `?` marks an optional key. Use Lua field names exactly. For example, a Stage node address
+is `{terminal = {"rain"}}` or, inside a mounted Composition,
+`{composition_instances = {{"house"}}, terminal = {"lamp"}}`. Pass this address separately from
+the slot and the `ModelCommand` options to `noveltea.models.command`.
+
 ## Key behavioral rules
 
 - **Deferred requests vs. immediate reads:** Character/Interactable `set_location`, `noveltea.layouts.mount`, `noveltea.stages.mount`, and similar request-style mutations report whether the command was accepted into the ordered runtime command batch, not synchronous settlement. Observe authoritative results from a later runtime invocation/continuation after the command-drain boundary.

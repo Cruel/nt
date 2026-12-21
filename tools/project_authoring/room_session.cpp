@@ -6797,6 +6797,19 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
                 creation.expected_revision = "absent";
                 creation.create_source = state.source_json;
                 targets.push_back(std::move(creation));
+                if (owner.starts_with("scripts/")) {
+                    const auto path = owner + ".lua";
+                    // A module may intentionally reference an existing, independently owned file.
+                    if (projected.at(owner).at("data").at("source").at("path") == path &&
+                        !creates_source(path) && !std::filesystem::exists(root_ / path)) {
+                        YamlTransactionTarget script;
+                        script.path = path;
+                        script.expected_revision = "absent";
+                        script.create_source = "return {}\n";
+                        script.raw_asset_file = true;
+                        targets.push_back(std::move(script));
+                    }
+                }
                 if (owner.starts_with("layouts/")) {
                     if (!session->layout_companion_origin_.empty()) {
                         const bool archived = session->layout_companion_origin_.starts_with(
@@ -7320,8 +7333,10 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
             }
         }
         for (const auto& target : prepared.targets) {
-            if (!target.path.starts_with("records/layouts/") ||
-                !analyzable_text_path(target.path) || target.path.ends_with("/layout.yaml"))
+            const bool script = target.path.starts_with("scripts/") &&
+                                target.path.ends_with(".lua") && target.before_revision == "absent";
+            if (!script &&
+                !(target.path.starts_with("records/layouts/") && analyzable_text_path(target.path)))
                 continue;
             // Own-write acknowledgment consumes the filesystem addition from
             // the next observer delta. Admit these newly created sources into
@@ -7335,7 +7350,8 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
                 text_disk_revisions_.insert_or_assign(target.path, target.after_revision);
             }
             text_analysis_cache_.erase(target.path);
-            if (!source_authority_->acknowledge_own_write(target.path, target.after_revision))
+            if (!script &&
+                !source_authority_->acknowledge_own_write(target.path, target.after_revision))
                 source_authority_->coverage_lost();
         }
         for (const auto& target : prepared.targets) {

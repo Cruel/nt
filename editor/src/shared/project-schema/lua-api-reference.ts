@@ -1,3 +1,4 @@
+import { markdownRow } from './markdown-table';
 import luaApiRegistry from '../../../../engine/contracts/lua-api.json';
 
 interface LuaApiParam {
@@ -55,7 +56,12 @@ interface LuaApiMethod {
 
 interface LuaApiType {
   readonly description: string;
-  readonly fields: Readonly<Record<string, { readonly type: string; readonly description: string }>>;
+  readonly fields: Readonly<
+    Record<
+      string,
+      { readonly type: string; readonly optional?: boolean; readonly description: string }
+    >
+  >;
   readonly methods: readonly LuaApiMethod[];
 }
 
@@ -91,7 +97,16 @@ function formatSignature(symbol: LuaApiSymbol): string {
 
 function luaLsType(raw: string): string {
   const trimmed = raw.trim();
-  if (trimmed === 'integer' || trimmed === 'number' || trimmed === 'boolean' || trimmed === 'string' || trimmed === 'any' || trimmed === 'nil' || trimmed === 'userdata' || trimmed === 'table') {
+  if (
+    trimmed === 'integer' ||
+    trimmed === 'number' ||
+    trimmed === 'boolean' ||
+    trimmed === 'string' ||
+    trimmed === 'any' ||
+    trimmed === 'nil' ||
+    trimmed === 'userdata' ||
+    trimmed === 'table'
+  ) {
     return trimmed;
   }
   if (trimmed.includes('->')) return trimmed;
@@ -112,10 +127,6 @@ function safeLuaParamName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_]/g, '_');
 }
 
-function escapeMarkdownCell(text: string): string {
-  return text.replaceAll('|', '\\|');
-}
-
 function compareCodePoints(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -133,8 +144,8 @@ export function renderLuaApiMarkdown(contract: LuaApiContract = luaApiContract):
     '',
     '| Convention | Shape |',
     '| --- | --- |',
-    ...Object.entries(contract.returnConventions).map(
-      ([name, shape]) => `| ${code(name)} | ${code(shape)} |`,
+    ...Object.entries(contract.returnConventions).map(([name, shape]) =>
+      markdownRow(code(name), code(shape)),
     ),
     '',
     '## Invocation capability profiles',
@@ -146,10 +157,18 @@ export function renderLuaApiMarkdown(contract: LuaApiContract = luaApiContract):
         ? profile.commandGroups.join(', ') +
           (profile.profileCommandLease ? ' (+ Profile via lease)' : '')
         : '—';
-      return `| ${code(name)} | ${profile.visibility} | ${profile.mayYield ? 'Yes' : 'No'} | ${profile.admitsRoomCompositionDraft ? 'Yes' : 'No'} | ${profile.queryGroups.join(', ')} | ${commands} | ${escapeMarkdownCell(profile.notes)} |`;
+      return markdownRow(
+        code(name),
+        profile.visibility,
+        profile.mayYield ? 'Yes' : 'No',
+        profile.admitsRoomCompositionDraft ? 'Yes' : 'No',
+        profile.queryGroups.join(', '),
+        commands,
+        profile.notes,
+      );
     }),
     '',
-    '## Handle types',
+    '## Argument and handle types',
     '',
     ...Object.entries(contract.types).flatMap(([typeName, typeDef]) => {
       const block = [`### ${code(typeName)}`, '', typeDef.description, ''];
@@ -158,7 +177,11 @@ export function renderLuaApiMarkdown(contract: LuaApiContract = luaApiContract):
         block.push('| Field | Type | Description |', '| --- | --- | --- |');
         for (const [fieldName, field] of fieldEntries) {
           block.push(
-            `| ${code(fieldName)} | ${code(field.type)} | ${escapeMarkdownCell(field.description)} |`,
+            markdownRow(
+              code(fieldName + (field.optional ? '?' : '')),
+              code(field.type),
+              field.description,
+            ),
           );
         }
         block.push('');
@@ -167,7 +190,11 @@ export function renderLuaApiMarkdown(contract: LuaApiContract = luaApiContract):
         block.push('| Method | Return convention | Description |', '| --- | --- | --- |');
         for (const method of typeDef.methods) {
           block.push(
-            `| ${code(`:${method.name}(${formatParams(method.params)})`)} | ${code(method.returnConvention)} | ${escapeMarkdownCell(method.description)} |`,
+            markdownRow(
+              code(`:${method.name}(${formatParams(method.params)})`),
+              code(method.returnConvention),
+              method.description,
+            ),
           );
         }
         block.push('');
@@ -204,7 +231,14 @@ export function renderLuaApiMarkdown(contract: LuaApiContract = luaApiContract):
             : symbol.profiles.join(', ') || '—';
         const extraNote = symbol.notes ? ` ${symbol.notes}` : '';
         block.push(
-          `| ${code(sig)}${aliasNote}${bindingNote} | ${code(ret)} | ${code(access)} | ${symbol.yields ? 'Yes' : 'No'} | ${escapeMarkdownCell(profiles)} | ${escapeMarkdownCell(symbol.description + extraNote)} |`,
+          markdownRow(
+            `${code(sig)}${aliasNote}${bindingNote}`,
+            code(ret),
+            code(access),
+            symbol.yields ? 'Yes' : 'No',
+            profiles,
+            symbol.description + extraNote,
+          ),
         );
       }
       block.push('');
@@ -220,7 +254,12 @@ export function renderLuaApiMarkdown(contract: LuaApiContract = luaApiContract):
       const aliasNote = helper.aliases?.length
         ? ` (alias: ${helper.aliases.map(code).join(', ')})`
         : '';
-      return `| ${code(helper.name)}${aliasNote} | ${code(helper.kind)} | ${code(helper.vm)} | ${escapeMarkdownCell(helper.reason)} |`;
+      return markdownRow(
+        `${code(helper.name)}${aliasNote}`,
+        code(helper.kind),
+        code(helper.vm),
+        helper.reason,
+      );
     }),
     '',
   ];
@@ -271,12 +310,14 @@ export function renderLuaApiStubs(
     '',
   ];
 
-  // Handle classes
+  // Argument tables and handles
   for (const [typeName, typeDef] of Object.entries(contract.types)) {
     lines.push(`---@class ${typeName}`);
     lines.push(`--- ${typeDef.description}`);
     for (const [fieldName, field] of Object.entries(typeDef.fields)) {
-      lines.push(`---@field ${fieldName} ${luaLsType(field.type)} ${field.description}`);
+      lines.push(
+        `---@field ${fieldName}${field.optional ? '?' : ''} ${luaLsType(field.type)} ${field.description}`,
+      );
     }
     lines.push(`local ${typeName} = {}`);
     for (const method of typeDef.methods) {

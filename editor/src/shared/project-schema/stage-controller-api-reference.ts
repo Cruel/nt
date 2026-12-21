@@ -1,3 +1,4 @@
+import { markdownRow } from './markdown-table';
 import stageControllerApiRegistry from '../../../../engine/contracts/stage-controller-api.json';
 
 interface StageControllerParam {
@@ -97,10 +98,6 @@ function formatParams(params: readonly StageControllerParam[]): string {
     .join(', ');
 }
 
-function escapeMarkdownCell(text: string): string {
-  return text.replaceAll('|', '\\|');
-}
-
 function safeLuaParamName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_]/g, '_');
 }
@@ -154,8 +151,8 @@ export function renderStageControllerApiMarkdown(
     '',
     '| Convention | Shape |',
     '| --- | --- |',
-    ...Object.entries(contract.returnConventions).map(
-      ([name, shape]) => `| ${code(name)} | ${escapeMarkdownCell(code(shape))} |`,
+    ...Object.entries(contract.returnConventions).map(([name, shape]) =>
+      markdownRow(code(name), code(shape)),
     ),
     '',
     '## Budgets {#budgets}',
@@ -166,7 +163,7 @@ export function renderStageControllerApiMarkdown(
       .filter(([key]) => key !== 'descriptions')
       .map(([key, value]) => {
         const description = contract.budgets.descriptions[key] ?? '';
-        return `| ${code(key)} | ${code(String(value))} | ${escapeMarkdownCell(description)} |`;
+        return markdownRow(code(key), code(String(value)), description);
       }),
     '',
     '## Authority profiles {#authority}',
@@ -175,7 +172,15 @@ export function renderStageControllerApiMarkdown(
     '| --- | --- | --- | --- | --- | --- | --- |',
     ...Object.entries(contract.authority).map(([name, profile]) => {
       const commands = profile.commandGroups.length ? profile.commandGroups.join(', ') : '—';
-      return `| ${code(name)} | ${profile.mayYield ? 'Yes' : 'No'} | ${profile.durableHandleMethods ? 'Yes' : 'No'} | ${profile.finishAdmitted ? 'Yes' : 'No'} | ${profile.queryGroups.join(', ')} | ${commands} | ${escapeMarkdownCell(profile.description)} |`;
+      return markdownRow(
+        code(name),
+        profile.mayYield ? 'Yes' : 'No',
+        profile.durableHandleMethods ? 'Yes' : 'No',
+        profile.finishAdmitted ? 'Yes' : 'No',
+        profile.queryGroups.join(', '),
+        commands,
+        profile.description,
+      );
     }),
     '',
     '## Lifecycle exports {#lifecycle}',
@@ -184,9 +189,12 @@ export function renderStageControllerApiMarkdown(
     '',
     '| Export | Consumes? | Description |',
     '| --- | --- | --- |',
-    ...contract.lifecycle.exports.map(
-      (item) =>
-        `| ${code(`${item.name}(${formatParams(item.params)})`)} | ${item.consumes ? 'Yes' : 'No'} | ${escapeMarkdownCell(item.description)} |`,
+    ...contract.lifecycle.exports.map((item) =>
+      markdownRow(
+        code(`${item.name}(${formatParams(item.params)})`),
+        item.consumes ? 'Yes' : 'No',
+        item.description,
+      ),
     ),
     '',
     '## Handles {#handles}',
@@ -198,9 +206,7 @@ export function renderStageControllerApiMarkdown(
       if (handle.dynamicMembers?.length) {
         block.push('| Member | Type | Description |', '| --- | --- | --- |');
         for (const member of handle.dynamicMembers) {
-          block.push(
-            `| ${code(member.name)} | ${escapeMarkdownCell(code(member.type))} | ${escapeMarkdownCell(member.description)} |`,
-          );
+          block.push(markdownRow(code(member.name), code(member.type), member.description));
         }
         block.push('');
       }
@@ -209,10 +215,17 @@ export function renderStageControllerApiMarkdown(
         '| --- | --- | --- | --- |',
       );
       for (const method of handle.methods) {
-        const counterpart = method.counterpart ? ` Durable counterpart of ${code(method.counterpart)}.` : '';
+        const counterpart = method.counterpart
+          ? ` Durable counterpart of ${code(method.counterpart)}.`
+          : '';
         const facet = method.facet ? ` Facet: ${code(method.facet)}.` : '';
         block.push(
-          `| ${escapeMarkdownCell(code(`:${method.name}(${formatParams(method.params)})`))} | ${code(method.returnConvention)} | ${code(method.authority)} | ${escapeMarkdownCell(method.description + facet + counterpart)} |`,
+          markdownRow(
+            code(`:${method.name}(${formatParams(method.params)})`),
+            code(method.returnConvention),
+            code(method.authority),
+            method.description + facet + counterpart,
+          ),
         );
       }
       block.push('');
@@ -227,9 +240,13 @@ export function renderStageControllerApiMarkdown(
       '',
       '| Field | Type | Presence | Description |',
       '| --- | --- | --- | --- |',
-      ...eventDef.fields.map(
-        (field) =>
-          `| ${code(field.name)} | ${escapeMarkdownCell(code(field.type))} | ${code(field.presence ?? 'always')} | ${escapeMarkdownCell(field.description)} |`,
+      ...eventDef.fields.map((field) =>
+        markdownRow(
+          code(field.name),
+          code(field.type),
+          code(field.presence ?? 'always'),
+          field.description,
+        ),
       ),
       '',
     ]),
@@ -242,9 +259,13 @@ export function renderStageControllerApiMarkdown(
       '',
       '| Field | Type | Required? | Description |',
       '| --- | --- | --- | --- |',
-      ...optionDef.fields.map(
-        (field) =>
-          `| ${code(field.name)} | ${escapeMarkdownCell(code(field.type))} | ${field.required ? 'Yes' : 'No'} | ${escapeMarkdownCell(field.description)} |`,
+      ...optionDef.fields.map((field) =>
+        markdownRow(
+          code(field.name),
+          code(field.type),
+          field.required ? 'Yes' : 'No',
+          field.description,
+        ),
       ),
       '',
     ]),

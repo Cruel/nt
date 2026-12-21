@@ -17,6 +17,19 @@ voice/speech witness.
 - Signal path order:
   `Source/Instance DSP (HPF → LPF → Reverb) → Bus DSP (HPF → LPF → Reverb) → Smooth Bus Ducking → Bus User Volume → Master Volume`.
 
+## Lua option names
+
+Use `AudioPlayOptions` for one-shots and `AudioLoopOptions` for desired music and ambience.
+Lua uses `start_ms`, `fade_ms`, `fade_in_ms`, and `fade_out_ms`. A loop override uses
+`loop_range = {startMs = 250, endMs = 4000}`. The two marker keys retain their Asset spelling.
+For filters, use `cutoff_hz` and `room_size` in Lua. The camelCase settings below describe YAML.
+
+```lua
+local bus = {kind = "bus", purpose = "music"}
+local filter = {kind = "low-pass", cutoff_hz = 1200, order = 2}
+assert(audio.set_filter(bus, filter, {owner = "session", fade_ms = 150}))
+```
+
 ## Smooth Voice Ducking
 
 - `VoiceDuckingSettings` (`enabled`, `musicGain`, `ambienceGain`, `attackMs` default `80`,

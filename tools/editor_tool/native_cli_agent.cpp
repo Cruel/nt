@@ -1,4 +1,5 @@
 #include "native_cli_agent.hpp"
+#include "native_cli_contract.hpp"
 #include "native_agent_kit_generated.hpp"
 #include "../project_authoring/yaml_codec.hpp"
 #include "../project_authoring/contracts.hpp"
@@ -150,13 +151,6 @@ std::optional<std::string> unsafe_agent_kit_target(const fs::path& root)
     return inspect(".noveltea/agent", fs::file_type::directory,
                    ".noveltea/agent must be a real directory.");
 }
-
-constexpr std::string_view repair_record_collections[] = {
-    "animations", "archetypes",    "assets",       "characters", "compositions",
-    "dialogues",  "interactables", "interactions", "layouts",    "maps",
-    "materials",  "motion-tracks", "rooms",        "scenes",     "scripts",
-    "stages",     "tests",         "variables",    "verbs",
-};
 
 bool matches_source_record(const fs::path& file, std::string_view collection)
 {
@@ -491,7 +485,7 @@ RepairCandidateEvidence inspect_repair_candidate(const fs::path& root)
     }
     const auto records = root / "records";
     if (fs::is_directory(safe_status(records))) {
-        for (const auto collection : repair_record_collections) {
+        for (const auto collection : collections) {
             const auto folder = records / collection;
             if (!fs::is_directory(safe_status(folder)))
                 continue;
