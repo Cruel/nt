@@ -2458,102 +2458,106 @@ TEST_CASE("Audio Filter publication admits updates only after successful candida
     }));
 }
 
+namespace {
+
+class FakeCinematicTextureLoader final : public assets::TextureAssetLoader {
+public:
+    class FakeSession final : public assets::VideoTextureSession {
+    public:
+        explicit FakeSession(FakeCinematicTextureLoader& owner, std::uint64_t id)
+            : m_owner(owner), m_id(id)
+        {
+        }
+        [[nodiscard]] std::uint64_t identity() const noexcept override { return m_id; }
+        [[nodiscard]] const char* backend() const noexcept override { return "fake-video"; }
+        [[nodiscard]] std::uint64_t uploads_on_owner() const noexcept override { return 1; }
+        void set_presented_texture_on_owner(std::uint16_t) noexcept override {}
+        [[nodiscard]] std::shared_ptr<assets::VideoTextureResidencyPin>
+        retain_residency(const assets::AssetLease<assets::TextureAsset>&) override
+        {
+            return {};
+        }
+        [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
+        create_texture_preparation_task(assets::TextureAssetRequest request) override
+        {
+            return m_owner.create_texture_preparation_task(request);
+        }
+
+    private:
+        FakeCinematicTextureLoader& m_owner;
+        std::uint64_t m_id = 0;
+    };
+
+    class FakeSource final : public assets::VideoTextureSource {
+    public:
+        explicit FakeSource(FakeCinematicTextureLoader& owner) : m_owner(owner) {}
+        [[nodiscard]] std::shared_ptr<assets::VideoTextureSession> create_session() override
+        {
+            return std::make_shared<FakeSession>(m_owner, m_owner.next_session_id++);
+        }
+
+    private:
+        FakeCinematicTextureLoader& m_owner;
+    };
+
+    std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
+    create_texture_preparation_task(const assets::TextureAssetRequest& request) override
+    {
+        class Task final : public assets::AssetPreparationTask<assets::TextureAsset> {
+        public:
+            Task(FakeCinematicTextureLoader& owner, assets::TextureAssetRequest request)
+                : m_owner(owner), m_request(std::move(request))
+            {
+            }
+            [[nodiscard]] assets::ResidencyCost estimated_cost_on_owner() const noexcept override
+            {
+                return {.gpu_bytes = 64};
+            }
+            [[nodiscard]] jobs::JobStepOutcome step(jobs::JobContext&) noexcept override
+            {
+                return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
+            }
+            [[nodiscard]] core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                       core::Diagnostics>
+            finalize_on_owner() noexcept override
+            {
+                if (m_owner.fail_load) {
+                    return core::Result<
+                        assets::PreparedAsset<assets::TextureAsset>,
+                        core::Diagnostics>::failure({{.code = "test.video_texture_failed",
+                                                      .message =
+                                                          "Simulated video frame load failure"}});
+                }
+                assets::TextureAsset asset;
+                asset.handle = m_owner.next_handle++;
+                asset.width = 640;
+                asset.height = 360;
+                asset.path = m_request.path;
+                asset.video_source = std::make_shared<FakeSource>(m_owner);
+                return core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                    core::Diagnostics>::success({.asset = std::move(asset),
+                                                                 .cost = {.gpu_bytes = 64},
+                                                                 .destroy_on_owner = {}});
+            }
+
+        private:
+            FakeCinematicTextureLoader& m_owner;
+            assets::TextureAssetRequest m_request;
+        };
+        return std::make_unique<Task>(*this, request);
+    }
+
+    std::uint16_t next_handle = 100;
+    std::uint64_t next_session_id = 1;
+    bool fail_load = false;
+};
+
+} // namespace
+
 TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, handles silent "
           "sources, failure, and owner teardown",
           "[cinematic]")
 {
-    class FakeCinematicTextureLoader final : public assets::TextureAssetLoader {
-    public:
-        class FakeSession final : public assets::VideoTextureSession {
-        public:
-            explicit FakeSession(FakeCinematicTextureLoader& owner, std::uint64_t id)
-                : m_owner(owner), m_id(id)
-            {
-            }
-            [[nodiscard]] std::uint64_t identity() const noexcept override { return m_id; }
-            [[nodiscard]] const char* backend() const noexcept override { return "fake-video"; }
-            [[nodiscard]] std::uint64_t uploads_on_owner() const noexcept override { return 1; }
-            void set_presented_texture_on_owner(std::uint16_t) noexcept override {}
-            [[nodiscard]] std::shared_ptr<assets::VideoTextureResidencyPin>
-            retain_residency(const assets::AssetLease<assets::TextureAsset>&) override
-            {
-                return {};
-            }
-            [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
-            create_texture_preparation_task(assets::TextureAssetRequest request) override
-            {
-                return m_owner.create_texture_preparation_task(request);
-            }
-
-        private:
-            FakeCinematicTextureLoader& m_owner;
-            std::uint64_t m_id = 0;
-        };
-
-        class FakeSource final : public assets::VideoTextureSource {
-        public:
-            explicit FakeSource(FakeCinematicTextureLoader& owner) : m_owner(owner) {}
-            [[nodiscard]] std::shared_ptr<assets::VideoTextureSession> create_session() override
-            {
-                return std::make_shared<FakeSession>(m_owner, m_owner.next_session_id++);
-            }
-
-        private:
-            FakeCinematicTextureLoader& m_owner;
-        };
-
-        std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
-        create_texture_preparation_task(const assets::TextureAssetRequest& request) override
-        {
-            class Task final : public assets::AssetPreparationTask<assets::TextureAsset> {
-            public:
-                Task(FakeCinematicTextureLoader& owner, assets::TextureAssetRequest request)
-                    : m_owner(owner), m_request(std::move(request))
-                {
-                }
-                [[nodiscard]] assets::ResidencyCost
-                estimated_cost_on_owner() const noexcept override
-                {
-                    return {.gpu_bytes = 64};
-                }
-                [[nodiscard]] jobs::JobStepOutcome step(jobs::JobContext&) noexcept override
-                {
-                    return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
-                }
-                [[nodiscard]] core::Result<assets::PreparedAsset<assets::TextureAsset>,
-                                           core::Diagnostics>
-                finalize_on_owner() noexcept override
-                {
-                    if (m_owner.fail_load) {
-                        return core::Result<assets::PreparedAsset<assets::TextureAsset>,
-                                            core::Diagnostics>::
-                            failure({{.code = "test.video_texture_failed",
-                                      .message = "Simulated video frame load failure"}});
-                    }
-                    assets::TextureAsset asset;
-                    asset.handle = m_owner.next_handle++;
-                    asset.width = 640;
-                    asset.height = 360;
-                    asset.path = m_request.path;
-                    asset.video_source = std::make_shared<FakeSource>(m_owner);
-                    return core::Result<assets::PreparedAsset<assets::TextureAsset>,
-                                        core::Diagnostics>::success({.asset = std::move(asset),
-                                                                     .cost = {.gpu_bytes = 64},
-                                                                     .destroy_on_owner = {}});
-                }
-
-            private:
-                FakeCinematicTextureLoader& m_owner;
-                assets::TextureAssetRequest m_request;
-            };
-            return std::make_unique<Task>(*this, request);
-        }
-
-        std::uint16_t next_handle = 100;
-        std::uint64_t next_session_id = 1;
-        bool fail_load = false;
-    };
-
     const std::string video_hash(64, 'a');
     const std::string silent_hash(64, 'c');
     const std::string corrupt_hash(64, 'd');
@@ -3269,4 +3273,253 @@ TEST_CASE("headless miniaudio backend reports accurate voice_position_ms across 
     if (finalized.value().destroy_on_owner)
         finalized.value().destroy_on_owner(finalized.value().asset);
     backend->shutdown();
+}
+
+TEST_CASE("CinematicVideoPlaybackHost syncs subtitles through pause, fallback, and teardown")
+{
+    const auto fixture = std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
+    std::ifstream file(fixture);
+    REQUIRE(file.good());
+    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    auto parsed = core::json_access::parse(text);
+    REQUIRE(parsed.has_value());
+    auto document = *parsed;
+
+    const std::string video_hash(64, 'a');
+    const std::string sub_en_hash(64, 'e');
+    const std::string sub_pt_hash(64, 'f');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const std::string sub_en_path = "assets/.prepared-media/" + sub_en_hash + "/subtitles.json";
+    const std::string sub_pt_path = "assets/.prepared-media/" + sub_pt_hash + "/subtitles.json";
+
+    auto pt_locale = document["localization"]["locales"][0];
+    pt_locale["locale"] = "pt";
+    pt_locale["displayName"] = "Portuguese";
+    pt_locale["nativeName"] = "Português";
+    pt_locale["parentLocale"] = "en";
+    auto pt_br_locale = pt_locale;
+    pt_br_locale["locale"] = "pt-BR";
+    pt_br_locale["displayName"] = "Brazilian Portuguese";
+    pt_br_locale["parentLocale"] = "pt";
+    document["localization"]["locales"].push_back(pt_locale);
+    document["localization"]["locales"].push_back(pt_br_locale);
+    auto pt_catalog = document["localization"]["catalogs"][0];
+    pt_catalog["locale"] = "pt";
+    auto pt_br_catalog = pt_catalog;
+    pt_br_catalog["locale"] = "pt-BR";
+    document["localization"]["catalogs"].push_back(pt_catalog);
+    document["localization"]["catalogs"].push_back(pt_br_catalog);
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "sub-en"},
+                                {"kind", "text"},
+                                {"path", "assets/text/intro.en.srt"},
+                                {"aliases", jsoncons::json::array()}}));
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "sub-pt"},
+                                {"kind", "text"},
+                                {"path", "assets/text/intro.pt.vtt"},
+                                {"aliases", jsoncons::json::array()}}));
+    document["resources"]["assets"].push_back(jsoncons::json::object(
+        {{"id", "movie-sub"},
+         {"kind", "video"},
+         {"path", "assets/video/movie.mp4"},
+         {"aliases", jsoncons::json::array()},
+         {"cinematic", true},
+         {"subtitles",
+          jsoncons::json::array(
+              {jsoncons::json::object(
+                   {{"locale", "en"},
+                    {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "sub-en"}})}}),
+               jsoncons::json::object(
+                   {{"locale", "pt"},
+                    {"asset",
+                     jsoncons::json::object({{"kind", "asset"}, {"id", "sub-pt"}})}})})}}));
+
+    auto decoded_project = core::decode_compiled_project(document, fixture.string());
+    REQUIRE(decoded_project.has_value());
+
+    const core::SubtitleTrack pt_track{
+        .format = core::SubtitleFormat::WebVtt,
+        .cues =
+            {
+                {.start_ms = 0, .end_ms = 200, .text = "[i]Ola[/i]", .plain_text = "Ola"},
+                {.start_ms = 200, .end_ms = 400, .text = "Mundo", .plain_text = "Mundo"},
+            },
+    };
+    const core::SubtitleTrack en_track{
+        .format = core::SubtitleFormat::Srt,
+        .cues =
+            {
+                {.start_ms = 0, .end_ms = 200, .text = "Hello", .plain_text = "Hello"},
+            },
+    };
+    const auto pt_json = core::serialize_prepared_subtitles_json(pt_track);
+    const auto en_json = core::serialize_prepared_subtitles_json(en_track);
+
+    jsoncons::json entries = jsoncons::json::array(
+        {jsoncons::json::object({{"path", "game"}, {"size", 10}}),
+         jsoncons::json::object({{"path", video_path}, {"size", 16}}),
+         jsoncons::json::object({{"path", sub_en_path}, {"size", en_json.size()}}),
+         jsoncons::json::object({{"path", sub_pt_path}, {"size", pt_json.size()}})});
+    for (const auto& asset : decoded_project.value().assets()) {
+        if (asset.kind == core::compiled::AssetKind::Video)
+            continue;
+        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 8}}));
+    }
+    jsoncons::json manifest_json = jsoncons::json::object({
+        {"format", "noveltea.runtime-package"},
+        {"runtime_api_version", core::player_runtime_api_version},
+        {"kind", "runtime"},
+        {"created_by", "cinematic-subtitle-test"},
+        {"project",
+         jsoncons::json::object({{"name", decoded_project.value().identity().name},
+                                 {"version", decoded_project.value().identity().version}})},
+        {"display",
+         jsoncons::json::object(
+             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", "#000000"}})},
+        {"accessibility",
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
+        {"shader_variants", jsoncons::json::array()},
+        {"entries", std::move(entries)},
+    });
+    auto manifest = core::decode_runtime_package_manifest(manifest_json);
+    REQUIRE(manifest.has_value());
+    std::vector<core::RuntimePackageFile> inventory;
+    for (const auto& entry : manifest.value().entries)
+        inventory.push_back({entry.path, entry.size, std::nullopt});
+
+    const jsoncons::json prepared_json = jsoncons::json::object(
+        {{"schema", "noveltea.private.prepared-media"},
+         {"version", 1},
+         {"videos",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"assetId", "movie-sub"},
+               {"representation", "opaque-vp9-webm"},
+               {"contentHash", video_hash},
+               {"browserVideo",
+                jsoncons::json::object({{"path", video_path}, {"width", 640}, {"height", 360}})},
+               {"cinematicSubtitles",
+                jsoncons::json::array({jsoncons::json::object({{"locale", "en"},
+                                                               {"contentHash", sub_en_hash},
+                                                               {"path", sub_en_path},
+                                                               {"format", "srt"},
+                                                               {"cueCount", 1}}),
+                                       jsoncons::json::object({{"locale", "pt"},
+                                                               {"contentHash", sub_pt_hash},
+                                                               {"path", sub_pt_path},
+                                                               {"format", "webvtt"},
+                                                               {"cueCount", 2}})})},
+               {"samples",
+                jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})}})})}});
+    auto prepared = core::decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(prepared_json), "prepared-media.json");
+    REQUIRE(prepared.has_value());
+    auto package = core::assemble_compiled_package(
+        std::move(decoded_project).value(), std::move(manifest).value(), std::nullopt,
+        std::move(inventory), std::move(prepared).value());
+    REQUIRE(package.has_value());
+
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add(sub_en_path, assets::AssetBytes(en_json.begin(), en_json.end()));
+    source->add(sub_pt_path, assets::AssetBytes(pt_json.begin(), pt_json.end()));
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    FakeCinematicTextureLoader texture_loader;
+    assets.bind_texture_loader(&texture_loader);
+
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+
+    assets::MandatoryAssetGate gate(assets);
+    REQUIRE(gate.bind_package_on_owner(package.value(), "glsl-330",
+                                       assets.source_generation_on_owner(), "pt-BR"));
+    ProjectAudioAssetResolver resolver;
+    resolver.install(package.value().project());
+    RuntimeAudioAdapter runtime_audio(audio, resolver, assets);
+    // Request pt-BR to verify fallback resolution to pt subtitles independently of picture.
+    CinematicVideoPlaybackHost cinematic_host(assets, audio, runtime_audio, [&]() {
+        return CinematicVideoPlaybackHost::PackageContext{&package.value(), "pt-BR"};
+    });
+    RuntimePresentationBridge bridge(runtime_audio);
+    bridge.bind_mandatory_asset_gate(&gate);
+    bridge.bind_cinematic_video_host(&cinematic_host);
+
+    auto state = core::SessionState::create(package.value().project());
+    REQUIRE(state.has_value());
+    const auto flow_owner = core::flow_frame_id(state.value().flow_stack().back());
+    const auto blocker = std::bit_cast<core::PresentationFlowBlockerHandle>(std::uint64_t{2});
+    const auto scene_owner = core::PresentationOwner{
+        core::ScenePresentationOwner{flow_owner, core::SceneId::create("opening").value()}};
+    core::RuntimePresentationSnapshot initial;
+    initial.revision = core::PresentationSnapshotRevision::from_number(1);
+    REQUIRE(bridge.reconcile_snapshot(initial));
+    REQUIRE(executor.run_until_idle(32));
+    REQUIRE(bridge.flush().diagnostics.empty());
+
+    const auto op = core::PresentationOperationId::from_number(20);
+    auto snap = initial;
+    snap.revision = core::PresentationSnapshotRevision::from_number(2);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap, op));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op,
+                   .duration = std::chrono::milliseconds{500},
+                   .skippable = true,
+                   .revisions = {initial.revision, snap.revision}},
+        .owner = scene_owner,
+        .video = core::AssetId::create("movie-sub").value(),
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Continue,
+        .completion = core::PresentationFlowCompletion{flow_owner, blocker}}}));
+    REQUIRE(executor.run_until_idle(32));
+    CHECK(bridge.flush().diagnostics.empty());
+
+    auto frame = cinematic_host.active_render_frame();
+    REQUIRE(frame.has_value());
+    CHECK(frame->subtitle_locale == "pt");
+    CHECK(frame->subtitle_rich_text == "[i]Ola[/i]");
+    CHECK(frame->subtitle_plain_text == "Ola");
+
+    // Pause freezes exact cue.
+    cinematic_host.advance(150.0, true);
+    frame = cinematic_host.active_render_frame();
+    REQUIRE(frame.has_value());
+    CHECK(frame->subtitle_plain_text == "Ola");
+
+    // Resume advances to second cue at exact boundary 200 ms.
+    cinematic_host.advance(200.0, false);
+    frame = cinematic_host.active_render_frame();
+    REQUIRE(frame.has_value());
+    CHECK(frame->subtitle_plain_text == "Mundo");
+
+    // After last cue ends (400 ms) text clears immediately.
+    cinematic_host.advance(200.0, false);
+    frame = cinematic_host.active_render_frame();
+    REQUIRE(frame.has_value());
+    CHECK(frame->subtitle_plain_text.empty());
+    CHECK(frame->subtitle_rich_text.empty());
+
+    // Cancel/teardown clears frame and any stale subtitle text immediately.
+    cinematic_host.cancel_operation(op);
+    CHECK_FALSE(cinematic_host.active_render_frame().has_value());
+    cinematic_host.reset();
+    CHECK_FALSE(cinematic_host.active_render_frame().has_value());
+    executor.begin_shutdown();
+    (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
 }

@@ -94,6 +94,10 @@ export function preparedVideoAudioPackagePath(contentHash: string): string {
   return `assets/.prepared-media/${contentHash}/audio.flac`;
 }
 
+export function preparedVideoSubtitlePackagePath(contentHash: string): string {
+  return `assets/.prepared-media/${contentHash}/subtitles.json`;
+}
+
 export const preparedMediaManifestSchema = strict({
   schema: z.literal(PREPARED_MEDIA_SCHEMA),
   version: z.literal(PREPARED_MEDIA_VERSION),
@@ -119,6 +123,17 @@ export const preparedMediaManifestSchema = strict({
         path: z.string().min(1),
         durationMs: z.number().int().positive(),
       }).optional(),
+      cinematicSubtitles: z
+        .array(
+          strict({
+            locale: z.string().min(1),
+            contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
+            path: z.string().min(1),
+            format: z.enum(['srt', 'webvtt']),
+            cueCount: z.number().int().nonnegative(),
+          }),
+        )
+        .optional(),
     }).superRefine((video, ctx) => {
       if (video.browserVideo.path !== preparedVideoPackagePath(video.contentHash)) {
         ctx.addIssue({
@@ -156,6 +171,27 @@ export const preparedMediaManifestSchema = strict({
           code: 'custom',
           path: ['cinematicAudio', 'path'],
           message: 'Cinematic audio path must match its content-addressed private FLAC layout.',
+        });
+      }
+      if (video.cinematicSubtitles) {
+        const seenLocales = new Set<string>();
+        video.cinematicSubtitles.forEach((track, index) => {
+          if (seenLocales.has(track.locale)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['cinematicSubtitles', index, 'locale'],
+              message: `Duplicate cinematic subtitle locale '${track.locale}'.`,
+            });
+          }
+          seenLocales.add(track.locale);
+          if (track.path !== preparedVideoSubtitlePackagePath(track.contentHash)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['cinematicSubtitles', index, 'path'],
+              message:
+                'Cinematic subtitle path must match its content-addressed private JSON layout.',
+            });
+          }
         });
       }
     }),

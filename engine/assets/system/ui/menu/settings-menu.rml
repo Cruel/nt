@@ -116,6 +116,33 @@
                     <span data-if="!shell.settings.touch_gestures_enabled"><nt-tr key="noveltea.settings.off"/></span>
                 </button>
             </div>
+            <h2><nt-tr key="noveltea.settings.subtitles"/></h2>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.subtitles_enabled"/></span>
+                <button id="nt-settings-subtitles-enabled" data-event-click="shell_set_subtitle_enabled(!shell.settings.subtitles_enabled)">
+                    <span data-if="shell.settings.subtitles_enabled"><nt-tr key="noveltea.settings.on"/></span>
+                    <span data-if="!shell.settings.subtitles_enabled"><nt-tr key="noveltea.settings.off"/></span>
+                </button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.subtitle_scale"/></span>
+                <button id="nt-settings-subtitle-scale-down" data-event-click="shell_set_subtitle_scale(shell.settings.subtitle_scale > 0.6 ? shell.settings.subtitle_scale - 0.1 : 0.5)">−</button>
+                <span class="nt-settings-value" id="nt-settings-subtitle-scale">{{ shell.settings.subtitle_scale * 100 | format(0) }}%</span>
+                <button id="nt-settings-subtitle-scale-up" data-event-click="shell_set_subtitle_scale(shell.settings.subtitle_scale &lt; 2.4 ? shell.settings.subtitle_scale + 0.1 : 2.5)">+</button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.subtitle_background_opacity"/></span>
+                <button id="nt-settings-subtitle-bg-down" data-event-click="shell_set_subtitle_bg_opacity(shell.settings.subtitle_background_opacity > 0.1 ? shell.settings.subtitle_background_opacity - 0.1 : 0)">−</button>
+                <span class="nt-settings-value" id="nt-settings-subtitle-bg">{{ shell.settings.subtitle_background_opacity * 100 | format(0) }}%</span>
+                <button id="nt-settings-subtitle-bg-up" data-event-click="shell_set_subtitle_bg_opacity(shell.settings.subtitle_background_opacity &lt; 0.9 ? shell.settings.subtitle_background_opacity + 0.1 : 1)">+</button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.subtitle_outline"/></span>
+                <button id="nt-settings-subtitle-outline" data-event-click="shell_set_subtitle_outline(!shell.settings.subtitle_outline)">
+                    <span data-if="shell.settings.subtitle_outline"><nt-tr key="noveltea.settings.on"/></span>
+                    <span data-if="!shell.settings.subtitle_outline"><nt-tr key="noveltea.settings.off"/></span>
+                </button>
+            </div>
             <section id="nt-settings-voice-language-control" data-if="shell.voice_locales.size > 1">
                 <p><nt-tr key="noveltea.settings.voice_language"/>:
                     <span data-if="shell.settings.voice_locale == ''"><nt-tr key="noveltea.settings.follow_text_language"/></span>

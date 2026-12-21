@@ -662,7 +662,7 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
             if (!value ||
                 !decoder.object(*value, pointer,
                                 {"assetId", "representation", "contentHash", "browserVideo",
-                                 "samples", "alphaWebp", "cinematicAudio"}))
+                                 "samples", "alphaWebp", "cinematicAudio", "cinematicSubtitles"}))
                 continue;
             const auto* asset_value = decoder.required(*value, "assetId", pointer);
             const auto* representation_value = decoder.required(*value, "representation", pointer);
@@ -803,6 +803,90 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                                                              std::move(*path), *duration_ms};
                 }
             }
+            std::vector<PreparedVideoSubtitle> cinematic_subtitles;
+            if (const auto* subs = json_access::member(*value, "cinematicSubtitles")) {
+                const auto sp = pointer + "/cinematicSubtitles";
+                if (!subs->is_array()) {
+                    decoder.error("type", "Expected an array.", sp);
+                } else {
+                    std::unordered_set<std::string> seen_locales;
+                    for (std::size_t sub_index = 0; sub_index < subs->size(); ++sub_index) {
+                        const auto ep = sp + "/" + std::to_string(sub_index);
+                        const auto* entry = json_access::element(*subs, sub_index);
+                        if (!entry || !decoder.object(
+                                          *entry, ep,
+                                          {"locale", "contentHash", "path", "format", "cueCount"}))
+                            continue;
+                        const auto* locale_value = decoder.required(*entry, "locale", ep);
+                        const auto* sub_hash_value = decoder.required(*entry, "contentHash", ep);
+                        const auto* path_value = decoder.required(*entry, "path", ep);
+                        const auto* format_value = decoder.required(*entry, "format", ep);
+                        const auto* cue_count_value = decoder.required(*entry, "cueCount", ep);
+                        auto locale = locale_value
+                                          ? decoder.string(*locale_value, ep + "/locale", true)
+                                          : std::nullopt;
+                        if (locale && !seen_locales.insert(*locale).second)
+                            decoder.error("duplicate",
+                                          "Duplicate cinematic subtitle locale '" + *locale + "'.",
+                                          ep + "/locale");
+                        auto sub_hash = sub_hash_value ? decoder.string(*sub_hash_value,
+                                                                        ep + "/contentHash", true)
+                                                       : std::nullopt;
+                        const bool valid_sub_hash = sub_hash && is_valid_sha256_hex(*sub_hash);
+                        if (sub_hash && !valid_sub_hash)
+                            decoder.error(
+                                "invalid_hash",
+                                "Cinematic subtitle content hash must be lowercase SHA-256 hex.",
+                                ep + "/contentHash");
+                        auto path = path_value ? decoder.string(*path_value, ep + "/path", true)
+                                               : std::nullopt;
+                        const auto expected_sub_path =
+                            valid_sub_hash
+                                ? ("assets/.prepared-media/" + *sub_hash + "/subtitles.json")
+                                : std::string{};
+                        if (path &&
+                            (!ProjectPackageWriter::is_allowed_package_path(*path) ||
+                             (valid_sub_hash ? *path != expected_sub_path
+                                             : (!path->starts_with("assets/.prepared-media/") ||
+                                                !path->ends_with("/subtitles.json")))))
+                            decoder.error(
+                                "invalid_path",
+                                "Cinematic subtitle path must match its content-addressed private "
+                                "JSON layout.",
+                                ep + "/path");
+                        auto format_str = format_value
+                                              ? decoder.string(*format_value, ep + "/format", true)
+                                              : std::nullopt;
+                        std::optional<SubtitleFormat> format;
+                        if (format_str) {
+                            if (*format_str == "srt")
+                                format = SubtitleFormat::Srt;
+                            else if (*format_str == "webvtt")
+                                format = SubtitleFormat::WebVtt;
+                            else
+                                decoder.error("unknown_value",
+                                              "Unsupported subtitle format '" + *format_str + "'.",
+                                              ep + "/format");
+                        }
+                        auto cue_count = cue_count_value
+                                             ? decoder.integer<std::uint64_t>(
+                                                   *cue_count_value, ep + "/cueCount", false)
+                                             : std::nullopt;
+                        if (cue_count && *cue_count > kMaxSubtitleCues)
+                            decoder.error("out_of_range",
+                                          "Cinematic subtitle cue count exceeds decoder limit.",
+                                          ep + "/cueCount");
+                        if (locale && sub_hash && path && format && cue_count)
+                            cinematic_subtitles.push_back(PreparedVideoSubtitle{
+                                .locale = std::move(*locale),
+                                .content_hash = std::move(*sub_hash),
+                                .path = std::move(*path),
+                                .format = *format,
+                                .cue_count = *cue_count,
+                            });
+                    }
+                }
+            }
             std::vector<PreparedVideoSample> samples;
             if (!samples_value || !samples_value->is_array()) {
                 if (samples_value)
@@ -832,7 +916,8 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
             if (asset && representation && hash && browser_video && !samples.empty())
                 output.videos.push_back({std::move(*asset), std::move(*hash),
                                          std::move(*browser_video), std::move(samples),
-                                         std::move(alpha_webp), std::move(cinematic_audio)});
+                                         std::move(alpha_webp), std::move(cinematic_audio),
+                                         std::move(cinematic_subtitles)});
         }
     } else if (videos_value) {
         decoder.error("type", "Expected an array.", "/videos");
@@ -840,6 +925,99 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
     if (decoder.failed())
         return Result<PreparedMediaCatalog, Diagnostics>::failure(decoder.take());
     return Result<PreparedMediaCatalog, Diagnostics>::success(std::move(output));
+}
+
+std::string serialize_prepared_subtitles_json(const SubtitleTrack& track)
+{
+    jsoncons::json cues = jsoncons::json::array();
+    for (const auto& cue : track.cues) {
+        cues.push_back(jsoncons::json::object({
+            {"startMs", cue.start_ms},
+            {"endMs", cue.end_ms},
+            {"text", cue.text},
+            {"plainText", cue.plain_text},
+        }));
+    }
+    return json_access::dump(jsoncons::json::object({
+        {"format", subtitle_format_name(track.format)},
+        {"cues", std::move(cues)},
+    }));
+}
+
+Result<SubtitleTrack, Diagnostics> decode_prepared_subtitles_json(std::string_view json_text,
+                                                                  std::string source_path)
+{
+    Decoder decoder(std::move(source_path), "subtitle");
+    if (json_text.size() > kMaxSubtitleFileBytes * 4u) {
+        decoder.error("file_too_large", "Prepared subtitle payload exceeds size limit.", "");
+        return Result<SubtitleTrack, Diagnostics>::failure(decoder.take());
+    }
+    const auto parsed = json_access::parse(json_text);
+    if (!parsed) {
+        decoder.error("invalid_prepared", "Prepared subtitle file is not valid JSON.", "");
+        return Result<SubtitleTrack, Diagnostics>::failure(decoder.take());
+    }
+    if (!decoder.object(*parsed, "", {"format", "cues"}))
+        return Result<SubtitleTrack, Diagnostics>::failure(decoder.take());
+    const auto* format_value = decoder.required(*parsed, "format", "");
+    const auto* cues_value = decoder.required(*parsed, "cues", "");
+    const auto format_str =
+        format_value ? decoder.string(*format_value, "/format", true) : std::nullopt;
+    std::optional<SubtitleFormat> format;
+    if (format_str) {
+        if (*format_str == "srt")
+            format = SubtitleFormat::Srt;
+        else if (*format_str == "webvtt")
+            format = SubtitleFormat::WebVtt;
+        else
+            decoder.error("unknown_value", "Unsupported subtitle format '" + *format_str + "'.",
+                          "/format");
+    }
+    if (!cues_value || !cues_value->is_array()) {
+        if (cues_value)
+            decoder.error("type", "Expected an array.", "/cues");
+        return Result<SubtitleTrack, Diagnostics>::failure(decoder.take());
+    }
+    if (cues_value->size() > kMaxSubtitleCues) {
+        decoder.error("too_many_cues", "Prepared subtitle file exceeds maximum cue count.",
+                      "/cues");
+        return Result<SubtitleTrack, Diagnostics>::failure(decoder.take());
+    }
+    SubtitleTrack track{.format = format.value_or(SubtitleFormat::Srt), .cues = {}};
+    track.cues.reserve(cues_value->size());
+    for (std::size_t index = 0; index < cues_value->size(); ++index) {
+        const auto pointer = "/cues/" + std::to_string(index);
+        const auto* item = json_access::element(*cues_value, index);
+        if (!item || !decoder.object(*item, pointer, {"startMs", "endMs", "text", "plainText"}))
+            continue;
+        const auto* start_val = decoder.required(*item, "startMs", pointer);
+        const auto* end_val = decoder.required(*item, "endMs", pointer);
+        const auto* text_val = decoder.required(*item, "text", pointer);
+        const auto* plain_val = decoder.required(*item, "plainText", pointer);
+        const auto start_ms =
+            start_val ? decoder.integer<std::uint64_t>(*start_val, pointer + "/startMs", false)
+                      : std::nullopt;
+        const auto end_ms =
+            end_val ? decoder.integer<std::uint64_t>(*end_val, pointer + "/endMs", false)
+                    : std::nullopt;
+        const auto text =
+            text_val ? decoder.string(*text_val, pointer + "/text", false) : std::nullopt;
+        const auto plain =
+            plain_val ? decoder.string(*plain_val, pointer + "/plainText", false) : std::nullopt;
+        if (start_ms && end_ms && *end_ms <= *start_ms)
+            decoder.error("invalid_timing", "Prepared subtitle cue end time must exceed start.",
+                          pointer + "/endMs");
+        if (start_ms && end_ms && text && plain && *end_ms > *start_ms)
+            track.cues.push_back(SubtitleCue{
+                .start_ms = *start_ms,
+                .end_ms = *end_ms,
+                .text = std::move(*text),
+                .plain_text = std::move(*plain),
+            });
+    }
+    if (decoder.failed())
+        return Result<SubtitleTrack, Diagnostics>::failure(decoder.take());
+    return Result<SubtitleTrack, Diagnostics>::success(std::move(track));
 }
 
 std::optional<std::vector<EngineLicenseNoticeEntry>>

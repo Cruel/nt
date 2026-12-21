@@ -6,7 +6,9 @@
 #include "source_authority.hpp"
 #include "tooling_native_c.h"
 
+#include <noveltea/core/compiled_package_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/subtitles.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -2493,6 +2495,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     if (artifact.contains("profile") && artifact.at("profile").is_object() &&
         artifact.at("profile").contains("video") && artifact.at("profile").at("video").is_object())
         platform_video_override = &artifact.at("profile").at("video");
+    std::size_t extra_text_entries = 0;
     for (const auto& [asset_id, demand] : required_videos) {
         try {
             const auto recipe = resolve_effective_video_picture_recipe(
@@ -2508,6 +2511,64 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                         read_cache_root, ensure_work_guard, added_package_paths, cache_budget_bytes,
                         referenced_keys, active_leases, options)) {
                     prepared["cinematicAudio"] = std::move(*audio);
+                }
+                const auto& video_data = assets.at(asset_id).at("data");
+                if (video_data.contains("videoSubtitles") &&
+                    video_data.at("videoSubtitles").is_array() &&
+                    !video_data.at("videoSubtitles").empty()) {
+                    Json prepared_subs = Json::array();
+                    for (const auto& sub_entry : video_data.at("videoSubtitles").array_range()) {
+                        const auto locale = sub_entry.at("locale").as<std::string>();
+                        const auto sub_asset_id =
+                            sub_entry.at("asset").at("$ref").at("id").as<std::string>();
+                        if (!assets.contains(sub_asset_id))
+                            throw VideoError("Video Asset '" + asset_id +
+                                                 "' references missing subtitle Asset '" +
+                                                 sub_asset_id + "'.",
+                                             MediaFailureKind::InvalidContent);
+                        const auto& sub_data = assets.at(sub_asset_id).at("data");
+                        if (json_access::value_or(sub_data, "kind", std::string{}) != "text")
+                            throw VideoError("Subtitle Asset '" + sub_asset_id +
+                                                 "' must have kind 'text'.",
+                                             MediaFailureKind::InvalidContent);
+                        const auto sub_source_path =
+                            sub_data.at("source").at("path").as<std::string>();
+                        const auto format = core::detect_subtitle_format(sub_source_path);
+                        if (!format)
+                            throw VideoError("Subtitle Asset '" + sub_asset_id +
+                                                 "' must be an .srt or .vtt file.",
+                                             MediaFailureKind::InvalidContent);
+                        const auto raw_bytes = read(root / runtime_path_from_utf8(sub_source_path),
+                                                    core::kMaxSubtitleFileBytes + 1u);
+                        auto parsed =
+                            core::parse_subtitle_track(raw_bytes, *format, sub_source_path);
+                        if (!parsed) {
+                            const auto& first = parsed.error().front();
+                            throw VideoError("Invalid subtitle track '" + sub_asset_id +
+                                                 "' for locale '" + locale + "': " + first.message,
+                                             MediaFailureKind::InvalidContent);
+                        }
+                        const auto canonical =
+                            core::serialize_prepared_subtitles_json(parsed.value().track);
+                        const auto sub_hash = digest(canonical);
+                        const auto pkg_path =
+                            "assets/.prepared-media/" + sub_hash + "/subtitles.json";
+                        if (added_package_paths.insert(pkg_path).second) {
+                            artifact["packageOptions"]["textEntries"].push_back(
+                                Json::object({{"text", canonical},
+                                              {"packagePath", pkg_path},
+                                              {"storage", "compressed"}}));
+                            ++extra_text_entries;
+                        }
+                        prepared_subs.push_back(Json::object({
+                            {"locale", locale},
+                            {"contentHash", sub_hash},
+                            {"path", pkg_path},
+                            {"format", core::subtitle_format_name(*format)},
+                            {"cueCount", parsed.value().track.cues.size()},
+                        }));
+                    }
+                    prepared["cinematicSubtitles"] = std::move(prepared_subs);
                 }
             }
             manifest["videos"].push_back(std::move(prepared));
@@ -2528,7 +2589,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                           artifact.at("fileEntries").array_range().end(),
                           [](const Json& item) { return item.at("kind") == "prepared-media"; });
         artifact["manifestPreview"]["entryCount"] =
-            artifact["manifestPreview"]["entryCount"].as<std::size_t>() + media_files + 1;
+            artifact["manifestPreview"]["entryCount"].as<std::size_t>() + media_files +
+            extra_text_entries + 1;
         artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
     }
     // Release work-dir guard before budget enforcement so empty focused work

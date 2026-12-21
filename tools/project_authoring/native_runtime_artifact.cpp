@@ -764,6 +764,55 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             }
         };
         collect_lua_video_deps(collect_lua_video_deps, project);
+        // Retain editable subtitle text Assets associated with referenced Video Assets.
+        for (const auto& asset_id :
+             std::vector<std::string>(referenced.begin(), referenced.end())) {
+            if (!authored_assets.contains(asset_id))
+                continue;
+            const auto& asset_data = object(authored_assets.at(asset_id), "data");
+            if (string(asset_data, "kind") != "video" || !asset_data.contains("videoSubtitles") ||
+                !asset_data.at("videoSubtitles").is_array())
+                continue;
+            for (const auto& track : asset_data.at("videoSubtitles").array_range()) {
+                if (!track.is_object() || !track.contains("asset"))
+                    continue;
+                const auto sub_id = ref_id(track.at("asset"));
+                if (!authored_assets.contains(sub_id)) {
+                    diagnostics.push_back(diagnostic("video.subtitle.missing_asset", "error",
+                                                     "/assets/" + asset_id + "/data/videoSubtitles",
+                                                     "Video Asset '" + asset_id +
+                                                         "' references missing subtitle Asset '" +
+                                                         sub_id + "'."));
+                    continue;
+                }
+                const auto& sub_data = object(authored_assets.at(sub_id), "data");
+                if (string(sub_data, "kind") != "text") {
+                    diagnostics.push_back(diagnostic("video.subtitle.invalid_kind", "error",
+                                                     "/assets/" + asset_id + "/data/videoSubtitles",
+                                                     "Video Asset '" + asset_id +
+                                                         "' subtitle Asset '" + sub_id +
+                                                         "' must have kind 'text'."));
+                    continue;
+                }
+                const auto sub_path = string(object(sub_data, "source"), "path");
+                const auto lower_sub = [&]() {
+                    std::string out = sub_path;
+                    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+                    return out;
+                }();
+                if (!lower_sub.ends_with(".srt") && !lower_sub.ends_with(".vtt")) {
+                    diagnostics.push_back(diagnostic("video.subtitle.unsupported_format", "error",
+                                                     "/assets/" + asset_id + "/data/videoSubtitles",
+                                                     "Video Asset '" + asset_id +
+                                                         "' subtitle Asset '" + sub_id +
+                                                         "' must be an .srt or .vtt file."));
+                    continue;
+                }
+                referenced.insert(sub_id);
+            }
+        }
         const auto authored_icons = compiled.active_text_icon_assets();
         if (const auto* graph = compiled.feature_contract()) {
             const auto append_resources = [&](const core::FeatureClosure& closure) {
@@ -911,6 +960,20 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                     entry["cinematic"] = true;
                 else
                     entry.erase("cinematic");
+                if (data.contains("videoSubtitles") && data.at("videoSubtitles").is_array() &&
+                    !data.at("videoSubtitles").empty()) {
+                    Json compiled_subs = Json::array();
+                    for (const auto& track : data.at("videoSubtitles").array_range()) {
+                        compiled_subs.push_back(Json::object({
+                            {"locale", track.at("locale")},
+                            {"asset",
+                             Json::object({{"kind", "asset"}, {"id", ref_id(track.at("asset"))}})},
+                        }));
+                    }
+                    entry["subtitles"] = std::move(compiled_subs);
+                } else {
+                    entry.erase("subtitles");
+                }
             }
             if (has_mappings)
                 entry["localized"] = std::move(mappings);

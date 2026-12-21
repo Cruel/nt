@@ -4,6 +4,7 @@
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/core/cinematic_playback.hpp"
 #include "noveltea/core/compiled_package.hpp"
+#include "noveltea/core/subtitles.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/runtime_audio_adapter.hpp"
 #include "noveltea/world_presentation.hpp"
@@ -28,6 +29,9 @@ struct CinematicRenderFrame {
     double position_ms = 0.0;
     std::uint64_t duration_ms = 0;
     bool autoplay_blocked = false;
+    std::string subtitle_locale;
+    std::string subtitle_rich_text;
+    std::string subtitle_plain_text;
 };
 
 // Host realizer for synchronized cinematic video playback.
@@ -112,6 +116,8 @@ private:
         bool audio_paused = false;
         bool audio_muted = false;
         bool audio_stopped = false;
+        std::optional<std::string> subtitle_locale;
+        std::optional<core::SubtitleTrack> subtitle_track;
     };
 
     void stop_instance_media(Instance& instance) noexcept;

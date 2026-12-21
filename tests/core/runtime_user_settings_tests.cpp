@@ -37,7 +37,8 @@ TEST_CASE("runtime user settings defaults and round-trip through the strict curr
         "volumes":{"master":1.0,"music":1.0,"ambience":1.0,"voice":1.0,"sfx":1.0},
         "textRevealSpeed":1.0,"autoAdvanceDelayMs":1500,"autoWaitForVoice":true,
         "skipUnseen":false,"skipAfterChoices":false,"touchGesturesEnabled":true,
-        "textLocale":"en","voiceLocale":null,"inputBindings":{}
+        "textLocale":"en","voiceLocale":null,"inputBindings":{},
+        "subtitles":{"enabled":true,"scale":1.0,"backgroundOpacity":0.65,"outline":true}
     })")
                         .value();
     CHECK(noveltea::core::json_access::parse(encoded.value()).value() == expected);
@@ -125,6 +126,45 @@ TEST_CASE("runtime user settings codec is strict and versioned")
     auto missing = valid;
     missing.erase("uiScale");
     REQUIRE_FALSE(decode_runtime_user_settings(missing, kAccessibility));
+
+    auto missing_subtitles = valid;
+    missing_subtitles.erase("subtitles");
+    REQUIRE_FALSE(decode_runtime_user_settings(missing_subtitles, kAccessibility));
+
+    auto unknown_subtitle_field = valid;
+    unknown_subtitle_field["subtitles"]["font"] = "sans";
+    REQUIRE_FALSE(decode_runtime_user_settings(unknown_subtitle_field, kAccessibility));
+}
+
+TEST_CASE("runtime user settings persist and validate subtitle visibility and appearance")
+{
+    auto settings = RuntimeUserSettings::defaults();
+    auto updated = settings.with_preference(RuntimeSubtitleEnabledChange{false});
+    REQUIRE(updated);
+    updated = updated.value().with_preference(RuntimeSubtitleScaleChange{1.5});
+    REQUIRE(updated);
+    updated = updated.value().with_preference(RuntimeSubtitleBackgroundOpacityChange{0.25});
+    REQUIRE(updated);
+    updated = updated.value().with_preference(RuntimeSubtitleOutlineChange{false});
+    REQUIRE(updated);
+
+    const auto encoded = encode_runtime_user_settings_text(updated.value());
+    REQUIRE(encoded);
+    const auto decoded =
+        decode_runtime_user_settings_text(encoded.value(), kAccessibility, "settings.json");
+    REQUIRE(decoded);
+    const auto& subs = decoded.value().preferences().subtitles;
+    CHECK_FALSE(subs.enabled);
+    CHECK(subs.scale == 1.5);
+    CHECK(subs.background_opacity == 0.25);
+    CHECK_FALSE(subs.outline);
+
+    CHECK_FALSE(settings.with_preference(RuntimeSubtitleScaleChange{0.4}));
+    CHECK_FALSE(settings.with_preference(RuntimeSubtitleScaleChange{2.6}));
+    CHECK_FALSE(settings.with_preference(
+        RuntimeSubtitleScaleChange{std::numeric_limits<double>::quiet_NaN()}));
+    CHECK_FALSE(settings.with_preference(RuntimeSubtitleBackgroundOpacityChange{-0.1}));
+    CHECK_FALSE(settings.with_preference(RuntimeSubtitleBackgroundOpacityChange{1.1}));
 }
 
 TEST_CASE("runtime user settings codec rejects malformed types and values")

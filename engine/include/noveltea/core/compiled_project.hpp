@@ -300,6 +300,11 @@ struct ModelVrmCapabilities {
     bool has_bone_tracks = false;
     bool operator==(const ModelVrmCapabilities&) const = default;
 };
+struct VideoSubtitleTrack {
+    std::string locale;
+    AssetId asset;
+    bool operator==(const VideoSubtitleTrack&) const = default;
+};
 struct AssetResource {
     AssetId id;
     AssetKind kind;
@@ -314,6 +319,7 @@ struct AssetResource {
     std::optional<ModelVrmCapabilities> model_vrm = std::nullopt;
     bool cinematic = false;
     bool direct_video = false;
+    std::vector<VideoSubtitleTrack> subtitles = {};
 };
 [[nodiscard]] inline std::optional<AudioLoopRange>
 resolve_audio_loop_range(const AssetResource& physical_asset,
@@ -3224,6 +3230,8 @@ public:
     resolve_audio_asset(const AssetId& id, compiled::AudioPurpose purpose,
                         std::string_view text_locale,
                         std::optional<std::string_view> voice_locale = std::nullopt) const noexcept;
+    [[nodiscard]] std::optional<std::pair<std::string, const compiled::AssetResource*>>
+    resolve_video_subtitle_asset(const AssetId& video_id, std::string_view locale) const noexcept;
     [[nodiscard]] const compiled::LayoutResource* find_layout(const LayoutId& id) const noexcept;
     [[nodiscard]] const compiled::MaterialInterfaceResource*
     find_material_interface(const MaterialId& id) const noexcept;

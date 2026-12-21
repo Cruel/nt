@@ -1524,6 +1524,54 @@ CompiledProject::resolve_audio_asset(const AssetId& id, compiled::AudioPurpose p
     return resolve_asset(id, text_locale);
 }
 
+std::optional<std::pair<std::string, const compiled::AssetResource*>>
+CompiledProject::resolve_video_subtitle_asset(const AssetId& video_id,
+                                              std::string_view locale) const noexcept
+{
+    const auto* base = find_asset(video_id);
+    if (!base || base->kind != compiled::AssetKind::Video)
+        return std::nullopt;
+    const auto* realized = find_asset_realization(video_id, locale);
+    const auto find_in = [](const compiled::AssetResource* video,
+                            std::string_view target_locale) -> const compiled::VideoSubtitleTrack* {
+        if (!video)
+            return nullptr;
+        const auto found =
+            std::ranges::find_if(video->subtitles, [&](const compiled::VideoSubtitleTrack& entry) {
+                return entry.locale == target_locale;
+            });
+        return found == video->subtitles.end() ? nullptr : &*found;
+    };
+
+    std::unordered_set<std::string> visited;
+    std::string current = locale.empty() ? m_localization.default_locale : std::string(locale);
+    while (!current.empty() && visited.insert(current).second) {
+        const auto* track = realized && realized != base ? find_in(realized, current) : nullptr;
+        if (!track)
+            track = find_in(base, current);
+        if (track) {
+            if (const auto* sub_asset = resolve_asset(track->asset, current))
+                return std::pair{current, sub_asset};
+        }
+        if (current == m_localization.source_locale)
+            break;
+        const auto definition = std::ranges::find_if(
+            m_localization.locales, [&](const compiled::LocaleDefinition& candidate) {
+                return candidate.locale == current;
+            });
+        if (definition != m_localization.locales.end() && definition->parent_locale) {
+            current = *definition->parent_locale;
+            continue;
+        }
+        if (!m_localization.source_locale.empty() && current != m_localization.source_locale) {
+            current = m_localization.source_locale;
+            continue;
+        }
+        break;
+    }
+    return std::nullopt;
+}
+
 const compiled::AssetResource*
 CompiledProject::find_asset_realization(const AssetId& id, std::string_view locale) const noexcept
 {

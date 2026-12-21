@@ -80,6 +80,17 @@ const properties = {
       properties: { keyboard: device(desktopKeys), gamepad: device(gamepadKeys) },
     },
   },
+  subtitles: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['enabled', 'scale', 'backgroundOpacity', 'outline'],
+    properties: {
+      enabled: { type: 'boolean' },
+      scale: { type: 'number', minimum: 0.5, maximum: 2.5 },
+      backgroundOpacity: { type: 'number', minimum: 0, maximum: 1 },
+      outline: { type: 'boolean' },
+    },
+  },
 };
 
 export const runtimeUserSettingsWireSchema = {

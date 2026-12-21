@@ -30,6 +30,14 @@ struct InstantTextReveal {
 
 using TextRevealSpeed = std::variant<double, InstantTextReveal>;
 
+struct RuntimeSubtitlePreferences {
+    bool enabled = true;
+    double scale = 1.0;
+    double background_opacity = 0.65;
+    bool outline = true;
+    bool operator==(const RuntimeSubtitlePreferences&) const = default;
+};
+
 struct RuntimePlayerPreferences {
     RuntimeAudioVolumes volumes;
     TextRevealSpeed text_reveal_speed = 1.0;
@@ -41,6 +49,7 @@ struct RuntimePlayerPreferences {
     std::string text_locale = "en";
     std::optional<std::string> voice_locale;
     InputBindingOverrides input_bindings;
+    RuntimeSubtitlePreferences subtitles;
     bool operator==(const RuntimePlayerPreferences&) const = default;
 };
 
@@ -86,6 +95,26 @@ struct RuntimeVoiceLocaleChange {
     bool operator==(const RuntimeVoiceLocaleChange&) const = default;
 };
 
+struct RuntimeSubtitleEnabledChange {
+    bool enabled;
+    bool operator==(const RuntimeSubtitleEnabledChange&) const = default;
+};
+
+struct RuntimeSubtitleScaleChange {
+    double scale;
+    bool operator==(const RuntimeSubtitleScaleChange&) const = default;
+};
+
+struct RuntimeSubtitleBackgroundOpacityChange {
+    double opacity;
+    bool operator==(const RuntimeSubtitleBackgroundOpacityChange&) const = default;
+};
+
+struct RuntimeSubtitleOutlineChange {
+    bool outline;
+    bool operator==(const RuntimeSubtitleOutlineChange&) const = default;
+};
+
 enum class InputBindingEditKind : std::uint8_t {
     Capture,
     ClearSlot,
@@ -105,6 +134,8 @@ struct RuntimeInputBindingEdit {
 using RuntimePlayerPreferenceChange =
     std::variant<RuntimeAudioVolumeChange, RuntimeTextRevealSpeedChange,
                  RuntimeAutoAdvanceDelayChange, RuntimePlaybackFlagChange, RuntimeVoiceLocaleChange,
+                 RuntimeSubtitleEnabledChange, RuntimeSubtitleScaleChange,
+                 RuntimeSubtitleBackgroundOpacityChange, RuntimeSubtitleOutlineChange,
                  RuntimeInputBindingEdit>;
 
 class RuntimeUserSettings {

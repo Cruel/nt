@@ -43,6 +43,11 @@ decode_shader_material_manifest_json(std::string_view text,
 [[nodiscard]] Result<PreparedMediaCatalog, Diagnostics> decode_prepared_media_catalog_json(
     std::string_view text, std::string source_path = "assets/.prepared-media/manifest.json");
 
+// Canonical prepared subtitle payload (inherits prepared-media v1; no nested version).
+[[nodiscard]] std::string serialize_prepared_subtitles_json(const SubtitleTrack& track);
+[[nodiscard]] Result<SubtitleTrack, Diagnostics>
+decode_prepared_subtitles_json(std::string_view json_text, std::string source_path = {});
+
 [[nodiscard]] std::optional<std::vector<EngineLicenseNoticeEntry>>
 decode_engine_license_index_json(std::string_view text, std::size_t max_notice_bytes = 1024 * 1024,
                                  std::size_t max_notices = 512);

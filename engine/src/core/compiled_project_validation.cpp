@@ -1194,6 +1194,29 @@ private:
         };
         for (std::size_t i = 0; i < m_input.assets.size(); ++i) {
             const auto& resource = m_input.assets[i];
+            if (!resource.subtitles.empty()) {
+                const auto sub_path = item("/resources/assets", i) + "/subtitles";
+                if (resource.kind != AssetKind::Video) {
+                    error("compiled_project.invalid_subtitle_owner",
+                          "Only Video Assets may declare subtitle tracks.", sub_path);
+                } else {
+                    std::unordered_set<std::string> seen_locales;
+                    for (std::size_t s = 0; s < resource.subtitles.size(); ++s) {
+                        const auto& track = resource.subtitles[s];
+                        const auto entry_path = item(sub_path, s);
+                        if (track.locale.empty() || !seen_locales.insert(track.locale).second)
+                            error("compiled_project.duplicate_subtitle_locale",
+                                  "Subtitle track locale must be non-empty and unique.",
+                                  entry_path + "/locale");
+                        require(m_assets, track.asset, "asset", entry_path + "/asset");
+                        if (const auto* target = asset(track.asset);
+                            target && target->kind != AssetKind::Text)
+                            error("compiled_project.invalid_subtitle_asset",
+                                  "Subtitle track must reference a text Asset.",
+                                  entry_path + "/asset");
+                    }
+                }
+            }
             if (!resource.model_spawn)
                 continue;
             const auto path = item("/resources/assets", i) + "/modelSpawn";

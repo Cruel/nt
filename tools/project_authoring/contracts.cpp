@@ -1093,6 +1093,23 @@ class Validator {
             if (data.contains("videoEncoding") && data.at("kind") != "video")
                 issue(errors, path + "/videoEncoding", "semantic." + id,
                       "Only video Assets may have video encoding settings.");
+            if (data.contains("videoSubtitles")) {
+                if (data.at("kind") != "video") {
+                    issue(errors, path + "/videoSubtitles", "semantic." + id,
+                          "Only video Assets may declare subtitle tracks.");
+                } else {
+                    std::set<std::string> seen_locales;
+                    const auto& subs = data.at("videoSubtitles");
+                    for (std::size_t i = 0; i < subs.size(); ++i) {
+                        const auto& track = subs.at(i);
+                        const auto locale = track.at("locale").as<std::string>();
+                        if (!seen_locales.insert(locale).second)
+                            issue(errors, path + "/videoSubtitles/" + std::to_string(i) + "/locale",
+                                  "semantic." + id,
+                                  "Duplicate subtitle track locale '" + locale + "'.");
+                    }
+                }
+            }
         } else if (id == "hotspot.bounds") {
             if (!value || !value->is_object())
                 return;

@@ -527,6 +527,8 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
             media_paths.insert(prepared.alpha_webp->path);
         if (prepared.cinematic_audio)
             media_paths.insert(prepared.cinematic_audio->path);
+        for (const auto& subtitle : prepared.cinematic_subtitles)
+            media_paths.insert(subtitle.path);
         if (!prepared_video_assets.insert(prepared.asset).second)
             add_assembly_error(diagnostics, "runtime_package.duplicate_prepared_video",
                                "Prepared media contains a duplicate Video Asset entry.", pointer);
@@ -589,6 +591,51 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                         "Prepared cinematic audio must be a content-addressed private FLAC in the "
                         "package inventory with positive duration.",
                         pointer + "/cinematicAudio");
+            }
+        }
+        if (!prepared.cinematic_subtitles.empty()) {
+            if (!cinematic_videos.contains(prepared.asset)) {
+                add_assembly_error(diagnostics, "runtime_package.unexpected_cinematic_subtitles",
+                                   "Silent-only Video Asset '" + prepared.asset.text() +
+                                       "' must not ship cinematic subtitle tracks.",
+                                   pointer + "/cinematicSubtitles");
+            } else {
+                std::unordered_set<std::string> seen_locales;
+                for (std::size_t sub_index = 0; sub_index < prepared.cinematic_subtitles.size();
+                     ++sub_index) {
+                    const auto& sub = prepared.cinematic_subtitles[sub_index];
+                    const auto sp = pointer + "/cinematicSubtitles/" + std::to_string(sub_index);
+                    if (sub.locale.empty() || !seen_locales.insert(sub.locale).second)
+                        add_assembly_error(
+                            diagnostics, "runtime_package.duplicate_subtitle_locale",
+                            "Cinematic subtitle locale must be non-empty and unique.",
+                            sp + "/locale");
+                    const bool valid_sub_hash = is_valid_sha256(sub.content_hash);
+                    const auto expected_sub_path =
+                        valid_sub_hash
+                            ? ("assets/.prepared-media/" + sub.content_hash + "/subtitles.json")
+                            : std::string{};
+                    const bool safe = valid_sub_hash &&
+                                      ProjectPackageWriter::is_allowed_package_path(sub.path) &&
+                                      sub.path == expected_sub_path;
+                    if (!safe || !declared.contains(sub.path))
+                        add_assembly_error(
+                            diagnostics, "runtime_package.invalid_cinematic_subtitle",
+                            "Prepared cinematic subtitle must be a content-addressed private JSON "
+                            "in the package inventory.",
+                            sp);
+                }
+            }
+        }
+        if (asset && asset->kind == compiled::AssetKind::Video &&
+            cinematic_videos.contains(prepared.asset)) {
+            for (const auto& declared_sub : asset->subtitles) {
+                if (!prepared.find_subtitle(declared_sub.locale))
+                    add_assembly_error(diagnostics, "runtime_package.missing_cinematic_subtitle",
+                                       "Cinematic Video Asset '" + prepared.asset.text() +
+                                           "' is missing prepared subtitle track for locale '" +
+                                           declared_sub.locale + "'.",
+                                       pointer + "/cinematicSubtitles");
             }
         }
         if (prepared.samples.empty())

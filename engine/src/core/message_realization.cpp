@@ -179,6 +179,17 @@ constexpr std::array kSystemMessages{
     SystemMessageDefinition{kSystemMessageIdBase + 97, "noveltea.vn.next", "Next", "Avançar"},
     SystemMessageDefinition{kSystemMessageIdBase + 98, "noveltea.settings.milliseconds", "ms",
                             "ms"},
+    SystemMessageDefinition{kSystemMessageIdBase + 99, "noveltea.settings.subtitles", "Subtitles",
+                            "Legendas"},
+    SystemMessageDefinition{kSystemMessageIdBase + 100, "noveltea.settings.subtitles_enabled",
+                            "Show subtitles", "Mostrar legendas"},
+    SystemMessageDefinition{kSystemMessageIdBase + 101, "noveltea.settings.subtitle_scale",
+                            "Subtitle size", "Tamanho da legenda"},
+    SystemMessageDefinition{kSystemMessageIdBase + 102,
+                            "noveltea.settings.subtitle_background_opacity", "Subtitle background",
+                            "Fundo da legenda"},
+    SystemMessageDefinition{kSystemMessageIdBase + 103, "noveltea.settings.subtitle_outline",
+                            "Subtitle outline", "Contorno da legenda"},
 };
 
 const SystemMessageDefinition* find_system_message(MessageId id) noexcept

@@ -424,6 +424,13 @@ RuntimeUserSettings::with_preferences(RuntimePlayerPreferences preferences) cons
         return fail("textLocale", "Text locale must not be empty.");
     if (preferences.voice_locale && preferences.voice_locale->empty())
         return fail("voiceLocale", "Voice locale must not be empty.");
+    if (!std::isfinite(preferences.subtitles.scale) || preferences.subtitles.scale < 0.5 ||
+        preferences.subtitles.scale > 2.5)
+        return fail("subtitles", "Subtitle scale must be a finite number in [0.5, 2.5].");
+    if (!std::isfinite(preferences.subtitles.background_opacity) ||
+        preferences.subtitles.background_opacity < 0.0 ||
+        preferences.subtitles.background_opacity > 1.0)
+        return fail("subtitles", "Subtitle background opacity must be a finite number in [0, 1].");
     const auto valid_keyboard = [](const DesktopInputBinding& token) {
         if (const auto* key = std::get_if<StageControllerKey>(&token))
             return is_keyboard_key(*key) && *key != StageControllerKey::F10;
@@ -511,6 +518,14 @@ RuntimeUserSettings::with_preference(const RuntimePlayerPreferenceChange& change
                 }
             } else if constexpr (std::is_same_v<T, RuntimeVoiceLocaleChange>) {
                 preferences.voice_locale = value.locale;
+            } else if constexpr (std::is_same_v<T, RuntimeSubtitleEnabledChange>) {
+                preferences.subtitles.enabled = value.enabled;
+            } else if constexpr (std::is_same_v<T, RuntimeSubtitleScaleChange>) {
+                preferences.subtitles.scale = value.scale;
+            } else if constexpr (std::is_same_v<T, RuntimeSubtitleBackgroundOpacityChange>) {
+                preferences.subtitles.background_opacity = value.opacity;
+            } else if constexpr (std::is_same_v<T, RuntimeSubtitleOutlineChange>) {
+                preferences.subtitles.outline = value.outline;
             } else {
                 // Binding edits require the Project's complete action catalog.
                 return false;

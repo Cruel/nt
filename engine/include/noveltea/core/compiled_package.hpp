@@ -2,6 +2,7 @@
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/subtitles.hpp"
 #include "noveltea/render/material.hpp"
 
 #include <algorithm>
@@ -124,6 +125,15 @@ struct PreparedVideoAudio {
     bool operator==(const PreparedVideoAudio&) const = default;
 };
 
+struct PreparedVideoSubtitle {
+    std::string locale;
+    std::string content_hash;
+    std::string path;
+    SubtitleFormat format = SubtitleFormat::Srt;
+    std::uint64_t cue_count = 0;
+    bool operator==(const PreparedVideoSubtitle&) const = default;
+};
+
 struct PreparedVideo {
     AssetId asset;
     std::string content_hash;
@@ -131,6 +141,14 @@ struct PreparedVideo {
     std::vector<PreparedVideoSample> samples;
     std::optional<PreparedVideoAlpha> alpha_webp = std::nullopt;
     std::optional<PreparedVideoAudio> cinematic_audio = std::nullopt;
+    std::vector<PreparedVideoSubtitle> cinematic_subtitles = {};
+    [[nodiscard]] const PreparedVideoSubtitle* find_subtitle(std::string_view locale) const noexcept
+    {
+        for (const auto& track : cinematic_subtitles)
+            if (track.locale == locale)
+                return &track;
+        return nullptr;
+    }
     bool operator==(const PreparedVideo&) const = default;
 };
 

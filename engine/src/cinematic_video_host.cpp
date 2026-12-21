@@ -1,9 +1,11 @@
 #include "noveltea/cinematic_video_host.hpp"
 
 #include "noveltea/assets/prepared_video_texture.hpp"
+#include "noveltea/core/compiled_package_codec.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 #include <utility>
 
 namespace noveltea {
@@ -204,6 +206,69 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         }
     }
 
+    std::optional<std::string> subtitle_locale;
+    std::optional<core::SubtitleTrack> subtitle_track;
+    {
+        const auto* base_prepared = context.package->prepared_media().find_video(effect->video);
+        const auto& localization = context.package->project().localization();
+        const auto find_localized_sub =
+            [&](std::string_view start_locale) -> const core::PreparedVideoSubtitle* {
+            std::unordered_set<std::string> visited;
+            std::string current =
+                start_locale.empty() ? localization.default_locale : std::string(start_locale);
+            while (!current.empty() && visited.insert(current).second) {
+                if (const auto* match = prepared->find_subtitle(current))
+                    return match;
+                if (base_prepared && base_prepared != prepared) {
+                    if (const auto* match = base_prepared->find_subtitle(current))
+                        return match;
+                }
+                if (current == localization.source_locale)
+                    break;
+                const auto definition = std::ranges::find_if(
+                    localization.locales, [&](const core::compiled::LocaleDefinition& candidate) {
+                        return candidate.locale == current;
+                    });
+                if (definition != localization.locales.end() && definition->parent_locale) {
+                    current = *definition->parent_locale;
+                    continue;
+                }
+                if (!localization.source_locale.empty() && current != localization.source_locale) {
+                    current = localization.source_locale;
+                    continue;
+                }
+                break;
+            }
+            return nullptr;
+        };
+        if (const auto* sub_entry = find_localized_sub(context.locale)) {
+            const auto sub_text = m_assets.read_text("project:/" + sub_entry->path);
+            if (!sub_text) {
+                if (effect->background_audio_mix !=
+                    core::compiled::CinematicBackgroundAudioMix::Continue)
+                    m_runtime_audio.remove_cinematic_audio_mix(effect->id);
+                if (track_id)
+                    m_audio.stop_track(*track_id);
+                return fail_operation(cinematic_error("presentation.cinematic_subtitle_failed",
+                                                      "Failed to read cinematic subtitle track '" +
+                                                          sub_entry->path + "'."));
+            }
+            auto decoded = core::decode_prepared_subtitles_json(*sub_text.value, sub_entry->path);
+            if (!decoded) {
+                if (effect->background_audio_mix !=
+                    core::compiled::CinematicBackgroundAudioMix::Continue)
+                    m_runtime_audio.remove_cinematic_audio_mix(effect->id);
+                if (track_id)
+                    m_audio.stop_track(*track_id);
+                return fail_operation(
+                    cinematic_error("presentation.cinematic_subtitle_failed",
+                                    "Invalid cinematic subtitle track '" + sub_entry->path + "'."));
+            }
+            subtitle_locale = sub_entry->locale;
+            subtitle_track = std::move(decoded.value());
+        }
+    }
+
     core::CinematicPlaybackConfig config{
         .duration_ms = *duration_ms,
         .audio_duration_ms = audio_duration_ms,
@@ -235,6 +300,8 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .audio_paused = autoplay_blocked || effect->muted,
         .audio_muted = effect->muted,
         .audio_stopped = false,
+        .subtitle_locale = std::move(subtitle_locale),
+        .subtitle_track = std::move(subtitle_track),
     };
     instance.alpha_mask = instance.stream->alpha_mask();
     m_instances.push_back(std::move(instance));
@@ -396,6 +463,12 @@ std::optional<CinematicRenderFrame> CinematicVideoPlaybackHost::active_render_fr
     const auto& front = m_instances.back();
     if (!front.current_texture)
         return std::nullopt;
+    core::ActiveSubtitleText active_sub;
+    if (front.subtitle_track) {
+        const auto time_ms =
+            static_cast<std::uint64_t>(std::max(0.0, front.controller.position_ms()));
+        active_sub = core::active_subtitle_text_at(*front.subtitle_track, time_ms);
+    }
     return CinematicRenderFrame{
         .operation = front.operation,
         .texture = Texture{front.current_texture->asset().handle},
@@ -405,6 +478,9 @@ std::optional<CinematicRenderFrame> CinematicVideoPlaybackHost::active_render_fr
         .position_ms = front.controller.position_ms(),
         .duration_ms = front.controller.duration_ms(),
         .autoplay_blocked = front.controller.autoplay_blocked(),
+        .subtitle_locale = front.subtitle_locale.value_or(std::string{}),
+        .subtitle_rich_text = std::move(active_sub.rich_text),
+        .subtitle_plain_text = std::move(active_sub.plain_text),
     };
 }
 

@@ -202,6 +202,18 @@ export const modelBindingSchema = z.discriminatedUnion('kind', [
 ]);
 export type ModelBinding = z.infer<typeof modelBindingSchema>;
 
+export const videoSubtitleTrackSchema = z
+  .object({
+    locale: z.string().min(1).max(64),
+    asset: z
+      .object({
+        $ref: z.object({ collection: z.literal('assets'), id: entityIdSchema }).strict(),
+      })
+      .strict(),
+  })
+  .strict();
+export type VideoSubtitleTrack = z.infer<typeof videoSubtitleTrackSchema>;
+
 export const assetDataSchema = withSchemaDocumentation(
   nativeOperation(
     'asset.validate',
@@ -222,6 +234,7 @@ export const assetDataSchema = withSchemaDocumentation(
         imageMetadata: imageAssetMetadataSchema.nullable(),
         audioLoop: audioLoopRangeSchema.optional(),
         videoEncoding: videoEncodingSettingsSchema.optional(),
+        videoSubtitles: z.array(videoSubtitleTrackSchema).optional(),
         modelBindings: z.array(modelBindingSchema).optional(),
         modelDependencies: z
           .array(
@@ -298,6 +311,22 @@ export const assetDataSchema = withSchemaDocumentation(
             path: ['videoEncoding'],
             message: 'Only video Assets may have video encoding settings.',
           });
+        if (asset.videoSubtitles !== undefined && asset.kind !== 'video')
+          context.addIssue({
+            code: 'custom',
+            path: ['videoSubtitles'],
+            message: 'Only video Assets may declare subtitle tracks.',
+          });
+        const subtitleLocales = new Set<string>();
+        for (const [index, track] of (asset.videoSubtitles ?? []).entries()) {
+          if (subtitleLocales.has(track.locale))
+            context.addIssue({
+              code: 'custom',
+              path: ['videoSubtitles', index, 'locale'],
+              message: `Duplicate subtitle track locale '${track.locale}'.`,
+            });
+          subtitleLocales.add(track.locale);
+        }
         if (asset.kind === 'model' && !/\.(glb|gltf|vrm|vrma)$/iu.test(asset.source.path))
           context.addIssue({
             code: 'custom',
@@ -363,6 +392,7 @@ export const assetDataSchema = withSchemaDocumentation(
       'Model Assets use .glb, .gltf, .vrm or .vrma sources; modelBindings are model-only and ordinal selectors require a pinned sourceRevision.',
       'Optional audioLoop is audio-only: integer milliseconds, 0 <= startMs < endMs, within cached preview.durationSeconds when present.',
       'Optional videoEncoding is video-only: quality override (low, medium, high, very-high, lossless) and maxResolution override (project, source, preset, or custom 1..8192).',
+      'Optional videoSubtitles is video-only: unique locale associations referencing .srt or .vtt text Assets.',
       'attachments is an optional collection of explicit Project-relative file relationships, not registered Assets.',
       'Each attachment has one purpose: distribution-notice, authoring-source, reference, or other; displayName is optional.',
       'Each Asset may associate a physical attachment path only once; paths must exclude local, generated, and VCS directories.',
@@ -401,7 +431,7 @@ const imageExt = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.sv
 const fontExt = new Set(['.ttf', '.otf', '.woff', '.woff2']);
 const audioExt = new Set(['.mp3', '.ogg', '.wav', '.flac', '.m4a']);
 const videoExt = new Set(['.mp4', '.webm', '.mkv', '.mov', '.m4v']);
-const textExt = new Set(['.txt', '.md', '.rml', '.rcss', '.css']);
+const textExt = new Set(['.txt', '.md', '.rml', '.rcss', '.css', '.srt', '.vtt']);
 const dataExt = new Set(['.json', '.toml', '.yaml', '.yml', '.csv']);
 const modelExt = new Set(['.glb', '.gltf', '.vrm', '.vrma']);
 

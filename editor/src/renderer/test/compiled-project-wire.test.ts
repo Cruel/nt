@@ -2256,5 +2256,70 @@ describe('compiled project wire', () => {
         ],
       }).success,
     ).toBe(false);
+
+    const subHash = 'c'.repeat(64);
+    const subManifest = {
+      ...validManifest,
+      videos: [
+        {
+          ...validManifest.videos[0],
+          cinematicSubtitles: [
+            {
+              locale: 'en',
+              contentHash: subHash,
+              path: `assets/.prepared-media/${subHash}/subtitles.json`,
+              format: 'srt',
+              cueCount: 2,
+            },
+          ],
+        },
+      ],
+    };
+    expect(preparedMediaManifestSchema.safeParse(subManifest).success).toBe(true);
+    expect(
+      preparedMediaManifestSchema.safeParse({
+        ...validManifest,
+        videos: [
+          {
+            ...validManifest.videos[0],
+            cinematicSubtitles: [
+              {
+                locale: 'en',
+                contentHash: subHash,
+                path: `assets/.prepared-media/${subHash}/wrong.vtt`,
+                format: 'webvtt',
+                cueCount: 1,
+              },
+            ],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      preparedMediaManifestSchema.safeParse({
+        ...validManifest,
+        videos: [
+          {
+            ...validManifest.videos[0],
+            cinematicSubtitles: [
+              {
+                locale: 'en',
+                contentHash: subHash,
+                path: `assets/.prepared-media/${subHash}/subtitles.json`,
+                format: 'srt',
+                cueCount: 1,
+              },
+              {
+                locale: 'en',
+                contentHash: 'd'.repeat(64),
+                path: `assets/.prepared-media/${'d'.repeat(64)}/subtitles.json`,
+                format: 'webvtt',
+                cueCount: 1,
+              },
+            ],
+          },
+        ],
+      }).success,
+    ).toBe(false);
   });
 });

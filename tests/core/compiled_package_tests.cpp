@@ -1300,3 +1300,245 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
         CHECK(assembled.value().prepared_media().videos[0].cinematic_audio->path == audio_path);
     }
 }
+
+TEST_CASE("prepared cinematic subtitles validate, resolve independently, and preserve picture hash")
+{
+    const std::string video_hash(64, 'a');
+    const std::string sub_en_hash(64, 'c');
+    const std::string sub_pt_hash(64, 'd');
+    const std::string sub_en_v2_hash(64, 'e');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const std::string sub_en_path = "assets/.prepared-media/" + sub_en_hash + "/subtitles.json";
+    const std::string sub_pt_path = "assets/.prepared-media/" + sub_pt_hash + "/subtitles.json";
+    const std::string sub_en_v2_path =
+        "assets/.prepared-media/" + sub_en_v2_hash + "/subtitles.json";
+
+    const auto make_sub_entry = [](const std::string& locale, const std::string& hash,
+                                   const std::string& path, std::string_view format = "srt",
+                                   std::uint64_t count = 1) {
+        return jsoncons::json::object({{"locale", locale},
+                                       {"contentHash", hash},
+                                       {"path", path},
+                                       {"format", format},
+                                       {"cueCount", count}});
+    };
+    const auto make_catalog = [&](jsoncons::json subs) {
+        jsoncons::json video = jsoncons::json::object(
+            {{"assetId", "video-source"},
+             {"representation", "opaque-vp9-webm"},
+             {"contentHash", video_hash},
+             {"browserVideo",
+              jsoncons::json::object({{"path", video_path}, {"width", 640}, {"height", 360}})},
+             {"samples", jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})}});
+        if (!subs.is_null())
+            video["cinematicSubtitles"] = std::move(subs);
+        return jsoncons::json::object({{"schema", "noveltea.private.prepared-media"},
+                                       {"version", 1},
+                                       {"videos", jsoncons::json::array({std::move(video)})}});
+    };
+
+    SECTION("prepared subtitle JSON round-trips and rejects malformed input")
+    {
+        SubtitleTrack track{
+            .format = SubtitleFormat::WebVtt,
+            .cues =
+                {{.start_ms = 0, .end_ms = 1200, .text = "[i]Hello[/i]", .plain_text = "Hello"}},
+        };
+        const auto json_text = serialize_prepared_subtitles_json(track);
+        auto decoded = decode_prepared_subtitles_json(json_text, sub_en_path);
+        REQUIRE(decoded.has_value());
+        CHECK(decoded.value() == track);
+
+        CHECK_FALSE(decode_prepared_subtitles_json(R"({"format":"ass","cues":[]})"));
+        CHECK_FALSE(decode_prepared_subtitles_json(
+            R"({"format":"srt","cues":[{"startMs":10,"endMs":10,"text":"x","plainText":"x"}]})"));
+        CHECK_FALSE(decode_prepared_subtitles_json(R"({"format":"srt","cues":[],"extra":1})"));
+    }
+
+    SECTION("codec rejects malformed cinematicSubtitles entries")
+    {
+        CHECK_FALSE(decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(
+                make_catalog(jsoncons::json::array({make_sub_entry("en", "bad", sub_en_path)}))),
+            "prepared-media.json"));
+        CHECK_FALSE(decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(jsoncons::json::array({make_sub_entry(
+                "en", sub_en_hash, "assets/.prepared-media/" + sub_en_hash + "/wrong.srt")}))),
+            "prepared-media.json"));
+        CHECK_FALSE(decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(
+                jsoncons::json::array({make_sub_entry("en", sub_en_hash, sub_en_path),
+                                       make_sub_entry("en", sub_pt_hash, sub_pt_path)}))),
+            "prepared-media.json"));
+        CHECK_FALSE(decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(
+                jsoncons::json::array({make_sub_entry("en", sub_en_hash, sub_en_path, "ass")}))),
+            "prepared-media.json"));
+    }
+
+    SECTION("silent-only Animation video rejects unexpected cinematicSubtitles")
+    {
+        auto document = read_json("minimal");
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "video-source"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/source.mov"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["animations"].push_back(jsoncons::json::object(
+            {{"id", "intro-video"},
+             {"canvas", jsoncons::json::object({{"width", 640}, {"height", 360}})},
+             {"defaultMotionId", "play"},
+             {"motions",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"id", "play"},
+                   {"kind", "video"},
+                   {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "video-source"}})},
+                   {"markers", jsoncons::json::array()}})})}}));
+        auto project = decode_compiled_project(document, "silent-video-subs.json");
+        REQUIRE(project.has_value());
+        auto catalog = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(
+                jsoncons::json::array({make_sub_entry("en", sub_en_hash, sub_en_path)}))),
+            "prepared-media.json");
+        REQUIRE(catalog.has_value());
+        auto manifest_json = package_manifest_for(project.value(), false);
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", sub_en_path}, {"size", 20}}));
+        auto manifest = decode_runtime_package_manifest(manifest_json);
+        REQUIRE(manifest.has_value());
+        auto assembled =
+            assemble_compiled_package(std::move(project).value(), manifest.value(), std::nullopt,
+                                      inventory_for(manifest.value()), std::move(catalog).value());
+        REQUIRE_FALSE(assembled.has_value());
+        CHECK(has_code(assembled.error(), "runtime_package.unexpected_cinematic_subtitles"));
+    }
+
+    SECTION(
+        "cinematic video verifies required tracks, resolves locale fallback, and reuses picture")
+    {
+        auto document = read_json("minimal");
+        auto pt_locale = document["localization"]["locales"][0];
+        pt_locale["locale"] = "pt";
+        pt_locale["displayName"] = "Portuguese";
+        pt_locale["nativeName"] = "Português";
+        pt_locale["parentLocale"] = "en";
+        auto pt_br_locale = pt_locale;
+        pt_br_locale["locale"] = "pt-BR";
+        pt_br_locale["displayName"] = "Brazilian Portuguese";
+        pt_br_locale["parentLocale"] = "pt";
+        document["localization"]["locales"].push_back(pt_locale);
+        document["localization"]["locales"].push_back(pt_br_locale);
+        auto pt_catalog = document["localization"]["catalogs"][0];
+        pt_catalog["locale"] = "pt";
+        auto pt_br_catalog = pt_catalog;
+        pt_br_catalog["locale"] = "pt-BR";
+        document["localization"]["catalogs"].push_back(pt_catalog);
+        document["localization"]["catalogs"].push_back(pt_br_catalog);
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "sub-en"},
+                                    {"kind", "text"},
+                                    {"path", "assets/text/intro.en.srt"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "sub-pt"},
+                                    {"kind", "text"},
+                                    {"path", "assets/text/intro.pt.vtt"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["assets"].push_back(jsoncons::json::object(
+            {{"id", "video-source"},
+             {"kind", "video"},
+             {"path", "assets/video/source.mov"},
+             {"aliases", jsoncons::json::array()},
+             {"cinematic", true},
+             {"subtitles",
+              jsoncons::json::array(
+                  {jsoncons::json::object(
+                       {{"locale", "en"},
+                        {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "sub-en"}})}}),
+                   jsoncons::json::object(
+                       {{"locale", "pt"},
+                        {"asset",
+                         jsoncons::json::object({{"kind", "asset"}, {"id", "sub-pt"}})}})})}}));
+        auto project = decode_compiled_project(document, "cinematic-subs.json");
+        REQUIRE(project.has_value());
+
+        // Independent locale fallback: pt-BR -> pt, unknown -> en sourceLocale.
+        const auto video_id = AssetId::create("video-source").value();
+        auto resolved_br = project.value().resolve_video_subtitle_asset(video_id, "pt-BR");
+        REQUIRE(resolved_br.has_value());
+        CHECK(resolved_br->first == "pt");
+        CHECK(resolved_br->second->id.text() == "sub-pt");
+        auto resolved_fallback = project.value().resolve_video_subtitle_asset(video_id, "ja");
+        REQUIRE(resolved_fallback.has_value());
+        CHECK(resolved_fallback->first == "en");
+        CHECK(resolved_fallback->second->id.text() == "sub-en");
+
+        // Missing required subtitle track fails assembly.
+        auto missing_catalog = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(
+                jsoncons::json::array({make_sub_entry("en", sub_en_hash, sub_en_path)}))),
+            "prepared-media.json");
+        REQUIRE(missing_catalog.has_value());
+        auto missing_manifest_json = package_manifest_for(project.value(), false);
+        missing_manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        missing_manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", sub_en_path}, {"size", 20}}));
+        auto missing_manifest = decode_runtime_package_manifest(missing_manifest_json);
+        REQUIRE(missing_manifest.has_value());
+        auto missing_assembled = assemble_compiled_package(
+            project.value(), missing_manifest.value(), std::nullopt,
+            inventory_for(missing_manifest.value()), missing_catalog.value());
+        REQUIRE_FALSE(missing_assembled.has_value());
+        CHECK(has_code(missing_assembled.error(), "runtime_package.missing_cinematic_subtitle"));
+
+        // Complete package v1 and subtitle-only update v2 reuse the exact same picture hash.
+        auto catalog_v1 = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(jsoncons::json::array(
+                {make_sub_entry("en", sub_en_hash, sub_en_path, "srt", 2),
+                 make_sub_entry("pt", sub_pt_hash, sub_pt_path, "webvtt", 2)}))),
+            "prepared-media.json");
+        REQUIRE(catalog_v1.has_value());
+        auto manifest_v1_json = package_manifest_for(project.value(), false);
+        manifest_v1_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        manifest_v1_json["entries"].push_back(
+            jsoncons::json::object({{"path", sub_en_path}, {"size", 20}}));
+        manifest_v1_json["entries"].push_back(
+            jsoncons::json::object({{"path", sub_pt_path}, {"size", 20}}));
+        auto manifest_v1 = decode_runtime_package_manifest(manifest_v1_json);
+        REQUIRE(manifest_v1.has_value());
+        auto assembled_v1 =
+            assemble_compiled_package(project.value(), manifest_v1.value(), std::nullopt,
+                                      inventory_for(manifest_v1.value()), catalog_v1.value());
+        REQUIRE(assembled_v1.has_value());
+
+        auto catalog_v2 = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(make_catalog(jsoncons::json::array(
+                {make_sub_entry("en", sub_en_v2_hash, sub_en_v2_path, "srt", 3),
+                 make_sub_entry("pt", sub_pt_hash, sub_pt_path, "webvtt", 2)}))),
+            "prepared-media.json");
+        REQUIRE(catalog_v2.has_value());
+        auto manifest_v2_json = package_manifest_for(project.value(), false);
+        manifest_v2_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        manifest_v2_json["entries"].push_back(
+            jsoncons::json::object({{"path", sub_en_v2_path}, {"size", 25}}));
+        manifest_v2_json["entries"].push_back(
+            jsoncons::json::object({{"path", sub_pt_path}, {"size", 20}}));
+        auto manifest_v2 = decode_runtime_package_manifest(manifest_v2_json);
+        REQUIRE(manifest_v2.has_value());
+        auto assembled_v2 =
+            assemble_compiled_package(project.value(), manifest_v2.value(), std::nullopt,
+                                      inventory_for(manifest_v2.value()), catalog_v2.value());
+        REQUIRE(assembled_v2.has_value());
+        CHECK(assembled_v1.value().prepared_media().videos[0].content_hash ==
+              assembled_v2.value().prepared_media().videos[0].content_hash);
+        CHECK(assembled_v1.value().prepared_media().videos[0].browser_video.path ==
+              assembled_v2.value().prepared_media().videos[0].browser_video.path);
+        CHECK(assembled_v1.value().prepared_media().videos[0].find_subtitle("en")->content_hash !=
+              assembled_v2.value().prepared_media().videos[0].find_subtitle("en")->content_hash);
+    }
+}

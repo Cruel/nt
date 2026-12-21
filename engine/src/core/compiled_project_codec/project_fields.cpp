@@ -1610,7 +1610,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
         decoder.object(value, pointer, {"aliases", "audioLoop", "id", "kind", "localized", "path"});
     } else if (*kind == AssetKind::Video) {
         decoder.object(value, pointer,
-                       {"aliases", "cinematic", "directVideo", "id", "kind", "localized", "path"});
+                       {"aliases", "cinematic", "directVideo", "id", "kind", "localized", "path",
+                        "subtitles"});
     } else if (*kind == AssetKind::Model) {
         decoder.object(value, pointer,
                        {"aliases", "id", "kind", "localized", "path", "modelSpawn", "modelVrm"});
@@ -1725,6 +1726,34 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
             return std::nullopt;
         direct_video = *parsed;
     }
+    std::vector<VideoSubtitleTrack> subtitles;
+    if (const auto* subtitles_value = json_access::member(value, "subtitles");
+        *kind == AssetKind::Video && subtitles_value) {
+        auto parsed = decoder.array<VideoSubtitleTrack>(
+            *subtitles_value, pointer_child(pointer, "subtitles"),
+            [&](const jsoncons::json& item,
+                const std::string& item_pointer) -> std::optional<VideoSubtitleTrack> {
+                if (!decoder.object(item, item_pointer, {"asset", "locale"}))
+                    return std::nullopt;
+                const auto* locale_value = decoder.member(item, "locale", item_pointer);
+                const auto* asset_value = decoder.member(item, "asset", item_pointer);
+                auto locale =
+                    locale_value
+                        ? decoder.string(*locale_value, pointer_child(item_pointer, "locale"), true)
+                        : std::nullopt;
+                auto asset =
+                    asset_value
+                        ? decode_reference<AssetId>(decoder, *asset_value,
+                                                    pointer_child(item_pointer, "asset"), "asset")
+                        : std::nullopt;
+                if (!locale || !asset)
+                    return std::nullopt;
+                return VideoSubtitleTrack{std::move(*locale), std::move(*asset)};
+            });
+        if (!parsed)
+            return std::nullopt;
+        subtitles = std::move(*parsed);
+    }
     if (!id || !path || !aliases || !localized ||
         (*kind == AssetKind::Image &&
          (!sampling || !width || !height || *width == 0 || *height == 0)))
@@ -1767,7 +1796,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
                          std::move(spawn),
                          vrm,
                          cinematic,
-                         direct_video};
+                         direct_video,
+                         std::move(subtitles)};
 }
 
 std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& value,

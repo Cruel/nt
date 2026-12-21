@@ -2803,6 +2803,9 @@ export const assetResourceSchema = z
       localized: z.array(localizedAssetRealizationSchema).optional(),
       cinematic: z.boolean().optional(),
       directVideo: z.boolean().optional(),
+      subtitles: z
+        .array(strict({ locale: z.string().min(1), asset: assetReferenceSchema }))
+        .optional(),
     }),
     strict({
       aliases: z.array(z.string().min(1)),

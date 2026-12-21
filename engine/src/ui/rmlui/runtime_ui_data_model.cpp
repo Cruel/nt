@@ -949,6 +949,10 @@ struct SettingsProjection {
     bool skip_unseen = false;
     bool skip_after_choices = false;
     bool touch_gestures_enabled = true;
+    bool subtitles_enabled = true;
+    double subtitle_scale = 1.0;
+    double subtitle_background_opacity = 0.65;
+    bool subtitle_outline = true;
     std::string voice_locale;
     std::vector<InputActionProjection> input_actions;
     bool capturing_input = false;
@@ -964,6 +968,10 @@ struct SettingsProjection {
     bool get_skip_unseen() { return skip_unseen; }
     bool get_skip_after_choices() { return skip_after_choices; }
     bool get_touch_gestures_enabled() { return touch_gestures_enabled; }
+    bool get_subtitles_enabled() { return subtitles_enabled; }
+    double get_subtitle_scale() { return subtitle_scale; }
+    double get_subtitle_background_opacity() { return subtitle_background_opacity; }
+    bool get_subtitle_outline() { return subtitle_outline; }
     std::string get_voice_locale() { return voice_locale; }
     std::vector<InputActionProjection>& get_input_actions() { return input_actions; }
     bool get_capturing_input() { return capturing_input; }
@@ -1448,6 +1456,10 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(SettingsProjection, skip_unseen),
             NT_MEMBER(SettingsProjection, skip_after_choices),
             NT_MEMBER(SettingsProjection, touch_gestures_enabled),
+            NT_MEMBER(SettingsProjection, subtitles_enabled),
+            NT_MEMBER(SettingsProjection, subtitle_scale),
+            NT_MEMBER(SettingsProjection, subtitle_background_opacity),
+            NT_MEMBER(SettingsProjection, subtitle_outline),
             NT_MEMBER(SettingsProjection, voice_locale),
             NT_MEMBER(SettingsProjection, input_actions),
             NT_MEMBER(SettingsProjection, capturing_input),
@@ -1818,6 +1830,36 @@ struct RuntimeUiDataModel::Impl {
                 if (flag == flags.end() || !args[1].GetInto(enabled))
                     return false;
                 return preference(core::RuntimePlaybackFlagChange{flag->second, enabled});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_set_subtitle_enabled", callback([preference](const auto& args) {
+                bool enabled = true;
+                if (args.size() != 1 || !args[0].GetInto(enabled))
+                    return false;
+                return preference(core::RuntimeSubtitleEnabledChange{enabled});
+            }));
+        ok &= c.BindEventCallback("shell_set_subtitle_scale",
+                                  callback([preference](const auto& args) {
+                                      double scale = 1.0;
+                                      if (args.size() != 1 || !args[0].GetInto(scale) ||
+                                          !std::isfinite(scale) || scale < 0.5 || scale > 2.5)
+                                          return false;
+                                      return preference(core::RuntimeSubtitleScaleChange{scale});
+                                  }));
+        ok &= c.BindEventCallback(
+            "shell_set_subtitle_bg_opacity", callback([preference](const auto& args) {
+                double opacity = 0.65;
+                if (args.size() != 1 || !args[0].GetInto(opacity) || !std::isfinite(opacity) ||
+                    opacity < 0.0 || opacity > 1.0)
+                    return false;
+                return preference(core::RuntimeSubtitleBackgroundOpacityChange{opacity});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_set_subtitle_outline", callback([preference](const auto& args) {
+                bool outline = true;
+                if (args.size() != 1 || !args[0].GetInto(outline))
+                    return false;
+                return preference(core::RuntimeSubtitleOutlineChange{outline});
             }));
         ok &= c.BindEventCallback(
             "shell_set_voice_locale", callback([this, preference](const auto& args) {
@@ -2483,6 +2525,10 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     out.settings.skip_unseen = preferences.skip_unseen;
     out.settings.skip_after_choices = preferences.skip_after_choices;
     out.settings.touch_gestures_enabled = preferences.touch_gestures_enabled;
+    out.settings.subtitles_enabled = preferences.subtitles.enabled;
+    out.settings.subtitle_scale = preferences.subtitles.scale;
+    out.settings.subtitle_background_opacity = preferences.subtitles.background_opacity;
+    out.settings.subtitle_outline = preferences.subtitles.outline;
     out.settings.voice_locale = preferences.voice_locale.value_or("");
     const auto keyboard_name = [](const core::DesktopInputBinding& token) -> std::string {
         if (const auto* key = std::get_if<core::StageControllerKey>(&token))

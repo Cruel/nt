@@ -138,6 +138,10 @@ encode_runtime_user_settings(const RuntimeUserSettings& settings)
         {"textLocale", preferences.text_locale},
         {"voiceLocale", preferences.voice_locale ? Json(*preferences.voice_locale) : Json::null()},
         {"inputBindings", std::move(bindings)},
+        {"subtitles", Json::object({{"enabled", preferences.subtitles.enabled},
+                                    {"scale", preferences.subtitles.scale},
+                                    {"backgroundOpacity", preferences.subtitles.background_opacity},
+                                    {"outline", preferences.subtitles.outline}})},
     }));
 }
 
@@ -153,7 +157,7 @@ decode_runtime_user_settings(const jsoncons::json& document,
         return Result<RuntimeUserSettings, Diagnostics>::failure(std::move(diagnostics));
     }
 
-    constexpr std::array<std::string_view, 14> fields = {"schema",
+    constexpr std::array<std::string_view, 15> fields = {"schema",
                                                          "schemaVersion",
                                                          "uiScale",
                                                          "textScale",
@@ -166,7 +170,8 @@ decode_runtime_user_settings(const jsoncons::json& document,
                                                          "touchGesturesEnabled",
                                                          "textLocale",
                                                          "voiceLocale",
-                                                         "inputBindings"};
+                                                         "inputBindings",
+                                                         "subtitles"};
     for (const auto& item : document.object_range()) {
         bool known = false;
         for (const auto field : fields) {
@@ -333,6 +338,27 @@ decode_runtime_user_settings(const jsoncons::json& document,
     if (!decode_bindings(*json_access::member(document, "inputBindings"),
                          preferences.input_bindings))
         return invalid("inputBindings");
+    const auto& subtitles = *json_access::member(document, "subtitles");
+    if (!subtitles.is_object() || subtitles.size() != 4)
+        return invalid("subtitles");
+    const auto* sub_enabled_val = json_access::member(subtitles, "enabled");
+    const auto* sub_scale_val = json_access::member(subtitles, "scale");
+    const auto* sub_bg_val = json_access::member(subtitles, "backgroundOpacity");
+    const auto* sub_outline_val = json_access::member(subtitles, "outline");
+    const auto sub_enabled =
+        sub_enabled_val ? json_access::get<bool>(*sub_enabled_val) : std::nullopt;
+    const auto sub_scale = sub_scale_val ? json_access::get<double>(*sub_scale_val) : std::nullopt;
+    const auto sub_bg = sub_bg_val ? json_access::get<double>(*sub_bg_val) : std::nullopt;
+    const auto sub_outline =
+        sub_outline_val ? json_access::get<bool>(*sub_outline_val) : std::nullopt;
+    if (!sub_enabled || !sub_scale || !sub_bg || !sub_outline)
+        return invalid("subtitles");
+    preferences.subtitles = RuntimeSubtitlePreferences{
+        .enabled = *sub_enabled,
+        .scale = *sub_scale,
+        .background_opacity = *sub_bg,
+        .outline = *sub_outline,
+    };
     auto configured = loaded.value().with_preferences(std::move(preferences));
     if (!configured)
         for (auto& error : configured.error())

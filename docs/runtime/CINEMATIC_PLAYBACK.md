@@ -114,3 +114,30 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
 - **Failure recovery:** Missing prepared media, mandatory asset load failures, video decode errors,
   or audio start failures surface a `Warning` diagnostic and resolve the awaiting Scene or Lua
   caller safely without stranding Flow or faulting the `RuntimeSession`.
+
+## Subtitles (`#889`)
+
+- **Authoring & Import:** `.srt` and `.vtt` files import as `kind: 'text'` Assets. Video Assets
+  associate localized tracks via optional `videoSubtitles: [{ locale, asset }]` (unique per locale,
+  exported on `compiled-project` v1 as `resources.assets[].subtitles`).
+- **Validation & Sanitization:** `noveltea::core::parse_subtitle_track`
+  (`engine/include/noveltea/core/subtitles.hpp`) enforces strict UTF-8 encoding (rejecting UTF-16/32
+  BOMs, NUL bytes, and invalid sequences), a `2 MiB` file cap (`kMaxSubtitleFileBytes`), a `16,384`
+  cue cap (`kMaxSubtitleCues`), valid SRT/WebVTT timestamps with `end_ms > start_ms`, and markup
+  sanitization before `ActiveText` (escaping literal `[`/`]`, converting `<b>`/`<i>`/`<u>`/`<s>`
+  to BBCode, dropping `<script>`/`<style>` blocks, and stripping unsupported tags with warnings).
+- **Prepared Media & Picture Reuse:** Cinematic videos store canonical prepared cues under
+  `assets/.prepared-media/<sha256>/subtitles.json` referenced by `cinematicSubtitles[]` in
+  `prepared-media` v1. Subtitle content is excluded from the picture/audio hashes so subtitle-only
+  edits reuse `opaque.webm`, `alpha.webp`, and `audio.flac`. Silent-only Video Assets reject
+  unexpected `cinematicSubtitles`.
+- **Independent Locale Fallback:** Runtime resolves subtitle tracks through the Project locale
+  fallback chain (`locale -> parentLocale -> sourceLocale`) independently of picture and audio
+  variants.
+- **Player Preferences & Rendering:** `runtime-user-settings` v1 stores
+  `subtitles: { enabled, scale, backgroundOpacity, outline }` (`scale` in `[0.5, 2.5]`,
+  `backgroundOpacity` in `[0, 1]`). `CinematicVideoPlaybackHost` evaluates active cues on the
+  half-open interval `[start_ms, end_ms)` directly from the synchronized `CinematicPlaybackController`
+  playhead, freezing through pause, clearing immediately on completion/skip/cancel/teardown, and
+  rendering through NovelTea's `ActiveText` pipeline (`build_active_text_layout` /
+  `Renderer::draw_active_text`).

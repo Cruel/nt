@@ -1,6 +1,7 @@
 #include "host/engine_impl.hpp"
 #include "host/stage_draw_plan.hpp"
 
+#include "noveltea/active_text_layout.hpp"
 #include "noveltea/audio/audio_backend.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_source.hpp"
@@ -8,6 +9,7 @@
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/model_ozz_evaluator.hpp"
+#include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/runtime_locale.hpp"
 #include "noveltea/core/typography.hpp"
 #include "noveltea/render/material.hpp"
@@ -5568,6 +5570,55 @@ void Engine::Impl::render()
         batch.draw(std::move(quad));
         m_renderer.draw_stage_canvas(batch, {0.0f, 0.0f, ref_w, ref_h},
                                      WorldCompositionPass::GameUiUnderlay);
+        const auto& user_settings = m_game_host.runtime_user_settings();
+        const auto& sub_prefs = user_settings.preferences().subtitles;
+        if (sub_prefs.enabled && !cinematic->subtitle_rich_text.empty()) {
+            const auto doc =
+                core::parse_rich_text(cinematic->subtitle_rich_text, {.static_text = true});
+            const float box_w = ref_w * 0.80f;
+            const float box_h = std::max(48.0f, ref_h * 0.25f);
+            const float box_x = (ref_w - box_w) * 0.5f;
+            const float bottom_margin = std::max(24.0f, ref_h * 0.06f);
+            const float box_y = std::max(0.0f, ref_h - bottom_margin - box_h);
+            ActiveTextLayoutOptions sub_options;
+            sub_options.bounds = {box_x, box_y, box_w, box_h};
+            sub_options.default_text_size =
+                28.0f * static_cast<float>(user_settings.text_scale() * sub_prefs.scale);
+            sub_options.alignment = TextAlign::Center;
+            sub_options.wrap = TextWrap::Word;
+            sub_options.reveal_progress = 1.0f;
+            sub_options.default_color = Color::from_rgba8(255, 255, 255);
+            if (!cinematic->subtitle_locale.empty())
+                sub_options.language = cinematic->subtitle_locale;
+            if (sub_prefs.outline) {
+                sub_options.text_style.outline = Color{0.0f, 0.0f, 0.0f, 0.95f};
+                sub_options.text_style.outline_size = 2.0f;
+            }
+            const auto sub_layout =
+                build_active_text_layout(doc, sub_options, [this](const StyledText& text) {
+                    return m_renderer.layout_text(text, 1.0f);
+                });
+            if (sub_prefs.background_opacity > 0.0 && sub_layout.metrics.width > 0.0f &&
+                sub_layout.metrics.height > 0.0f) {
+                constexpr float pad_x = 16.0f;
+                constexpr float pad_y = 8.0f;
+                const float bg_w =
+                    std::min(box_w + pad_x * 2.0f, sub_layout.metrics.width + pad_x * 2.0f);
+                const float bg_h = sub_layout.metrics.height + pad_y * 2.0f;
+                const float bg_x = (ref_w - bg_w) * 0.5f;
+                const float bg_y = box_y - pad_y;
+                QuadBatch sub_bg;
+                QuadCommand bg_quad{};
+                bg_quad.rect = {bg_x, bg_y, bg_w, bg_h};
+                bg_quad.color =
+                    Color{0.0f, 0.0f, 0.0f, static_cast<float>(sub_prefs.background_opacity)};
+                bg_quad.layer = GameLayer::UIOverlay;
+                sub_bg.draw(std::move(bg_quad));
+                m_renderer.draw_stage_canvas(sub_bg, {0.0f, 0.0f, ref_w, ref_h},
+                                             WorldCompositionPass::GameUiUnderlay);
+            }
+            m_renderer.draw_active_text(sub_layout);
+        }
     }
     const bool screenshot_capture_frame = m_renderer.screenshot_capture_frame_active();
     m_runtime_ui.end_frame(!screenshot_capture_frame);
