@@ -424,6 +424,12 @@ void AssetWorldPresentationResourceResolver::bind_package(
         m_prepared_videos.emplace(prepared.asset.text(), prepared);
 }
 
+void AssetWorldPresentationResourceResolver::install_prepared_video(core::PreparedVideo prepared)
+{
+    const auto key = prepared.asset.text();
+    m_prepared_videos.insert_or_assign(key, std::move(prepared));
+}
+
 void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResourceCatalog catalog)
 {
     m_localization = std::move(catalog.localization);

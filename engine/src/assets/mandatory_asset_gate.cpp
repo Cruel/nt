@@ -1445,6 +1445,9 @@ struct MandatoryAssetGate::Impl {
     std::optional<core::RuntimePresentationSnapshot> pending_snapshot;
     std::optional<core::RuntimePresentationSnapshot> cold_predecessor;
     std::optional<core::RuntimePresentationSnapshot> latest_snapshot;
+    std::vector<core::AssetId> deferred_videos;
+    std::uint64_t deferred_video_wait_generation = 0;
+    std::optional<core::PresentationOperation> pending_deferred_operation;
     bool transaction_active = false;
 };
 
@@ -1728,6 +1731,7 @@ MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
         // candidate transaction, including source-only attachments.
         auto source = m_impl->collector->collect(m_impl->context_for(*cold_predecessor));
         m_impl->note_unavailable_text_icons(source);
+        m_impl->dependencies.deferred_videos.merge(source.deferred_videos);
         core::append_diagnostics(m_impl->dependencies.diagnostics, std::move(source.diagnostics));
         for (auto& descriptor : source.requests) {
             const auto existing =
@@ -1756,6 +1760,16 @@ MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
         return {.disposition = MandatoryAssetGateDisposition::Failed,
                 .diagnostics = m_impl->dependencies.diagnostics};
     }
+    if (!m_impl->dependencies.deferred_videos.empty()) {
+        m_impl->snapshot_revision = snapshot.revision;
+        m_impl->pending_snapshot = snapshot;
+        if (cold_predecessor)
+            m_impl->cold_predecessor = *cold_predecessor;
+        m_impl->deferred_videos.assign(m_impl->dependencies.deferred_videos.begin(),
+                                       m_impl->dependencies.deferred_videos.end());
+        ++m_impl->deferred_video_wait_generation;
+        return {.disposition = MandatoryAssetGateDisposition::Pending, .diagnostics = {}};
+    }
     m_impl->snapshot_revision = snapshot.revision;
     m_impl->pending_snapshot = snapshot;
     if (cold_predecessor)
@@ -1780,6 +1794,8 @@ core::Diagnostics MandatoryAssetGate::take_text_icon_advisories_on_owner() noexc
 MandatoryAssetGateResult
 MandatoryAssetGate::poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point now) noexcept
 {
+    if (!m_impl->deferred_videos.empty())
+        return {.disposition = MandatoryAssetGateDisposition::Pending, .diagnostics = {}};
     if (!m_impl->group)
         return {};
     const auto current_generation = m_impl->assets.source_generation_on_owner();
@@ -1923,6 +1939,17 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
         const core::AssetId physical = resolved_asset ? resolved_asset->id : play_video->video;
         const auto* prepared = m_impl->package->prepared_media().find_video(physical);
         if (!prepared) {
+            if (m_impl->package->allow_deferred_videos()) {
+                m_impl->pending_deferred_operation = operation;
+                m_impl->snapshot_revision = m_impl->latest_snapshot->revision;
+                m_impl->pending_snapshot = *m_impl->latest_snapshot;
+                if (std::ranges::find(m_impl->deferred_videos, physical) ==
+                    m_impl->deferred_videos.end()) {
+                    m_impl->deferred_videos.push_back(physical);
+                }
+                ++m_impl->deferred_video_wait_generation;
+                return core::Result<void, core::Diagnostics>::success();
+            }
             return core::Result<void, core::Diagnostics>::failure({group_diagnostic(
                 "presentation.cinematic_playback_failed",
                 "Prepared cinematic media is missing for Video Asset '" + physical.text() + "'.")});
@@ -2024,6 +2051,18 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     if (!operation_dependencies.diagnostics.empty())
         return core::Result<void, core::Diagnostics>::failure(
             std::move(operation_dependencies.diagnostics));
+
+    if (!operation_dependencies.deferred_videos.empty()) {
+        m_impl->pending_deferred_operation = operation;
+        m_impl->snapshot_revision = m_impl->latest_snapshot->revision;
+        m_impl->pending_snapshot = *m_impl->latest_snapshot;
+        for (const auto& id : operation_dependencies.deferred_videos) {
+            if (std::ranges::find(m_impl->deferred_videos, id) == m_impl->deferred_videos.end())
+                m_impl->deferred_videos.push_back(id);
+        }
+        ++m_impl->deferred_video_wait_generation;
+        return core::Result<void, core::Diagnostics>::success();
+    }
 
     if (!m_impl->group) {
         m_impl->dependencies =
@@ -2269,7 +2308,7 @@ core::Diagnostics MandatoryAssetGate::update_resident_room_prediction_on_owner(
 std::optional<RuntimeMandatoryPublicationTransaction>
 MandatoryAssetGate::take_ready_transaction_on_owner() noexcept
 {
-    if (!m_impl->group || m_impl->transaction_active)
+    if (!m_impl->deferred_videos.empty() || !m_impl->group || m_impl->transaction_active)
         return std::nullopt;
     auto leases = m_impl->group->take_ready_leases_on_owner();
     if (!leases)
@@ -2350,6 +2389,11 @@ void MandatoryAssetGate::rollback_candidate_on_owner() noexcept
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();
     m_impl->cold_predecessor.reset();
+    if (!m_impl->deferred_videos.empty() || m_impl->pending_deferred_operation.has_value()) {
+        m_impl->deferred_videos.clear();
+        m_impl->pending_deferred_operation.reset();
+        ++m_impl->deferred_video_wait_generation;
+    }
 }
 
 void MandatoryAssetGate::cancel_on_owner() noexcept { rollback_candidate_on_owner(); }
@@ -2360,7 +2404,10 @@ void MandatoryAssetGate::show_overlay_immediately_on_owner() noexcept
         m_impl->group->show_overlay_immediately_on_owner();
 }
 
-bool MandatoryAssetGate::active_on_owner() const noexcept { return m_impl->group.has_value(); }
+bool MandatoryAssetGate::active_on_owner() const noexcept
+{
+    return m_impl->group.has_value() || !m_impl->deferred_videos.empty();
+}
 
 bool MandatoryAssetGate::failed_on_owner() const noexcept
 {
@@ -2370,7 +2417,8 @@ bool MandatoryAssetGate::failed_on_owner() const noexcept
 bool MandatoryAssetGate::overlay_visible_on_owner(
     MandatoryAssetRequestGroup::Clock::time_point now) const noexcept
 {
-    return m_impl->group && m_impl->group->overlay_visible_on_owner(now);
+    return !m_impl->deferred_videos.empty() ||
+           (m_impl->group && m_impl->group->overlay_visible_on_owner(now));
 }
 
 const core::LoadingProgress* MandatoryAssetGate::progress_on_owner() const noexcept
@@ -2382,6 +2430,45 @@ std::optional<PrefetchGenerationId>
 MandatoryAssetGate::active_prefetch_generation_on_owner() const noexcept
 {
     return m_impl->prefetch.active_generation_on_owner();
+}
+
+const std::vector<core::AssetId>& MandatoryAssetGate::deferred_videos_on_owner() const noexcept
+{
+    return m_impl->deferred_videos;
+}
+
+std::uint64_t MandatoryAssetGate::deferred_video_wait_generation_on_owner() const noexcept
+{
+    return m_impl->deferred_video_wait_generation;
+}
+
+core::DiagnosticResult<void> MandatoryAssetGate::notify_prepared_video_installed_on_owner(
+    const core::AssetId& asset_id, MandatoryAssetRequestGroup::Clock::time_point now) noexcept
+{
+    auto rebuilt = m_impl->rebuild_index_on_owner(m_impl->assets.source_generation_on_owner(),
+                                                  /*invalidate_spatial=*/false);
+    if (!rebuilt)
+        return rebuilt;
+    std::erase(m_impl->deferred_videos, asset_id);
+    if (m_impl->deferred_videos.empty() && m_impl->pending_snapshot) {
+        const auto snapshot = *m_impl->pending_snapshot;
+        const auto predecessor = m_impl->cold_predecessor;
+        auto pending_video_op = std::move(m_impl->pending_deferred_operation);
+        m_impl->pending_deferred_operation.reset();
+        m_impl->pending_snapshot.reset();
+        m_impl->snapshot_revision.reset();
+        m_impl->cold_predecessor.reset();
+        auto started = begin_on_owner(snapshot, now, predecessor ? &*predecessor : nullptr);
+        if (started.disposition == MandatoryAssetGateDisposition::Failed &&
+            !started.diagnostics.empty())
+            return core::DiagnosticResult<void>::failure(started.diagnostics.front());
+        if (pending_video_op) {
+            auto included = include_presentation_operation_on_owner(*pending_video_op, now);
+            if (!included && !included.error().empty())
+                return core::DiagnosticResult<void>::failure(included.error().front());
+        }
+    }
+    return core::DiagnosticResult<void>::success();
 }
 
 } // namespace noveltea::assets

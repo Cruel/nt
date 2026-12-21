@@ -141,6 +141,7 @@ struct WorkingRuntimeArtifacts::Entry {
     Json diagnostics;
     Json shader_variants;
     std::size_t diagnostic_count = 0;
+    bool has_deferred_videos = false;
     std::vector<std::shared_ptr<Content>> pins;
     ~Entry() { remove_tree(path); }
 };
@@ -315,14 +316,17 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         Json key = Json::object({{"dependencies", inputs.dependency_identity},
                                  {"profile", inputs.profile},
                                  {"previewLocale", inputs.preview_locale},
-                                 {"exportQualityVideo", inputs.export_quality_video}});
+                                 {"exportQualityVideo", inputs.export_quality_video},
+                                 {"deferUnreadyVideos", inputs.defer_unready_videos}});
         if (inputs.watch_epoch != 0) {
             for (auto it = entries_.begin(); it != entries_.end(); ++it) {
                 // Each offer has a freshly admitted source-generation
                 // fence. Identical effective byte proofs can survive an
                 // epoch change (notably a Save of already staged content).
                 // An unproved epoch is never eligible for cache reuse.
-                if ((*it)->epoch == 0 || (*it)->key != key)
+                // Entries with deferred videos skip reuse so newly cached
+                // videos are picked up immediately on Play restart.
+                if ((*it)->epoch == 0 || (*it)->has_deferred_videos || (*it)->key != key)
                     continue;
                 auto entry = *it;
                 entry->epoch = inputs.watch_epoch;
@@ -450,7 +454,8 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             },
             &models_,
             true,
-            inputs.export_quality_video};
+            inputs.export_quality_video,
+            inputs.defer_unready_videos};
         timer.next(RuntimePreparationMetric::runtimeArtifactPhysicalMicros);
         auto prepared = cli::prepare_native_runtime_physical(
             assembled.at("artifact"), admitted, runtime_path_to_utf8(inputs.project_root), stopped,
@@ -466,6 +471,9 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         entry->epoch = inputs.watch_epoch;
         entry->fingerprint = fingerprint;
         const auto& artifact = prepared.at("artifact");
+        entry->has_deferred_videos =
+            artifact.contains("deferredVideos") && artifact.at("deferredVideos").is_array() &&
+            !artifact.at("deferredVideos").empty();
         const auto& diagnostics = artifact.at("diagnostics");
         entry->diagnostic_count = diagnostics.size();
         // Play displays six normalized findings. Retain the complete native

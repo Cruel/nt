@@ -69,6 +69,9 @@ struct MandatoryAssetDependencyClosure {
     core::Diagnostics diagnostics;
     // Unavailable dynamic icons are advisory, not a failed publication.
     std::set<core::AssetId> unavailable_text_icons = {};
+    // Physical Video Assets omitted at Play startup that must be prepared
+    // before this demanded presentation can be admitted.
+    std::set<core::AssetId> deferred_videos = {};
 };
 
 struct MandatoryAssetDependencyContext {

@@ -2364,6 +2364,79 @@ thead, tbody, tfoot {
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
     }
 
+    async function installPreparedVideo(message) {
+      if (!nativeExportAvailable('noveltea_runtime_install_prepared_video')) {
+        failCommand(message, 'Preview widget build does not export noveltea_runtime_install_prepared_video. Rebuild the editor preview.', { category: 'preview-export' });
+        return;
+      }
+      const fs = moduleFileSystem();
+      if (!fs) {
+        failCommand(message, 'Preview widget filesystem is unavailable. Rebuild the editor preview with FS exported.', { category: 'compiled-project' });
+        return;
+      }
+      const handle = message.videoHandle;
+      if (typeof handle !== 'string' || !/^[a-f0-9]{32}$/.test(handle) ||
+          !canonicalUnsignedDecimal(message.sessionGeneration) ||
+          !canonicalUnsignedDecimal(message.waitGeneration)) {
+        failCommand(message, 'Invalid prepared video installation capability.', { category: 'compiled-project' });
+        return;
+      }
+      const prefix = `__runtime-video/${handle}/`;
+      const stagingRoot = `/assets/.noveltea-runtime-video-staging/${handle}`;
+      const staged = [];
+      let preparedVideo = null;
+      try {
+        const response = await fetch(projectAssetFetchUrl(prefix + 'manifest'), { cache: 'no-store' });
+        if (!response.ok) throw new Error('Prepared video artifact is unavailable or expired.');
+        const manifest = await response.json();
+        if (!manifest || !manifest.preparedVideo || typeof manifest.preparedVideo !== 'object' ||
+            !Array.isArray(manifest.files)) throw new Error('Invalid prepared video manifest.');
+        preparedVideo = manifest.preparedVideo;
+        for (const [index, asset] of manifest.files.entries()) {
+          if (!asset || asset.sourcePath !== prefix + index || !safeProjectAssetPath(asset.runtimePath) ||
+              !asset.runtimePath.startsWith('assets/.prepared-media/') ||
+              !Number.isSafeInteger(asset.byteSize) || asset.byteSize < 0 ||
+              asset.byteSize > 512 * 1024 * 1024 ||
+              typeof asset.sha256 !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(asset.sha256))
+            throw new Error('Invalid prepared video resource proof.');
+          const resource = await fetch(projectAssetFetchUrl(asset.sourcePath), { cache: 'no-store' });
+          if (!resource.ok) throw new Error('Prepared video resource expired.');
+          const bytes = await readBoundedResponse(resource, asset.byteSize, 512 * 1024 * 1024);
+          if (await sha256Prefixed(bytes) !== asset.sha256) throw new Error('Prepared video resource digest changed.');
+          const temporary = `${stagingRoot}/${index}`;
+          fs.mkdirTree(stagingRoot);
+          fs.writeFile(temporary, bytes);
+          staged.push({ temporary, runtimePath: asset.runtimePath });
+        }
+        for (const { temporary, runtimePath } of staged) {
+          const destination = `/assets/project/${runtimePath}`;
+          fs.mkdirTree(destination.slice(0, destination.lastIndexOf('/')));
+          fs.rename(temporary, destination);
+          stagedRuntimePaths.add(runtimePath);
+        }
+      } catch (error) {
+        failCommand(message, `Could not stage prepared video into preview filesystem: ${error && error.message ? error.message : String(error)}`, { category: 'compiled-project' });
+        return;
+      } finally {
+        for (const { temporary } of staged) {
+          try { fs.unlink(temporary); } catch {}
+        }
+        try { fs.rmdir(stagingRoot); } catch {}
+      }
+      const payload = JSON.stringify({
+        sessionGeneration: message.sessionGeneration,
+        waitGeneration: message.waitGeneration,
+        preparedVideo,
+      });
+      const ok = Module.ccall('noveltea_runtime_install_prepared_video', 'number', ['string'], [payload]);
+      if (!ok) {
+        failCommand(message, 'Prepared video could not be installed into the active Play session.', { category: 'runtime-command' });
+        return;
+      }
+      emitRuntimeDebugSnapshot(message);
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
     function invokeNativeCommand(message, exportName, returnType, argTypes, args, failureMessage) {
       if (!nativeExportAvailable(exportName)) {
         failCommand(message, `Preview widget build does not export ${exportName}. Rebuild the editor preview.`, { category: 'preview-export' });
@@ -2603,6 +2676,7 @@ thead, tbody, tfoot {
         diagnostics: snapshot.diagnostics,
         dialoguePresentation: snapshot.dialoguePresentation,
         saveSnapshot: runtimeDebugSaveSnapshotFingerprint(snapshot.saveSnapshot),
+        deferredVideoWait: snapshot.deferredVideoWait ?? null,
       });
     }
 
@@ -2781,6 +2855,9 @@ thead, tbody, tfoot {
         case 'runtime-load-compiled-project':
           activeStageTransientPatch = null;
           await loadCompiledProject(message);
+          return true;
+        case 'runtime-install-prepared-video':
+          await installPreparedVideo(message);
           return true;
         case 'runtime-reset':
           activeStageTransientPatch = null;

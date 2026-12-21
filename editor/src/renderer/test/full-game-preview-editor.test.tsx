@@ -1839,4 +1839,222 @@ describe('FullGamePreviewEditor', () => {
     );
     await resolveLatest(editorPort, previewPort, 'runtime-request-debug-snapshot');
   });
+
+  it('starts Play with Wait when needed default, waits visibly on demanded video, and hot-installs once ready', async () => {
+    const project = projectWithEntrypoint();
+    admitNativeRendererCommandFixture(project);
+    const stageMock = vi.mocked(window.noveltea.nativeProjectStageRuntimeVideo);
+    let readyHandle: string | null = null;
+    stageMock.mockImplementation(async () =>
+      readyHandle ? { status: 'ready', videoHandle: readyHandle } : { status: 'pending' },
+    );
+
+    const { editorPort, previewPort } = await renderConnectedPreview();
+    await waitFor(() =>
+      expect(window.noveltea.nativeProjectPrepareRuntime).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Number),
+        expect.any(String),
+        null,
+      ),
+    );
+    await waitFor(() =>
+      expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
+    );
+    await resolveLatest(editorPort, previewPort, 'runtime-load-compiled-project');
+
+    await act(async () => {
+      previewPort.postMessage({
+        version: 1,
+        type: 'runtime-debug-snapshot',
+        snapshot: {
+          loaded: true,
+          running: true,
+          waiting: { kind: 'none', canContinue: false },
+          availableInputs: {
+            continue: false,
+            choices: [],
+            navigation: [],
+            actions: [],
+            verbOffers: [],
+            verbMenuOpen: false,
+            selectedSubjects: [],
+            clickableTargets: [],
+          },
+          variables: [],
+          inventory: [],
+          selectedSubjects: [],
+          diagnostics: [],
+          dialoguePresentation: { stageSlots: [], mediaSlots: [] },
+          saveSnapshot: {},
+          publication: {
+            revision: 2,
+            presentationRevision: 2,
+            observationCount: 0,
+            actorCount: 0,
+            interactableCount: 0,
+            propCount: 0,
+            environmentCount: 0,
+            layoutCount: 0,
+            desiredAudioCount: 0,
+            gameplayInstances: [],
+          },
+          deferredVideoWait: {
+            sessionGeneration: '3',
+            waitGeneration: '7',
+            assetIds: ['late-clip'],
+          },
+        },
+      });
+    });
+
+    const overlay = await screen.findByTestId('play-video-demand-wait');
+    expect(overlay).toHaveAttribute('data-state', 'waiting');
+    await waitFor(() =>
+      expect(stageMock).toHaveBeenCalledWith(expect.any(String), 'late-clip', false),
+    );
+
+    readyHandle = 'b'.repeat(32);
+    await waitFor(
+      () =>
+        expect(latestRequest(editorPort, 'runtime-install-prepared-video')).toMatchObject({
+          type: 'runtime-install-prepared-video',
+          videoHandle: 'b'.repeat(32),
+          sessionGeneration: '3',
+          waitGeneration: '7',
+        }),
+      { timeout: 2000 },
+    );
+    await resolveLatest(editorPort, previewPort, 'runtime-install-prepared-video');
+
+    await act(async () => {
+      previewPort.postMessage({
+        version: 1,
+        type: 'runtime-debug-snapshot',
+        snapshot: {
+          loaded: true,
+          running: true,
+          waiting: { kind: 'continue', canContinue: true },
+          availableInputs: {
+            continue: true,
+            choices: [],
+            navigation: [],
+            actions: [],
+            verbOffers: [],
+            verbMenuOpen: false,
+            selectedSubjects: [],
+            clickableTargets: [],
+          },
+          variables: [],
+          inventory: [],
+          selectedSubjects: [],
+          diagnostics: [],
+          dialoguePresentation: { stageSlots: [], mediaSlots: [] },
+          saveSnapshot: {},
+          publication: {
+            revision: 3,
+            presentationRevision: 3,
+            observationCount: 0,
+            actorCount: 0,
+            interactableCount: 0,
+            propCount: 0,
+            environmentCount: 0,
+            layoutCount: 0,
+            desiredAudioCount: 0,
+            gameplayInstances: [],
+          },
+        },
+      });
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('play-video-demand-wait')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('offers actionable recovery when a demanded Play video is cancelled or failed', async () => {
+    const user = userEvent.setup();
+    const project = projectWithEntrypoint();
+    admitNativeRendererCommandFixture(project);
+    const stageMock = vi.mocked(window.noveltea.nativeProjectStageRuntimeVideo);
+    const resumeMock = vi.mocked(window.noveltea.resumeVideoPreparation);
+    const retryMock = vi.mocked(window.noveltea.retryVideoPreparation);
+
+    stageMock.mockResolvedValue({ status: 'cancelled', message: 'Cancelled by author' });
+    const { editorPort, previewPort } = await renderConnectedPreview();
+    await waitFor(() =>
+      expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
+    );
+    await resolveLatest(editorPort, previewPort, 'runtime-load-compiled-project');
+
+    const postDeferredWait = async (waitGeneration: string) => {
+      await act(async () => {
+        previewPort.postMessage({
+          version: 1,
+          type: 'runtime-debug-snapshot',
+          snapshot: {
+            loaded: true,
+            running: true,
+            waiting: { kind: 'none', canContinue: false },
+            availableInputs: {
+              continue: false,
+              choices: [],
+              navigation: [],
+              actions: [],
+              verbOffers: [],
+              verbMenuOpen: false,
+              selectedSubjects: [],
+              clickableTargets: [],
+            },
+            variables: [],
+            inventory: [],
+            selectedSubjects: [],
+            diagnostics: [],
+            dialoguePresentation: { stageSlots: [], mediaSlots: [] },
+            saveSnapshot: {},
+            publication: {
+              revision: 2,
+              presentationRevision: 2,
+              observationCount: 0,
+              actorCount: 0,
+              interactableCount: 0,
+              propCount: 0,
+              environmentCount: 0,
+              layoutCount: 0,
+              desiredAudioCount: 0,
+              gameplayInstances: [],
+            },
+            deferredVideoWait: {
+              sessionGeneration: '4',
+              waitGeneration,
+              assetIds: ['late-clip'],
+            },
+          },
+        });
+      });
+    };
+
+    let finishStale!: (result: { status: 'ready'; videoHandle: string }) => void;
+    stageMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishStale = resolve;
+        }),
+    );
+    await postDeferredWait('1');
+    await waitFor(() => expect(finishStale).toBeDefined());
+    await postDeferredWait('2');
+    const cancelledOverlay = await screen.findByTestId('play-video-demand-wait');
+    await waitFor(() => expect(cancelledOverlay).toHaveAttribute('data-state', 'cancelled'));
+
+    await act(async () => finishStale({ status: 'ready', videoHandle: 'a'.repeat(32) }));
+    expect(latestRequest(editorPort, 'runtime-install-prepared-video')).toBeUndefined();
+    stageMock.mockResolvedValue({ status: 'failed', message: 'FFmpeg failed' });
+    await user.click(screen.getByRole('button', { name: 'Resume preparation' }));
+    expect(resumeMock).toHaveBeenCalledWith(expect.any(String), 'late-clip');
+
+    await waitFor(() => expect(cancelledOverlay).toHaveAttribute('data-state', 'failed'));
+    await user.click(screen.getByRole('button', { name: 'Retry preparation' }));
+    expect(retryMock).toHaveBeenCalledWith(expect.any(String), 'late-clip');
+  });
 });

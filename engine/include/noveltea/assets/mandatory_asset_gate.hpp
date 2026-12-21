@@ -279,6 +279,12 @@ public:
     [[nodiscard]] const core::LoadingProgress* progress_on_owner() const noexcept;
     [[nodiscard]] std::optional<PrefetchGenerationId>
     active_prefetch_generation_on_owner() const noexcept;
+    [[nodiscard]] const std::vector<core::AssetId>& deferred_videos_on_owner() const noexcept;
+    [[nodiscard]] std::uint64_t deferred_video_wait_generation_on_owner() const noexcept;
+    [[nodiscard]] core::DiagnosticResult<void>
+    notify_prepared_video_installed_on_owner(const core::AssetId& asset_id,
+                                             MandatoryAssetRequestGroup::Clock::time_point now =
+                                                 MandatoryAssetRequestGroup::Clock::now()) noexcept;
 
 private:
     friend class RuntimeMandatoryPublicationTransaction;

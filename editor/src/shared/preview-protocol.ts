@@ -1096,6 +1096,12 @@ export type RuntimeFastForwardStopReason =
   | 'unloaded'
   | 'unknown';
 
+export interface RuntimeDeferredVideoWaitSnapshot {
+  sessionGeneration: string;
+  waitGeneration: string;
+  assetIds: string[];
+}
+
 export interface RuntimeDebugSnapshot {
   requestId?: string;
   loaded: boolean;
@@ -1117,6 +1123,7 @@ export interface RuntimeDebugSnapshot {
   dialoguePresentation: RuntimeDebugDialoguePresentationSnapshot;
   saveSnapshot: RuntimeDebugSaveSnapshot;
   publication: RuntimeDebugPublicationSnapshot;
+  deferredVideoWait?: RuntimeDeferredVideoWaitSnapshot;
 }
 
 export interface DevtoolsHostSurfaceSnapshot {
@@ -1516,6 +1523,14 @@ export type EditorToPreviewMessage =
       type: 'runtime-load-compiled-project';
       requestId: string;
       artifactHandle: string;
+    }
+  | {
+      version: 1;
+      type: 'runtime-install-prepared-video';
+      requestId: string;
+      videoHandle: string;
+      sessionGeneration: string;
+      waitGeneration: string;
     }
   | { version: 1; type: 'runtime-start'; requestId: string }
   | { version: 1; type: 'runtime-stop'; requestId: string }
@@ -2438,6 +2453,7 @@ export function isRuntimeDebugSnapshot(value: unknown): value is RuntimeDebugSna
     'dialoguePresentation',
     'saveSnapshot',
     'publication',
+    'deferredVideoWait',
   ]);
   return (
     Object.keys(value).every((key) => allowedKeys.has(key)) &&
@@ -2464,7 +2480,17 @@ export function isRuntimeDebugSnapshot(value: unknown): value is RuntimeDebugSna
     value.diagnostics.every(isRuntimeDebugDiagnosticSnapshot) &&
     isRuntimeDebugDialoguePresentationSnapshot(value.dialoguePresentation) &&
     isRuntimeDebugSaveSnapshot(value.saveSnapshot) &&
-    isRuntimeDebugPublicationSnapshot(value.publication)
+    isRuntimeDebugPublicationSnapshot(value.publication) &&
+    (value.deferredVideoWait === undefined ||
+      (isRecord(value.deferredVideoWait) &&
+        Object.keys(value.deferredVideoWait).every((key) =>
+          ['sessionGeneration', 'waitGeneration', 'assetIds'].includes(key),
+        ) &&
+        isCanonicalUnsignedDecimal(value.deferredVideoWait.sessionGeneration) &&
+        isCanonicalUnsignedDecimal(value.deferredVideoWait.waitGeneration) &&
+        Array.isArray(value.deferredVideoWait.assetIds) &&
+        value.deferredVideoWait.assetIds.length > 0 &&
+        value.deferredVideoWait.assetIds.every((id) => typeof id === 'string' && id.length > 0)))
   );
 }
 
@@ -3299,6 +3325,23 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         /^[a-f0-9]{32}$/u.test(value.artifactHandle) &&
         Object.keys(value).every((key) =>
           ['version', 'type', 'requestId', 'artifactHandle'].includes(key),
+        )
+      );
+    case 'runtime-install-prepared-video':
+      return (
+        typeof value.videoHandle === 'string' &&
+        /^[a-f0-9]{32}$/u.test(value.videoHandle) &&
+        isCanonicalUnsignedDecimal(value.sessionGeneration) &&
+        isCanonicalUnsignedDecimal(value.waitGeneration) &&
+        Object.keys(value).every((key) =>
+          [
+            'version',
+            'type',
+            'requestId',
+            'videoHandle',
+            'sessionGeneration',
+            'waitGeneration',
+          ].includes(key),
         )
       );
     case 'runtime-step':

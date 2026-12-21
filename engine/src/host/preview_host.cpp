@@ -440,8 +440,10 @@ bool PreviewHost::load_project(const std::string& logical_path)
                                         "Preview project loading is not configured."));
         return false;
     }
-    return m_dependencies.load_game(
-        {.logical_path = logical_path, .load_title_screen = true, .stop_runtime_after_load = true});
+    return m_dependencies.load_game({.logical_path = logical_path,
+                                     .load_title_screen = true,
+                                     .stop_runtime_after_load = true,
+                                     .allow_deferred_videos = true});
 }
 
 bool PreviewHost::reset() { return reload(); }
@@ -459,8 +461,10 @@ bool PreviewHost::reload()
                                         "Preview project reloading is not configured."));
         return false;
     }
-    return m_dependencies.load_game(
-        {.logical_path = logical_path, .load_title_screen = true, .stop_runtime_after_load = true});
+    return m_dependencies.load_game({.logical_path = logical_path,
+                                     .load_title_screen = true,
+                                     .stop_runtime_after_load = true,
+                                     .allow_deferred_videos = true});
 }
 
 bool PreviewHost::start()
@@ -496,6 +500,52 @@ bool PreviewHost::step(double delta_seconds)
     return dispatch(core::RuntimeInputMessage{
         core::AdvanceTimeInput{std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::duration<double>(std::max(0.0, delta_seconds)))}});
+}
+
+std::vector<core::AssetId> PreviewHost::deferred_videos() const
+{
+    return m_dependencies.game_host.runtime_presentation().deferred_videos();
+}
+
+std::uint64_t PreviewHost::deferred_video_wait_generation() const noexcept
+{
+    return m_dependencies.game_host.runtime_presentation().deferred_video_wait_generation();
+}
+
+bool PreviewHost::install_prepared_video(core::PreparedVideo video,
+                                         std::uint64_t expected_session_generation,
+                                         std::uint64_t expected_wait_generation)
+{
+    auto* running_game = m_dependencies.game_host.running_game();
+    if (!running_game) {
+        report_diagnostic(preview_error("preview.runtime.unloaded",
+                                        "Cannot install prepared video without a loaded runtime."));
+        return false;
+    }
+    const auto demanded = deferred_videos();
+    if (std::ranges::find(demanded, video.asset) == demanded.end() ||
+        m_dependencies.game_host.session_generation().number() != expected_session_generation ||
+        deferred_video_wait_generation() != expected_wait_generation) {
+        report_diagnostic(preview_error(
+            "preview.deferred_video_stale",
+            "Rejected stale prepared video result after Play stopped, reset, or moved on."));
+        return false;
+    }
+    const core::AssetId asset_id = video.asset;
+    auto installed = running_game->install_prepared_video(video);
+    if (!installed) {
+        report_diagnostics(std::move(installed).error());
+        return false;
+    }
+    if (m_dependencies.world_resources)
+        m_dependencies.world_resources->install_prepared_video(std::move(video));
+    auto notified =
+        m_dependencies.game_host.runtime_presentation().notify_prepared_video_installed(asset_id);
+    if (!notified) {
+        report_diagnostic(std::move(notified).error());
+        return false;
+    }
+    return true;
 }
 
 PreviewRuntimeHandle PreviewHost::runtime_handle() const noexcept

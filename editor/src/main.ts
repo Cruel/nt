@@ -55,6 +55,7 @@ import {
   nativeProjectPrepareExportArgumentsSchema,
   nativeProjectPrepareRuntimeArgumentsSchema,
   nativeProjectReleaseRuntimeArgumentsSchema,
+  nativeProjectStageRuntimeVideoArgumentsSchema,
   nativeProjectPrepareFocusedWorkingArgumentsSchema,
   nativeProjectInspectModelAssetArgumentsSchema,
   nativeProjectPlanModelStageImportArgumentsSchema,
@@ -2012,6 +2013,90 @@ void app.whenReady().then(async () => {
         videoQuality,
         profileId,
       );
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_STAGE_RUNTIME_VIDEO,
+    (arguments_) => nativeProjectStageRuntimeVideoArgumentsSchema.parse(arguments_),
+    async (projectSessionId, assetId, cinematic = false) => {
+      const job = videoJob(projectSessionId, assetId);
+      if (!job) {
+        return {
+          status: 'failed' as const,
+          message: `Video Asset '${assetId}' could not be resolved for Play.`,
+        };
+      }
+      const status = videoQueue.request(
+        { ...job, operation: 'prepare-preview' },
+        true,
+        videoPreviewFor(job.revision),
+        'play-demand',
+      );
+      if (status.state === 'cancelled') {
+        return {
+          status: 'cancelled' as const,
+          message: status.message ?? 'Video preparation was cancelled.',
+        };
+      }
+      if (status.state === 'failed') {
+        return {
+          status: 'failed' as const,
+          message: status.message ?? 'Video preparation failed.',
+          failureKind: status.failureKind,
+        };
+      }
+      if (status.state !== 'ready') {
+        return { status: 'pending' as const };
+      }
+      const { asset } = activeProjectSessions.requireActiveAsset(projectSessionId, assetId);
+      const subtitles = (asset.videoSubtitles ?? []).map((track) => {
+        const { asset: text } = activeProjectSessions.requireActiveAsset(
+          projectSessionId,
+          track.asset.$ref.id,
+        );
+        if (text.kind !== 'text') throw new Error('Invalid video subtitle Asset.');
+        return { locale: track.locale, sourcePath: text.sourcePath };
+      });
+      const raw = await invokeNovelTeaNativeOperation('stage-runtime-video', {
+        subtitles,
+        projectRoot: job.projectRoot,
+        assetId,
+        sourcePath: job.sourcePath,
+        revision: job.revision,
+        cinematic,
+        ...(job.maxWidth ? { maxWidth: job.maxWidth } : {}),
+        ...(job.maxHeight ? { maxHeight: job.maxHeight } : {}),
+      });
+      if (
+        !raw ||
+        typeof raw !== 'object' ||
+        (raw as { ok?: unknown }).ok !== true ||
+        typeof (raw as { preparedVideo?: unknown }).preparedVideo !== 'object' ||
+        !Array.isArray((raw as { files?: unknown }).files)
+      ) {
+        const errorText =
+          raw && typeof raw === 'object' && typeof (raw as { error?: unknown }).error === 'string'
+            ? (raw as { error: string }).error
+            : 'Unable to stage prepared video for Play.';
+        return { status: 'failed' as const, message: errorText };
+      }
+      const payload = raw as {
+        preparedVideo: Record<string, unknown>;
+        files: Array<{
+          runtimePath: string;
+          sourcePath?: string;
+          text?: string;
+          sha256: string;
+          byteSize: number;
+        }>;
+      };
+      const videoHandle = await enginePreviewServer.registerRuntimeVideo({
+        projectSessionId,
+        preparedVideo: payload.preparedVideo,
+        files: payload.files,
+      });
+      return { status: 'ready' as const, videoHandle };
     },
   );
 

@@ -2276,6 +2276,7 @@ export class NativeEditorSessionController {
     previewLocale: string | null = null,
     videoQuality?: 'editor' | 'export',
     profileId?: string | null,
+    deferUnreadyVideos = false,
   ): Promise<
     | {
         status: 'prepared';
@@ -2291,6 +2292,7 @@ export class NativeEditorSessionController {
         previewLocale,
         ...(videoQuality !== undefined ? { videoQuality } : {}),
         ...(profileId !== undefined ? { profileId } : {}),
+        ...(deferUnreadyVideos ? { deferUnreadyVideos: true } : {}),
       },
     });
     if (result.status === 'blocked') return result;

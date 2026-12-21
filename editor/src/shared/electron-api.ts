@@ -198,6 +198,18 @@ interface NovelTeaElectronApiContract {
     videoQuality?: import('./project-schema/authoring-video').PlayVideoQualityMode,
     profileId?: string | null,
   ): Promise<import('./editor-runtime-cache').EditorPreviewRuntimePreparationResult>;
+  nativeProjectStageRuntimeVideo(
+    projectSessionId: string,
+    assetId: string,
+    cinematic?: boolean,
+  ): Promise<
+    | { status: 'ready'; videoHandle: string }
+    | {
+        status: 'pending' | 'cancelled' | 'failed';
+        message?: string;
+        failureKind?: import('./background-processing').MediaFailureKind;
+      }
+  >;
   nativeProjectReleaseRuntime(projectSessionId: string, artifactHandle: string): Promise<boolean>;
   nativeProjectPrepareFocusedWorking(
     projectSessionId: string,

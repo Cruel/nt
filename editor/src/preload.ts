@@ -210,6 +210,13 @@ const api: NovelTeaElectronApi = {
       previewLocale,
       ...(videoQuality !== undefined || profileId !== undefined ? [videoQuality, profileId] : []),
     ),
+  nativeProjectStageRuntimeVideo: (projectSessionId, assetId, cinematic = false) =>
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_STAGE_RUNTIME_VIDEO,
+      projectSessionId,
+      assetId,
+      cinematic,
+    ),
   nativeProjectReleaseRuntime: (projectSessionId, artifactHandle) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME, projectSessionId, artifactHandle),
   nativeProjectPrepareFocusedWorking: (

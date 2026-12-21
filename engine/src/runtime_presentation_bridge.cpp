@@ -1149,6 +1149,27 @@ const core::LoadingProgress* RuntimePresentationBridge::mandatory_asset_progress
     return m_mandatory_asset_gate ? m_mandatory_asset_gate->progress_on_owner() : nullptr;
 }
 
+std::vector<core::AssetId> RuntimePresentationBridge::deferred_videos() const
+{
+    return m_mandatory_asset_gate ? m_mandatory_asset_gate->deferred_videos_on_owner()
+                                  : std::vector<core::AssetId>{};
+}
+
+std::uint64_t RuntimePresentationBridge::deferred_video_wait_generation() const noexcept
+{
+    return m_mandatory_asset_gate
+               ? m_mandatory_asset_gate->deferred_video_wait_generation_on_owner()
+               : 0;
+}
+
+core::DiagnosticResult<void>
+RuntimePresentationBridge::notify_prepared_video_installed(const core::AssetId& asset_id) noexcept
+{
+    if (!m_mandatory_asset_gate)
+        return core::DiagnosticResult<void>::success();
+    return m_mandatory_asset_gate->notify_prepared_video_installed_on_owner(asset_id);
+}
+
 void RuntimePresentationBridge::terminate(core::PresentationCancellationReason reason)
 {
     m_coordinator.cancel_all(reason);

@@ -69,6 +69,8 @@ public:
         return m_startup_context;
     }
     [[nodiscard]] core::Result<void, core::Diagnostics>
+    install_prepared_video(core::PreparedVideo video);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
     install_locale_catalog(core::compiled::LocalizationCatalog catalog);
     void retain_locale_catalogs(std::string_view active_locale);
     [[nodiscard]] RuntimeDispatchResult commit_locale(std::string locale);

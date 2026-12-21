@@ -384,6 +384,13 @@ struct PreparedMediaCatalog {
 
 class LoadedCompiledPackage;
 
+struct AssembleCompiledPackageOptions {
+    // Editor Play "Wait when needed" mode: allow unready videos to be omitted
+    // at load time and installed on first demand. Never enabled for .ntpkg
+    // runtime packages or saved exports.
+    bool allow_deferred_videos = false;
+};
+
 class PreparedResourceRegistries {
 public:
     [[nodiscard]] const compiled::AssetResource* find_asset(const AssetId& id) const noexcept;
@@ -395,10 +402,9 @@ public:
 
 private:
     friend class LoadedCompiledPackage;
-    friend Result<LoadedCompiledPackage, Diagnostics>
-        assemble_compiled_package(CompiledProject, RuntimePackageManifest,
-                                  std::optional<ShaderMaterialProject>,
-                                  std::vector<RuntimePackageFile>, PreparedMediaCatalog);
+    friend Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
+        CompiledProject, RuntimePackageManifest, std::optional<ShaderMaterialProject>,
+        std::vector<RuntimePackageFile>, PreparedMediaCatalog, AssembleCompiledPackageOptions);
     std::unordered_map<AssetId, std::size_t> asset_indexes;
     std::unordered_map<LayoutId, std::size_t> layout_indexes;
     std::unordered_map<ScriptId, std::size_t> script_indexes;
@@ -430,6 +436,8 @@ public:
     {
         return m_prepared_media;
     }
+    [[nodiscard]] bool allow_deferred_videos() const noexcept { return m_allow_deferred_videos; }
+    [[nodiscard]] Result<void, Diagnostics> install_prepared_video(PreparedVideo video);
     [[nodiscard]] Result<void, Diagnostics>
     install_runtime_localization_catalog(compiled::LocalizationCatalog catalog)
     {
@@ -441,14 +449,13 @@ public:
     }
 
 private:
-    friend Result<LoadedCompiledPackage, Diagnostics>
-        assemble_compiled_package(CompiledProject, RuntimePackageManifest,
-                                  std::optional<ShaderMaterialProject>,
-                                  std::vector<RuntimePackageFile>, PreparedMediaCatalog);
+    friend Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
+        CompiledProject, RuntimePackageManifest, std::optional<ShaderMaterialProject>,
+        std::vector<RuntimePackageFile>, PreparedMediaCatalog, AssembleCompiledPackageOptions);
     LoadedCompiledPackage(CompiledProject project, RuntimePackageManifest manifest,
                           std::optional<ShaderMaterialProject> shader_materials,
-                          PreparedResourceRegistries resources,
-                          PreparedMediaCatalog prepared_media);
+                          PreparedResourceRegistries resources, PreparedMediaCatalog prepared_media,
+                          bool allow_deferred_videos = false);
     void rebind_registries() noexcept;
 
     CompiledProject m_project;
@@ -456,12 +463,12 @@ private:
     std::optional<ShaderMaterialProject> m_shader_materials;
     PreparedResourceRegistries m_resources;
     PreparedMediaCatalog m_prepared_media;
+    bool m_allow_deferred_videos = false;
 };
 
-[[nodiscard]] Result<LoadedCompiledPackage, Diagnostics>
-assemble_compiled_package(CompiledProject project, RuntimePackageManifest manifest,
-                          std::optional<ShaderMaterialProject> shader_materials,
-                          std::vector<RuntimePackageFile> files,
-                          PreparedMediaCatalog prepared_media = {});
+[[nodiscard]] Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
+    CompiledProject project, RuntimePackageManifest manifest,
+    std::optional<ShaderMaterialProject> shader_materials, std::vector<RuntimePackageFile> files,
+    PreparedMediaCatalog prepared_media = {}, AssembleCompiledPackageOptions options = {});
 
 } // namespace noveltea::core

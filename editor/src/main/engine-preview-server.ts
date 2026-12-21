@@ -82,6 +82,12 @@ interface PinnedRuntimeGeneration {
   release: () => Promise<unknown>;
 }
 
+interface PinnedRuntimeVideo {
+  manifest: string;
+  sources: readonly { source: string | Buffer; byteSize: number }[];
+  preparedMediaKeys: readonly string[];
+}
+
 const FOCUSED_PREPARED_MEDIA_KEY_PATTERN =
   /^project:\/\.noveltea\/build\/prepared-media\/([0-9a-f]{64})\//u;
 const RUNTIME_PREPARED_MEDIA_KEY_PATTERN = /^assets\/\.prepared-media\/([0-9a-f]{64})\//u;
@@ -107,6 +113,7 @@ export class EnginePreviewServer {
   private projectSessionId: string | null = null;
   private projectGeneration = 0;
   private readonly runtimeAssets = new Map<string, PinnedRuntimeGeneration>();
+  private readonly runtimeVideos = new Map<string, PinnedRuntimeVideo>();
   private readonly focusedAssets = new Map<string, PinnedFocusedGeneration>();
   private onPreparedMediaLeaseReleased:
     | ((projectRoot: string, remainingKeys: readonly string[]) => void)
@@ -124,6 +131,8 @@ export class EnginePreviewServer {
       for (const key of batch.preparedMediaKeys) keys.add(key);
     for (const batch of this.runtimeAssets.values())
       for (const key of batch.preparedMediaKeys) keys.add(key);
+    for (const batch of this.runtimeVideos.values())
+      for (const key of batch.preparedMediaKeys) keys.add(key);
     return Array.from(keys);
   }
 
@@ -136,6 +145,7 @@ export class EnginePreviewServer {
       this.projectGeneration++;
       for (const token of this.runtimeAssets.keys())
         void this.releaseRuntimeArtifact(token).catch(() => undefined);
+      this.runtimeVideos.clear();
       this.clearFocusedAssets();
       if (this.server && this.session) this.session = createSession(this.server);
     }
@@ -240,6 +250,79 @@ export class EnginePreviewServer {
   private clearFocusedAssets(): void {
     for (const token of this.focusedAssets.keys())
       void this.releaseFocusedAssets(token).catch(() => undefined);
+  }
+
+  /** Register one newly prepared video for hot-installation into an active Play session. */
+  async registerRuntimeVideo(options: {
+    projectSessionId: string;
+    preparedVideo: Record<string, unknown>;
+    files: readonly {
+      runtimePath: string;
+      sourcePath?: string;
+      text?: string;
+      sha256: string;
+      byteSize: number;
+    }[];
+  }): Promise<string> {
+    const generation = this.captureFocusedGeneration(options.projectSessionId);
+    const token = randomBytes(16).toString('hex');
+    const sources: { source: string | Buffer; byteSize: number }[] = [];
+    const preparedMediaKeys = new Set<string>();
+    const manifestFiles: Array<{
+      sourcePath: string;
+      runtimePath: string;
+      sha256: string;
+      byteSize: number;
+    }> = [];
+    for (const file of options.files) {
+      if (
+        !safeRuntimeAssetPath(file.runtimePath) ||
+        !file.runtimePath.startsWith('assets/.prepared-media/') ||
+        !Number.isSafeInteger(file.byteSize) ||
+        file.byteSize < 0 ||
+        file.byteSize > 512 * 1024 * 1024 ||
+        !/^sha256:[0-9a-f]{64}$/u.test(file.sha256)
+      ) {
+        throw new Error('Invalid prepared runtime video file entry.');
+      }
+      let resolvedSource: string | Buffer;
+      if (typeof file.text === 'string' && file.runtimePath.endsWith('/subtitles.json')) {
+        resolvedSource = Buffer.from(file.text, 'utf8');
+        if (resolvedSource.length !== file.byteSize) throw new Error('Invalid subtitle size.');
+      } else {
+        if (!file.sourcePath) throw new Error('Missing runtime video source.');
+        resolvedSource = await realpath(file.sourcePath);
+        const metadata = await stat(resolvedSource);
+        if (!metadata.isFile() || metadata.size !== file.byteSize)
+          throw new Error('Prepared runtime video source file size mismatch.');
+      }
+      const key = extractPreparedMediaKey(file.runtimePath, RUNTIME_PREPARED_MEDIA_KEY_PATTERN);
+      if (key) preparedMediaKeys.add(key);
+      const sourcePath = `__runtime-video/${token}/${sources.length}`;
+      sources.push({ source: resolvedSource, byteSize: file.byteSize });
+      manifestFiles.push({
+        sourcePath,
+        runtimePath: file.runtimePath,
+        sha256: file.sha256,
+        byteSize: file.byteSize,
+      });
+    }
+    if (this.captureFocusedGeneration(options.projectSessionId) !== generation)
+      throw new Error('Project changed during video registration.');
+    this.runtimeVideos.set(token, {
+      manifest: JSON.stringify({
+        preparedVideo: options.preparedVideo,
+        files: manifestFiles,
+      }),
+      sources,
+      preparedMediaKeys: Array.from(preparedMediaKeys),
+    });
+    while (this.runtimeVideos.size > 32) {
+      const oldest = this.runtimeVideos.keys().next().value;
+      if (oldest) this.runtimeVideos.delete(oldest);
+      else break;
+    }
+    return token;
   }
 
   /** Only main-owned prepared artifacts can register physical sources. The widget
@@ -502,6 +585,48 @@ export class EnginePreviewServer {
           response.writeHead(404).end('Prepared focused asset not found');
           return;
         }
+        const videoPrefix = `${projectAssetPrefix}__runtime-video/`;
+        if (pathname.startsWith(videoPrefix)) {
+          const match = /^([a-f0-9]{32})\/(manifest|0|[1-9]\d*)$/u.exec(
+            pathname.slice(videoPrefix.length),
+          );
+          const video = match ? this.runtimeVideos.get(match[1]!) : undefined;
+          if (video && match?.[2] === 'manifest') {
+            response
+              .writeHead(200, {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'no-store',
+              })
+              .end(video.manifest);
+            return;
+          }
+          const source = video?.sources[Number(match?.[2])];
+          if (!source || !match) {
+            response.writeHead(404).end('Prepared runtime video not found');
+          } else if (Buffer.isBuffer(source.source)) {
+            response
+              .writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+              .end(source.source);
+          } else {
+            try {
+              if (
+                realpathSync(source.source) !== source.source ||
+                statSync(source.source).size !== source.byteSize
+              )
+                throw new Error('Prepared runtime video changed.');
+              serveFileFromRoot(
+                path.dirname(source.source),
+                path.basename(source.source),
+                response,
+              );
+            } catch {
+              if (!response.headersSent)
+                response.writeHead(404).end('Prepared runtime video expired');
+              else response.destroy();
+            }
+          }
+          return;
+        }
         const preparedPrefix = `${projectAssetPrefix}__runtime-prepared/`;
         if (pathname.startsWith(preparedPrefix)) {
           const match = /^([a-f0-9]{32})\/(manifest|0|[1-9]\d*)$/u.exec(
@@ -575,6 +700,7 @@ export class EnginePreviewServer {
         this.releaseRuntimeArtifact(token).catch(() => undefined),
       ),
     );
+    this.runtimeVideos.clear();
     this.projectGeneration++;
     await Promise.all(
       [...this.focusedAssets.keys()].map((token) =>

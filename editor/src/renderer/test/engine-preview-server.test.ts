@@ -81,6 +81,45 @@ describe('EnginePreviewServer', () => {
     await expect(server.getSession()).resolves.toEqual(initial);
   });
 
+  it('serves demanded video bytes only for the active Project generation', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-video-server-'));
+    temporaryRoots.push(root);
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>Preview</title>');
+    process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = root;
+    const server = new EnginePreviewServer();
+    servers.push(server);
+    const project = path.join(root, 'project.yaml');
+    server.setProjectFilePath(project, 'current');
+    const session = await server.getSession();
+    const sourcePath = path.join(root, 'opaque.webm');
+    fs.writeFileSync(sourcePath, 'clip');
+    const key = 'a'.repeat(64);
+    const runtimePath = `assets/.prepared-media/${key}/opaque.webm`;
+    const sha256 = 'sha256:' + createHash('sha256').update('clip').digest('hex');
+    const options = {
+      projectSessionId: 'current',
+      preparedVideo: { assetId: 'clip' },
+      files: [{ runtimePath, sourcePath, sha256, byteSize: 4 }],
+    };
+    const token = await server.registerRuntimeVideo(options);
+    const resource = (name: string) =>
+      fetch(
+        `${session.origin}/project-assets/__runtime-video/${token}/${name}?sessionToken=${session.sessionToken}`,
+      );
+    const manifest = await (await resource('manifest')).json();
+    expect(manifest.files).toEqual([
+      { runtimePath, sourcePath: `__runtime-video/${token}/0`, sha256, byteSize: 4 },
+    ]);
+    expect(JSON.stringify(manifest)).not.toContain(root);
+    expect(await (await resource('0')).text()).toBe('clip');
+    expect(server.activePreparedMediaKeys()).toContain(key);
+    const registering = server.registerRuntimeVideo(options);
+    server.setProjectFilePath(project, 'replacement');
+    await expect(registering).rejects.toThrow();
+    expect(server.activePreparedMediaKeys()).not.toContain(key);
+    expect((await resource('0')).status).toBe(403);
+  });
+
   it('delivers independently leased runtime bytes and revokes only released handles', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-preview-server-'));
     temporaryRoots.push(root);

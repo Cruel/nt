@@ -23,6 +23,7 @@ import { PRIMARY_PREVIEW_SESSION_ID } from '@/preview/preview-manager';
 import { usePreviewManagerStore } from '@/preview/preview-manager-store';
 import { useProjectStore } from '@/project/project-store';
 import { MUTATION_SURFACE_ATTRIBUTIONS } from '@/project/save-unit-registry';
+import { useBottomPanelStore } from '@/workbench/bottom-panel-store';
 import {
   buildDefaultRecordTab,
   buildFullGamePreviewTab,
@@ -2786,6 +2787,220 @@ function FullGamePreviewTransportBar({
   );
 }
 
+function isCinematicVideoAsset(project: AuthoringProject | null, assetId: string): boolean {
+  if (!project) return false;
+  for (const scene of Object.values(project.scenes)) {
+    const events = (
+      scene.data as { events?: Array<{ type?: string; video?: { $ref?: { id?: string } } }> }
+    )?.events;
+    if (!Array.isArray(events)) continue;
+    for (const step of events) {
+      if (step?.type === 'play-video' && step.video?.$ref?.id === assetId) return true;
+    }
+  }
+  return false;
+}
+
+function PlayDeferredVideoWaitOverlay({
+  snapshotStore,
+  projectSessionId,
+  project,
+  previewControls,
+  onResetPlay,
+}: {
+  snapshotStore: RuntimeSnapshotStore;
+  projectSessionId: string | null;
+  project: AuthoringProject | null;
+  previewControls: EnginePreviewControlsContext | null;
+  onResetPlay: () => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const wait = useStore(snapshotStore, (state) => state.snapshot?.deferredVideoWait ?? null);
+  const [statuses, setStatuses] = useState<
+    Record<string, { status: 'pending' | 'cancelled' | 'failed'; message?: string }>
+  >({});
+  const [recoveryNonce, setRecoveryNonce] = useState(0);
+
+  const waitKey = JSON.stringify(wait);
+
+  useEffect(() => {
+    // Debug snapshots can be republished during a long stage request.
+    const demand = snapshotStore.getState().snapshot?.deferredVideoWait;
+    if (
+      !demand ||
+      !projectSessionId ||
+      !previewControls ||
+      previewControls.connectionState !== 'ready'
+    ) {
+      setStatuses({});
+      return undefined;
+    }
+    let active = true;
+    let inFlight = false;
+    const installed = new Set<string>();
+    const { sessionGeneration, waitGeneration, assetIds } = demand;
+
+    const checkAndInstall = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      try {
+        const nextStatuses: Record<
+          string,
+          { status: 'pending' | 'cancelled' | 'failed'; message?: string }
+        > = {};
+        for (const assetId of assetIds) {
+          if (!active || installed.has(assetId)) continue;
+          const result = await window.noveltea
+            .nativeProjectStageRuntimeVideo(
+              projectSessionId,
+              assetId,
+              isCinematicVideoAsset(project, assetId),
+            )
+            .catch((error: unknown) => ({
+              status: 'failed' as const,
+              message: error instanceof Error ? error.message : String(error),
+            }));
+          if (!active) return;
+          if (result.status === 'ready') {
+            installed.add(assetId);
+            await previewControls.controller
+              .installPreparedVideo(result.videoHandle, sessionGeneration, waitGeneration)
+              .catch((error: unknown) => {
+                if (!active) return;
+                nextStatuses[assetId] = {
+                  status: 'failed',
+                  message: error instanceof Error ? error.message : String(error),
+                };
+                installed.delete(assetId);
+              });
+          } else {
+            nextStatuses[assetId] = {
+              status: result.status,
+              message: result.message,
+            };
+          }
+        }
+        if (active) setStatuses(nextStatuses);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void checkAndInstall();
+    const timer = window.setInterval(() => {
+      void checkAndInstall();
+    }, 400);
+    const unsubscribe = window.noveltea.onVideoPreparationEvent?.(() => {
+      void checkAndInstall();
+    });
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      unsubscribe?.();
+    };
+  }, [waitKey, projectSessionId, previewControls, project, recoveryNonce, snapshotStore]);
+
+  if (!wait || wait.assetIds.length === 0) return null;
+
+  const clipLabels = wait.assetIds.map((id) => project?.assets[id]?.label || id).join(', ');
+  const failedEntries = wait.assetIds
+    .map((id) => ({ id, state: statuses[id] }))
+    .filter((entry) => entry.state?.status === 'failed');
+  const cancelledEntries = wait.assetIds
+    .map((id) => ({ id, state: statuses[id] }))
+    .filter((entry) => entry.state?.status === 'cancelled');
+
+  const overlayState =
+    failedEntries.length > 0 ? 'failed' : cancelledEntries.length > 0 ? 'cancelled' : 'waiting';
+  const failureReason = failedEntries[0]?.state?.message ?? '';
+
+  const openBackgroundTasks = () => {
+    const store = useBottomPanelStore.getState();
+    store.setActivePanelId('background-tasks');
+    store.setVisible(true);
+  };
+
+  const handleResume = () => {
+    if (!projectSessionId) return;
+    void Promise.allSettled(
+      cancelledEntries.map((entry) =>
+        window.noveltea.resumeVideoPreparation(projectSessionId, entry.id),
+      ),
+    ).finally(() => setRecoveryNonce((value) => value + 1));
+  };
+
+  const handleRetry = () => {
+    if (!projectSessionId) return;
+    void Promise.allSettled(
+      failedEntries.map((entry) =>
+        window.noveltea.retryVideoPreparation(projectSessionId, entry.id),
+      ),
+    ).finally(() => setRecoveryNonce((value) => value + 1));
+  };
+
+  return (
+    <div className="pointer-events-none absolute inset-x-4 top-14 bottom-4 z-10 flex items-center justify-center">
+      <div
+        role={overlayState === 'waiting' ? 'status' : 'alert'}
+        data-testid="play-video-demand-wait"
+        data-state={overlayState}
+        className={`pointer-events-auto w-full max-w-md rounded-md border bg-background/95 p-4 text-center text-xs shadow-md ${
+          overlayState === 'failed'
+            ? 'border-destructive/50'
+            : overlayState === 'cancelled'
+              ? 'border-amber-500/50'
+              : ''
+        }`}
+      >
+        <p
+          className={`font-medium ${
+            overlayState === 'failed'
+              ? 'text-destructive'
+              : overlayState === 'cancelled'
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-foreground'
+          }`}
+        >
+          {overlayState === 'failed'
+            ? t('preview.videoDemandWait.failedTitle')
+            : overlayState === 'cancelled'
+              ? t('preview.videoDemandWait.cancelledTitle')
+              : t('preview.videoDemandWait.waitingTitle')}
+        </p>
+        <p className="mt-1 break-words text-muted-foreground">
+          {overlayState === 'failed'
+            ? t('preview.videoDemandWait.failedDescription', {
+                clips: clipLabels,
+                reason: failureReason,
+              })
+            : overlayState === 'cancelled'
+              ? t('preview.videoDemandWait.cancelledDescription', { clips: clipLabels })
+              : t('preview.videoDemandWait.waitingDescription', { clips: clipLabels })}
+        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          {overlayState === 'cancelled' ? (
+            <Button size="sm" variant="default" onClick={handleResume}>
+              {t('preview.videoDemandWait.resumeAction')}
+            </Button>
+          ) : null}
+          {overlayState === 'failed' ? (
+            <Button size="sm" variant="default" onClick={handleRetry}>
+              {t('preview.videoDemandWait.retryAction')}
+            </Button>
+          ) : null}
+          <Button size="sm" variant="outline" onClick={openBackgroundTasks}>
+            {t('preview.videoDemandWait.openBackgroundTasks')}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onResetPlay}>
+            {t('preview.videoDemandWait.resetPlay')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function FullGamePreviewEditor({
   tab = buildFullGamePreviewTab(),
 }: Partial<WorkbenchEditorProps> = {}) {
@@ -3650,6 +3865,22 @@ export function FullGamePreviewEditor({
                   : 'Preparing the runtime Project for Play…'}
               </div>
             </div>
+          ) : null}
+          {!showPlayStartupWaiting && !showPlayStartupFailure ? (
+            <PlayDeferredVideoWaitOverlay
+              snapshotStore={snapshotStore}
+              projectSessionId={projectSessionId}
+              project={project}
+              previewControls={previewControls}
+              onResetPlay={() => {
+                if (previewControls) {
+                  handleRuntimeCommand(
+                    () => previewControls.controller.runtimeReset(),
+                    'Runtime reset',
+                  );
+                }
+              }}
+            />
           ) : null}
           {showPlayStartupFailure ? (
             <div className="pointer-events-none absolute inset-x-4 top-14 bottom-4 z-10 flex items-center justify-center">

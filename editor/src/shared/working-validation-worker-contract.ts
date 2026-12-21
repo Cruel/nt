@@ -58,6 +58,7 @@ export const workingRuntimePreparationSchema = z
     previewLocale: identity.nullable(),
     videoQuality: playVideoQualitySchema.optional(),
     profileId: identity.nullable().optional(),
+    deferUnreadyVideos: z.boolean().optional(),
   })
   .strict();
 export type WorkingRuntimePreparation = z.infer<typeof workingRuntimePreparationSchema>;

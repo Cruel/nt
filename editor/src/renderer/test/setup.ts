@@ -279,6 +279,7 @@ Object.defineProperty(window, 'noveltea', {
       .fn()
       .mockResolvedValue({ ok: true, success: true, diagnostics: [], outputs: [] }),
     videoPreparationStatus: vi.fn().mockResolvedValue({ state: 'idle' }),
+    nativeProjectStageRuntimeVideo: vi.fn().mockResolvedValue({ status: 'pending' }),
     videoPreparationSnapshot: vi.fn().mockResolvedValue({
       preset: 'balanced',
       paused: false,

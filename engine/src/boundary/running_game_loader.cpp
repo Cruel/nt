@@ -415,7 +415,8 @@ std::string loose_runtime_package_path(std::string_view path)
 core::Result<RunningGameLoadInput, core::Diagnostics>
 make_loose_project_load_input(core::CompiledProject project,
                               std::optional<ShaderMaterialProject> shader_materials,
-                              core::PreparedMediaCatalog prepared_media, std::string runtime_locale)
+                              core::PreparedMediaCatalog prepared_media, std::string runtime_locale,
+                              bool allow_deferred_videos = false)
 {
     if (shader_materials)
         strip_loose_runtime_shader_sources(*shader_materials);
@@ -459,6 +460,10 @@ make_loose_project_load_input(core::CompiledProject project,
         add_file(video.browser_video.path);
         if (video.alpha_webp)
             add_file(video.alpha_webp->path);
+        if (video.cinematic_audio)
+            add_file(video.cinematic_audio->path);
+        for (const auto& subtitle : video.cinematic_subtitles)
+            add_file(subtitle.path);
     }
     if (shader_materials) {
         std::vector<std::string> variants;
@@ -483,9 +488,10 @@ make_loose_project_load_input(core::CompiledProject project,
                                                 .sources_stripped = true};
     }
 
-    auto package = core::assemble_compiled_package(std::move(project), std::move(manifest),
-                                                   std::move(shader_materials), std::move(files),
-                                                   std::move(prepared_media));
+    auto package = core::assemble_compiled_package(
+        std::move(project), std::move(manifest), std::move(shader_materials), std::move(files),
+        std::move(prepared_media),
+        core::AssembleCompiledPackageOptions{.allow_deferred_videos = allow_deferred_videos});
     if (!package) {
         return core::Result<RunningGameLoadInput, core::Diagnostics>::failure(
             std::move(package).error());
@@ -496,10 +502,9 @@ make_loose_project_load_input(core::CompiledProject project,
 
 } // namespace
 
-core::Result<ResolvedRunningGameSource, core::Diagnostics>
-resolve_running_game_source(assets::AssetManager& assets, std::string_view logical_path,
-                            std::string runtime_locale,
-                            const std::set<std::string>& compiled_features)
+core::Result<ResolvedRunningGameSource, core::Diagnostics> resolve_running_game_source(
+    assets::AssetManager& assets, std::string_view logical_path, std::string runtime_locale,
+    const std::set<std::string>& compiled_features, bool allow_deferred_videos)
 {
     if (is_runtime_package_path(logical_path)) {
         auto package_source = open_runtime_package_source(assets, logical_path);
@@ -551,9 +556,9 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
                 std::move(decoded).error());
         prepared_media = std::move(*decoded.value_if());
     }
-    auto input =
-        make_loose_project_load_input(std::move(*project.value_if()), std::move(shader_materials),
-                                      std::move(prepared_media), std::move(runtime_locale));
+    auto input = make_loose_project_load_input(
+        std::move(*project.value_if()), std::move(shader_materials), std::move(prepared_media),
+        std::move(runtime_locale), allow_deferred_videos);
     if (!input)
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(input).error());

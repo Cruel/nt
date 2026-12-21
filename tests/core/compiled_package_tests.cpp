@@ -1299,6 +1299,148 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
         REQUIRE(assembled.has_value());
         CHECK(assembled.value().prepared_media().videos[0].cinematic_audio->path == audio_path);
     }
+
+    SECTION("Wait-when-needed Play allows deferred pending videos and hot-install while exports "
+            "stay strict")
+    {
+        auto document = read_json("minimal");
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "ready-video"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/ready.mov"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "pending-video"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/pending.mov"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "unused-video"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/unused.mov"},
+                                    {"aliases", jsoncons::json::array()}}));
+        document["definitions"]["scenes"] = jsoncons::json::array({jsoncons::json::object(
+            {{"id", "intro-scene"},
+             {"displayName",
+              jsoncons::json::object(
+                  {{"markup", "plain"},
+                   {"source", jsoncons::json::object({{"kind", "inline"}, {"text", "Intro"}})}})},
+             {"stage",
+              jsoncons::json::object({{"kind", "blank"},
+                                      {"background", jsoncons::json::object({{"asset", nullptr},
+                                                                             {"material", nullptr},
+                                                                             {"color", nullptr},
+                                                                             {"fit", "cover"}})},
+                                      {"layout", nullptr}})},
+             {"inputs", jsoncons::json::array()},
+             {"outcomes", jsoncons::json::array()},
+             {"terminal", jsoncons::json::object({{"kind", "complete-game"}})},
+             {"program",
+              jsoncons::json::object(
+                  {{"events",
+                    jsoncons::json::array(
+                        {jsoncons::json::object(
+                             {{"id", "step-1"},
+                              {"timeline",
+                               jsoncons::json::object(
+                                   {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+                              {"completionDependencies", jsoncons::json::array()},
+                              {"instruction",
+                               jsoncons::json::object(
+                                   {{"id", "step-1"},
+                                    {"kind", "play-video"},
+                                    {"owner", "invocation"},
+                                    {"video", jsoncons::json::object(
+                                                  {{"kind", "asset"}, {"id", "ready-video"}})},
+                                    {"audioSource", "embedded"},
+                                    {"volume", 1.0},
+                                    {"muted", false},
+                                    {"backgroundAudioMix", "pause"},
+                                    {"waitForCompletion", true}})}}),
+                         jsoncons::json::object(
+                             {{"id", "step-2"},
+                              {"timeline",
+                               jsoncons::json::object(
+                                   {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}})},
+                              {"completionDependencies", jsoncons::json::array()},
+                              {"instruction",
+                               jsoncons::json::object(
+                                   {{"id", "step-2"},
+                                    {"kind", "play-video"},
+                                    {"owner", "invocation"},
+                                    {"video", jsoncons::json::object(
+                                                  {{"kind", "asset"}, {"id", "pending-video"}})},
+                                    {"audioSource", "embedded"},
+                                    {"volume", 1.0},
+                                    {"muted", false},
+                                    {"backgroundAudioMix", "pause"},
+                                    {"waitForCompletion", true}})}})})}})}})});
+        document["flowPrediction"] = nullptr;
+
+        auto project = decode_compiled_project(document, "deferred-play-videos.json");
+        REQUIRE(project.has_value());
+
+        const std::string ready_hash(64, 'a');
+        const std::string pending_hash(64, 'b');
+        const std::string ready_path = "assets/.prepared-media/" + ready_hash + "/opaque.webm";
+        const std::string pending_path = "assets/.prepared-media/" + pending_hash + "/opaque.webm";
+        const auto partial_catalog_json = jsoncons::json::object(
+            {{"schema", "noveltea.private.prepared-media"},
+             {"version", 1},
+             {"videos",
+              jsoncons::json::array({jsoncons::json::object(
+                  {{"assetId", "ready-video"},
+                   {"representation", "opaque-vp9-webm"},
+                   {"contentHash", ready_hash},
+                   {"browserVideo", jsoncons::json::object(
+                                        {{"path", ready_path}, {"width", 640}, {"height", 360}})},
+                   {"samples",
+                    jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})}})})}});
+        auto partial_catalog = decode_prepared_media_catalog_json(
+            noveltea::core::json_access::dump(partial_catalog_json), "prepared-media.json");
+        REQUIRE(partial_catalog.has_value());
+
+        auto manifest_json = package_manifest_for(project.value(), false);
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", ready_path}, {"size", 10}}));
+        auto manifest = decode_runtime_package_manifest(manifest_json);
+        REQUIRE(manifest.has_value());
+
+        // Strict export/package validation must reject missing required pending-video.
+        auto strict =
+            assemble_compiled_package(project.value(), manifest.value(), std::nullopt,
+                                      inventory_for(manifest.value()), partial_catalog.value());
+        REQUIRE_FALSE(strict.has_value());
+        CHECK(std::ranges::any_of(strict.error(), [](const auto& diag) {
+            return diag.code == "runtime_package.missing_prepared_video";
+        }));
+
+        // Editor Play with allow_deferred_videos=true starts with ready-video only.
+        auto deferred = assemble_compiled_package(
+            project.value(), manifest.value(), std::nullopt, inventory_for(manifest.value()),
+            partial_catalog.value(),
+            noveltea::core::AssembleCompiledPackageOptions{.allow_deferred_videos = true});
+        REQUIRE(deferred.has_value());
+        CHECK(deferred.value().allow_deferred_videos());
+        CHECK(deferred.value().prepared_media().find_video(
+                  noveltea::core::AssetId::create("ready-video").value()) != nullptr);
+        CHECK(deferred.value().prepared_media().find_video(
+                  noveltea::core::AssetId::create("pending-video").value()) == nullptr);
+
+        // Hot-installing pending-video on demand succeeds and registers its manifest entry.
+        noveltea::core::PreparedVideo pending_prepared{
+            .asset = noveltea::core::AssetId::create("pending-video").value(),
+            .content_hash = pending_hash,
+            .browser_video = {.path = pending_path, .width = 640, .height = 360},
+            .samples = {{.duration_ms = 750}},
+            .alpha_webp = std::nullopt,
+            .cinematic_audio = std::nullopt,
+        };
+        auto installed = deferred.value().install_prepared_video(pending_prepared);
+        REQUIRE(installed.has_value());
+        CHECK(deferred.value().prepared_media().find_video(
+                  noveltea::core::AssetId::create("pending-video").value()) != nullptr);
+    }
 }
 
 TEST_CASE("prepared cinematic subtitles validate, resolve independently, and preserve picture hash")

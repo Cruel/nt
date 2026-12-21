@@ -39,6 +39,7 @@ public:
         std::string preview_locale;
         std::uint64_t watch_epoch;
         bool export_quality_video = false;
+        bool defer_unready_videos = false;
     };
 
     [[nodiscard]] jsoncons::json prepare(const Inputs& inputs,

@@ -4442,6 +4442,40 @@ int run_editor_native_operation(std::string_view operation)
             return 1;
         }
     }
+    if (operation == "stage-runtime-video") {
+        const auto input = noveltea::core::json_access::parse(request).value();
+        const auto root =
+            noveltea::cli::native_path_from_utf8(input.at("projectRoot").as<std::string>());
+        const auto asset_id = input.at("assetId").as<std::string>();
+        const auto source_path = input.at("sourcePath").as<std::string>();
+        const auto revision = input.at("revision").as<std::string>();
+        const auto cinematic =
+            noveltea::core::json_access::value_or<bool>(input, "cinematic", false);
+        const auto max_width =
+            noveltea::core::json_access::value_or<unsigned>(input, "maxWidth", 0);
+        const auto max_height =
+            noveltea::core::json_access::value_or<unsigned>(input, "maxHeight", 0);
+        noveltea::cli::MediaPreparationOptions options;
+        options.ffmpeg_threads = noveltea::cli::resolve_background_ffmpeg_threads();
+        try {
+            const auto result = noveltea::cli::prepare_single_runtime_video(
+                root, asset_id, source_path, revision,
+                noveltea::cli::resolve_prepared_media_cache_budget_bytes(), root,
+                noveltea::cli::resolve_working_video_height(), cinematic, input.at("subtitles"),
+                options, max_width, max_height);
+            std::cout << noveltea::core::json_access::dump(
+                jsoncons::json::object({{"ok", true},
+                                        {"preparedVideo", result.at("preparedVideo")},
+                                        {"files", result.at("files")}}));
+            return std::cout ? 0 : 1;
+        } catch (const noveltea::cli::MediaPreparationError& error) {
+            std::cout << noveltea::core::json_access::dump(jsoncons::json::object(
+                {{"ok", false},
+                 {"failureKind", noveltea::cli::media_failure_kind_name(error.kind)},
+                 {"error", error.what()}}));
+            return 1;
+        }
+    }
     if (operation == "prepare-export-video") {
         static std::atomic<bool> export_signal_cancelled{false};
         export_signal_cancelled.store(false);

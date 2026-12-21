@@ -26,6 +26,7 @@ export async function publishNativeRuntimePreview(
     previewLocale,
     videoQuality,
     profileId,
+    videoQuality !== 'export',
   );
   if (result.status !== 'prepared') return result;
   let artifactHandle: string | undefined;

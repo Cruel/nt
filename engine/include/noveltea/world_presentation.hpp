@@ -83,6 +83,7 @@ public:
     void bind_project(const core::CompiledProject& project, std::string_view active_locale = {});
     void bind_package(const core::LoadedCompiledPackage& package,
                       std::string_view active_locale = {});
+    void install_prepared_video(core::PreparedVideo prepared);
     void bind_catalog(WorldPresentationResourceCatalog catalog);
     void set_stage_text_shaper(ActiveTextStyledShaper shaper) { m_text_shaper = std::move(shaper); }
     const ActiveTextStyledShaper& stage_text_shaper() const noexcept { return m_text_shaper; }

@@ -26,7 +26,8 @@ struct ResolvedRunningGameSource {
 [[nodiscard]] core::Result<ResolvedRunningGameSource, core::Diagnostics>
 resolve_running_game_source(assets::AssetManager& assets, std::string_view logical_path,
                             std::string runtime_locale = {},
-                            const std::set<std::string>& compiled_features = {});
+                            const std::set<std::string>& compiled_features = {},
+                            bool allow_deferred_videos = false);
 
 [[nodiscard]] core::Result<ResolvedRunningGameSource, core::Diagnostics>
 resolve_running_game_package_source(std::shared_ptr<assets::ZipAssetSource> package_source,

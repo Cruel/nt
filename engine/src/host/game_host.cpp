@@ -656,7 +656,8 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
                               std::move(request.runtime_locale), compiled_features)
                         : runtime::resolve_running_game_source(
                               m_dependencies.content_assets, request.logical_path,
-                              std::move(request.runtime_locale), compiled_features);
+                              std::move(request.runtime_locale), compiled_features,
+                              request.allow_deferred_videos);
     if (!resolved)
         return core::Result<void, core::Diagnostics>::failure(std::move(resolved).error());
 
@@ -694,13 +695,14 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
             // Indexed packages initially load only the negotiated catalog chain.
             // Resolve again before candidate creation so the saved locale and its
             // catalogs are present before scripts, fonts and assets are admitted.
-            auto localized = runtime_package_source
-                                 ? runtime::resolve_running_game_package_source(
-                                       runtime_package_source, request.logical_path,
-                                       preferred_locale, compiled_features)
-                                 : runtime::resolve_running_game_source(
-                                       m_dependencies.content_assets, request.logical_path,
-                                       preferred_locale, compiled_features);
+            auto localized =
+                runtime_package_source
+                    ? runtime::resolve_running_game_package_source(
+                          runtime_package_source, request.logical_path, preferred_locale,
+                          compiled_features)
+                    : runtime::resolve_running_game_source(
+                          m_dependencies.content_assets, request.logical_path, preferred_locale,
+                          compiled_features, request.allow_deferred_videos);
             if (!localized)
                 return core::Result<void, core::Diagnostics>::failure(std::move(localized).error());
             source = std::move(localized).value();

@@ -58,6 +58,9 @@ struct WorkingRuntimePhysicalInputs {
     // When true, Play uses the effective distribution recipe instead of the
     // local working preview ceiling.
     bool export_quality_video = false;
+    // Editor Play "Wait when needed" startup: reuse cached videos and defer
+    // unready clips until gameplay first demands them. Never set for exports.
+    bool defer_unready_videos = false;
 };
 
 // Physical preparation is deliberately separate from pure artifact assembly.

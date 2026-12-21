@@ -134,6 +134,13 @@ public:
             add(descriptor);
     }
 
+    void add_deferred_video(const core::AssetId& id) { m_deferred_videos.insert(id); }
+
+    [[nodiscard]] std::set<core::AssetId> take_deferred_videos() noexcept
+    {
+        return std::move(m_deferred_videos);
+    }
+
     [[nodiscard]] DependencyDescriptorList take() { return std::move(m_descriptors); }
 
 private:
@@ -141,6 +148,7 @@ private:
     std::map<CacheIdentity, SeenDescriptorState>* m_seen;
     std::map<CacheIdentity, std::size_t> m_local;
     DependencyDescriptorList m_descriptors;
+    std::set<core::AssetId> m_deferred_videos;
 };
 
 [[nodiscard]] MaterialTextureSampler image_sampler(core::compiled::ImageSampling sampling) noexcept
@@ -231,6 +239,7 @@ struct StructuredAssetDependencyIndex::Impl {
     };
 
     const core::LoadedCompiledPackage* package = nullptr;
+    bool allow_deferred_videos = false;
     AssetSourceGeneration source_generation;
     std::string renderer_variant;
     std::string active_locale;
@@ -430,6 +439,10 @@ struct StructuredAssetDependencyIndex::Impl {
         if (const auto* video = std::get_if<core::compiled::VideoVisual>(&visual)) {
             const auto* asset = find_asset(video->video);
             const auto found = prepared_videos.find(asset ? asset->id : video->video);
+            if (found == prepared_videos.end() && allow_deferred_videos) {
+                output.add_deferred_video(asset ? asset->id : video->video);
+                return;
+            }
             const auto resolved = found == prepared_videos.end()
                                       ? std::nullopt
                                       : core::resolve_direct_video_motion(*found->second, *video);
@@ -473,6 +486,10 @@ struct StructuredAssetDependencyIndex::Impl {
             const core::AssetId& physical_id = resolved_asset ? resolved_asset->id : *motion->video;
             const auto prepared = prepared_videos.find(physical_id);
             if (prepared == prepared_videos.end()) {
+                if (allow_deferred_videos) {
+                    output.add_deferred_video(physical_id);
+                    return;
+                }
                 add_diagnostic(
                     collection_diagnostics, "assets.prefetch_missing_prepared_video_motion",
                     std::string(context) + " references a video Animation without prepared media");
@@ -1032,6 +1049,7 @@ StructuredAssetDependencyIndex StructuredAssetDependencyIndex::build(
 {
     auto impl = std::make_shared<Impl>();
     impl->package = &package;
+    impl->allow_deferred_videos = package.allow_deferred_videos();
     impl->source_generation = source_generation;
     impl->renderer_variant = active_renderer_variant;
     if (active_locale.empty())
@@ -1460,6 +1478,7 @@ MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spati
         if (snapshot)
             impl.append_stage_text_materials(output, *snapshot, result.diagnostics);
     result.requests = output.take();
+    result.deferred_videos = output.take_deferred_videos();
     for (const auto* snapshot : {candidate, predecessor})
         if (snapshot)
             collect_package_models(result, impl, *snapshot);
@@ -1775,6 +1794,7 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
         }
     }
     result.requests = current.take();
+    result.deferred_videos = current.take_deferred_videos();
     if (context.current_presentation && context.current_presentation->stages)
         collect_package_models(result, *m_index.m_impl, *context.current_presentation->stages);
     core::append_diagnostics(result.diagnostics, std::move(current_diagnostics));

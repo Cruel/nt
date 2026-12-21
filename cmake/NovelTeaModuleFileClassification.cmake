@@ -52,6 +52,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/reactive_driver.hpp
     engine/include/noveltea/core/character_automatic_motion.hpp
     engine/include/noveltea/core/presentation_contracts.hpp
+    engine/include/noveltea/core/deferred_video.hpp
+    engine/include/noveltea/core/video_motion_markers.hpp
     engine/include/noveltea/core/presentation_operation_contracts.hpp
     engine/include/noveltea/core/property.hpp
     engine/include/noveltea/core/player_profile.hpp

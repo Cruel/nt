@@ -2376,3 +2376,85 @@ it('validates focused Controller commands and typed Activity inputs', () => {
   ])
     expect(isEditorToPreviewMessage({ ...command, ...invalid })).toBe(false);
 });
+
+it('validates runtime-install-prepared-video commands and deferredVideoWait snapshots', () => {
+  const validCommand = {
+    version: 1,
+    type: 'runtime-install-prepared-video',
+    requestId: 'install-1',
+    videoHandle: 'a'.repeat(32),
+    sessionGeneration: '2',
+    waitGeneration: '5',
+  };
+  expect(isEditorToPreviewMessage(validCommand)).toBe(true);
+  for (const invalid of [
+    { videoHandle: 'not-hex' },
+    { sessionGeneration: '-1' },
+    { waitGeneration: '1.5' },
+    { extra: true },
+  ]) {
+    expect(isEditorToPreviewMessage({ ...validCommand, ...invalid })).toBe(false);
+  }
+
+  const baseSnapshot = {
+    loaded: true,
+    running: true,
+    waiting: { kind: 'none', canContinue: false },
+    availableInputs: {
+      continue: false,
+      choices: [],
+      navigation: [],
+      actions: [],
+      verbOffers: [],
+      verbMenuOpen: false,
+      selectedSubjects: [],
+      clickableTargets: [],
+    },
+    variables: [],
+    inventory: [],
+    selectedSubjects: [],
+    diagnostics: [],
+    dialoguePresentation: { stageSlots: [], mediaSlots: [] },
+    saveSnapshot: {},
+    publication: {
+      revision: 1,
+      presentationRevision: 1,
+      observationCount: 0,
+      actorCount: 0,
+      interactableCount: 0,
+      propCount: 0,
+      environmentCount: 0,
+      layoutCount: 0,
+      desiredAudioCount: 0,
+      gameplayInstances: [],
+    },
+  };
+  expect(
+    isPreviewToEditorMessage({
+      version: 1,
+      type: 'runtime-debug-snapshot',
+      snapshot: {
+        ...baseSnapshot,
+        deferredVideoWait: {
+          sessionGeneration: '2',
+          waitGeneration: '5',
+          assetIds: ['late-clip'],
+        },
+      },
+    }),
+  ).toBe(true);
+  expect(
+    isPreviewToEditorMessage({
+      version: 1,
+      type: 'runtime-debug-snapshot',
+      snapshot: {
+        ...baseSnapshot,
+        deferredVideoWait: {
+          sessionGeneration: '2',
+          waitGeneration: '5',
+          assetIds: [],
+        },
+      },
+    }),
+  ).toBe(false);
+});

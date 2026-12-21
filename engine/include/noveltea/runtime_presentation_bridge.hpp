@@ -169,6 +169,10 @@ public:
     [[nodiscard]] bool mandatory_assets_failed() const noexcept;
     [[nodiscard]] bool mandatory_asset_overlay_visible() const noexcept;
     [[nodiscard]] const core::LoadingProgress* mandatory_asset_progress() const noexcept;
+    [[nodiscard]] std::vector<core::AssetId> deferred_videos() const;
+    [[nodiscard]] std::uint64_t deferred_video_wait_generation() const noexcept;
+    [[nodiscard]] core::DiagnosticResult<void>
+    notify_prepared_video_installed(const core::AssetId& asset_id) noexcept;
 
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override

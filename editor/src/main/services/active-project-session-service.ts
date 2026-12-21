@@ -47,6 +47,7 @@ interface ActiveProjectAssetAuthorization {
   byteSize?: number;
   contentHash?: string;
   videoEncoding?: VideoEncodingSettings;
+  videoSubtitles?: AssetData['videoSubtitles'];
 }
 
 interface ActiveProjectSession {
@@ -83,6 +84,7 @@ function admittedAssetsFromProject(
         byteSize: data.byteSize,
         contentHash: data.contentHash,
         videoEncoding: data.videoEncoding,
+        videoSubtitles: data.videoSubtitles,
       });
   }
   return assets;

@@ -2265,6 +2265,18 @@
       }
     },
     "show": "Show Preview",
+    "videoDemandWait": {
+      "waitingTitle": "Preparing video for Play…",
+      "waitingDescription": "Gameplay is paused while {{clips}} finishes preparing. You can keep editing in other tabs.",
+      "cancelledTitle": "Video preparation was cancelled",
+      "cancelledDescription": "Play needs {{clips}}, which was cancelled. Resume preparation to continue gameplay.",
+      "failedTitle": "Video preparation failed",
+      "failedDescription": "Play could not prepare {{clips}}: {{reason}}",
+      "resumeAction": "Resume preparation",
+      "retryAction": "Retry preparation",
+      "openBackgroundTasks": "Open Background Tasks",
+      "resetPlay": "Reset Play"
+    },
     "playerControls": {
       "triggerTitle": "Inspect and seed the isolated preview player",
       "triggerLabel": "Player Profile",

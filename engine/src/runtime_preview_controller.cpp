@@ -2,11 +2,13 @@
 
 #include "host/preview_host.hpp"
 #include "noveltea/preview_bridge.hpp"
+#include "noveltea/core/compiled_package_codec.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/core/json_access.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -199,9 +201,10 @@ published_checkpoint(const runtime::RuntimePublication& publication)
     return nullptr;
 }
 
-jsoncons::json encode_preview_debug_snapshot(const runtime::RuntimePublication& publication,
-                                             const core::Diagnostics& diagnostics,
-                                             bool preview_running)
+jsoncons::json encode_preview_debug_snapshot(
+    const runtime::RuntimePublication& publication, const core::Diagnostics& diagnostics,
+    bool preview_running,
+    const std::optional<devtools::RuntimeDeferredVideoWait>& deferred_video_wait = std::nullopt)
 {
     const auto& view = publication.gameplay_ui;
     const auto& presentation = publication.presentation;
@@ -483,6 +486,15 @@ jsoncons::json encode_preview_debug_snapshot(const runtime::RuntimePublication& 
     } else if (view.scene) {
         snapshot["currentEntity"] = preview_entity_ref("scene", view.scene->scene.text(), "scenes");
     }
+    if (deferred_video_wait && !deferred_video_wait->asset_ids.empty()) {
+        jsoncons::json asset_ids = jsoncons::json::array();
+        for (const auto& id : deferred_video_wait->asset_ids)
+            asset_ids.push_back(id);
+        snapshot["deferredVideoWait"] = jsoncons::json::object(
+            {{"sessionGeneration", std::to_string(deferred_video_wait->session_generation)},
+             {"waitGeneration", std::to_string(deferred_video_wait->wait_generation)},
+             {"assetIds", std::move(asset_ids)}});
+    }
 
     return snapshot;
 }
@@ -498,6 +510,48 @@ RuntimePreviewController::RuntimePreviewController(host::PreviewHost& preview_ho
 bool RuntimePreviewController::load_project(const std::string& logical_path)
 {
     return m_preview_host->load_project(logical_path);
+}
+
+bool RuntimePreviewController::install_prepared_video(std::string_view payload_json)
+{
+    const auto parsed = core::json_access::parse(payload_json);
+    if (!parsed || !parsed->is_object() || !parsed->contains("sessionGeneration") ||
+        !parsed->contains("waitGeneration") || !parsed->contains("preparedVideo") ||
+        !parsed->at("sessionGeneration").is_string() || !parsed->at("waitGeneration").is_string() ||
+        !parsed->at("preparedVideo").is_object()) {
+        m_preview_host->report_diagnostics(
+            {{.code = "preview.deferred_video_invalid_payload",
+              .message = "Invalid prepared video install payload."}});
+        return false;
+    }
+    const auto parse_u64 = [](std::string_view text) -> std::optional<std::uint64_t> {
+        std::uint64_t value = 0;
+        const auto res = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (res.ec != std::errc{} || res.ptr != text.data() + text.size())
+            return std::nullopt;
+        return value;
+    };
+    const auto session_gen = parse_u64(parsed->at("sessionGeneration").as_string_view());
+    const auto wait_gen = parse_u64(parsed->at("waitGeneration").as_string_view());
+    if (!session_gen || !wait_gen) {
+        m_preview_host->report_diagnostics(
+            {{.code = "preview.deferred_video_invalid_generation",
+              .message = "Invalid prepared video generation token."}});
+        return false;
+    }
+    jsoncons::json catalog_json =
+        jsoncons::json::object({{"schema", "noveltea.private.prepared-media"},
+                                {"version", 1},
+                                {"videos", jsoncons::json::array({parsed->at("preparedVideo")})}});
+    auto decoded = core::decode_prepared_media_catalog_json(core::json_access::dump(catalog_json),
+                                                            "preview://deferred-video");
+    if (!decoded || decoded.value_if()->videos.size() != 1) {
+        if (!decoded)
+            m_preview_host->report_diagnostics(std::move(decoded).error());
+        return false;
+    }
+    return m_preview_host->install_prepared_video(std::move(decoded.value_if()->videos.front()),
+                                                  *session_gen, *wait_gen);
 }
 
 bool RuntimePreviewController::reset() { return m_preview_host->reset(); }
@@ -817,16 +871,30 @@ std::optional<devtools::RuntimeDebugSnapshot> RuntimePreviewController::debug_sn
         return std::nullopt;
     core::Diagnostics diagnostics = m_preview_host->runtime_diagnostics();
     core::append_diagnostics(diagnostics, m_preview_host->preview_diagnostics());
+    std::optional<devtools::RuntimeDeferredVideoWait> deferred_wait;
+    const auto pending_videos = m_preview_host->deferred_videos();
+    if (!pending_videos.empty()) {
+        devtools::RuntimeDeferredVideoWait wait{
+            .session_generation = m_preview_host->runtime_handle().session_generation.number(),
+            .wait_generation = m_preview_host->deferred_video_wait_generation(),
+            .asset_ids = {}};
+        wait.asset_ids.reserve(pending_videos.size());
+        for (const auto& id : pending_videos)
+            wait.asset_ids.push_back(id.text());
+        deferred_wait = std::move(wait);
+    }
     return devtools::RuntimeDebugSnapshot{.publication = *publication,
                                           .diagnostics = std::move(diagnostics),
-                                          .preview_running = m_preview_host->preview_running()};
+                                          .preview_running = m_preview_host->preview_running(),
+                                          .deferred_video_wait = std::move(deferred_wait)};
 }
 
 std::string
 RuntimePreviewController::encode_debug_snapshot(const devtools::RuntimeDebugSnapshot& snapshot)
 {
-    return core::json_access::dump(encode_preview_debug_snapshot(
-        snapshot.publication, snapshot.diagnostics, snapshot.preview_running));
+    return core::json_access::dump(
+        encode_preview_debug_snapshot(snapshot.publication, snapshot.diagnostics,
+                                      snapshot.preview_running, snapshot.deferred_video_wait));
 }
 
 std::string RuntimePreviewController::debug_snapshot() const

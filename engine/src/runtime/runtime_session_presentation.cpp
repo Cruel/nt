@@ -1,3 +1,4 @@
+#include "noveltea/core/deferred_video.hpp"
 #include "noveltea/runtime/runtime_session.hpp"
 #include "noveltea/core/video_motion_markers.hpp"
 
@@ -172,17 +173,22 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
         m_motion_duration_lookup
             ? m_motion_duration_lookup(visual->animation, request.motion, m_runtime_locale)
             : std::nullopt;
-    const auto initial = core::compiled::motion_initial_time(
-        motion->video ? core::compiled::localized_video_motion(m_project, *motion, m_runtime_locale)
-                      : *motion,
-        request.playback, prepared_duration);
-    const auto endpoint = core::compiled::motion_duration_ms(*motion, prepared_duration);
-    if (!initial || !endpoint || *initial >= *endpoint)
-        return reject("Invalid finite motion policy, marker, or unresolved endpoint");
-    const long double duration =
-        std::ceil(static_cast<long double>(*endpoint - *initial) / request.playback.rate);
-    if (!(duration > 0 && duration < std::ldexp(1.0L, 63)))
-        return reject("Finite motion requires a representable positive endpoint duration");
+    auto operation_duration = core::deferred_video_duration;
+    if (prepared_duration != core::deferred_video_duration_ms) {
+        const auto initial = core::compiled::motion_initial_time(
+            motion->video
+                ? core::compiled::localized_video_motion(m_project, *motion, m_runtime_locale)
+                : *motion,
+            request.playback, prepared_duration);
+        const auto endpoint = core::compiled::motion_duration_ms(*motion, prepared_duration);
+        if (!initial || !endpoint || *initial >= *endpoint)
+            return reject("Invalid finite motion policy, marker, or unresolved endpoint");
+        const long double duration =
+            std::ceil(static_cast<long double>(*endpoint - *initial) / request.playback.rate);
+        if (!(duration > 0 && duration < std::ldexp(1.0L, 63)))
+            return reject("Finite motion requires a representable positive endpoint duration");
+        operation_duration = std::chrono::milliseconds{static_cast<std::int64_t>(duration)};
+    }
     const auto* script =
         request.await_completion ? active_blocker<core::ScriptFlowBlocker>(*m_kernel) : nullptr;
     if (request.await_completion && !script)
@@ -218,12 +224,12 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
             return changed;
     }
     m_kernel->stage_pending_presentation(
-        PendingMotionOperation{
-            target, request.motion,
-            request.transition_target ? std::optional{request.transition_target->motion}
-                                      : std::nullopt,
-            request.playback, std::chrono::milliseconds{static_cast<std::int64_t>(duration)},
-            request.skippable, completion, script ? std::optional{script->handle} : std::nullopt},
+        PendingMotionOperation{target, request.motion,
+                               request.transition_target
+                                   ? std::optional{request.transition_target->motion}
+                                   : std::nullopt,
+                               request.playback, operation_duration, request.skippable, completion,
+                               script ? std::optional{script->handle} : std::nullopt},
         source, std::move(source_room));
     record_structural_mutation();
     return Result::success();

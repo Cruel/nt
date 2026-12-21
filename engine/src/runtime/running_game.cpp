@@ -1,3 +1,4 @@
+#include "noveltea/core/deferred_video.hpp"
 #include "noveltea/runtime/running_game.hpp"
 
 #include <type_traits>
@@ -345,8 +346,11 @@ RuntimeSession::MotionDurationLookup RunningGame::motion_duration_lookup() const
         const auto* resolved_asset = m_package.project().resolve_asset(*motion->video, locale);
         const core::AssetId& video_asset = resolved_asset ? resolved_asset->id : *motion->video;
         const auto* prepared = m_package.prepared_media().find_video(video_asset);
-        if (!prepared)
+        if (!prepared) {
+            if (m_package.allow_deferred_videos())
+                return core::deferred_video_duration_ms;
             return std::nullopt;
+        }
         const auto resolved = core::resolve_prepared_video_motion(*prepared, motion->source_range,
                                                                   motion->frame_sampling);
         return resolved ? core::prepared_video_duration_ms(*resolved) : std::nullopt;
@@ -360,8 +364,18 @@ RuntimeSession::VideoDurationLookup RunningGame::video_duration_lookup() const
         const auto* resolved_asset = m_package.project().resolve_asset(asset_id, locale);
         const core::AssetId& video_asset = resolved_asset ? resolved_asset->id : asset_id;
         const auto* prepared = m_package.prepared_media().find_video(video_asset);
-        return prepared ? core::prepared_video_duration_ms(*prepared) : std::nullopt;
+        if (!prepared) {
+            if (m_package.allow_deferred_videos())
+                return core::deferred_video_duration_ms;
+            return std::nullopt;
+        }
+        return core::prepared_video_duration_ms(*prepared);
     };
+}
+
+core::Result<void, core::Diagnostics> RunningGame::install_prepared_video(core::PreparedVideo video)
+{
+    return m_package.install_prepared_video(std::move(video));
 }
 
 core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>

@@ -39,6 +39,9 @@ struct MediaPreparationOptions {
     std::chrono::milliseconds ffmpeg_timeout = std::chrono::minutes(3);
     std::uint64_t max_diagnostic_bytes = 64ull * 1024 * 1024;
     std::uint64_t max_encoded_output_bytes = 128ull * 1024 * 1024;
+    // Editor Play "Wait when needed" mode: include verified cached media and
+    // defer unready videos without invoking FFmpeg during Play startup.
+    bool cache_only = false;
 };
 
 struct MediaPreparationError : std::runtime_error {
@@ -92,6 +95,14 @@ resolve_effective_video_picture_recipe(const jsoncons::json& project, const std:
 [[nodiscard]] jsoncons::json inspect_prepared_video_cache_entry(
     const std::filesystem::path& root, const std::string& relative, const std::string& revision,
     const std::filesystem::path& cache_root, const EffectiveVideoPictureRecipe& recipe);
+
+// Prepare or reuse one demanded Video Asset (picture, optional alpha, optional
+// extracted cinematic audio) for live Play hot-installation.
+[[nodiscard]] jsoncons::json prepare_single_runtime_video(
+    const std::filesystem::path& root, const std::string& asset_id, const std::string& relative,
+    const std::string& revision, std::uint64_t budget, const std::filesystem::path& cache_root,
+    unsigned height, bool cinematic, const jsoncons::json& subtitles,
+    const MediaPreparationOptions& options = {}, unsigned max_width = 0, unsigned max_height = 0);
 
 // The render supervisor owns this unique cache work directory's lifetime,
 // including termination before the media compiler can unwind its RAII.

@@ -13,10 +13,17 @@
 
 namespace noveltea::devtools {
 
+struct RuntimeDeferredVideoWait {
+    std::uint64_t session_generation = 0;
+    std::uint64_t wait_generation = 0;
+    std::vector<std::string> asset_ids;
+};
+
 struct RuntimeDebugSnapshot {
     runtime::RuntimePublication publication;
     core::Diagnostics diagnostics;
     bool preview_running = false;
+    std::optional<RuntimeDeferredVideoWait> deferred_video_wait;
 };
 
 struct DevtoolsHostSnapshot {

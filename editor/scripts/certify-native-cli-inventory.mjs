@@ -153,6 +153,7 @@ const ipcWitnesses = {
   NATIVE_PROJECT_VALIDATION_EVENT: 'native-project-diagnostics.test.tsx',
   NATIVE_PROJECT_SEMANTIC_GRAPH: 'native-renderer-graph-runtime.test.ts',
   NATIVE_PROJECT_PREPARE_RUNTIME: 'native-editor-candidate-ipc.test.ts',
+  NATIVE_PROJECT_STAGE_RUNTIME_VIDEO: 'full-game-preview-editor.test.tsx',
   NATIVE_PROJECT_RELEASE_RUNTIME: 'native-editor-candidate-ipc.test.ts',
   NATIVE_PROJECT_PREPARE_FOCUSED_WORKING: 'native-focused-preview-preparation.test.ts',
   NATIVE_PROJECT_INSPECT_MODEL_ASSET: 'model-asset-inspector.test.tsx',

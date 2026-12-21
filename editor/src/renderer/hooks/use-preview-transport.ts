@@ -634,6 +634,23 @@ export function usePreviewTransport({
               'Engine preview is not connected while loading the prepared runtime project.',
           },
         ),
+      installPreparedVideo: (
+        videoHandle: string,
+        sessionGeneration: string,
+        waitGeneration: string,
+      ) =>
+        send(
+          {
+            type: 'runtime-install-prepared-video',
+            videoHandle,
+            sessionGeneration,
+            waitGeneration,
+          },
+          {
+            disconnectedMessage:
+              'Engine preview is not connected while installing a prepared video.',
+          },
+        ),
       startRuntime: () => send({ type: 'runtime-start' }),
       stopRuntime: () => send({ type: 'runtime-stop' }),
       stepRuntime: (deltaSeconds?: number) =>

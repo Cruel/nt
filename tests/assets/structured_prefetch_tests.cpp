@@ -1,3 +1,4 @@
+#include "noveltea/core/deferred_video.hpp"
 #include "noveltea/world_presentation.hpp"
 #include "noveltea/stage_transition.hpp"
 
@@ -765,7 +766,7 @@ core::LoadedCompiledPackage animation_collector_package()
     return package_from_document(std::move(document), "structured-prefetch-animation-project.json");
 }
 
-core::LoadedCompiledPackage video_animation_collector_package()
+core::LoadedCompiledPackage video_animation_collector_package(bool defer_english = false)
 {
     auto document = read_comprehensive_project();
     document["resources"]["assets"].push_back(
@@ -810,8 +811,9 @@ core::LoadedCompiledPackage video_animation_collector_package()
     constexpr std::string_view video_path =
         "assets/.prepared-media/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
         "opaque.webm";
-    manifest_json["entries"].push_back(
-        jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+    if (!defer_english)
+        manifest_json["entries"].push_back(
+            jsoncons::json::object({{"path", video_path}, {"size", 10}}));
     const auto fallback_path = "assets/.prepared-media/" + std::string(64, 'b') + "/opaque.webm";
     manifest_json["entries"].push_back(
         jsoncons::json::object({{"path", fallback_path}, {"size", 10}}));
@@ -828,10 +830,13 @@ core::LoadedCompiledPackage video_animation_collector_package()
                              std::string(64, 'a'),
                              core::PreparedBrowserVideo{std::string(video_path), 64, 32},
                              {{50}, {100}}}}};
+    if (defer_english)
+        prepared.videos.pop_back();
     auto inventory = inventory_for(manifest.value());
     auto package = core::assemble_compiled_package(
         std::move(project).value(), std::move(manifest).value(),
-        std::move(shader_materials).value(), std::move(inventory), std::move(prepared));
+        std::move(shader_materials).value(), std::move(inventory), std::move(prepared),
+        {.allow_deferred_videos = defer_english});
     REQUIRE(package);
     return std::move(package).value();
 }
@@ -1600,6 +1605,59 @@ TEST_CASE("mandatory collector retains every frame of a selected raster Animatio
     gate.clear_package_on_owner();
 }
 
+TEST_CASE("Play waits only for the demanded localized video and cancels stale waits",
+          "[assets][mandatory-assets][video]")
+{
+    PlannerFixture fixture;
+    MaterialDefinition material;
+    material.role = ShaderRole::Engine2D;
+    fixture.materials.definition = &material;
+    auto package = video_animation_collector_package(true);
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       fixture.manager.source_generation_on_owner()));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto initial = gate.take_ready_transaction_on_owner();
+    REQUIRE(initial);
+    REQUIRE(initial->commit_on_owner(false));
+    REQUIRE(gate.deferred_videos_on_owner().empty());
+
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    mount_asset_stage(snapshot, {sprite_node(id<core::StageNodeId>("video"),
+                                             core::compiled::AnimationVisual{
+                                                 id<core::AnimationId>("video-loop"), std::nullopt},
+                                             id<core::MaterialId>("sprite-material"))});
+    const auto asset = id<core::AssetId>("video-en");
+    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
+            assets::MandatoryAssetGateDisposition::Pending);
+    REQUIRE(gate.deferred_videos_on_owner() == std::vector{asset});
+    const auto wait = gate.deferred_video_wait_generation_on_owner();
+    fixture.run_until_idle();
+    CHECK(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Pending);
+    CHECK_FALSE(gate.take_ready_transaction_on_owner());
+    gate.cancel_on_owner();
+    CHECK_FALSE(gate.active_on_owner());
+    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
+            assets::MandatoryAssetGateDisposition::Pending);
+    CHECK(gate.deferred_video_wait_generation_on_owner() != wait);
+    auto ready = video_animation_collector_package();
+    REQUIRE(package.install_prepared_video(*ready.prepared_media().find_video(asset)));
+    REQUIRE(gate.notify_prepared_video_installed_on_owner(asset));
+    CHECK(gate.deferred_videos_on_owner().empty());
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto resumed = gate.take_ready_transaction_on_owner();
+    REQUIRE(resumed);
+    REQUIRE(resumed->commit_on_owner(false));
+    CHECK_FALSE(gate.take_ready_transaction_on_owner());
+    gate.clear_package_on_owner();
+}
+
 TEST_CASE("opaque video Animation uses prepared frames through mandatory world realization",
           "[assets][structured-prefetch][animation][video]")
 {
@@ -1970,6 +2028,10 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
 
     bool transition_motion = false;
     bool terminal_failure = false;
+    SECTION("deferred motion resolves its 150 ms endpoint before starting the clock")
+    {
+        common.duration = core::deferred_video_duration;
+    }
     SECTION("temporary play-motion returns to desired video") { transition_motion = false; }
     SECTION("transition-motion binds the committed video revision") { transition_motion = true; }
     SECTION("a terminal sample failure fails the running operation") { terminal_failure = true; }
@@ -2012,6 +2074,13 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
         auto acknowledged = transitions.take_acknowledgements();
         REQUIRE(acknowledged.size() == 1);
         CHECK(std::holds_alternative<core::BackendOperationRunning>(acknowledged.front().fact));
+        if (common.duration == core::deferred_video_duration) {
+            clocks.unscaled_presentation_delta = std::chrono::seconds{2};
+            transitions.advance(clocks);
+            CHECK(transitions.take_motion_markers().empty());
+            CHECK(transitions.take_acknowledgements().empty());
+            clocks.unscaled_presentation_delta = {};
+        }
         if (terminal_failure)
             fixture.textures.rejected_video_time_ms = 100.0;
         clocks.gameplay_delta = std::chrono::milliseconds{150};

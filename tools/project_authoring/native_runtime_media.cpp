@@ -1641,8 +1641,11 @@ InFlightRegistry& in_flight_registry()
     const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
     std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
     std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases,
-    const MediaPreparationOptions& options = {})
+    const MediaPreparationOptions& options = {}, bool allow_sha256 = false,
+    bool* out_cache_miss = nullptr)
 {
+    if (out_cache_miss)
+        *out_cache_miss = false;
     const auto is_cancelled = [&]() {
         return (cancelled && cancelled()) || (options.cancelled && options.cancelled());
     };
@@ -1654,7 +1657,8 @@ InFlightRegistry& in_flight_registry()
     const auto input = source_path(root, relative);
     const auto source = read(input, 512ull * 1024 * 1024);
     if (!revisions.at(relative).is_string() ||
-        !authoring::source_revision_matches(source, revisions.at(relative).as<std::string>()))
+        !(authoring::source_revision_matches(source, revisions.at(relative).as<std::string>()) ||
+          (allow_sha256 && revisions.at(relative).as<std::string>() == "sha256:" + digest(source))))
         throw VideoError("Video source changed after Project admission.",
                          MediaFailureKind::SourceDrift);
 
@@ -1696,6 +1700,12 @@ InFlightRegistry& in_flight_registry()
                                               added_package_paths);
             }
         }
+    }
+
+    if (options.cache_only) {
+        if (out_cache_miss)
+            *out_cache_miss = true;
+        return std::nullopt;
     }
 
     fs::create_directories(parent);
@@ -1849,8 +1859,10 @@ InFlightRegistry& in_flight_registry()
     std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
     std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases,
     const EffectiveVideoPictureRecipe& recipe, const MediaPreparationOptions& options = {},
-    bool allow_sha256 = false, bool cinematic = false)
+    bool allow_sha256 = false, bool cinematic = false, bool* out_cache_miss = nullptr)
 {
+    if (out_cache_miss)
+        *out_cache_miss = false;
     const auto is_cancelled = [&]() {
         return (cancelled && cancelled()) || (options.cancelled && options.cancelled());
     };
@@ -1927,6 +1939,11 @@ InFlightRegistry& in_flight_registry()
                                              artifact, added_package_paths, cinematic);
             }
         }
+    }
+    if (options.cache_only) {
+        if (out_cache_miss)
+            *out_cache_miss = true;
+        return Json::null();
     }
     fs::create_directories(parent);
     const auto canonical_parent = fs::canonical(parent);
@@ -2188,6 +2205,90 @@ Json prepare_import_video(const fs::path& root, const std::string& relative,
     result["sampleTimesMs"] = std::move(times);
     result["endpointMs"] = endpoint;
     return result;
+}
+
+static Json prepare_subtitle_entry(const fs::path& root, const std::string& sub_source_path,
+                                   const std::string& locale, std::string& canonical)
+{
+    const auto format = core::detect_subtitle_format(sub_source_path);
+    if (!format)
+        throw VideoError("Subtitle Asset '" + sub_source_path + "' must be an .srt or .vtt file.",
+                         MediaFailureKind::InvalidContent);
+    const auto raw_bytes =
+        read(source_path(root, sub_source_path), core::kMaxSubtitleFileBytes + 1u);
+    auto parsed = core::parse_subtitle_track(raw_bytes, *format, sub_source_path);
+    if (!parsed) {
+        const auto& first = parsed.error().front();
+        throw VideoError("Invalid subtitle track '" + sub_source_path + "' for locale '" + locale +
+                             "': " + first.message,
+                         MediaFailureKind::InvalidContent);
+    }
+    canonical = core::serialize_prepared_subtitles_json(parsed.value().track);
+    const auto sub_hash = digest(canonical);
+    const auto pkg_path = "assets/.prepared-media/" + sub_hash + "/subtitles.json";
+    return Json::object({
+        {"locale", locale},
+        {"contentHash", sub_hash},
+        {"path", pkg_path},
+        {"format", core::subtitle_format_name(*format)},
+        {"cueCount", parsed.value().track.cues.size()},
+    });
+}
+
+Json prepare_single_runtime_video(const fs::path& root, const std::string& asset_id,
+                                  const std::string& relative, const std::string& revision,
+                                  std::uint64_t budget, const fs::path& cache_root, unsigned height,
+                                  bool cinematic, const Json& subtitles,
+                                  const MediaPreparationOptions& options, unsigned max_width,
+                                  unsigned max_height)
+{
+    Json artifact =
+        Json::object({{"packageOptions", Json::object({{"fileEntries", Json::array()}})},
+                      {"fileEntries", Json::array()},
+                      {"diagnostics", Json::array()}});
+    Json revisions = Json::object();
+    revisions[relative] = revision;
+    std::set<std::string> paths, keys;
+    std::vector<PreparedMediaLease> leases;
+    EffectiveVideoPictureRecipe recipe;
+    recipe.max_width = max_width > 0 ? std::clamp(max_width, 1u, 8192u) : 0u;
+    recipe.max_height = max_height > 0 ? std::clamp(max_height, 1u, 8192u) : 0u;
+    recipe = apply_working_ceiling(recipe, height);
+    auto prepared =
+        prepare_video(asset_id, relative, {}, revisions, root, artifact, {}, cache_root, {}, {},
+                      paths, budget, keys, leases, recipe, options, true, cinematic);
+    if (cinematic) {
+        if (auto audio =
+                prepare_cinematic_audio(relative, revisions, root, artifact, {}, cache_root, {}, {},
+                                        paths, budget, keys, leases, options, true)) {
+            prepared["cinematicAudio"] = std::move(*audio);
+        }
+    }
+    Json files = Json::array();
+    for (const auto& entry : artifact.at("packageOptions").at("fileEntries").array_range()) {
+        const auto source = runtime_path_from_utf8(entry.at("source").as<std::string>());
+        files.push_back(Json::object({{"runtimePath", entry.at("packagePath")},
+                                      {"sourcePath", entry.at("source")},
+                                      {"sha256", entry.at("expectedSha256")},
+                                      {"byteSize", fs::file_size(source)}}));
+    }
+    if (!subtitles.empty()) {
+        Json tracks = Json::array();
+        for (const auto& sub : subtitles.array_range()) {
+            std::string canonical;
+            auto entry = prepare_subtitle_entry(root, sub.at("sourcePath").as<std::string>(),
+                                                sub.at("locale").as<std::string>(), canonical);
+            const auto path = entry.at("path").as<std::string>();
+            if (paths.insert(path).second)
+                files.push_back(Json::object({{"runtimePath", path},
+                                              {"sha256", "sha256:" + digest(canonical)},
+                                              {"byteSize", canonical.size()},
+                                              {"text", canonical}}));
+            tracks.push_back(std::move(entry));
+        }
+        prepared["cinematicSubtitles"] = std::move(tracks);
+    }
+    return Json::object({{"preparedVideo", std::move(prepared)}, {"files", std::move(files)}});
 }
 
 Json prepare_export_video(const fs::path& root, const std::string& relative,
@@ -2495,23 +2596,41 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     if (artifact.contains("profile") && artifact.at("profile").is_object() &&
         artifact.at("profile").contains("video") && artifact.at("profile").at("video").is_object())
         platform_video_override = &artifact.at("profile").at("video");
+    Json deferred_videos = Json::array();
     std::size_t extra_text_entries = 0;
     std::map<std::string, std::uint64_t> verified_durations_ms;
     for (const auto& [asset_id, demand] : required_videos) {
         try {
             const auto recipe = resolve_effective_video_picture_recipe(
                 project, asset_id, working_height, platform_video_override);
+            const auto package_start = artifact.at("packageOptions").at("fileEntries").size();
+            const auto files_start = artifact.at("fileEntries").size();
+            bool cache_miss = false;
             auto prepared =
                 prepare_video(asset_id, demand.source_path, demand.references, revisions, root,
                               artifact, cancelled, cache_root, read_cache_root, ensure_work_guard,
                               added_package_paths, cache_budget_bytes, referenced_keys,
-                              active_leases, recipe, options, false, demand.cinematic);
+                              active_leases, recipe, options, false, demand.cinematic, &cache_miss);
+            if (cache_miss) {
+                deferred_videos.push_back(asset_id);
+                continue;
+            }
             if (demand.cinematic) {
                 if (auto audio = prepare_cinematic_audio(
                         demand.source_path, revisions, root, artifact, cancelled, cache_root,
                         read_cache_root, ensure_work_guard, added_package_paths, cache_budget_bytes,
-                        referenced_keys, active_leases, options)) {
+                        referenced_keys, active_leases, options, false, &cache_miss)) {
                     prepared["cinematicAudio"] = std::move(*audio);
+                }
+                if (cache_miss) {
+                    // A cached picture without its soundtrack cannot be published on its own.
+                    auto& entries = artifact["packageOptions"]["fileEntries"];
+                    for (auto i = package_start; i < entries.size(); ++i)
+                        added_package_paths.erase(entries[i].at("packagePath").as<std::string>());
+                    entries.resize(package_start);
+                    artifact["fileEntries"].resize(files_start);
+                    deferred_videos.push_back(asset_id);
+                    continue;
                 }
                 const auto& video_data = assets.at(asset_id).at("data");
                 if (video_data.contains("videoSubtitles") &&
@@ -2534,26 +2653,10 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                                              MediaFailureKind::InvalidContent);
                         const auto sub_source_path =
                             sub_data.at("source").at("path").as<std::string>();
-                        const auto format = core::detect_subtitle_format(sub_source_path);
-                        if (!format)
-                            throw VideoError("Subtitle Asset '" + sub_asset_id +
-                                                 "' must be an .srt or .vtt file.",
-                                             MediaFailureKind::InvalidContent);
-                        const auto raw_bytes = read(root / runtime_path_from_utf8(sub_source_path),
-                                                    core::kMaxSubtitleFileBytes + 1u);
-                        auto parsed =
-                            core::parse_subtitle_track(raw_bytes, *format, sub_source_path);
-                        if (!parsed) {
-                            const auto& first = parsed.error().front();
-                            throw VideoError("Invalid subtitle track '" + sub_asset_id +
-                                                 "' for locale '" + locale + "': " + first.message,
-                                             MediaFailureKind::InvalidContent);
-                        }
-                        const auto canonical =
-                            core::serialize_prepared_subtitles_json(parsed.value().track);
-                        const auto sub_hash = digest(canonical);
-                        const auto pkg_path =
-                            "assets/.prepared-media/" + sub_hash + "/subtitles.json";
+                        std::string canonical;
+                        auto entry =
+                            prepare_subtitle_entry(root, sub_source_path, locale, canonical);
+                        const auto pkg_path = entry.at("path").as<std::string>();
                         if (added_package_paths.insert(pkg_path).second) {
                             artifact["packageOptions"]["textEntries"].push_back(
                                 Json::object({{"text", canonical},
@@ -2561,13 +2664,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                                               {"storage", "compressed"}}));
                             ++extra_text_entries;
                         }
-                        prepared_subs.push_back(Json::object({
-                            {"locale", locale},
-                            {"contentHash", sub_hash},
-                            {"path", pkg_path},
-                            {"format", core::subtitle_format_name(*format)},
-                            {"cueCount", parsed.value().track.cues.size()},
-                        }));
+                        prepared_subs.push_back(std::move(entry));
                     }
                     prepared["cinematicSubtitles"] = std::move(prepared_subs);
                 }
@@ -2586,6 +2683,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             throw VideoError("Cannot prepare Video Asset '" + asset_id + "': " + error.what());
         }
     }
+    if (!deferred_videos.empty())
+        artifact["deferredVideos"] = std::move(deferred_videos);
     // Validate required video timelines (Playback Markers, per-variant overrides,
     // Animation sourceRange/markers, and direct Stage trims) against verified
     // durations so invalid required outputs fail export cleanly while authored

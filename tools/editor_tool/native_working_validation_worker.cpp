@@ -437,16 +437,18 @@ public:
         }
         if (artifact_requested) {
             const auto& options = required_member(request, "runtimePreparation");
-            if (!options.is_object() || options.size() < 2 || options.size() > 4 ||
+            const bool has_defer = options.contains("deferUnreadyVideos");
+            if (!options.is_object() || options.size() < 2 || options.size() > 5 ||
                 !options.contains("shaderVariant") || !options.at("shaderVariant").is_string() ||
                 !options.contains("previewLocale") ||
                 (!options.at("previewLocale").is_string() &&
-                 !options.at("previewLocale").is_null()))
+                 !options.at("previewLocale").is_null()) ||
+                (has_defer && !options.at("deferUnreadyVideos").is_bool()))
                 throw std::runtime_error("Malformed working runtime preparation request.");
             for (const auto& member : options.object_range()) {
                 const auto& key = member.key();
                 if (key != "shaderVariant" && key != "previewLocale" && key != "videoQuality" &&
-                    key != "profileId")
+                    key != "profileId" && key != "deferUnreadyVideos")
                     throw std::runtime_error("Malformed working runtime preparation request.");
             }
             if (options.contains("videoQuality")) {
@@ -916,6 +918,8 @@ private:
                                             {"reflection", compilation.shader_evidence},
                                             {"materials", compilation.material_inputs},
                                             {"physical", Json(physical)}});
+        const bool defer_unready_videos =
+            options.is_object() && ja::value_or(options, "deferUnreadyVideos", false);
         const WorkingRuntimeArtifacts::Inputs inputs{
             root_,
             project,
@@ -929,7 +933,8 @@ private:
             profile,
             pseudo ? std::string(authoring::pseudo_preview_locale) : locale,
             epoch,
-            export_quality_video};
+            export_quality_video,
+            defer_unready_videos};
         return artifacts_.prepare(
             inputs, [&] { return cancelled.load(std::memory_order_relaxed); }, reused);
     }

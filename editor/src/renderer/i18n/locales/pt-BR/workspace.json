@@ -2287,6 +2287,18 @@
       }
     },
     "show": "Mostrar prévia",
+    "videoDemandWait": {
+      "waitingTitle": "Preparando vídeo para Jogar…",
+      "waitingDescription": "A jogabilidade está pausada enquanto {{clips}} termina a preparação. Você pode continuar editando em outras abas.",
+      "cancelledTitle": "A preparação do vídeo foi cancelada",
+      "cancelledDescription": "Jogar precisa de {{clips}}, que foi cancelado. Retome a preparação para continuar a jogabilidade.",
+      "failedTitle": "Falha na preparação do vídeo",
+      "failedDescription": "Jogar não conseguiu preparar {{clips}}: {{reason}}",
+      "resumeAction": "Retomar preparação",
+      "retryAction": "Tentar novamente",
+      "openBackgroundTasks": "Abrir Tarefas em Segundo Plano",
+      "resetPlay": "Reiniciar Jogar"
+    },
     "playerControls": {
       "triggerTitle": "Inspecionar e inicializar o jogador isolado da prévia",
       "triggerLabel": "Perfil de Jogador",

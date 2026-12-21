@@ -899,6 +899,11 @@ export const nativeProjectPrepareRuntimeArgumentsSchema = z.tuple([
   z.enum(['editor', 'export']).optional(),
   z.string().min(1).max(128).nullable().optional(),
 ]);
+export const nativeProjectStageRuntimeVideoArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  entityIdSchema.max(256),
+  z.boolean().optional(),
+]);
 export const nativeProjectReleaseRuntimeArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.string().regex(/^[a-f0-9]{32}$/u),

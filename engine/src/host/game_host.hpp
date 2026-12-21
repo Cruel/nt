@@ -84,6 +84,7 @@ struct GameHostLoadRequest {
     core::PersistableValue startup_context{core::PersistableValue::Object{}};
     bool load_title_screen = true;
     bool stop_runtime_after_load = true;
+    bool allow_deferred_videos = false;
 };
 
 struct GameHostLoadHooks {

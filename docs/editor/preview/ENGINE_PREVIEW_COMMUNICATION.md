@@ -259,6 +259,7 @@ Editor to preview:
 - `stop`
 - `runtime-reset`
 - `runtime-load-compiled-project`
+- `runtime-install-prepared-video`
 - `runtime-start`
 - `runtime-stop`
 - `runtime-step`
@@ -702,6 +703,27 @@ byte sizes and SHA-256 digests before installing them into the Emscripten
 `project:/` mount and invoking the existing native load ABI. Compiled Project
 objects, host paths and inline runtime metadata are not message fields. The
 capability is revoked when released or when the Project session changes.
+
+Play with the default editor video quality uses **Wait when needed**. Startup
+includes verified cached media and omits unready clips. Explicit export-quality
+previews prepare the selected distribution recipe. Saved exports and `.ntpkg`
+runtime packages retain strict validation.
+
+When gameplay first demands an unready video, `MandatoryAssetGate`
+suspends gameplay progression and publishes `deferredVideoWait`
+(`sessionGeneration`, `waitGeneration`, `assetIds`) on `runtime-debug-snapshot`.
+The editor prioritizes the demanded clip in `VideoImportQueue`, stages the ready
+media under `__runtime-video/<handle>/manifest`, and sends
+`runtime-install-prepared-video` with the exact `(sessionGeneration, waitGeneration)`
+fence. The host checks both generations and the demanded physical Asset ID before
+installation. Finite Animation motions use the prepared endpoint before starting
+their clock or delivering markers. A stopped, reset or superseded wait cannot
+accept late results.
+
+If a demanded clip
+is cancelled or failed, Play offers inline recovery (**Resume preparation** /
+**Retry preparation**, **Open Background Tasks**, **Reset Play**) while keeping
+Stage editing independent.
 
 The renderer-side `PreviewManager` owns preview session records, bounded entity
 preview requests, manager diagnostics, replay state, and thumbnail request/cache

@@ -16,6 +16,13 @@
 namespace noveltea::core {
 namespace {
 
+bool is_valid_sha256(const std::string& candidate)
+{
+    return candidate.size() == 64 && std::all_of(candidate.begin(), candidate.end(), [](char ch) {
+               return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+           });
+}
+
 std::string normalized_package_path(std::string_view path)
 {
     constexpr std::string_view prefix = "project:/";
@@ -274,10 +281,11 @@ LoadedCompiledPackage::LoadedCompiledPackage(CompiledProject project,
                                              RuntimePackageManifest manifest,
                                              std::optional<ShaderMaterialProject> shader_materials,
                                              PreparedResourceRegistries resources,
-                                             PreparedMediaCatalog prepared_media)
+                                             PreparedMediaCatalog prepared_media,
+                                             bool allow_deferred_videos)
     : m_project(std::move(project)), m_manifest(std::move(manifest)),
       m_shader_materials(std::move(shader_materials)), m_resources(std::move(resources)),
-      m_prepared_media(std::move(prepared_media))
+      m_prepared_media(std::move(prepared_media)), m_allow_deferred_videos(allow_deferred_videos)
 {
     rebind_registries();
 }
@@ -285,7 +293,9 @@ LoadedCompiledPackage::LoadedCompiledPackage(CompiledProject project,
 LoadedCompiledPackage::LoadedCompiledPackage(LoadedCompiledPackage&& other) noexcept
     : m_project(std::move(other.m_project)), m_manifest(std::move(other.m_manifest)),
       m_shader_materials(std::move(other.m_shader_materials)),
-      m_resources(std::move(other.m_resources)), m_prepared_media(std::move(other.m_prepared_media))
+      m_resources(std::move(other.m_resources)),
+      m_prepared_media(std::move(other.m_prepared_media)),
+      m_allow_deferred_videos(other.m_allow_deferred_videos)
 {
     rebind_registries();
 }
@@ -298,9 +308,91 @@ LoadedCompiledPackage& LoadedCompiledPackage::operator=(LoadedCompiledPackage&& 
         m_shader_materials = std::move(other.m_shader_materials);
         m_resources = std::move(other.m_resources);
         m_prepared_media = std::move(other.m_prepared_media);
+        m_allow_deferred_videos = other.m_allow_deferred_videos;
         rebind_registries();
     }
     return *this;
+}
+
+Result<void, Diagnostics> LoadedCompiledPackage::install_prepared_video(PreparedVideo video)
+{
+    Diagnostics diagnostics;
+    if (!m_allow_deferred_videos) {
+        add_assembly_error(diagnostics, "runtime_package.deferred_video_disallowed",
+                           "Hot-installing prepared video is only permitted in editor Play.",
+                           "/prepared_media");
+        return Result<void, Diagnostics>::failure(std::move(diagnostics));
+    }
+    const auto* asset = m_project.find_asset(video.asset);
+    if (!asset || asset->kind != compiled::AssetKind::Video) {
+        add_assembly_error(diagnostics, "runtime_package.invalid_prepared_video",
+                           "Prepared media must match a declared Video Asset.", "/prepared_media");
+        return Result<void, Diagnostics>::failure(std::move(diagnostics));
+    }
+    const bool valid_hash = is_valid_sha256(video.content_hash);
+    const auto expected_video_path =
+        valid_hash ? ("assets/.prepared-media/" + video.content_hash + "/opaque.webm")
+                   : std::string{};
+    if (!valid_hash || !ProjectPackageWriter::is_allowed_package_path(video.browser_video.path) ||
+        video.browser_video.path != expected_video_path || video.browser_video.width == 0 ||
+        video.browser_video.height == 0 || video.browser_video.width > 8192 ||
+        video.browser_video.height > 8192 || video.samples.empty() ||
+        std::ranges::any_of(video.samples,
+                            [](const auto& sample) { return sample.duration_ms == 0; })) {
+        add_assembly_error(diagnostics, "runtime_package.invalid_browser_video",
+                           "Installed prepared video failed decoder and content validation.",
+                           "/prepared_media");
+        return Result<void, Diagnostics>::failure(std::move(diagnostics));
+    }
+    if (video.alpha_webp) {
+        const auto& alpha = *video.alpha_webp;
+        const bool valid_alpha_hash = is_valid_sha256(alpha.content_hash);
+        const auto expected_alpha_path =
+            valid_alpha_hash ? ("assets/.prepared-media/" + alpha.content_hash + "/alpha.webp")
+                             : std::string{};
+        if (!valid_alpha_hash || !ProjectPackageWriter::is_allowed_package_path(alpha.path) ||
+            alpha.path != expected_alpha_path || alpha.width != video.browser_video.width ||
+            alpha.height != video.browser_video.height) {
+            add_assembly_error(diagnostics, "runtime_package.invalid_video_alpha",
+                               "Installed prepared video alpha failed validation.",
+                               "/prepared_media");
+            return Result<void, Diagnostics>::failure(std::move(diagnostics));
+        }
+    }
+    if (video.cinematic_audio) {
+        const auto& audio = *video.cinematic_audio;
+        const bool valid_audio_hash = is_valid_sha256(audio.content_hash);
+        const auto expected_audio_path =
+            valid_audio_hash ? ("assets/.prepared-media/" + audio.content_hash + "/audio.flac")
+                             : std::string{};
+        if (!valid_audio_hash || !ProjectPackageWriter::is_allowed_package_path(audio.path) ||
+            audio.path != expected_audio_path || audio.duration_ms == 0) {
+            add_assembly_error(diagnostics, "runtime_package.invalid_cinematic_audio",
+                               "Installed prepared cinematic audio failed validation.",
+                               "/prepared_media");
+            return Result<void, Diagnostics>::failure(std::move(diagnostics));
+        }
+    }
+    const auto ensure_entry = [&](const std::string& path) {
+        if (std::ranges::none_of(m_manifest.entries,
+                                 [&](const auto& entry) { return entry.path == path; })) {
+            m_manifest.entries.push_back({path, 0, std::nullopt});
+        }
+    };
+    ensure_entry(video.browser_video.path);
+    if (video.alpha_webp)
+        ensure_entry(video.alpha_webp->path);
+    if (video.cinematic_audio)
+        ensure_entry(video.cinematic_audio->path);
+    for (const auto& subtitle : video.cinematic_subtitles)
+        ensure_entry(subtitle.path);
+    const auto existing = std::ranges::find_if(
+        m_prepared_media.videos, [&](const auto& entry) { return entry.asset == video.asset; });
+    if (existing != m_prepared_media.videos.end())
+        *existing = std::move(video);
+    else
+        m_prepared_media.videos.push_back(std::move(video));
+    return Result<void, Diagnostics>::success();
 }
 
 void LoadedCompiledPackage::rebind_registries() noexcept
@@ -309,11 +401,10 @@ void LoadedCompiledPackage::rebind_registries() noexcept
     m_resources.shader_materials = m_shader_materials ? &*m_shader_materials : nullptr;
 }
 
-Result<LoadedCompiledPackage, Diagnostics>
-assemble_compiled_package(CompiledProject project, RuntimePackageManifest manifest,
-                          std::optional<ShaderMaterialProject> shader_materials,
-                          std::vector<RuntimePackageFile> files,
-                          PreparedMediaCatalog prepared_media)
+Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
+    CompiledProject project, RuntimePackageManifest manifest,
+    std::optional<ShaderMaterialProject> shader_materials, std::vector<RuntimePackageFile> files,
+    PreparedMediaCatalog prepared_media, AssembleCompiledPackageOptions options)
 {
     Diagnostics diagnostics;
     std::unordered_map<std::string, const RuntimePackageEntry*> declared;
@@ -465,12 +556,6 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
         }
     }
 
-    const auto is_valid_sha256 = [](const std::string& candidate) {
-        return candidate.size() == 64 &&
-               std::all_of(candidate.begin(), candidate.end(), [](char ch) {
-                   return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-               });
-    };
     std::unordered_set<AssetId> required_videos;
     std::unordered_set<AssetId> cinematic_videos;
     const auto add_video_realizations = [&](const AssetId& logical, bool cinematic) {
@@ -649,12 +734,14 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                                    pointer + "/samples/" + std::to_string(sample_index));
         }
     }
-    for (const auto& id : required_videos)
-        if (!prepared_video_assets.contains(id))
-            add_assembly_error(diagnostics, "runtime_package.missing_prepared_video",
-                               "Video Asset '" + id.text() +
-                                   "' has no prepared runtime representation.",
-                               "/resources/animations");
+    if (!options.allow_deferred_videos) {
+        for (const auto& id : required_videos)
+            if (!prepared_video_assets.contains(id))
+                add_assembly_error(diagnostics, "runtime_package.missing_prepared_video",
+                                   "Video Asset '" + id.text() +
+                                       "' has no prepared runtime representation.",
+                                   "/resources/animations");
+    }
     for (const auto& entry : manifest.entries)
         if (entry.path.starts_with("assets/.prepared-media/") &&
             entry.path != "assets/.prepared-media/manifest.json" &&
@@ -820,9 +907,9 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
 
     if (!diagnostics.empty())
         return Result<LoadedCompiledPackage, Diagnostics>::failure(std::move(diagnostics));
-    return Result<LoadedCompiledPackage, Diagnostics>::success(
-        LoadedCompiledPackage(std::move(project), std::move(manifest), std::move(shader_materials),
-                              std::move(registries), std::move(prepared_media)));
+    return Result<LoadedCompiledPackage, Diagnostics>::success(LoadedCompiledPackage(
+        std::move(project), std::move(manifest), std::move(shader_materials), std::move(registries),
+        std::move(prepared_media), options.allow_deferred_videos));
 }
 
 } // namespace noveltea::core

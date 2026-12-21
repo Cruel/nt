@@ -63,6 +63,7 @@ export const IPC_CHANNELS = {
   NATIVE_PROJECT_SEMANTIC_GRAPH: 'noveltea:native-project-semantic-graph',
   NATIVE_PROJECT_PREPARE_RUNTIME: 'noveltea:native-project-prepare-runtime',
   NATIVE_PROJECT_RELEASE_RUNTIME: 'noveltea:native-project-release-runtime',
+  NATIVE_PROJECT_STAGE_RUNTIME_VIDEO: 'noveltea:native-project-stage-runtime-video',
   NATIVE_PROJECT_PREPARE_FOCUSED_WORKING: 'noveltea:native-project-prepare-focused-working',
   NATIVE_PROJECT_INSPECT_MODEL_ASSET: 'noveltea:native-project-inspect-model-asset',
   NATIVE_PROJECT_PLAN_MODEL_STAGE_IMPORT: 'noveltea:native-project-plan-model-stage-import',

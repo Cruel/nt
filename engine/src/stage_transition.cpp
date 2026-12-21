@@ -1,3 +1,4 @@
+#include "noveltea/core/deferred_video.hpp"
 #include "noveltea/stage_transition.hpp"
 #include "stage_realizers.hpp"
 
@@ -924,7 +925,7 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
     if (!request)
         return reject("stage.operation_unsupported",
                       "Stage backend requires a finite visual operation");
-    const auto& common = request->common;
+    auto common = request->common;
     const auto* source = m_stages.frame(common.revisions.source);
     const auto* target = candidate ? candidate : m_stages.frame(common.revisions.target);
     if (snapshot && snapshot->revision != common.revisions.target)
@@ -1123,6 +1124,8 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                         preparation_failure = std::move(motion).error();
                         return std::nullopt;
                     }
+                    if (common.duration == core::deferred_video_duration)
+                        common.duration = motion.value().duration;
                     if (motion.value().duration != common.duration) {
                         preparation_failure = core::Diagnostics{
                             diagnostic("stage.motion_duration_mismatch",
