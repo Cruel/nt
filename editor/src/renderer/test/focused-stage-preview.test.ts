@@ -74,6 +74,7 @@ describe.skipIf(!nativeFocusedWitness)('native focused Stage preview', () => {
     };
     // Source-closure pruning is certified using a real ProjectSession. This
     // detached fixture represents its admitted Stage/Composition closure.
+    delete project.scripts.bootstrap;
     for (const id of ['drift']) {
       project['motion-tracks'][id] = {
         id,

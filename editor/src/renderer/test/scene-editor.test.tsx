@@ -485,7 +485,7 @@ describe('SceneEditor', () => {
     project.scripts.controller = {
       id: 'controller',
       label: 'Controller script',
-      data: { kind: 'script-module', source: { kind: 'inline-lua', source: 'return {}' } },
+      data: { kind: 'script-module', source: { kind: 'project-file', path: 'scripts/bootstrap.lua' } },
     };
     project.stages.activity = {
       id: 'activity',

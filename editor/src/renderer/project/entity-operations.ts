@@ -158,10 +158,11 @@ function cloneRecord(record: AuthoringRecordBase): AuthoringRecordBase {
   return cloneJsonValue(record as unknown as JsonValue) as unknown as AuthoringRecordBase;
 }
 
-export function defaultDataForCollection(
+function defaultDataForCollection(
   collection: AuthoringCollectionKey,
   label: string,
   explicitData: unknown,
+  entityId: string,
 ): Record<string, unknown> {
   if (isRecord(explicitData)) return explicitData;
   if (collection === 'animations')
@@ -202,7 +203,7 @@ export function defaultDataForCollection(
   if (collection === 'verbs') return defaultVerbData(label);
   if (collection === 'interactions') return defaultInteractionData();
   if (collection === 'maps') return defaultMapData();
-  if (collection === 'scripts') return defaultScriptModuleData();
+  if (collection === 'scripts') return defaultScriptModuleData(entityId);
   return {};
 }
 
@@ -216,7 +217,7 @@ export function createDefaultAuthoringRecord(
   const record: AuthoringRecordBase = {
     id: entityId,
     label,
-    data: defaultDataForCollection(collection, label, options.data),
+    data: defaultDataForCollection(collection, label, options.data, entityId),
   };
   if (options.description?.trim()) record.description = options.description;
   if (['characters', 'rooms', 'interactables'].includes(collection)) {

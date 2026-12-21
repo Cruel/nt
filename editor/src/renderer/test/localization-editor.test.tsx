@@ -28,6 +28,8 @@ import { structuredMessageForPath } from '../../shared/authoring-structured-mess
 import { PSEUDO_PREVIEW_LOCALE } from '../../shared/pseudo-localization';
 import { testTranslation } from './fixtures/localization-workflow';
 
+import { luaFixture } from './fixtures/localization-lua-fixture';
+
 const tab = {
   id: 'tab:localization',
   title: 'Localization',
@@ -737,10 +739,7 @@ describe('LocalizationEditor', () => {
   it('resolves ambiguous external duplication without sharing Message identity', async () => {
     const user = userEvent.setup();
     const project = createAuthoringProject();
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Original", nil, { note = "Keep this" })\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Original", nil, { note = "Keep this" })\n';
     const tracked = synchronizeLocalizationMessageTracking(project).project;
     const messageId = Object.values(tracked.localization.sourceMessageTracking)[0]!.occurrences[0]!
       .messageId;
@@ -751,15 +750,12 @@ describe('LocalizationEditor', () => {
         review: 'reviewed',
       }),
     };
-    tracked.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: [
-        'local first = Text.tr("Original", nil, { note = "Keep this" })',
-        'local second = Text.tr("Original", nil, { note = "Keep this" })',
-        'return first .. second',
-        '',
-      ].join('\n'),
-    };
+    luaFixture(tracked).sourceText = [
+      'local first = Text.tr("Original", nil, { note = "Keep this" })',
+      'local second = Text.tr("Original", nil, { note = "Keep this" })',
+      'return first .. second',
+      '',
+    ].join('\n');
     admitNativeRendererCommandFixture(tracked);
 
     render(<LocalizationEditor tab={tab} />);

@@ -46,6 +46,9 @@ export function prepareDetachedFocusedFixture(
         ),
       );
     }
+    const bootstrap = normalized.scripts[normalized.bootstrapModule.$ref.id]?.data.source.path;
+    if (bootstrap === 'scripts/bootstrap.lua' && !Object.hasOwn(sources, bootstrap))
+      write(bootstrap, 'return {}\n');
     for (const [relative, bytes] of Object.entries(sources)) write(relative, bytes);
     const result = spawnSync(
       path.resolve(nativeFocusedWitness),

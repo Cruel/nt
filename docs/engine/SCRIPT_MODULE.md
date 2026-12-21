@@ -2,7 +2,9 @@
 
 ## Contract
 
-A Script Module is a runtime resource containing Lua source. Canonical authoring source is either inline Lua in transient/editor construction or a normalized Project source file under `scripts/`; persisted workspace-v1 Script Module records use the explicit `project-file` branch with a safe `scripts/*.lua` path and the source bytes live in that file. Lua source is not represented by an Asset record. Script Modules are not entities, property owners, entrypoints, continuation targets, or mutable session records.
+A Script Module is a runtime resource containing Lua source. Its authoring record uses a
+`project-file` source with a normalized Project-relative `scripts/*.lua` path. The Lua bytes
+live in that file and are edited through the Project Files view.
 
 Modules never autorun because they exist in a collection or package. Every Project names one Bootstrap Module by stable Script Module ID. A fresh Project VM imports that module synchronously before the Room/Scene/Dialogue entrypoint begins; other modules execute only when the Bootstrap Module, another explicit runtime reference, or a compiled hook mapping imports them. Bootstrap and module initialization cannot yield.
 
@@ -18,16 +20,19 @@ Lua VM and coroutine state are never serialized. Saving is rejected while suspen
 
 ## Authoring, compiled, and state disposition
 
-- **Authoring:** collection-specific Script Module record with a safe project-relative `scripts/*.lua` source path in tracked workspace-v1 persistence plus editor-facing label/notes. Inline Lua remains useful for transient authoring/test construction, but persistence externalizes it to the owned source file. File presence never changes explicit execution/autorun rules.
+- **Authoring:** collection-specific Script Module record with a safe project-relative `scripts/*.lua` source path in tracked workspace-v1 persistence plus editor-facing label/notes. The record references the file by path.
 - **Compiled/package:** validated `ScriptId`, source/resource reference, explicit call sites, and direct definition hook mappings as stable `{Script Module, named export}` references. Native package loading validates Lua syntax before use.
 - **Mutable:** engine-owned invocation/correlation state only; serializable logical waits may enter `SaveState`, never VM state.
 - **Tooling only:** categories, tags, colors, sort keys, source-editor selection, diagnostics display, and preview state.
 
-The TypeScript compiler treats Lua as opaque text after structural validation. Lightweight tooling metadata recognizes literal `import('module-id')` calls, `on_ready` declarations, and literal Bootstrap `hooks.register(...)` calls without pretending to parse arbitrary Lua. Statically knowable missing literal imports, literal import cycles, invalid hook kinds/selectors, missing hook modules, and duplicate literal mappings are authoring errors. Registry analysis can explain the winning exact/prefix/catchall mapping, fallbacks, conflicts, capability profile, and source for a target; dynamic registration or temporarily unavailable project-file source is reported as uncertainty rather than guessed. The Room editor exposes that canonical analysis beside each Hook Registry mapping in the Behavior category, including the registration source and static-uncertainty state; it does not reimplement resolver ordering in React. Preview/export certification and shipped package loading remain runtime-authoritative and use the native Lua loader for syntax and handler validation; no JavaScript Lua parser dependency is introduced.
+Native source analysis reads the Project files referenced by Script Modules. The Room editor can
+explain direct Hook Registry mappings from record data and reports uncertainty for Bootstrap
+registrations when only those records are available. The native Lua loader validates module syntax
+and handler exports when preparing execution.
 
 ## Implementation
 
-The editor's canonical Script Module source union is strict: inline Lua or `project-file`. The workspace codec externalizes inline source to an explicit `scripts/*.lua` file and rejects persisted `inline-lua` JSON; persisted modules retain their `project-file` path identity. There is no script Asset branch. The compiler lowers file-backed modules as `project-file` logical paths and emits the Project's stable `bootstrapModule` reference and Room `scriptHooks` mappings in the current compiled-project format.
+The editor's canonical Script Module source is strictly `project-file`, with an explicit `scripts/*.lua` path. Persisted `inline-lua` is rejected; inline Lua remains an internal compiled transport and is not a Script Module authoring option. There is no script Asset branch. The compiler lowers file-backed modules as `project-file` logical paths and emits the Project's stable `bootstrapModule` reference and Room `scriptHooks` mappings in the current compiled-project format.
 
 The native Project loader gives every Script Module a module-local environment with an `import(id, export?)`
 function. First import executes the target once in the current Project VM, requires the module to return an

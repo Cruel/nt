@@ -11,7 +11,7 @@ function addScript(project: ReturnType<typeof createAuthoringProject>, id: strin
     label: id,
     data: {
       kind: 'script-module',
-      source: { kind: 'inline-lua', source: 'return { handler = function() end }' },
+      source: { kind: 'project-file', path: `scripts/${id}.lua` },
     },
   };
 }
@@ -22,11 +22,9 @@ function addRoom(project: ReturnType<typeof createAuthoringProject>, id: string)
 }
 
 describe('HookRegistryResolutionInspector', () => {
-  it('shows the exact winner and ordered qualified-prefix and catchall fallbacks', () => {
+  it('shows the exact Room mapping and source uncertainty', () => {
     const project = createAuthoringProject();
     addScript(project, 'exact-hooks');
-    addScript(project, 'prefix-hooks');
-    addScript(project, 'catchall-hooks');
     const room = addRoom(project, 'chapter.foyer');
     room.scriptHooks.push({
       hook: 'before-enter',
@@ -35,17 +33,6 @@ describe('HookRegistryResolutionInspector', () => {
         export: 'handler',
       },
     });
-    project.scripts.bootstrap.data = {
-      kind: 'script-module',
-      source: {
-        kind: 'inline-lua',
-        source: [
-          `hooks.register('room', 'before-enter', 'chapter.*', 'prefix-hooks', 'handler')`,
-          `hooks.register('room', 'before-enter', '*', 'catchall-hooks', 'handler')`,
-          'return {}',
-        ].join('\n'),
-      },
-    };
 
     render(
       <HookRegistryResolutionInspector
@@ -57,20 +44,15 @@ describe('HookRegistryResolutionInspector', () => {
 
     expect(screen.getByText('exact-hooks.handler')).toBeInTheDocument();
     expect(screen.getByText('Room definition')).toBeInTheDocument();
-    expect(screen.getAllByText('gameplay-effect')).toHaveLength(3);
+    expect(screen.getByText('gameplay-effect')).toBeInTheDocument();
     expect(screen.getAllByText('chapter.foyer').length).toBeGreaterThanOrEqual(1);
-    const fallbacks = screen.getAllByTestId('hook-registry-fallback');
-    expect(fallbacks).toHaveLength(2);
-    expect(fallbacks[0]).toHaveTextContent('chapter.*');
-    expect(fallbacks[0]).toHaveTextContent('prefix-hooks.handler');
-    expect(fallbacks[1]).toHaveTextContent('*');
-    expect(fallbacks[1]).toHaveTextContent('catchall-hooks.handler');
+    expect(screen.getByText('Static result may be incomplete')).toBeInTheDocument();
   });
 
   it('surfaces ambiguous competing registrations', () => {
     const project = createAuthoringProject();
     addScript(project, 'direct-hooks');
-    addScript(project, 'bootstrap-hooks');
+    addScript(project, 'other-hooks');
     const room = addRoom(project, 'foyer');
     room.scriptHooks.push({
       hook: 'can-enter',
@@ -79,17 +61,14 @@ describe('HookRegistryResolutionInspector', () => {
         export: 'handler',
       },
     });
-    project.scripts.bootstrap.data = {
-      kind: 'script-module',
-      source: {
-        kind: 'inline-lua',
-        source: [
-          `hooks.register('room', 'can-enter', 'foyer', 'bootstrap-hooks', 'handler')`,
-          'return {}',
-        ].join('\n'),
-      },
-    };
 
+    room.scriptHooks.push({
+      hook: 'can-enter',
+      handler: {
+        module: { $ref: { collection: 'scripts', id: 'other-hooks' } },
+        export: 'handler',
+      },
+    });
     render(
       <HookRegistryResolutionInspector
         analysis={analyzeHookRegistry(project)}
@@ -101,7 +80,7 @@ describe('HookRegistryResolutionInspector', () => {
     expect(screen.getByText('Ambiguous static resolution')).toBeInTheDocument();
     expect(screen.getAllByTestId('hook-registry-conflict')).toHaveLength(2);
     expect(screen.getByText('direct-hooks.handler')).toBeInTheDocument();
-    expect(screen.getByText('bootstrap-hooks.handler')).toBeInTheDocument();
+    expect(screen.getByText('other-hooks.handler')).toBeInTheDocument();
     expect(screen.getAllByText('synchronous-expression')).toHaveLength(2);
   });
 
@@ -109,17 +88,6 @@ describe('HookRegistryResolutionInspector', () => {
     const project = createAuthoringProject();
     addScript(project, 'room-hooks');
     addRoom(project, 'foyer');
-    project.scripts.bootstrap.data = {
-      kind: 'script-module',
-      source: {
-        kind: 'inline-lua',
-        source: [
-          `local selector = '*'`,
-          `hooks.register('room', 'after-enter', selector, 'room-hooks', 'handler')`,
-          'return {}',
-        ].join('\n'),
-      },
-    };
 
     render(
       <HookRegistryResolutionInspector

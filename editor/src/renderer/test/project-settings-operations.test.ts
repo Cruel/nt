@@ -12,7 +12,7 @@ function projectWithSettingsTargets() {
   project.scripts['boot-alt'] = {
     id: 'boot-alt',
     label: 'Alternate Bootstrap',
-    data: { kind: 'script-module', source: { kind: 'inline-lua', source: 'return {}' } },
+    data: { kind: 'script-module', source: { kind: 'project-file', path: 'scripts/bootstrap.lua' } },
   };
   project.layouts.main = {
     id: 'main',

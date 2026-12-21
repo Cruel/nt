@@ -291,7 +291,7 @@ void collect_inline_lua(const Json& value, const std::string& pointer,
     };
     // These are the authored execution surfaces registered by the TS source
     // registry. Do not analyze incidental strings or non-Lua inline content.
-    if ((is("kind", "inline-lua") || is("kind", "lua-expression") || is("kind", "lua-predicate") ||
+    if ((is("kind", "lua-expression") || is("kind", "lua-predicate") ||
          is("kind", "run-lua-effect") || is("kind", "run-lua") || is("type", "run-lua")) &&
         value.contains("source") && value.at("source").is_string())
         sources.emplace(pointer + "/source", value.at("source").as<std::string>());

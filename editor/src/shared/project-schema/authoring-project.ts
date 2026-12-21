@@ -225,7 +225,7 @@ export function createAuthoringProject(
         description: 'Project bootstrap module.',
         data: {
           kind: 'script-module',
-          source: { kind: 'inline-lua', source: 'return {}\n' },
+          source: { kind: 'project-file', path: 'scripts/bootstrap.lua' },
         },
       },
     },

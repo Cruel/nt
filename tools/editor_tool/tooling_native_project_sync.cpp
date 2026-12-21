@@ -298,10 +298,6 @@ void register_source_fields(const std::string& family, const std::string& id, co
             register_text(field(connection, "label"), path + "/label", paths);
             register_condition(field(connection, "visibility"), path + "/visibility", paths);
         });
-    } else if (family == "scripts") {
-        const auto& source = field(data, "source");
-        if (field(source, "kind") == "inline-lua" && field(source, "source").is_string())
-            paths.insert(prefix + "/source/source");
     } else if (family == "layouts") {
         const auto& lua = field(data, "lua");
         if (field(lua, "sourceMode") == "inline" && field(lua, "sourceText").is_string())

@@ -10,12 +10,11 @@ import { resolveLocalizationSourceIdentity } from '../../shared/localization-sou
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 
+import { luaFixture } from './fixtures/localization-lua-fixture';
+
 function projectWithManagedMessages() {
   const project = createAuthoringProject({ id: 'localization-sync', name: 'Localization Sync' });
-  project.scripts.bootstrap!.data.source = {
-    kind: 'inline-lua',
-    source: 'local greeting = Text.tr("Hello")\nreturn greeting\n',
-  };
+  luaFixture(project).sourceText = 'local greeting = Text.tr("Hello")\nreturn greeting\n';
   const layout = defaultLayoutData('HUD', 'document');
   layout.rml.sourceText = '<rml><body><p><nt-tr>Welcome</nt-tr></p></body></rml>';
   project.layouts.hud = { id: 'hud', label: 'HUD', data: layout };
@@ -31,7 +30,7 @@ function trackedIds(project: ReturnType<typeof projectWithManagedMessages>): str
 describe('localization source tracking sync', () => {
   it('materializes deterministic Lua and RML identities without changing player-facing source', () => {
     const project = projectWithManagedMessages();
-    const luaBefore = project.scripts.bootstrap!.data.source;
+    const luaBefore = luaFixture(project);
     const rmlBefore = project.layouts.hud!.data.rml.sourceText;
 
     const synced = synchronizeLocalizationMessageTracking(project);
@@ -39,11 +38,11 @@ describe('localization source tracking sync', () => {
     expect(synced.changed).toBe(true);
     expect(synced.materializedMessageIds).toHaveLength(2);
     expect(synced.unresolved).toEqual([]);
-    expect(synced.project.scripts.bootstrap!.data.source).toEqual(luaBefore);
+    expect(luaFixture(synced.project)).toEqual(luaBefore);
     expect(synced.project.layouts.hud!.data.rml.sourceText).toEqual(rmlBefore);
     expect(Object.values(synced.project.localization.sourceMessageTracking)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ family: 'lua', ownerKey: 'record:scripts:bootstrap' }),
+        expect.objectContaining({ family: 'lua', ownerKey: 'record:layouts:bootstrap' }),
         expect.objectContaining({ family: 'rml', ownerKey: 'record:layouts:hud' }),
       ]),
     );
@@ -57,11 +56,8 @@ describe('localization source tracking sync', () => {
     const first = synchronizeLocalizationMessageTracking(projectWithManagedMessages()).project;
     const before = trackedIds(first);
 
-    first.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source:
-        '-- moved below helper\nlocal helper = 1\nlocal greeting = Text.tr("Hello again")\nreturn greeting\n',
-    };
+    luaFixture(first).sourceText =
+      '-- moved below helper\nlocal helper = 1\nlocal greeting = Text.tr("Hello again")\nreturn greeting\n';
     first.layouts.hud!.data.rml.sourceText =
       '<rml><body><section><p><nt-tr>Welcome back</nt-tr></p></section></body></rml>';
 
@@ -73,18 +69,15 @@ describe('localization source tracking sync', () => {
 
   it('preserves identity for an unambiguous move between Lua source owners', () => {
     const project = createAuthoringProject({ id: 'moved-sync', name: 'Moved Sync' });
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Travel")\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Travel")\n';
     const first = synchronizeLocalizationMessageTracking(project).project;
     const [messageId] = trackedIds(first);
     expect(messageId).toBeDefined();
 
-    first.scripts.moved = structuredClone(first.scripts.bootstrap!);
-    first.scripts.moved.id = 'moved';
-    first.scripts.moved.label = 'Moved';
-    first.scripts.bootstrap!.data.source = { kind: 'inline-lua', source: 'return nil\n' };
+    first.layouts.moved = structuredClone(first.layouts.bootstrap!);
+    first.layouts.moved.id = 'moved';
+    first.layouts.moved.label = 'Moved';
+    luaFixture(first).sourceText = 'return nil\n';
 
     const second = synchronizeLocalizationMessageTracking(first);
     expect(second.unresolved).toEqual([]);
@@ -94,7 +87,7 @@ describe('localization source tracking sync', () => {
       Object.values(second.project.localization.sourceMessageTracking).find((entry) =>
         entry.occurrences.some((occurrence) => occurrence.messageId === messageId),
       )?.ownerKey,
-    ).toBe('record:scripts:moved');
+    ).toBe('record:layouts:moved');
   });
 
   it('requires reconciliation instead of weakly relinking valuable work to unrelated source', () => {
@@ -103,10 +96,7 @@ describe('localization source tracking sync', () => {
       name: 'Valuable Weak Match',
     });
     project.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Farewell")\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Farewell")\n';
     const tracked = synchronizeLocalizationMessageTracking(project).project;
     const [messageId] = trackedIds(tracked);
     expect(messageId).toBeDefined();
@@ -115,16 +105,13 @@ describe('localization source tracking sync', () => {
       [messageId!]: createLocalizationTranslation(original, 'Au revoir'),
     };
 
-    tracked.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source:
-        'local count = 2\nreturn Text.plural(count, { one = "{value} item", other = "{value} items" })\n',
-    };
+    luaFixture(tracked).sourceText =
+      'local count = 2\nreturn Text.plural(count, { one = "{value} item", other = "{value} items" })\n';
 
     const synced = synchronizeLocalizationMessageTracking(tracked);
     expect(synced.preservedMessageIds).not.toContain(messageId);
     expect(synced.unresolved).toEqual([
-      expect.objectContaining({ family: 'lua', ownerKey: 'record:scripts:bootstrap', ordinal: 0 }),
+      expect.objectContaining({ family: 'lua', ownerKey: 'record:layouts:bootstrap', ordinal: 0 }),
     ]);
 
     const plan = planLocalizationReconciliation(tracked);
@@ -137,23 +124,17 @@ describe('localization source tracking sync', () => {
 
   it('does not passively share one tracked identity across a direct-file duplicate', () => {
     const project = createAuthoringProject({ id: 'duplicated-sync', name: 'Duplicated Sync' });
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Original")\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Original")\n';
     const first = synchronizeLocalizationMessageTracking(project).project;
     const [messageId] = trackedIds(first);
     expect(messageId).toBeDefined();
 
-    first.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: [
-        'local first = Text.tr("Original")',
-        'local second = Text.tr("Original")',
-        'return first .. second',
-        '',
-      ].join('\n'),
-    };
+    luaFixture(first).sourceText = [
+      'local first = Text.tr("Original")',
+      'local second = Text.tr("Original")',
+      'return first .. second',
+      '',
+    ].join('\n');
     const changedSource = collectManagedLuaLocalizationSources(first)[0]!;
     const resolutions = changedSource.source.occurrences.map((occurrence) =>
       resolveLocalizationSourceIdentity(first.localization, changedSource.source, occurrence),
@@ -166,10 +147,7 @@ describe('localization source tracking sync', () => {
 
   it('does not passively share identity when a managed occurrence is copied to another source path', () => {
     const project = createAuthoringProject({ id: 'cross-source-copy', name: 'Cross Source Copy' });
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Original")\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Original")\n';
     const first = synchronizeLocalizationMessageTracking(project).project;
     const source = collectManagedLuaLocalizationSources(first)[0]!.source;
     const occurrence = source.occurrences[0]!;
@@ -187,29 +165,23 @@ describe('localization source tracking sync', () => {
 
   it('does not guess when multiple old and new occurrences have the same free-form structure', () => {
     const project = createAuthoringProject({ id: 'ambiguous-sync', name: 'Ambiguous Sync' });
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: [
-        'local first = Text.tr("First")',
-        'local second = Text.tr("Second")',
-        'return first .. second',
-        '',
-      ].join('\n'),
-    };
+    luaFixture(project).sourceText = [
+      'local first = Text.tr("First")',
+      'local second = Text.tr("Second")',
+      'return first .. second',
+      '',
+    ].join('\n');
     expect(collectManagedLuaLocalizationSources(project)[0]?.occurrences).toHaveLength(2);
     const first = synchronizeLocalizationMessageTracking(project).project;
     const oldIds = trackedIds(first);
     expect(oldIds).toHaveLength(2);
 
-    first.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: [
-        'local alpha = Text.tr("Alpha")',
-        'local beta = Text.tr("Beta")',
-        'return beta .. alpha',
-        '',
-      ].join('\n'),
-    };
+    luaFixture(first).sourceText = [
+      'local alpha = Text.tr("Alpha")',
+      'local beta = Text.tr("Beta")',
+      'return beta .. alpha',
+      '',
+    ].join('\n');
     const changedSource = collectManagedLuaLocalizationSources(first)[0]!;
     const passiveResolutions = changedSource.source.occurrences.map((occurrence) =>
       resolveLocalizationSourceIdentity(first.localization, changedSource.source, occurrence),

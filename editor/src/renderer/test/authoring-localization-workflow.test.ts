@@ -20,6 +20,8 @@ import {
   defaultDialogueSegment,
 } from '../../shared/project-schema/authoring-dialogues';
 
+import { luaFixture } from './fixtures/localization-lua-fixture';
+
 describe('localization workflow state', () => {
   it('derives linguistic freshness separately from guidance attention', () => {
     const project = createAuthoringProject();
@@ -387,10 +389,7 @@ describe('localization workflow state', () => {
 
   it('exposes managed Lua and local RML placeholder contracts in joined localization views', () => {
     const project = createAuthoringProject();
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Hello {name}", { name = player_name })\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Hello {name}", { name = player_name })\n';
     const layout = defaultLayoutData('HUD', 'document');
     layout.rml.sourceText =
       '<rml><body><nt-tr arg-count="{{ count }}">Found {count} items.</nt-tr></body></rml>';

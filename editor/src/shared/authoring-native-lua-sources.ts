@@ -80,11 +80,7 @@ function sourceDescriptorFromScript(
     semanticOwner: owner,
     sourcePath,
     sourceKind: 'lua',
-    sourceUrl:
-      parsed.source.kind === 'inline-lua'
-        ? 'authoring:inline-lua'
-        : `project:/${parsed.source.path}`,
-    inlineText: parsed.source.kind === 'inline-lua' ? parsed.source.source : undefined,
+    sourceUrl: `project:/${parsed.source.path}`,
     focusedAdmission: registered.focusedAdmission,
     focusedFacet: registered.focusedFacet,
     supportsExplicitFallback: registered.supportsExplicitFallback,
@@ -111,13 +107,9 @@ export function collectAuthoringLuaSources(
       executionSurface: 'script-record',
       contributionKey,
       semanticOwner: recordKey('scripts', id),
-      sourcePath: parsed.source.kind === 'inline-lua' ? `${base}/source` : `${base}/path`,
+      sourcePath: `${base}/path`,
       sourceKind: 'lua',
-      sourceUrl:
-        parsed.source.kind === 'inline-lua'
-          ? 'authoring:inline-lua'
-          : `project:/${parsed.source.path}`,
-      inlineText: parsed.source.kind === 'inline-lua' ? parsed.source.source : undefined,
+      sourceUrl: `project:/${parsed.source.path}`,
       focusedAdmission: false,
       supportsExplicitFallback: true,
       explicitDependenciesPath: `/scripts/${escapeJsonPointerSegment(id)}/data/additionalDependencies`,

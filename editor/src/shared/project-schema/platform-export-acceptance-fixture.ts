@@ -127,14 +127,6 @@ export function createPlatformExportAcceptanceFixture() {
     data: gallery,
   };
   project.entrypoint = { kind: 'room', id: 'foyer' };
-  project.scripts.bootstrap!.data = {
-    kind: 'script-module',
-    source: {
-      kind: 'inline-lua',
-      source:
-        'fixture_started = true\nreturn { fixture_after_enter = function() fixture_visited = true end }\n',
-    },
-  };
   project.editor.recordMetadata.assets = Object.fromEntries(
     assets.map(([id]) => [id, { tags: ['export-fixture'] }]),
   );

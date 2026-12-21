@@ -23,6 +23,8 @@ import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultVariableData } from '../../shared/project-schema/authoring-variables';
 
+import { luaFixture } from './fixtures/localization-lua-fixture';
+
 describe('localization Message operations', () => {
   it('renames every recognized named Message reference without touching ordinary strings', () => {
     const project = createAuthoringProject({ id: 'message-rename', name: 'Message Rename' });
@@ -40,10 +42,7 @@ describe('localization Message operations', () => {
     const room = defaultRoomData('Room');
     room.description = { markup: 'active-text', source: { kind: 'localized', key: 'ui.old' } };
     project.rooms.room = { id: 'room', label: 'Room', data: room };
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.msg("ui.old", { count = 1 })\n',
-    };
+    luaFixture(project).sourceText = 'return Text.msg("ui.old", { count = 1 })\n';
     const renameLayout = defaultLayoutData('Rename', 'document');
     renameLayout.rml.sourceText = '<rml><body><nt-tr key="ui.old"></nt-tr></body></rml>';
     project.layouts.rename = { id: 'rename', label: 'Rename', data: renameLayout };
@@ -67,8 +66,8 @@ describe('localization Message operations', () => {
       kind: 'localized',
       key: 'ui.new',
     });
-    expect(patched.scripts.bootstrap!.data.source).toMatchObject({
-      source: 'return Text.msg("ui.new", { count = 1 })\n',
+    expect(luaFixture(patched)).toMatchObject({
+      sourceText: 'return Text.msg("ui.new", { count = 1 })\n',
     });
     expect(patched.layouts.rename!.data.rml.sourceText).toContain('key="ui.new"');
     expect(patched.localization.messages['11111111-1111-4111-8111-111111111111']).toMatchObject({
@@ -101,10 +100,7 @@ describe('localization Message operations', () => {
     const room = defaultRoomData('Room');
     room.description = inlineTextContent('Hello');
     project.rooms.room = { id: 'room', label: 'Room', data: room };
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Hello", { who = player })\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Hello", { who = player })\n';
     const layout = defaultLayoutData('HUD', 'document');
     layout.rml.sourceText = '<rml><body><nt-tr class="copy">Hello</nt-tr></body></rml>';
     project.layouts.hud = { id: 'hud', label: 'HUD', data: layout };
@@ -114,8 +110,10 @@ describe('localization Message operations', () => {
       (message) => message.source === 'Hello',
     );
     const structured = views.find((message) => message.usedIn?.includes('/rooms/room/'))!;
-    const lua = views.find((message) => message.usedIn?.includes('/scripts/'))!;
-    const rml = views.find((message) => message.usedIn?.includes('/layouts/'))!;
+    const lua = views.find((message) => message.usedIn?.includes('/lua/sourceText'))!;
+    const rml = views.find((message) =>
+      message.usedIn?.includes('/layouts/hud/data/rml/sourceText'),
+    )!;
     tracked.localization.translations.fr = {
       [lua.id]: {
         text: 'Bonjour',
@@ -150,8 +148,8 @@ describe('localization Message operations', () => {
       kind: 'localized',
       key: 'ui.shared.hello',
     });
-    expect(promoted.scripts.bootstrap!.data.source).toMatchObject({
-      source: 'return Text.msg("ui.shared.hello", { who = player })\n',
+    expect(luaFixture(promoted)).toMatchObject({
+      sourceText: 'return Text.msg("ui.shared.hello", { who = player })\n',
     });
     expect(promoted.layouts.hud!.data.rml.sourceText).toBe(
       '<rml><body><nt-tr class="copy" key="ui.shared.hello"></nt-tr></body></rml>',
@@ -161,11 +159,8 @@ describe('localization Message operations', () => {
 
   it('preserves canonical translator guidance and target provenance during promotion', () => {
     const project = createAuthoringProject({ id: 'guidance', name: 'Guidance' });
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source:
-        'return Text.tr("Continue", nil, { context = "Menu action", note = "Keep concise" })\n',
-    };
+    luaFixture(project).sourceText =
+      'return Text.tr("Continue", nil, { context = "Menu action", note = "Keep concise" })\n';
     project.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
     const tracked = synchronizeLocalizationMessageTracking(project).project;
     const message = localizationMessageWorkflowViews(tracked).find(
@@ -278,10 +273,8 @@ describe('localization Message operations', () => {
       key: 'ui.shared.continue',
       source: 'Continue',
     };
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: `local pad = "${'x'.repeat(140)}"\nreturn Text.msg("ui.shared.continue")\n`,
-    };
+    luaFixture(project).sourceText =
+      `local pad = "${'x'.repeat(140)}"\nreturn Text.msg("ui.shared.continue")\n`;
     const layout = defaultLayoutData('HUD', 'document');
     layout.rml.sourceText = `<rml><body><div>${'x'.repeat(180)}</div><nt-tr key="ui.shared.continue"></nt-tr></body></rml>`;
     project.layouts.hud = { id: 'hud', label: 'HUD', data: layout };
@@ -291,9 +284,8 @@ describe('localization Message operations', () => {
     const rmlBefore = before.find((usage) => usage.id.startsWith('rml:'))!;
 
     const shifted = structuredClone(project);
-    const luaSource = shifted.scripts.bootstrap!.data.source;
-    if (luaSource.kind !== 'inline-lua') throw new Error('Expected inline Lua fixture.');
-    luaSource.source = `-- unrelated prefix\n${luaSource.source}`;
+    const luaSource = luaFixture(shifted);
+    luaSource.sourceText = `-- unrelated prefix\n${luaSource.sourceText}`;
     shifted.layouts.hud!.data.rml.sourceText = `<!-- unrelated prefix -->${shifted.layouts.hud!.data.rml.sourceText}`;
 
     const after = namedMessageUsages(shifted, namedId);
@@ -312,10 +304,7 @@ describe('localization Message operations', () => {
       context: 'Menu action',
       translatorNote: 'Keep concise',
     };
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.msg("ui.shared.continue", { count = 1 })\n',
-    };
+    luaFixture(project).sourceText = 'return Text.msg("ui.shared.continue", { count = 1 })\n';
     const layout = defaultLayoutData('HUD', 'document');
     layout.rml.sourceText =
       '<rml><body><nt-tr class="copy" key="ui.shared.continue"></nt-tr></body></rml>';
@@ -334,8 +323,8 @@ describe('localization Message operations', () => {
     const afterLua = authoringProjectSchema.parse(
       applyJsonPatch(toJsonValue(project), luaResult.patches as never).document,
     );
-    expect(afterLua.scripts.bootstrap!.data.source).toMatchObject({
-      source:
+    expect(luaFixture(afterLua)).toMatchObject({
+      sourceText:
         'return Text.tr("Continue", { count = 1 }, { context = "Menu action", note = "Keep concise" })\n',
     });
     expect(localizationMessageWorkflowView(afterLua, luaLocalId)?.source).toBe('Continue');

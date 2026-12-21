@@ -82,6 +82,103 @@ afterEach(async ({ task }) => {
   if (traceWindowsCI) process.stderr.write(`[native-reconciliation] END ${task.name}\n`);
 });
 
+describe.skipIf(!addon || !cli)('file-backed Script Module authoring', () => {
+  it('creates modules from the editor and CLI, saves and reopens Lua, and pins unsaved preview edits', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'noveltea-script-module-'));
+    const root = path.join(parent, 'project');
+    const bridge = new NativeAuthoringSessionBridge(
+      { requireActiveProjectRoot: () => root, isCurrent: () => true },
+      { addonPath: path.resolve(addon!), workerScript, pollIntervalMs: 0 },
+    );
+    cleanups.push(async () => {
+      await bridge.closeAndWait();
+      await rm(parent, { recursive: true, force: true });
+    });
+    const command = (args: string[], status = 0) => {
+      const result = spawnSync(path.resolve(cli!), ['--no-daemon', '--json', ...args], {
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(result.status, result.stdout + result.stderr).toBe(status);
+      return JSON.parse(result.stdout);
+    };
+    command(['project', 'create', root, '--name', 'Script Module Lifecycle']);
+    const inProject = (...args: string[]) => ['--project', root, ...args];
+    const cliModule = 'cli-module';
+    command(inProject('entity', 'create', 'scripts', cliModule));
+    const cliSource = path.join(root, 'scripts/cli-module.lua');
+    expect(await readFile(cliSource, 'utf8')).toBe('return {}\n');
+    await writeFile(cliSource, 'return { origin = "CLI" }\n');
+    command(inProject('entity', 'create', 'rooms', 'start'));
+
+    const working = new NativeAuthoringWorkingProject(bridge);
+    await working.open('script-module-lifecycle');
+    const editorModule = 'editor-module';
+    const relative = 'scripts/editor-module.lua';
+    const scriptOwner = `scripts/${editorModule}`;
+    const record = createDefaultAuthoringRecord('scripts', editorModule, {
+      label: 'Editor Module',
+    });
+    const bootstrap = { $ref: { collection: 'scripts', id: editorModule } };
+    await working.inspectRecord('rooms/start');
+    const edit = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+      {
+        op: 'replace',
+        path: '/rooms/start/data/description/source/text',
+        value: 'Script Module test room.',
+      },
+      { op: 'add', path: `/${scriptOwner}`, value: toJsonValue(record) },
+      { op: 'replace', path: '/bootstrapModule', value: bootstrap },
+      { op: 'replace', path: '/entrypoint', value: { kind: 'room', id: 'start' } },
+    ]);
+    expect(edit.accepted, edit.error).toBe(true);
+    const savedLua = 'return { origin = "Editor" }\n';
+    const saved = await working.saveOwners(['project', 'rooms/start', scriptOwner], {
+      assetTransition: {
+        kind: 'source-files',
+        files: [{ path: relative, expectedRevision: 'absent', contents: savedLua }],
+      },
+    });
+    expect(saved.accepted, saved.error).toBe(true);
+
+    await bridge.closeAndWait();
+    const reopened = new NativeAuthoringWorkingProject(bridge);
+    await reopened.open('script-module-reopened');
+    const inspected = await reopened.inspectRecord(scriptOwner);
+    expect(inspected.accepted, inspected.error).toBe(true);
+    expect(inspected.snapshot.recordSnapshots?.[scriptOwner]?.normalized).toMatchObject({
+      data: { source: { kind: 'project-file', path: relative } },
+    });
+    expect(await readFile(path.join(root, relative), 'utf8')).toBe(savedLua);
+    expect(command(inProject('validate'))).toMatchObject({ success: true, diagnostics: [] });
+
+    const unsaved = 'return { origin = "Preview" }\n';
+    const staged = await reopened.stageTextSource(relative, unsaved);
+    expect(staged.accepted, staged.error).toBe(true);
+    const preview = await reopened.prepareFocusedWorking(staged.snapshot.workingRevision, {
+      subject: 'room',
+      recordId: 'start',
+      locale: 'en',
+      displayPreference: { mode: 'project' },
+      previewInputs: {},
+    });
+    expect(preview.accepted, preview.error).toBe(true);
+    expect(preview.textOverlays[relative]).toBe(unsaved);
+    expect(await readFile(path.join(root, relative), 'utf8')).toBe(savedLua);
+
+    await writeFile(
+      path.join(root, 'records/scripts/cli-module.yaml'),
+      "id: cli-module\nlabel: CLI Module\ndata:\n  source: { kind: inline-lua, source: 'return {}' }\n",
+    );
+    const invalid = command(inProject('validate'), 4);
+    expect(invalid.diagnostics).toContainEqual(
+      expect.objectContaining({
+        path: expect.stringMatching(/^\/scripts\/cli-module\/data\/source/),
+      }),
+    );
+  }, 120_000);
+});
+
 describe.skipIf(!addon || !cli)('Fixture G native Editor/CLI sparse YAML round trip', () => {
   it('preserves canonical source through scoped editor Save and a CLI reference rename', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-fixture-g-roundtrip-'));

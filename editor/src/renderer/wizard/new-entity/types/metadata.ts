@@ -73,6 +73,6 @@ export const metadataWizardDefinitions: NewEntityWizardTypeDefinition[] = [
     currentScope:
       'Creates a typed Lua module; workspace persistence owns its source under scripts/.',
     ...visual('scripts'),
-    buildPayload: () => ({ data: defaultScriptModuleData() }),
+    buildPayload: ({ draft }) => ({ data: defaultScriptModuleData(draft.basics.entityId) }),
   },
 ];

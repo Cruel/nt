@@ -187,8 +187,8 @@ describe('authoring schema strictness', () => {
       {
         name: 'scripts',
         accepted: scriptModuleDataSchema.safeParse({
-          ...defaultScriptModuleData(),
-          source: { kind: 'inline-lua', source: '', unexpected: true },
+          ...defaultScriptModuleData('module'),
+          source: { kind: 'project-file', path: 'scripts/module.lua', unexpected: true },
         }).success,
       },
       {

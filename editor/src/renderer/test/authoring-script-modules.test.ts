@@ -2,62 +2,38 @@ import { describe, expect, it } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import {
   defaultScriptModuleData,
-  scriptModuleLifecycleMetadata,
+  scriptModuleSourceSchema,
   validateScriptModuleData,
 } from '../../shared/project-schema/authoring-script-modules';
 
 describe('authoring script modules', () => {
-  it('reports literal imports and On Game Ready participation for inline tooling', () => {
-    const data = defaultScriptModuleData();
-    data.source = {
-      kind: 'inline-lua',
-      source: `local shared = import('shared')\nreturn { on_ready = function() end }`,
-    };
-    expect(scriptModuleLifecycleMetadata(data)).toEqual({
-      onGameReady: 'declared',
-      literalImports: ['shared'],
+  it('creates file-backed modules with an ID-specific path', () => {
+    expect(defaultScriptModuleData('shared')).toEqual({
+      kind: 'script-module',
+      source: { kind: 'project-file', path: 'scripts/shared.lua' },
+    });
+    expect(createAuthoringProject().scripts.bootstrap?.data.source).toEqual({
+      kind: 'project-file',
+      path: 'scripts/bootstrap.lua',
     });
   });
 
-  it('validates statically knowable missing imports and literal import cycles', () => {
-    const project = createAuthoringProject();
-    project.scripts.a = {
-      id: 'a',
-      label: 'A',
-      data: {
-        kind: 'script-module',
-        source: { kind: 'inline-lua', source: `import('b')\nreturn {}` },
-      },
-    };
-    project.scripts.b = {
-      id: 'b',
-      label: 'B',
-      data: {
-        kind: 'script-module',
-        source: { kind: 'inline-lua', source: `import('a')\nreturn {}` },
-      },
-    };
-    project.scripts.missing = {
-      id: 'missing',
-      label: 'Missing',
-      data: {
-        kind: 'script-module',
-        source: { kind: 'inline-lua', source: `import('does-not-exist')\nreturn {}` },
-      },
-    };
+  it.each(['scripts/../module.lua', 'scripts/nested/../module.lua', 'scripts/./module.lua'])(
+    'rejects non-normalized source path %s',
+    (path) =>
+      expect(scriptModuleSourceSchema.safeParse({ kind: 'project-file', path }).success).toBe(
+        false,
+      ),
+  );
 
-    expect(validateScriptModuleData(project, 'a', project.scripts.a)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ message: 'Script Module literal imports contain a cycle.' }),
-      ]),
-    );
-    expect(validateScriptModuleData(project, 'missing', project.scripts.missing)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          message: "Script Module imports missing Script Module 'does-not-exist'.",
-        }),
-      ]),
-    );
+  it('rejects persisted inline Lua', () => {
+    expect(
+      validateScriptModuleData(createAuthoringProject(), 'legacy', {
+        id: 'legacy',
+        label: 'Legacy',
+        data: { kind: 'script-module', source: { kind: 'inline-lua', source: 'return {}' } },
+      }),
+    ).not.toEqual([]);
   });
 
   it('accepts contained project-file modules and rejects obsolete asset-backed shapes', () => {

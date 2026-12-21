@@ -23,6 +23,16 @@ import {
 } from '../../shared/project-schema/schema-reference';
 
 describe('compact schema reference', () => {
+  it('documents only project-file sources for Script Module records', () => {
+    const raw = createNovelTeaRawSchemaFiles()['records/scripts.schema.json'];
+    const reference = createNovelTeaCompactReferenceFiles()['records/scripts.md'];
+    for (const output of [raw, reference]) {
+      expect(output).toContain('project-file');
+      expect(output).toContain('scripts');
+      expect(output).not.toContain('inline-lua');
+    }
+  });
+
   it('keeps repair recognition aligned with the workspace and reference collections', () => {
     const nativeInventory = nativeAgentSource.match(/repair_record_collections\[\] = \{([^}]+)\}/);
     expect(nativeInventory).not.toBeNull();

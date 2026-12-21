@@ -1,8 +1,5 @@
 import { parseRoomData } from './project-schema/authoring-rooms';
-import {
-  parseScriptModuleData,
-  scriptModuleLifecycleMetadata,
-} from './project-schema/authoring-script-modules';
+import { parseScriptModuleData } from './project-schema/authoring-script-modules';
 import type { AuthoringProject } from './project-schema/authoring-project';
 
 export const roomHookKindValues = [
@@ -68,13 +65,11 @@ export interface HookRegistryAnalysis {
 }
 
 export interface HookRegistryAnalysisOptions {
-  /** Limit direct Room registrations to these owners while still considering bootstrap conflicts. */
+  /** Limit direct Room registrations to these owners. */
   readonly roomIds?: readonly string[];
-  /** Analyze only bootstrap registrations/diagnostics. */
+  /** Skip direct Room registrations. */
   readonly bootstrapOnly?: boolean;
 }
-
-const hookKinds = new Set<string>(roomHookKindValues);
 
 function capabilityProfile(hook: RoomHookKind): HookCapabilityProfile {
   if (hook === 'can-enter' || hook === 'can-leave') return 'synchronous-expression';
@@ -129,123 +124,6 @@ function compareSpecificity(
   return left.sourcePath.localeCompare(right.sourcePath);
 }
 
-const literalRegistrationPattern =
-  /\bhooks\s*\.\s*register\s*\(\s*(['"])([^'"\r\n]*)\1\s*,\s*(['"])([^'"\r\n]*)\3\s*,\s*(['"])([^'"\r\n]*)\5\s*,\s*(['"])([^'"\r\n]*)\7\s*,\s*(['"])([^'"\r\n]*)\9\s*\)/g;
-const registrationCallPattern = /\bhooks\s*\.\s*register\s*\(/g;
-const importCallPattern = /(?:^|[^\w.])import\s*\(/g;
-
-function literalBootstrapRegistrations(
-  project: AuthoringProject,
-  diagnostics: HookRegistryAnalysisDiagnostic[],
-): { registrations: HookRegistryRegistration[]; dynamicUncertainty: boolean } {
-  const registrations: HookRegistryRegistration[] = [];
-  const visited = new Set<string>();
-  const visiting = new Set<string>();
-  let dynamicUncertainty = false;
-
-  const visit = (moduleId: string) => {
-    if (visited.has(moduleId) || visiting.has(moduleId)) return;
-    visiting.add(moduleId);
-    const record = project.scripts[moduleId];
-    const data = parseScriptModuleData(record?.data);
-    if (!data) {
-      visiting.delete(moduleId);
-      visited.add(moduleId);
-      return;
-    }
-    if (data.source.kind !== 'inline-lua') {
-      dynamicUncertainty = true;
-      visiting.delete(moduleId);
-      visited.add(moduleId);
-      return;
-    }
-
-    const source = data.source.source;
-    const matches = [...source.matchAll(literalRegistrationPattern)];
-    const registrationCalls = [...source.matchAll(registrationCallPattern)].length;
-    if (matches.length !== registrationCalls) dynamicUncertainty = true;
-
-    matches.forEach((match, index) => {
-      const semanticKind = match[2]!;
-      const hook = match[4]!;
-      const selectorText = match[6]!;
-      const handlerModule = match[8]!;
-      const exportName = match[10]!;
-      const sourcePath = `/scripts/${moduleId}/data/source/source#hook-register-${index}`;
-      if (semanticKind !== 'room') {
-        diagnostics.push({
-          severity: 'error',
-          path: sourcePath,
-          message: `Hook semantic kind '${semanticKind}' is unsupported; Room hooks require semantic kind 'room'.`,
-          category: 'Scripts',
-          code: 'script.invalid_hook_semantic_kind',
-        });
-        return;
-      }
-      if (!hookKinds.has(hook)) {
-        diagnostics.push({
-          severity: 'error',
-          path: sourcePath,
-          message: `Room hook kind '${hook}' is unsupported.`,
-          category: 'Scripts',
-          code: 'script.invalid_hook_kind',
-        });
-        return;
-      }
-      const selector = parseTypedRoomHookSelector(selectorText);
-      if (!selector) {
-        diagnostics.push({
-          severity: 'error',
-          path: sourcePath,
-          message: `Room Hook Selector '${selectorText}' must be exact, a trailing qualified-prefix wildcard such as 'chapter.*', or '*'.`,
-          category: 'Scripts',
-          code: 'script.invalid_hook_selector',
-        });
-        return;
-      }
-      if (!handlerModule || !exportName) {
-        diagnostics.push({
-          severity: 'error',
-          path: sourcePath,
-          message: 'Hook handler module and export names must be non-empty.',
-          category: 'Scripts',
-          code: 'script.invalid_hook_handler',
-        });
-        return;
-      }
-      if (!project.scripts[handlerModule]) {
-        diagnostics.push({
-          severity: 'error',
-          path: sourcePath,
-          message: `Hook handler references missing Script Module '${handlerModule}'.`,
-          category: 'Scripts',
-          code: 'script.missing_hook_module',
-        });
-      }
-      registrations.push({
-        semanticKind: 'room',
-        hook: hook as RoomHookKind,
-        selector,
-        moduleId: handlerModule,
-        exportName,
-        source: 'bootstrap',
-        sourcePath,
-        capabilityProfile: capabilityProfile(hook as RoomHookKind),
-      });
-    });
-
-    const metadata = scriptModuleLifecycleMetadata(data);
-    const importCalls = [...source.matchAll(importCallPattern)].length;
-    if (metadata.literalImports.length !== importCalls) dynamicUncertainty = true;
-    for (const dependency of metadata.literalImports) visit(dependency);
-    visiting.delete(moduleId);
-    visited.add(moduleId);
-  };
-
-  visit(project.bootstrapModule.$ref.id);
-  return { registrations, dynamicUncertainty };
-}
-
 export function analyzeHookRegistry(
   project: AuthoringProject,
   options: HookRegistryAnalysisOptions = {},
@@ -282,11 +160,8 @@ export function analyzeHookRegistry(
     });
   }
 
-  const bootstrapDiagnostics: HookRegistryAnalysisDiagnostic[] = [];
-  const bootstrap = literalBootstrapRegistrations(project, bootstrapDiagnostics);
-  if (options.roomIds === undefined || options.bootstrapOnly)
-    diagnostics.push(...bootstrapDiagnostics);
-  registrations.push(...bootstrap.registrations);
+  const dynamicUncertainty =
+    parseScriptModuleData(project.scripts[project.bootstrapModule.$ref.id]?.data) !== null;
 
   const groups = new Map<string, HookRegistryRegistration[]>();
   for (const registration of registrations) {
@@ -297,12 +172,6 @@ export function analyzeHookRegistry(
   }
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    if (
-      options.roomIds !== undefined &&
-      !options.bootstrapOnly &&
-      !group.some((registration) => registration.source === 'direct-definition')
-    )
-      continue;
     for (const registration of group) {
       diagnostics.push({
         severity: 'error',
@@ -334,14 +203,14 @@ export function analyzeHookRegistry(
       winner: conflicts.length === 0 ? matching[0] : undefined,
       fallbacks: conflicts.length === 0 ? matching.slice(1) : matching,
       conflicts,
-      dynamicUncertainty: bootstrap.dynamicUncertainty,
+      dynamicUncertainty,
     };
   };
 
   return {
     registrations,
     diagnostics,
-    dynamicUncertainty: bootstrap.dynamicUncertainty,
+    dynamicUncertainty,
     explain,
   };
 }

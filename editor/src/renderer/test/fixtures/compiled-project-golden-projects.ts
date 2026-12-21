@@ -524,12 +524,10 @@ export function comprehensiveGoldenProject(): AuthoringProject {
   };
   project.layouts['hud-assets'] = { id: 'hud-assets', label: 'Asset HUD', data: assetLayout };
 
-  const inlineScript = defaultScriptModuleData();
-  inlineScript.source = { kind: 'inline-lua', source: 'return { fixture = true }' };
-  project.scripts['inline-module'] = {
-    id: 'inline-module',
-    label: 'Inline Module',
-    data: inlineScript,
+  project.scripts['fixture-module'] = {
+    id: 'fixture-module',
+    label: 'Fixture Module',
+    data: defaultScriptModuleData('fixture-module'),
   };
   project.scripts['asset-module'] = {
     id: 'asset-module',
@@ -1122,14 +1120,6 @@ export function comprehensiveGoldenProject(): AuthoringProject {
     '018f4f8c-9b5d-7ae2-9b36-4c8af613f103': testTranslation('La sala inicial.'),
     '018f4f8c-9b5d-7ae2-9b36-4c8af613f104': testTranslation('Torre'),
     '018f4f8c-9b5d-7ae2-9b36-4c8af613f105': testTranslation('Elige un camino.'),
-  };
-  project.scripts.bootstrap!.data = {
-    kind: 'script-module',
-    source: {
-      kind: 'inline-lua',
-      source:
-        "return { before_enter_start = function(...) local ok, err = Game.set_prop('flag', true); assert(ok, err); if type(before_enter_start) == 'function' then before_enter_start(...) end end, after_enter_start = function(...) if type(after_enter_start) == 'function' then after_enter_start(...) end end, before_leave_start = function(...) if type(before_leave_start) == 'function' then before_leave_start(...) end end, after_leave_start = function(...) local ok, err = Game.set_prop('count', 3); assert(ok, err); if type(after_leave_start) == 'function' then after_leave_start(...) end end }\n",
-    },
   };
   project.entrypoint = { kind: 'room', id: 'start' };
   return project;
@@ -2835,14 +2825,6 @@ export function canonicalExplorationGoldenProject(): AuthoringProject {
     }));
   delete project.materials['hotspot-overlay'];
 
-  project.scripts.bootstrap!.data = {
-    kind: 'script-module',
-    source: {
-      kind: 'inline-lua',
-      source:
-        "local ready = false\nreturn { on_ready = function() ready = true end, before_enter_start = function(...) local ok, err = Game.set_prop('flag', ready); assert(ok, err); if type(before_enter_start) == 'function' then before_enter_start(...) end end, after_enter_start = function(...) if type(after_enter_start) == 'function' then after_enter_start(...) end end, before_leave_start = function(...) if type(before_leave_start) == 'function' then before_leave_start(...) end end, after_leave_start = function(...) local ok, err = Game.set_prop('count', 3); assert(ok, err); if type(after_leave_start) == 'function' then after_leave_start(...) end end }\n",
-    },
-  };
 
   const start = project.rooms.start!.data;
   const mount = start.stages?.[0];

@@ -612,7 +612,7 @@ describe('Stage editor viewport command boundary', () => {
     project.scripts.controller = {
       id: 'controller',
       label: 'Controller script',
-      data: { kind: 'script-module', source: { kind: 'inline-lua', source: 'return {}' } },
+      data: { kind: 'script-module', source: { kind: 'project-file', path: 'scripts/bootstrap.lua' } },
     };
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);

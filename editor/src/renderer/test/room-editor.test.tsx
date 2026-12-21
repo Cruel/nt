@@ -750,7 +750,7 @@ describe('RoomEditor', () => {
       label: 'Room Hooks',
       data: {
         kind: 'script-module',
-        source: { kind: 'inline-lua', source: 'return { before_enter = function() end }' },
+        source: { kind: 'project-file', path: 'scripts/room-hooks.lua' },
       },
     };
     const room = defaultRoomData('Foyer');

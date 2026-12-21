@@ -2642,26 +2642,16 @@ local ignored = 'ctx:spawn_sprite({asset = "string"})'
     TemporaryProject inline_fixture(fixture);
     write(inline_fixture.root / "records/scripts/notice-board.yaml",
           "id: notice-board\nlabel: notice-board\ndata:\n  source:\n"
-          "    kind: inline-lua\n    source: \"Text.msg('missing.inline.message')\"\n");
+          "    kind: inline-lua\n    source: 'return {}'\n");
     auto inlined = ProjectSession::open(inline_fixture.root, error);
-    require(inlined != nullptr, "Inline Script can be admitted as a native Project");
-    const auto virtual_path = std::string("inline/scripts/notice-board/data/source/source.lua");
-    const auto inline_state = inlined->snapshot();
-    if (!inlined->source_analyses().contains(virtual_path) || inline_state.valid) {
-        for (const auto& [path, _] : inlined->source_analyses())
-            if (path.starts_with("inline/scripts/"))
-                std::cerr << "Inline analysis: " << path << "\n";
-        for (const auto& issue : inline_state.diagnostics)
-            std::cerr << "Inline diagnostic: " << issue.path << " " << issue.code << "\n";
-    }
-    require(inlined->source_analyses().contains(virtual_path) && !inline_state.valid &&
-                std::any_of(inline_state.diagnostics.begin(), inline_state.diagnostics.end(),
+    require(inlined != nullptr, error);
+    const auto rejected = inlined->validate_project();
+    require(!rejected.valid &&
+                std::any_of(rejected.diagnostics.begin(), rejected.diagnostics.end(),
                             [](const auto& entry) {
-                                return entry.code ==
-                                           "authoring.localization.lua_named_message_missing" &&
-                                       entry.path == "/scripts/notice-board/data/source/source";
+                                return entry.path.starts_with("/scripts/notice-board/data/source");
                             }),
-            "Inline Lua Script contributes managed Message diagnostics to its logical owner");
+            "Persisted inline Lua Script Modules fail native workspace validation");
     const auto asset_rml = std::string("assets/ui/counter.rml");
     const auto saved_asset_rml = read(temp.root / asset_rml);
     const auto asset_overlay = editor->stage_text_source(

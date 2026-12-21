@@ -1418,6 +1418,19 @@ Json native_project_entity(const Json& request, ProjectSession& session,
                        .edits = {},
                        .create_source = new_source,
                        .erase = false});
+    if (family == "scripts") {
+        const auto script_path = "scripts/" + id + ".lua";
+        if (record.at("data").at("source").at("path") != script_path)
+            return failure("Generated Script Module source path does not match its ID.");
+        if (!std::filesystem::is_regular_file(root / script_path) ||
+            std::filesystem::is_symlink(root / script_path))
+            targets.push_back({.path = script_path,
+                               .expected_revision = "absent",
+                               .baseline_source = "",
+                               .edits = {},
+                               .create_source = "return {}\n",
+                               .erase = false});
+    }
     if (family == "layouts") {
         if (!source.contains("companions") || !source.at("companions").is_object())
             return failure("Missing generated Layout companion source metadata.");

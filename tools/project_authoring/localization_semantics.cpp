@@ -979,11 +979,8 @@ std::optional<SourceAnalysis> resolve_tracked_source(
             if (source.contains("kind") && source.at("kind") == "project-file" &&
                 source.contains("path") && source.at("path").is_string())
                 physical = source.at("path").as<std::string>();
-            else if (source.contains("kind") && source.at("kind") == "inline-lua" &&
-                     source.contains("source") && source.at("source").is_string()) {
-                physical = "inline/scripts/" + id + "/data/source/source.lua";
-                inline_text = source.at("source").as<std::string>();
-            }
+            else
+                return std::nullopt;
         }
     }
     if (physical.empty() && pointer.starts_with("/")) {

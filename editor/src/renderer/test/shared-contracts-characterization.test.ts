@@ -616,7 +616,7 @@ describe('shared contracts characterization', () => {
       project.scripts.compose = {
         id: 'compose',
         label: 'Compose',
-        data: defaultScriptModuleData(),
+        data: defaultScriptModuleData('compose'),
       };
       const layout = defaultLayoutData('Layout');
       project.layouts.layout = { id: 'layout', label: 'Layout', data: layout };

@@ -73,7 +73,9 @@ const canonicalEntitySources = Object.fromEntries(
         data: makeData(
           ['archetypes', 'variables', 'stages', 'compositions'].includes(family)
             ? undefined
-            : 'NovelTeaTemplateLabel',
+            : family === 'scripts'
+              ? 'nt-template-id'
+              : 'NovelTeaTemplateLabel',
         ),
       };
       if (['characters', 'rooms', 'interactables'].includes(family)) {

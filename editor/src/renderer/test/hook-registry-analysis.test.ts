@@ -3,11 +3,11 @@ import { analyzeHookRegistry } from '../../shared/hook-registry-analysis';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData, roomDataSchema } from '../../shared/project-schema/authoring-rooms';
 
-function addScript(project: ReturnType<typeof createAuthoringProject>, id: string, source: string) {
+function addScript(project: ReturnType<typeof createAuthoringProject>, id: string) {
   project.scripts[id] = {
     id,
     label: id,
-    data: { kind: 'script-module', source: { kind: 'inline-lua', source } },
+    data: { kind: 'script-module', source: { kind: 'project-file', path: `scripts/${id}.lua` } },
   };
 }
 
@@ -17,10 +17,10 @@ function addRoom(project: ReturnType<typeof createAuthoringProject>, id: string)
 }
 
 describe('typed Hook Registry analysis', () => {
-  it('admits Resolve and rejects retired Compose mappings and literal registrations', () => {
+  it('admits Resolve and rejects retired Compose mappings', () => {
     const project = createAuthoringProject();
     const room = addRoom(project, 'foyer');
-    addScript(project, 'room-hooks', 'return { compose = function() end }');
+    addScript(project, 'room-hooks');
     const handler = {
       module: { $ref: { collection: 'scripts' as const, id: 'room-hooks' } },
       export: 'compose',
@@ -34,22 +34,10 @@ describe('typed Hook Registry analysis', () => {
       capabilityProfile: 'room-composition',
       exportName: 'compose',
     });
-    project.scripts.bootstrap.data = {
-      kind: 'script-module',
-      source: {
-        kind: 'inline-lua',
-        source: "hooks.register('room', 'compose', '*', 'room-hooks', 'compose')\nreturn {}",
-      },
-    };
-    expect(analyzeHookRegistry(project).diagnostics.some((item) => item.severity === 'error')).toBe(
-      true,
-    );
   });
-  it('resolves exact, longest qualified-prefix, and catchall mappings deterministically', () => {
+  it('resolves the exact Room mapping with Bootstrap source pending', () => {
     const project = createAuthoringProject();
-    addScript(project, 'direct-hooks', 'return { before_enter = function() end }');
-    addScript(project, 'prefix-hooks', 'return { before_enter = function() end }');
-    addScript(project, 'catchall-hooks', 'return { before_enter = function() end }');
+    addScript(project, 'direct-hooks');
     const room = addRoom(project, 'foyer');
     room.scriptHooks.push({
       hook: 'before-enter',
@@ -58,21 +46,10 @@ describe('typed Hook Registry analysis', () => {
         export: 'before_enter',
       },
     });
-    project.scripts.bootstrap.data = {
-      kind: 'script-module',
-      source: {
-        kind: 'inline-lua',
-        source: [
-          `hooks.register('room', 'before-enter', 'chapter.*', 'prefix-hooks', 'before_enter')`,
-          `hooks.register('room', 'before-enter', '*', 'catchall-hooks', 'before_enter')`,
-          'return {}',
-        ].join('\n'),
-      },
-    };
 
     const analysis = analyzeHookRegistry(project);
     expect(analysis.diagnostics).toEqual([]);
-    expect(analysis.dynamicUncertainty).toBe(false);
+    expect(analysis.dynamicUncertainty).toBe(true);
 
     const exact = analysis.explain('before-enter', 'foyer');
     expect(exact.winner).toMatchObject({
@@ -80,22 +57,12 @@ describe('typed Hook Registry analysis', () => {
       moduleId: 'direct-hooks',
       capabilityProfile: 'gameplay-effect',
     });
-    expect(exact.fallbacks.map((item) => item.moduleId)).toEqual(['catchall-hooks']);
-
-    const prefix = analysis.explain('before-enter', 'chapter.scene-one');
-    expect(prefix.winner).toMatchObject({
-      source: 'bootstrap',
-      moduleId: 'prefix-hooks',
-      selector: { kind: 'qualified-prefix', authored: 'chapter.*' },
-    });
-    expect(prefix.fallbacks.map((item) => item.moduleId)).toEqual(['catchall-hooks']);
-
-    expect(analysis.explain('before-enter', 'elsewhere').winner?.moduleId).toBe('catchall-hooks');
+    expect(exact.fallbacks).toEqual([]);
   });
 
-  it('reports duplicate literal mappings and structurally knowable invalid registrations', () => {
+  it('reports duplicate Room hook mappings', () => {
     const project = createAuthoringProject();
-    addScript(project, 'room-hooks', 'return { guard = function() return true end }');
+    addScript(project, 'room-hooks');
     const room = addRoom(project, 'foyer');
     room.scriptHooks.push({
       hook: 'can-enter',
@@ -104,45 +71,19 @@ describe('typed Hook Registry analysis', () => {
         export: 'guard',
       },
     });
-    project.scripts.bootstrap.data = {
-      kind: 'script-module',
-      source: {
-        kind: 'inline-lua',
-        source: [
-          `hooks.register('room', 'can-enter', 'foyer', 'room-hooks', 'guard')`,
-          `hooks.register('entity', 'can-enter', '*', 'room-hooks', 'guard')`,
-          `hooks.register('room', 'can-enter', 'bad*selector', 'missing-hooks', 'guard')`,
-          'return {}',
-        ].join('\n'),
-      },
-    };
 
+    room.scriptHooks.push(room.scriptHooks[0]!);
     const analysis = analyzeHookRegistry(project);
-    expect(analysis.diagnostics).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'script.duplicate_hook_mapping' }),
-        expect.objectContaining({ code: 'script.invalid_hook_semantic_kind' }),
-        expect.objectContaining({ code: 'script.invalid_hook_selector' }),
-      ]),
+    expect(analysis.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'script.duplicate_hook_mapping' }),
     );
     expect(analysis.explain('can-enter', 'foyer').winner).toBeUndefined();
     expect(analysis.explain('can-enter', 'foyer').conflicts).toHaveLength(2);
   });
 
-  it('marks non-literal Bootstrap registration as dynamic uncertainty', () => {
+  it('marks file-backed Bootstrap registration as uncertain', () => {
     const project = createAuthoringProject();
-    addScript(project, 'room-hooks', 'return { guard = function() return true end }');
-    project.scripts.bootstrap.data = {
-      kind: 'script-module',
-      source: {
-        kind: 'inline-lua',
-        source: [
-          `local selector = '*'`,
-          `hooks.register('room', 'can-enter', selector, 'room-hooks', 'guard')`,
-          'return {}',
-        ].join('\n'),
-      },
-    };
+    addScript(project, 'room-hooks');
 
     const analysis = analyzeHookRegistry(project);
     expect(analysis.dynamicUncertainty).toBe(true);

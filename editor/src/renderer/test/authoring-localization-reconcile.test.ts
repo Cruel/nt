@@ -11,12 +11,12 @@ import {
 } from '../../shared/authoring-localization-workflow';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 
+import { luaFixture } from './fixtures/localization-lua-fixture';
+
 function duplicatedLuaProject() {
   const project = createAuthoringProject({ id: 'reconcile', name: 'Reconcile' });
-  project.scripts.bootstrap!.data.source = {
-    kind: 'inline-lua',
-    source: 'return Text.tr("Original", nil, { note = "Keep this guidance" })\n',
-  };
+  luaFixture(project).sourceText =
+    'return Text.tr("Original", nil, { note = "Keep this guidance" })\n';
   const first = synchronizeLocalizationMessageTracking(project).project;
   const messageId = Object.values(first.localization.sourceMessageTracking)[0]!.occurrences[0]!
     .messageId;
@@ -27,15 +27,12 @@ function duplicatedLuaProject() {
       review: 'reviewed',
     }),
   };
-  first.scripts.bootstrap!.data.source = {
-    kind: 'inline-lua',
-    source: [
-      'local first = Text.tr("Original", nil, { note = "Keep this guidance" })',
-      'local second = Text.tr("Original", nil, { note = "Keep this guidance" })',
-      'return first .. second',
-      '',
-    ].join('\n'),
-  };
+  luaFixture(first).sourceText = [
+    'local first = Text.tr("Original", nil, { note = "Keep this guidance" })',
+    'local second = Text.tr("Original", nil, { note = "Keep this guidance" })',
+    'return first .. second',
+    '',
+  ].join('\n');
   return { project: first, messageId };
 }
 
@@ -121,26 +118,25 @@ describe('localization reconciliation', () => {
     expect(first.status).toBe('applied');
     if (first.status !== 'applied') return;
 
-    first.project.scripts.bootstrap!.data.source = { kind: 'inline-lua', source: 'return nil\n' };
+    luaFixture(first.project).sourceText = 'return nil\n';
     const removalPlan = planLocalizationReconciliation(first.project, 'workspace:two');
     const removed = applyLocalizationReconciliation(first.project, removalPlan, {});
     expect(removed.status).toBe('applied');
     if (removed.status !== 'applied') return;
     expect(removed.project.localization.orphanedMessages).toHaveProperty(messageId);
 
-    removed.project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Recovered")\n',
-    };
+    luaFixture(removed.project).sourceText = 'return Text.tr("Recovered")\n';
     const recoveryPlan = planLocalizationReconciliation(removed.project, 'workspace:three');
     const recoveryGroup = recoveryPlan.groups.find((group) =>
       group.previousMessageIds.includes(messageId),
     )!;
-    expect(recoveryGroup.previousOccurrences[0]).toMatchObject({
-      messageId,
-      origin: 'orphan',
-      valuable: true,
-    });
+    expect(recoveryGroup.previousOccurrences).toContainEqual(
+      expect.objectContaining({
+        messageId,
+        origin: 'orphan',
+        valuable: true,
+      }),
+    );
 
     const recovered = applyLocalizationReconciliation(removed.project, recoveryPlan, {
       [recoveryGroup.currentOccurrences[0]!.id]: messageId,
@@ -156,15 +152,12 @@ describe('localization reconciliation', () => {
 
   it('defaults many-to-many ambiguity to new identities and preserves valuable old work as Orphaned', () => {
     const project = createAuthoringProject({ id: 'many-to-many', name: 'Many to Many' });
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: [
-        'local first = Text.tr("First")',
-        'local second = Text.tr("Second")',
-        'return first .. second',
-        '',
-      ].join('\n'),
-    };
+    luaFixture(project).sourceText = [
+      'local first = Text.tr("First")',
+      'local second = Text.tr("Second")',
+      'return first .. second',
+      '',
+    ].join('\n');
     const tracked = synchronizeLocalizationMessageTracking(project).project;
     const messageIds = Object.values(tracked.localization.sourceMessageTracking)
       .flatMap((entry) => entry.occurrences.map((occurrence) => occurrence.messageId))
@@ -182,15 +175,12 @@ describe('localization reconciliation', () => {
         ),
       ]),
     );
-    tracked.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: [
-        'local alpha = Text.tr("Alpha")',
-        'local beta = Text.tr("Beta")',
-        'return beta .. alpha',
-        '',
-      ].join('\n'),
-    };
+    luaFixture(tracked).sourceText = [
+      'local alpha = Text.tr("Alpha")',
+      'local beta = Text.tr("Beta")',
+      'return beta .. alpha',
+      '',
+    ].join('\n');
 
     const plan = planLocalizationReconciliation(tracked, 'workspace:one');
     expect(plan.groups).toHaveLength(1);
@@ -210,15 +200,12 @@ describe('localization reconciliation', () => {
 
   it('garbage-collects disappeared tracking that has no translations or guidance', () => {
     const project = createAuthoringProject({ id: 'garbage-collect', name: 'Garbage Collect' });
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Temporary")\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Temporary")\n';
     const tracked = synchronizeLocalizationMessageTracking(project).project;
     const [messageId] = Object.values(tracked.localization.sourceMessageTracking).flatMap((entry) =>
       entry.occurrences.map((occurrence) => occurrence.messageId),
     );
-    tracked.scripts.bootstrap!.data.source = { kind: 'inline-lua', source: 'return nil\n' };
+    luaFixture(tracked).sourceText = 'return nil\n';
 
     const plan = planLocalizationReconciliation(tracked, 'workspace:one');
     const applied = applyLocalizationReconciliation(tracked, plan, {});
@@ -233,10 +220,7 @@ describe('localization reconciliation', () => {
   it('rejects a stale plan instead of applying it to changed tracking state', () => {
     const { project } = duplicatedLuaProject();
     const plan = planLocalizationReconciliation(project, 'workspace:one');
-    project.scripts.bootstrap!.data.source = {
-      kind: 'inline-lua',
-      source: 'return Text.tr("Changed again")\n',
-    };
+    luaFixture(project).sourceText = 'return Text.tr("Changed again")\n';
 
     const applied = applyLocalizationReconciliation(project, plan, {});
 

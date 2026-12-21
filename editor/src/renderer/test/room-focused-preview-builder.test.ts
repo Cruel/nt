@@ -268,11 +268,16 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
         visible: true,
       },
     ];
-    const script = (id: string, source: string) => ({
-      id,
-      label: id,
-      data: { ...defaultScriptModuleData(), source: { kind: 'inline-lua' as const, source } },
-    });
+    const sources: Record<string, string> = {};
+    const script = (id: string, source: string) => {
+      const data = defaultScriptModuleData(id);
+      sources[data.source.path] = source;
+      return {
+        id,
+        label: id,
+        data,
+      };
+    };
     project.scripts.bootstrap = script(
       'bootstrap',
       "hooks.register('room', 'resolve', '*', 'fallback', 'compose')",
@@ -323,7 +328,7 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
         roomId: 'bedroom',
         locale: 'en',
         execution: true,
-        sources: {},
+        sources,
       }),
       encoding: 'utf8',
     });
