@@ -7,7 +7,7 @@ import { parseAssetData } from './authoring-assets';
 import {
   animationDataSchema,
   animationMotionDurationMs,
-  visualSchema,
+  rasterVisualSchema as visualSchema,
   validateVisualData,
 } from './authoring-animations';
 import { resolveMaterialData } from './authoring-materials';

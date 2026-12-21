@@ -173,6 +173,11 @@ Json visual(const Json& source)
         return nullptr;
     if (string(source, "kind") == "image")
         return Json::object({{"kind", "image"}, {"image", reference(source.at("image"), "asset")}});
+    if (string(source, "kind") == "video") {
+        auto result = source;
+        result["video"] = reference(source.at("video"), "asset");
+        return result;
+    }
     if (string(source, "kind") == "animation")
         return Json::object({{"kind", "animation"},
                              {"animation", reference(source.at("animation"), "animation")},

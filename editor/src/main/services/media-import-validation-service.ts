@@ -118,6 +118,10 @@ export async function validateImportedAudioVideo(
     const dims = /Parsed_showinfo_.*?\bs:(\d+)x(\d+)/u.exec(result.stderr);
     if (!dims || result.stdout.length !== 160 * 90 * 3)
       throw new Error('Cannot import video: FFmpeg produced no decoded video frames.');
+    // showinfo sees the auto-rotated frame and its corresponding pixel aspect.
+    const sar = /\bsar:(\d+)\/(\d+)/u.exec(dims[0]);
+    const pixelAspect =
+      sar && Number(sar[1]) && Number(sar[2]) ? Number(sar[1]) / Number(sar[2]) : 1;
     const duration = /Duration:\s*(\d+):(\d+):([\d.]+)/u.exec(result.stderr);
     const thumbnail = await sharp(Buffer.from(result.stdout, 'latin1'), {
       raw: { width: 160, height: 90, channels: 3 },
@@ -125,7 +129,7 @@ export async function validateImportedAudioVideo(
       .jpeg({ quality: 75 })
       .toBuffer();
     return {
-      width: Number(dims[1]),
+      width: Math.max(1, Math.round(Number(dims[1]) * pixelAspect)),
       height: Number(dims[2]),
       thumbnail: 'data:image/jpeg;base64,' + thumbnail.toString('base64'),
       ...(duration

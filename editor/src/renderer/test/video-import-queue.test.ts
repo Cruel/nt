@@ -45,6 +45,24 @@ it('admits a batch without waiting and lets one demanded clip overtake a held en
   expect(started).toEqual(['a', 'urgent', 'bad']);
 });
 
+it('keeps source display dimensions after preview downscaling and reuses the picture', async () => {
+  const encode = vi.fn(async () => ({
+    sampleTimesMs: [0],
+    endpointMs: 100,
+    width: 640,
+    height: 360,
+  }));
+  const queue = new VideoImportQueue(encode);
+  const job = { projectRoot: '/project', session: 's', sourcePath: 'source.mp4', revision: 'hash' };
+  queue.request(job, false, { width: 1920, height: 1080 });
+  await vi.waitFor(() => expect(queue.status(job).state).toBe('ready'));
+  expect(queue.request(job, true)).toMatchObject({
+    displaySize: { width: 1920, height: 1080 },
+    lastValidPicture: { width: 640, height: 360 },
+  });
+  expect(encode).toHaveBeenCalledOnce();
+});
+
 it('reports impossible dimensions without dispatching or losing the admitted thumbnail', () => {
   const encode = vi.fn();
   const queue = new VideoImportQueue(encode);

@@ -936,6 +936,76 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
     if (const auto* image = std::get_if<core::compiled::ImageVisual>(&visual))
         return resolve(image->image, material, context);
 
+    const auto realize_video = [&](WorldPreparedVisual result,
+                                   const core::ResolvedPreparedVideoMotion* prepared_video,
+                                   std::uint64_t duration, const core::MotionPlaybackPolicy& policy,
+                                   bool autoplay, const std::string& source, Rect content_rect) {
+        result.video_content_rect = content_rect;
+        result.animation_key += ":video:" + prepared_video->content_hash;
+        if (prepared_video->alpha_webp)
+            result.animation_key += ":alpha:" + prepared_video->alpha_webp->content_hash;
+        const auto seed_phase =
+            autoplay && m_preview_sample_time_ms
+                ? core::raster_motion_phase(policy, duration, result.motion_loop_ms,
+                                            result.motion_initial_ms,
+                                            std::chrono::milliseconds(*m_preview_sample_time_ms))
+                : static_cast<long double>(result.motion_initial_ms);
+        const auto initial_index =
+            core::prepared_video_frame_at(*prepared_video, static_cast<std::uint64_t>(seed_phase));
+        result.animation_frames.reserve(prepared_video->frames.size());
+        const auto logical_path = "project:/" + prepared_video->browser_video.path;
+        for (std::size_t index = 0; index < prepared_video->frames.size(); ++index) {
+            const auto& frame = prepared_video->frames[index];
+            result.animation_key += ":" + std::to_string(frame.source_time_ms) + ":" +
+                                    std::to_string(frame.logical_duration_ms);
+            if (index != initial_index) {
+                result.animation_frames.push_back({frame.logical_duration_ms, {}, std::nullopt});
+                continue;
+            }
+            const auto request = assets::prepared_video_texture_request(*prepared_video, index);
+            const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
+            if (lease == nullptr)
+                return core::Result<WorldPreparedVisual, core::Diagnostics>::failure({diagnostic(
+                    "presentation.world_video_frame_lease_missing",
+                    "Prepared video Animation frame is not resident: " + logical_path + " (" +
+                        m_assets.describe_texture_lease_lookup_on_owner(request, m_lookup_scope) +
+                        ")",
+                    std::string(context) + "/frame/" + std::to_string(index))});
+            lease->mark_used_on_owner();
+            result.animation_frames.push_back({frame.logical_duration_ms, lease->asset(), *lease});
+            result.texture = lease->asset();
+            result.texture_lease = *lease;
+            result.video_stream = std::make_shared<PreparedVideoStream>(
+                m_assets, *prepared_video, source, content_rect, initial_index, *lease);
+        }
+        return core::Result<WorldPreparedVisual, core::Diagnostics>::success(std::move(result));
+    };
+    if (const auto* video = std::get_if<core::compiled::VideoVisual>(&visual)) {
+        auto id = video->video.text();
+        if (const auto mapped = m_resolved_video_assets.find(id);
+            mapped != m_resolved_video_assets.end())
+            id = mapped->second.text();
+        const auto found = m_prepared_videos.find(id);
+        const auto resolved = found == m_prepared_videos.end()
+                                  ? std::nullopt
+                                  : core::resolve_direct_video_motion(found->second, *video);
+        const auto duration = resolved ? core::prepared_video_duration_ms(*resolved) : std::nullopt;
+        if (!duration)
+            return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
+                {diagnostic("presentation.world_video_representation_unresolved",
+                            "No playable prepared video for " + id, context)});
+        auto prepared = resolve(std::nullopt, material, context);
+        if (!prepared)
+            return prepared;
+        auto& result = *prepared.value_if();
+        result.logical_size = Size{static_cast<float>(resolved->browser_video.width),
+                                   static_cast<float>(resolved->browser_video.height)};
+        result.animation_key = "video:" + id;
+        result.motion_policy = video->policy();
+        return realize_video(std::move(result), &*resolved, *duration, video->policy(),
+                             video->autoplay, id, Rect{0, 0, 1, 1});
+    }
+
     const auto& selection = std::get<core::compiled::AnimationVisual>(visual);
     const auto resource = m_animations.find(selection.animation.text());
     if (resource == m_animations.end()) {
@@ -1018,46 +1088,9 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
         const auto fit = core::prepared_video_content_rect(
             resource->second.canvas.width, resource->second.canvas.height,
             prepared_video->browser_video.width, prepared_video->browser_video.height);
-        const Rect content_rect{fit[0], fit[1], fit[2], fit[3]};
-        result.video_content_rect = content_rect;
-        result.animation_key += ":video:" + prepared_video->content_hash;
-        if (prepared_video->alpha_webp)
-            result.animation_key += ":alpha:" + prepared_video->alpha_webp->content_hash;
-        const auto seed_phase =
-            m_preview_sample_time_ms
-                ? core::raster_motion_phase(policy, *prepared_video_duration, result.motion_loop_ms,
-                                            *initial,
-                                            std::chrono::milliseconds(*m_preview_sample_time_ms))
-                : static_cast<long double>(*initial);
-        const auto initial_index =
-            core::prepared_video_frame_at(*prepared_video, static_cast<std::uint64_t>(seed_phase));
-        result.animation_frames.reserve(prepared_video->frames.size());
-        const auto logical_path = "project:/" + prepared_video->browser_video.path;
-        for (std::size_t index = 0; index < prepared_video->frames.size(); ++index) {
-            const auto& frame = prepared_video->frames[index];
-            result.animation_key += ":" + std::to_string(frame.source_time_ms) + ":" +
-                                    std::to_string(frame.logical_duration_ms);
-            if (index != initial_index) {
-                result.animation_frames.push_back({frame.logical_duration_ms, {}, std::nullopt});
-                continue;
-            }
-            const auto request = assets::prepared_video_texture_request(*prepared_video, index);
-            const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
-            if (lease == nullptr)
-                return core::Result<WorldPreparedVisual, core::Diagnostics>::failure({diagnostic(
-                    "presentation.world_video_frame_lease_missing",
-                    "Prepared video Animation frame is not resident: " + logical_path + " (" +
-                        m_assets.describe_texture_lease_lookup_on_owner(request, m_lookup_scope) +
-                        ")",
-                    std::string(context) + "/frame/" + std::to_string(index))});
-            lease->mark_used_on_owner();
-            result.animation_frames.push_back({frame.logical_duration_ms, lease->asset(), *lease});
-            result.texture = lease->asset();
-            result.texture_lease = *lease;
-            result.video_stream = std::make_shared<PreparedVideoStream>(
-                m_assets, *prepared_video, selection.animation.text(), content_rect, initial_index,
-                *lease);
-        }
+        return realize_video(std::move(result), &*prepared_video, *prepared_video_duration, policy,
+                             true, selection.animation.text(),
+                             Rect{fit[0], fit[1], fit[2], fit[3]});
     } else {
         result.animation_frames.reserve(motion->frames.size());
         for (std::size_t index = 0; index < motion->frames.size(); ++index) {

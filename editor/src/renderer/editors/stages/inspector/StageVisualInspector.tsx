@@ -1,4 +1,6 @@
+import { videoDisplaySize, videoVisual } from '../stage-visual-placement';
 import { useMemo } from 'react';
+import { useProjectStore } from '@/project/project-store';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { ColorField } from '@/components/ui/color-field';
@@ -25,23 +27,6 @@ export interface StageVisualInspectorProps {
   onCommitPatch: (patch: Partial<StageNodeData>) => Promise<boolean>;
 }
 
-function inferSourceMode(
-  node: StageNodeData,
-  project: AuthoringProject | null | undefined,
-): VisualSourceMode {
-  if (node.visual?.kind === 'image') return 'image';
-  if (node.visual?.kind === 'animation') {
-    const animation = project?.animations[node.visual.animation.$ref.id]?.data;
-    if (animation) {
-      const targetMotionId = node.visual.motionId ?? animation.defaultMotionId;
-      const motion = animation.motions.find((item) => item.id === targetMotionId);
-      if (motion?.kind === 'video') return 'video';
-    }
-    return 'animation';
-  }
-  return 'color';
-}
-
 export function StageVisualInspector({
   node,
   space,
@@ -54,7 +39,8 @@ export function StageVisualInspector({
 }: StageVisualInspectorProps) {
   const { t } = useTranslation('workspace');
   const is2d = space === 'canvas-2d';
-  const mode = inferSourceMode(node, project);
+  const video = node.visual?.kind === 'video' ? node.visual : null;
+  const mode = node.visual?.kind ?? 'color';
 
   const imageAssets = useMemo(
     () =>
@@ -76,10 +62,14 @@ export function StageVisualInspector({
     [project],
   );
 
-  const videoAnimations = useMemo(
+  const videoAssets = useMemo(
     () =>
-      animations.filter((record) => record.data.motions.some((motion) => motion.kind === 'video')),
-    [animations],
+      project
+        ? Object.values(project.assets)
+            .filter((record) => record.data.kind === 'video')
+            .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
+        : [],
+    [project],
   );
 
   const engine2dMaterials = useMemo(
@@ -132,7 +122,9 @@ export function StageVisualInspector({
       const dims = first.data.kind === 'image' ? first.data.imageMetadata : null;
       void commit({
         visual: { kind: 'image', image: { $ref: { collection: 'assets', id: first.id } } },
-        bounds: node.bounds ?? aspectPreservingBounds(dims, space),
+        bounds:
+          node.bounds ??
+          aspectPreservingBounds(dims, space, project?.settings.display.referenceResolution),
       });
       return;
     }
@@ -146,25 +138,34 @@ export function StageVisualInspector({
           motionId: null,
           playback: null,
         },
-        bounds: node.bounds ?? aspectPreservingBounds(first.data.canvas, space),
+        bounds:
+          node.bounds ??
+          aspectPreservingBounds(
+            first.data.canvas,
+            space,
+            project?.settings.display.referenceResolution,
+          ),
       });
       return;
     }
     if (nextMode === 'video') {
-      const first = videoAnimations[0];
+      const first = videoAssets[0];
       if (!first) return;
-      const videoMotion = first.data.motions.find((motion) => motion.kind === 'video');
-      const motionId =
-        videoMotion && videoMotion.id !== first.data.defaultMotionId ? videoMotion.id : null;
-      void commit({
-        visual: {
-          kind: 'animation',
-          animation: { $ref: { collection: 'animations', id: first.id } },
-          motionId,
-          playback: null,
-        },
-        bounds: node.bounds ?? aspectPreservingBounds(first.data.canvas, space),
-      });
+      void (async () => {
+        const dimensions = node.bounds
+          ? undefined
+          : await videoDisplaySize(useProjectStore.getState().projectSessionId, first.id);
+        await commit({
+          visual: videoVisual(first.id),
+          bounds:
+            node.bounds ??
+            aspectPreservingBounds(
+              dimensions,
+              space,
+              project?.settings.display.referenceResolution,
+            ),
+        });
+      })();
     }
   };
 
@@ -199,7 +200,7 @@ export function StageVisualInspector({
           <option value="animation" disabled={animations.length === 0 && mode !== 'animation'}>
             {t('stageInspector.visual.kindAnimation')}
           </option>
-          <option value="video" disabled={videoAnimations.length === 0 && mode !== 'video'}>
+          <option value="video" disabled={videoAssets.length === 0 && mode !== 'video'}>
             {t('stageInspector.visual.kindVideo')}
           </option>
           <option value="color">{t('stageInspector.visual.kindColor')}</option>
@@ -238,44 +239,127 @@ export function StageVisualInspector({
         </label>
       ) : null}
 
-      {(mode === 'animation' || mode === 'video') && node.visual?.kind === 'animation' ? (
+      {video ? (
+        <label className="block space-y-1">
+          <span className="text-[11px] text-muted-foreground">
+            {t('stageInspector.visual.videoAsset')}
+          </span>
+          <select
+            aria-label={t('stageInspector.visual.videoAsset')}
+            className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+            value={video.video.$ref.id}
+            disabled={disabled}
+            onChange={(event) => {
+              if (node.visual?.kind === 'video')
+                void commit({
+                  visual: {
+                    ...node.visual,
+                    video: { $ref: { collection: 'assets', id: event.currentTarget.value } },
+                  },
+                });
+            }}
+          >
+            {videoAssets.map((record) => (
+              <option key={record.id} value={record.id}>
+                {record.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {video ? (
+        <div className="space-y-1">
+          <ScrubNumberField
+            label={t('stageInspector.visual.videoStart')}
+            value={video.startMs}
+            min={0}
+            max={video.endMs === null ? undefined : video.endMs - 1}
+            step={1}
+            precision={0}
+            disabled={disabled}
+            onCommit={(startMs) => commit({ visual: { ...video, startMs } })}
+          />
+          <label className="flex items-center justify-between gap-2 text-xs">
+            <span>{t('stageInspector.visual.videoEnd')}</span>
+            <input
+              key={JSON.stringify([node.id, video.endMs])}
+              className="h-6 min-w-0 rounded border border-input bg-background px-1.5"
+              type="number"
+              min={video.startMs + 1}
+              step={1}
+              disabled={disabled}
+              defaultValue={video.endMs ?? ''}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+                if (event.key === 'Escape') {
+                  event.currentTarget.value = String(video.endMs ?? '');
+                  event.currentTarget.blur();
+                }
+              }}
+              onBlur={(event) => {
+                const input = event.currentTarget;
+                const endMs = input.value === '' ? null : input.valueAsNumber;
+                if (!input.validity.valid) input.value = String(video.endMs ?? '');
+                else if (endMs !== video.endMs) void commit({ visual: { ...video, endMs } });
+              }}
+            />
+          </label>
+          <ScrubNumberField
+            label={t('stageInspector.visual.videoSpeed')}
+            value={video.speed}
+            min={0.001}
+            step={0.1}
+            disabled={disabled}
+            onCommit={(speed) => commit({ visual: { ...video, speed } })}
+          />
+          {(['autoplay', 'loop'] as const).map((field) => (
+            <label key={field} className="flex items-center justify-between gap-2">
+              <span>
+                {t(
+                  field === 'loop'
+                    ? 'stageInspector.visual.videoLoop'
+                    : 'stageInspector.visual.videoAutoplay',
+                )}
+              </span>
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={video[field]}
+                onChange={(event) => {
+                  void commit({
+                    visual: { ...video, [field]: event.currentTarget.checked },
+                  });
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      ) : null}
+      {mode === 'animation' && node.visual?.kind === 'animation' ? (
         <>
           <label className="block space-y-1">
             <span className="text-[11px] text-muted-foreground">
-              {mode === 'video'
-                ? t('stageInspector.visual.videoAsset')
-                : t('stageInspector.visual.animationAsset')}
+              {t('stageInspector.visual.animationAsset')}
             </span>
             <select
-              aria-label={
-                mode === 'video'
-                  ? t('stageInspector.visual.videoAsset')
-                  : t('stageInspector.visual.animationAsset')
-              }
+              aria-label={t('stageInspector.visual.animationAsset')}
               value={node.visual.animation.$ref.id}
               disabled={disabled}
               onChange={(event) => {
                 const id = event.currentTarget.value;
                 if (!id) return;
-                const anim = project?.animations[id]?.data;
-                const videoMotion =
-                  mode === 'video'
-                    ? anim?.motions.find((motion) => motion.kind === 'video')
-                    : undefined;
-                const motionId =
-                  videoMotion && videoMotion.id !== anim?.defaultMotionId ? videoMotion.id : null;
                 void commit({
                   visual: {
                     kind: 'animation',
                     animation: { $ref: { collection: 'animations', id } },
-                    motionId,
+                    motionId: null,
                     playback: node.visual?.kind === 'animation' ? node.visual.playback : null,
                   },
                 });
               }}
               className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
             >
-              {(mode === 'video' ? videoAnimations : animations).map((record) => (
+              {animations.map((record) => (
                 <option key={record.id} value={record.id}>
                   {record.label}
                 </option>

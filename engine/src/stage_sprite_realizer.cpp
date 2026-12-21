@@ -403,7 +403,9 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         "stage/sprite/" + std::to_string(key.node.number()) + "/" + std::to_string(key.attachment);
     const auto material = visual.material ? std::optional{visual.material->material} : std::nullopt;
     auto prepared =
-        world && !panel_material && material
+        world && !panel_material && material &&
+                (!visual.source ||
+                 std::holds_alternative<core::compiled::ImageVisual>(*visual.source))
             ? resources.resolve_world_mesh(
                   visual.source
                       ? std::optional{std::get<core::compiled::ImageVisual>(*visual.source).image}
@@ -421,6 +423,13 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                                .displayed_texture = std::nullopt,
                                .started_at = std::nullopt,
                                .material_started_at = std::nullopt};
+    if (visual.source) {
+        if (const auto* video = std::get_if<core::compiled::VideoVisual>(&*visual.source)) {
+            sprite.motion_paused = !video->autoplay;
+            if (sprite.resource.motion_policy)
+                sprite.resource.motion_policy->clock = visual.clock;
+        }
+    }
     if (visual.source && !sprite.resource.texture)
         return failure<void>("stage.texture_missing",
                              "Sprite source did not prepare a texture: " + context);

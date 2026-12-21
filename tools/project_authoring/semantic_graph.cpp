@@ -228,7 +228,8 @@ std::string reference_role(std::string_view path, std::string_view target_collec
         return "material-base";
     if ((path.starts_with("/stages/") || path.starts_with("/compositions/") ||
          (path.starts_with("/rooms/") && has("/data/stages/"))) &&
-        (path.ends_with("/visual/image/$ref") || path.ends_with("/visual/animation/$ref")))
+        (path.ends_with("/visual/image/$ref") || path.ends_with("/visual/video/$ref") ||
+         path.ends_with("/visual/animation/$ref")))
         return "stage-visual";
     if (has("/data/background/asset/$ref"))
         return "room-background";

@@ -131,6 +131,8 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                                 using V = std::decay_t<decltype(visual)>;
                                 if constexpr (std::is_same_v<V, compiled::ImageVisual>)
                                     entry.edges.insert(visual.image);
+                                else if constexpr (std::is_same_v<V, compiled::VideoVisual>)
+                                    entry.edges.insert(visual.video);
                                 else
                                     entry.edges.insert(visual.animation);
                             },
@@ -218,7 +220,7 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                         if (source) {
                             if (const auto* image = std::get_if<compiled::ImageVisual>(&*source))
                                 add_alpha(image->image);
-                            else {
+                            else if (std::holds_alternative<compiled::AnimationVisual>(*source)) {
                                 const auto& animation =
                                     std::get<compiled::AnimationVisual>(*source);
                                 if (const auto found =

@@ -6540,6 +6540,22 @@ TEST_CASE("prepared video motions decouple ranges, canvases, alpha, playheads, a
     leases.push_back(seed_lease(fr_video, compiled::VideoAnimationSourceRange{0, 100}));
     assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(std::move(leases)));
 
+    resolver.bind_catalog({.prepared_videos = {base_video}});
+    const auto early_video = resolver.resolve_visual(
+        compiled::VideoVisual{source_id, 0, 100, true, 2.0, false}, std::nullopt, "early");
+    const auto late_video = resolver.resolve_visual(
+        compiled::VideoVisual{source_id, 100, std::nullopt, false, 1.0, true}, std::nullopt,
+        "late");
+    REQUIRE(early_video);
+    REQUIRE(late_video);
+    CHECK(early_video.value().video_stream != late_video.value().video_stream);
+    CHECK(early_video.value().texture->handle != late_video.value().texture->handle);
+    CHECK(early_video.value().animation_frames.size() == 2);
+    CHECK(late_video.value().animation_frames.size() == 1);
+    REQUIRE(early_video.value().motion_policy);
+    CHECK(early_video.value().motion_policy->repeat == core::MotionRepeat::Once);
+    CHECK(early_video.value().motion_policy->rate == 2.0);
+
     resolver.bind_catalog({.animations = {anim_wide, anim_tall},
                            .prepared_videos = {base_video, fr_video},
                            .resolved_video_assets = {{source_id.text(), source_id}}});

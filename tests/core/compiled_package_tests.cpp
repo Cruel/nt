@@ -1107,6 +1107,43 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
             assembled_silent.value().prepared_media().videos[0].cinematic_audio.has_value());
     }
 
+    SECTION("direct Stage video shares one silent picture without Animations")
+    {
+        auto document = read_json("minimal");
+        document["resources"]["assets"].push_back(json_access::parse(R"({
+            "id":"video-source","kind":"video","path":"assets/video/source.mov",
+            "aliases":[],"directVideo":true})")
+                                                      .value());
+        auto node = json_access::parse(R"({
+            "id":"first","bounds":{"x":0,"y":0,"width":640,"height":360},
+            "visual":{"kind":"video","video":{"kind":"asset","id":"video-source"},
+                      "startMs":0,"endMs":250,"speed":1,"loop":false,"autoplay":true}})")
+                        .value();
+        document["stages"][0]["nodes"].push_back(node);
+        node["id"] = "second";
+        node["visual"]["startMs"] = 250;
+        node["visual"]["endMs"] = nullptr;
+        document["stages"][0]["nodes"].push_back(node);
+        auto project = decode_compiled_project(document, "direct-video.json");
+        REQUIRE(project);
+        CHECK(project.value().animations().empty());
+        auto catalog = decode_prepared_media_catalog_json(
+            json_access::dump(make_catalog(std::nullopt)), "prepared-media.json");
+        REQUIRE(catalog);
+        auto entries = package_manifest_for(project.value(), false);
+        entries["entries"].push_back(jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+        auto manifest = decode_runtime_package_manifest(entries);
+        REQUIRE(manifest);
+        auto assembled =
+            assemble_compiled_package(std::move(project).value(), manifest.value(), std::nullopt,
+                                      inventory_for(manifest.value()), std::move(catalog).value());
+        REQUIRE(assembled);
+        REQUIRE(assembled.value().prepared_media().videos.size() == 1);
+        CHECK_FALSE(assembled.value().prepared_media().videos.front().cinematic_audio);
+        document["stages"][0]["nodes"][1]["visual"]["endMs"] = 0;
+        CHECK_FALSE(decode_compiled_project(document, "invalid-trim.json"));
+    }
+
     SECTION("Lua-referenced cinematic video asset flag requires prepared media and allows audio")
     {
         auto document = read_json("minimal");

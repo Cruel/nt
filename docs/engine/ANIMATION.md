@@ -9,6 +9,21 @@ video. Interactable `visual-alpha` hit testing uses the displayed frame's covera
 sequences and videos with a prepared alpha mask.
 Character semantic composition and choreography remain separate from reusable Animation content.
 
+## Direct Stage video
+
+Drop a Video Asset onto a Canvas or the Scene Tree, use Add Video, or choose Video in the
+Visual Inspector. Inline and standalone Stages and Composition definitions use the same visual
+attachment. A flat 3D visual starts with a longest side of one world unit. Canvas placement fits
+the source display size within the Project reference resolution without upscaling. Preparation
+replaces the preview placeholder without editing the node or its bounds.
+
+A direct visual references a Video Asset without creating an Animation. Each occurrence plays
+silently with its own clock and shares the prepared picture. Start and end are source milliseconds
+with an exclusive end. Leave the end empty to use the source endpoint. Defaults are autoplay,
+looping and 1× speed. Disabling autoplay holds the first selected picture. Disabling looping holds
+the final selected picture after completion. Trimming or transforming a placement reuses the
+prepared media.
+
 ## Authoring and validation
 
 Records live in the `animations` collection and segmented workspace `records/animations/` directory.

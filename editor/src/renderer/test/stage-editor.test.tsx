@@ -1923,14 +1923,28 @@ describe('Stage editor viewport command boundary', () => {
   it.each([
     {
       collection: 'assets' as const,
+      id: 'clip',
+      bounds: { x: -320, y: -180, width: 640, height: 360 },
+      visual: {
+        kind: 'video',
+        video: { $ref: { collection: 'assets', id: 'clip' } },
+        startMs: 0,
+        endMs: null,
+        autoplay: true,
+        speed: 1,
+        loop: true,
+      },
+    },
+    {
+      collection: 'assets' as const,
       id: 'logo',
-      bounds: { x: -128, y: -64, width: 256, height: 128 },
+      bounds: { x: -200, y: -100, width: 400, height: 200 },
       visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'logo' } } },
     },
     {
       collection: 'animations' as const,
       id: 'pulse',
-      bounds: { x: -64, y: -128, width: 128, height: 256 },
+      bounds: { x: -8, y: -16, width: 16, height: 32 },
       visual: {
         kind: 'animation',
         animation: { $ref: { collection: 'animations', id: 'pulse' } },
@@ -1939,7 +1953,7 @@ describe('Stage editor viewport command boundary', () => {
       },
     },
   ])('places a $collection record centered at its native projected point', async (entry) => {
-    if (entry.collection === 'animations') {
+    if (entry.collection === 'animations' || entry.id === 'clip') {
       const project = structuredClone(useProjectStore.getState().admittedProject!);
       project.assets.clip = {
         id: 'clip',
@@ -1951,14 +1965,21 @@ describe('Stage editor viewport command boundary', () => {
           imageMetadata: null,
         },
       };
-      project.animations.pulse!.data.motions = [
-        {
-          id: 'idle',
-          kind: 'video',
-          markers: [],
-          video: { $ref: { collection: 'assets', id: 'clip' } },
-        },
-      ];
+      if (entry.id === 'clip') {
+        project.animations = {};
+        vi.mocked(window.noveltea.videoPreparationStatus).mockResolvedValueOnce({
+          state: 'preparing',
+          displaySize: { width: 640, height: 360 },
+        });
+      } else
+        project.animations.pulse!.data.motions = [
+          {
+            id: 'idle',
+            kind: 'video',
+            markers: [],
+            video: { $ref: { collection: 'assets', id: 'clip' } },
+          },
+        ];
       admitNativeRendererCommandFixture(project);
     }
     render(<StageEditor tab={tab} />);
@@ -1994,10 +2015,12 @@ describe('Stage editor viewport command boundary', () => {
       expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     });
     expect(useProjectStore.getState().admittedProject?.stages.hall?.data.nodes).toHaveLength(2);
-    if (entry.collection !== 'animations') return;
+    if (entry.id === 'logo') return;
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
-    fireEvent.click(screen.getByRole('button', { name: 'pulse' }));
-    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.nodePath).toEqual(['pulse']));
+    fireEvent.click(screen.getByRole('button', { name: entry.id }));
+    await waitFor(() =>
+      expect(host.configure.mock.calls.at(-1)?.[0]?.nodePath).toEqual([entry.id]),
+    );
     const drag = host.configure.mock.calls.at(-1)![0]!;
     act(() => {
       emit(drag, 'movie', { phase: 'begin' });
@@ -2012,7 +2035,7 @@ describe('Stage editor viewport command boundary', () => {
     });
     expect(useCommandStore.getState().history.entries).toHaveLength(2);
     expect(useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[2]).toMatchObject({
-      id: 'pulse',
+      id: entry.id,
       bounds: entry.bounds,
       visual: entry.visual,
       transform: { position: [48, 12, 0] },

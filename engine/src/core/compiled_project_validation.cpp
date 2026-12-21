@@ -553,7 +553,7 @@ private:
         return found == m_animations.end() ? nullptr : &m_input.animations[found->second];
     }
 
-    void validate_visual(const Visual& visual, const std::string& path)
+    void validate_visual(const Visual& visual, const std::string& path, bool stage = false)
     {
         std::visit(
             [&](const auto& value) {
@@ -564,6 +564,16 @@ private:
                     if (source && source->kind != AssetKind::Image)
                         error("compiled_project.invalid_asset_kind",
                               "Image Visual must reference an image Asset.", path + "/image");
+                } else if constexpr (std::is_same_v<T, VideoVisual>) {
+                    require(m_assets, value.video, "asset", path + "/video");
+                    const auto* source = asset(value.video);
+                    if (!stage || (source && source->kind != AssetKind::Video) ||
+                        !valid_motion_policy(value.policy()) ||
+                        (value.end_ms && *value.end_ms <= value.start_ms))
+                        error("compiled_project.invalid_video_visual",
+                              "Stage video requires a Video Asset and valid playback range and "
+                              "speed.",
+                              path);
                 } else {
                     if (value.playback && path.find("/animationClips/") != std::string::npos)
                         error("compiled_project.unsupported_motion_policy",
@@ -1284,7 +1294,7 @@ private:
                 for (const auto& attachment : node.attachments) {
                     if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
                         if (visual->source)
-                            validate_visual(*visual->source, location + "/visual");
+                            validate_visual(*visual->source, location + "/visual", true);
                         material(visual->material, location + "/materialApplication");
                     } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
                         if (mesh->texture)

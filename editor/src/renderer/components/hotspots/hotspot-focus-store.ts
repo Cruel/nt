@@ -259,11 +259,13 @@ function stagePhysicalAssetIds(session: HotspotFocusSession): string[] {
   const visualIds =
     visual.kind === 'image'
       ? [visual.image.$ref.id]
-      : (project.animations[visual.animation.$ref.id]?.data.motions ?? []).flatMap((motion) =>
-          motion.kind === 'sprite-sequence'
-            ? motion.frames.map((frame) => frame.image.$ref.id)
-            : [motion.video.$ref.id],
-        );
+      : visual.kind === 'video'
+        ? [visual.video.$ref.id]
+        : (project.animations[visual.animation.$ref.id]?.data.motions ?? []).flatMap((motion) =>
+            motion.kind === 'sprite-sequence'
+              ? motion.frames.map((frame) => frame.image.$ref.id)
+              : [motion.video.$ref.id],
+          );
   return [...new Set([...visualIds, ...Object.keys(stage.maskSources)])];
 }
 

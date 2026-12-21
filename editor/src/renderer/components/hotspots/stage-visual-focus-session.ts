@@ -75,6 +75,12 @@ export function visualSource(project: AuthoringProject, node: StageNodeData): Js
       ? toJsonValue({ visual, bounds: node.bounds, sourceUv: node.sourceUv ?? null, image })
       : null;
   }
+  if (visual.kind === 'video') {
+    const video = project.assets[visual.video.$ref.id]?.data;
+    return video?.kind === 'video'
+      ? toJsonValue({ visual, bounds: node.bounds, sourceUv: node.sourceUv ?? null, video })
+      : null;
+  }
   const animation = project.animations[visual.animation.$ref.id]?.data;
   if (!animation) return null;
   const frames = animation.motions.flatMap((motion) =>

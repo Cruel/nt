@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { parseAssetData } from './authoring-assets';
-import { visualSchema, validateVisualData, type Visual } from './authoring-animations';
+import {
+  rasterVisualSchema as visualSchema,
+  validateVisualData,
+  type Visual,
+} from './authoring-animations';
 import { resolveMaterialData } from './authoring-materials';
 import { materialApplicationSchema } from './authoring-material-applications';
 import { entityIdSchema } from './authoring-common';

@@ -105,20 +105,43 @@ export const animationDataSchema = withSchemaDocumentation(
   },
 );
 
+export const rasterVisualSchema = z.discriminatedUnion('kind', [
+  strict({ kind: z.literal('image'), image: assetRefSchema }),
+  strict({
+    kind: z.literal('animation'),
+    animation: animationRefSchema,
+    motionId: entityIdSchema.nullable().default(null),
+    playback: motionPlaybackPolicySchema.nullable(),
+  }),
+]);
+
+export const videoPlacementFields = {
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().positive().nullable(),
+  autoplay: z.boolean(),
+  speed: z.number().finite().positive(),
+  loop: z.boolean(),
+};
+
 export const visualSchema = withSchemaDocumentation(
   z.discriminatedUnion('kind', [
-    strict({ kind: z.literal('image'), image: assetRefSchema }),
-    strict({
-      kind: z.literal('animation'),
-      animation: animationRefSchema,
-      motionId: entityIdSchema.nullable().default(null),
-      playback: motionPlaybackPolicySchema.nullable(),
-    }),
+    ...rasterVisualSchema.options,
+    nativeOperation(
+      'animation.source-range',
+      strict({
+        kind: z.literal('video'),
+        video: assetRefSchema,
+        ...videoPlacementFields,
+      }).refine((v) => v.endMs === null || v.endMs > v.startMs, {
+        path: ['endMs'],
+        message: 'Video end must follow its start.',
+      }),
+    ),
   ]),
   {
     name: 'Visual',
     notes: [
-      'A Visual is initially either a static Image Asset or a raster Animation. An Animation Visual with no motionId uses the Animation default motion.',
+      'A Stage Visual can reference an Image Asset, a Video Asset or an Animation. An Animation Visual with no motionId uses the Animation default motion.',
     ],
   },
 );
@@ -246,13 +269,13 @@ export function animationMotionDurationMs(
 }
 
 export type AnimationData = z.infer<typeof animationDataSchema>;
-export type Visual = z.infer<typeof visualSchema>;
+export type Visual = z.infer<typeof rasterVisualSchema>;
 
 export function visualImageAssetId(
   project: AuthoringProject,
-  visual: Visual | null,
+  visual: z.infer<typeof visualSchema> | null,
 ): string | null {
-  if (!visual) return null;
+  if (!visual || visual.kind === 'video') return null;
   if (visual.kind === 'image') return visual.image.$ref.id;
   const parsed = animationDataSchema.safeParse(project.animations[visual.animation.$ref.id]?.data);
   if (!parsed.success) return null;

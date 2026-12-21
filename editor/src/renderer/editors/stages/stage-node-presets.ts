@@ -1,3 +1,5 @@
+import { aspectPreservingBounds, videoVisual } from './stage-visual-placement';
+export { aspectPreservingBounds } from './stage-visual-placement';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { CanvasDropRecord } from '../../../shared/preview-protocol';
 import type { StageData, StageNodeData } from '../../../shared/project-schema/authoring-spatial';
@@ -351,13 +353,9 @@ export function eligibleRecordsForPreset(
       );
     case 'video':
       return sortOptions(
-        Object.values(project.animations)
-          .filter((record) => record.data.motions.some((motion) => motion.kind === 'video'))
-          .map((record) => ({
-            id: record.id,
-            label: record.label || record.id,
-            detail: `${record.data.canvas.width}×${record.data.canvas.height}`,
-          })),
+        Object.values(project.assets)
+          .filter((record) => record.data.kind === 'video')
+          .map((record) => ({ id: record.id, label: record.label || record.id })),
       );
     case 'composition':
       return sortOptions(
@@ -382,20 +380,6 @@ export function eligibleRecordsForPreset(
   }
 }
 
-export function aspectPreservingBounds(
-  dimensions: { width: number; height: number } | null | undefined,
-  space: StageSpace,
-): { x: number; y: number; width: number; height: number } {
-  const longest = space === 'world-3d' ? 1 : 256;
-  if (!dimensions || dimensions.width <= 0 || dimensions.height <= 0) {
-    return { x: -longest / 2, y: -longest / 2, width: longest, height: longest };
-  }
-  const scale = longest / Math.max(dimensions.width, dimensions.height);
-  const width = Number((dimensions.width * scale).toFixed(4));
-  const height = Number((dimensions.height * scale).toFixed(4));
-  return { x: -width / 2, y: -height / 2, width, height };
-}
-
 function collectLayoutSurfaceIds(
   nodes: readonly StageNodeData[],
   out = new Set<string>(),
@@ -414,6 +398,7 @@ export function buildPresetStageNode(options: {
   allNodes: readonly StageNodeData[];
   project: AuthoringProject | null | undefined;
   referenceId?: string;
+  videoDimensions?: { width: number; height: number };
 }): StageNodeData {
   const { presetId, space, siblingIds, allNodes, project, referenceId } = options;
   const preset = getStageNodePreset(presetId);
@@ -439,7 +424,11 @@ export function buildPresetStageNode(options: {
       return {
         id,
         visual: { kind: 'image', image: { $ref: { collection: 'assets', id: referenceId } } },
-        bounds: aspectPreservingBounds(dimensions, space),
+        bounds: aspectPreservingBounds(
+          dimensions,
+          space,
+          project?.settings.display.referenceResolution,
+        ),
       };
     }
     case 'animation': {
@@ -453,26 +442,26 @@ export function buildPresetStageNode(options: {
           motionId: null,
           playback: null,
         },
-        bounds: aspectPreservingBounds(animation?.canvas, space),
+        bounds: aspectPreservingBounds(
+          animation?.canvas,
+          space,
+          project?.settings.display.referenceResolution,
+        ),
       };
     }
     case 'video': {
-      if (!referenceId) throw new Error('Video animation reference is required.');
-      const animation = project?.animations[referenceId]?.data;
-      const videoMotion = animation?.motions.find((motion) => motion.kind === 'video');
-      const motionId =
-        videoMotion && videoMotion.id !== animation?.defaultMotionId ? videoMotion.id : null;
+      if (!referenceId) throw new Error('Video asset reference is required.');
       return {
         id,
-        visual: {
-          kind: 'animation',
-          animation: { $ref: { collection: 'animations', id: referenceId } },
-          motionId,
-          playback: null,
-        },
-        bounds: aspectPreservingBounds(animation?.canvas, space),
+        visual: videoVisual(referenceId),
+        bounds: aspectPreservingBounds(
+          options.videoDimensions,
+          space,
+          project?.settings.display.referenceResolution,
+        ),
       };
     }
+
     case 'color-rect':
       return {
         id,
@@ -622,6 +611,7 @@ export function resolveExplorerDropPreset(
   if (record.collection === 'assets') {
     const asset = project.assets[record.id]?.data;
     if (!asset) return { error: 'Asset no longer exists.' };
+    if (asset.kind === 'video') return { presetId: 'video', referenceId: record.id };
     if (asset.kind === 'image') return { presetId: 'image', referenceId: record.id };
     if (asset.kind === 'model') {
       if (space !== 'world-3d')
@@ -629,7 +619,7 @@ export function resolveExplorerDropPreset(
       return { presetId: 'model', referenceId: record.id };
     }
     return {
-      error: 'Only Image and (in World 3D) Model Assets can be dropped into the Scene Tree.',
+      error: 'Only Image, Video and (in World 3D) Model Assets can be dropped into the Scene Tree.',
     };
   }
   if (record.collection === 'animations') {
@@ -648,7 +638,7 @@ export function resolveExplorerDropPreset(
   }
   return {
     error:
-      'Only Image, Animation, Composition, and (in World 3D) 3D Model records can be dropped here.',
+      'Only Image, Video, Animation, Composition, and (in World 3D) 3D Model records can be dropped here.',
   };
 }
 
@@ -665,6 +655,7 @@ export function inferStageNodePrimaryType(
   if (node.mesh) return 'mesh';
   if (node.visual) {
     if (node.visual.kind === 'image') return 'image';
+    if (node.visual.kind === 'video') return 'video';
     const visual = node.visual;
     const anim = project?.animations[visual.animation.$ref.id]?.data;
     const isVideo = anim

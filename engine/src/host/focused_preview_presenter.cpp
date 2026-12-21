@@ -1879,9 +1879,9 @@ FocusedPreviewPresenter::build_asset_requests(
                             if (const auto* image =
                                     std::get_if<core::compiled::ImageVisual>(&*source))
                                 add(image->image);
-                            else {
-                                const auto& selection =
-                                    std::get<core::compiled::AnimationVisual>(*source);
+                            else if (const auto* selected =
+                                         std::get_if<core::compiled::AnimationVisual>(&*source)) {
+                                const auto& selection = *selected;
                                 const auto animation = std::ranges::find(
                                     room->world_catalog.animations, selection.animation,
                                     &core::compiled::AnimationResource::id);
@@ -1946,6 +1946,35 @@ FocusedPreviewPresenter::build_asset_requests(
         const auto add_visual = [&](const std::optional<core::compiled::Visual>& visual) {
             if (!visual)
                 return;
+            if (const auto* video = std::get_if<core::compiled::VideoVisual>(&*visual)) {
+                auto asset = video->video;
+                if (const auto mapped =
+                        room->world_catalog.resolved_video_assets.find(asset.text());
+                    mapped != room->world_catalog.resolved_video_assets.end())
+                    asset = mapped->second;
+                const auto prepared =
+                    std::ranges::find_if(room->world_catalog.prepared_videos,
+                                         [&](const auto& value) { return value.asset == asset; });
+                if (prepared == room->world_catalog.prepared_videos.end())
+                    return;
+                const auto resolved = core::resolve_direct_video_motion(*prepared, *video);
+                if (!resolved || resolved->frames.empty())
+                    return;
+                const auto duration = core::prepared_video_duration_ms(*resolved);
+                if (!duration)
+                    return;
+                const auto phase = room->sample_time_ms && video->autoplay
+                                       ? core::raster_motion_phase(
+                                             video->policy(), *duration, std::nullopt, 0,
+                                             std::chrono::milliseconds(*room->sample_time_ms))
+                                       : 0;
+                const auto typed = assets::prepared_video_texture_request(
+                    *resolved,
+                    core::prepared_video_frame_at(*resolved, static_cast<std::uint64_t>(phase)));
+                result.push_back({.request = typed,
+                                  .cache_key = assets::make_texture_cache_key(typed, generation)});
+                return;
+            }
             const auto* selected = std::get_if<core::compiled::AnimationVisual>(&*visual);
             if (!selected)
                 return;
@@ -2692,8 +2721,9 @@ FocusedPreviewPresenter::prepare_room_state(
                         resource.width && resource.height)
                         return Size{static_cast<float>(*resource.width),
                                     static_cast<float>(*resource.height)};
-            } else {
-                const auto& id = std::get<core::compiled::AnimationVisual>(visual).animation;
+            } else if (const auto* selected =
+                           std::get_if<core::compiled::AnimationVisual>(&visual)) {
+                const auto& id = selected->animation;
                 for (const auto& animation : document.world.animations)
                     if (animation.id == id.text())
                         return Size{static_cast<float>(animation.canvas.width),
@@ -3075,8 +3105,8 @@ FocusedPreviewPresenter::prepare_stage_state(
             return;
         if (const auto* image = std::get_if<core::compiled::ImageVisual>(&*visual))
             require_image(image->image, alpha);
-        else {
-            const auto& animation = std::get<core::compiled::AnimationVisual>(*visual);
+        else if (const auto* selected = std::get_if<core::compiled::AnimationVisual>(&*visual)) {
+            const auto& animation = *selected;
             const auto found = std::ranges::find(document.animations, animation.animation,
                                                  &core::compiled::AnimationResource::id);
             if (found == document.animations.end()) {

@@ -1948,11 +1948,10 @@ InFlightRegistry& in_flight_registry()
             is_initiator = true;
             job = std::make_shared<InFlightEncode>();
             job->active_consumers.store(1);
-            EncodeInputs inputs{source,      key,
-                                cache,       parent,
-                                destination, ensure_work_guard ? ensure_work_guard() : nullptr,
-                                recipe,      recipe_json,
-                                options};
+            EncodeInputs inputs{
+                source, key,         cache,
+                parent, destination, ensure_work_guard ? ensure_work_guard() : nullptr,
+                recipe, recipe_json, options};
             registry.jobs[map_key] = job;
             try {
                 job->worker = std::thread([job, inputs = std::move(inputs), map_key]() {
@@ -2240,12 +2239,16 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     // each selected locale. Focused preview instead pins one source per logical ID.
     std::map<std::string, std::set<std::string>> realizations;
     std::set<std::string> cinematic_logical_videos;
+    std::set<std::string> direct_logical_videos(options.focused_direct_videos.begin(),
+                                                options.focused_direct_videos.end());
     if (artifact.contains("compiledProject")) {
         const auto& compiled = artifact.at("compiledProject");
         for (const auto& asset : compiled.at("resources").at("assets").array_range()) {
             if (asset.at("kind") != "video")
                 continue;
             const auto logical = asset.at("id").as<std::string>();
+            if (json_access::value_or(asset, "directVideo", false))
+                direct_logical_videos.insert(logical);
             if (json_access::value_or(asset, "cinematic", false))
                 cinematic_logical_videos.insert(logical);
             if (!asset.contains("localized"))
@@ -2324,6 +2327,18 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                     assets.at(target).at("data").at("source").at("path").as<std::string>();
                 demand.references.push_back({id, motion.at("id").as<std::string>()});
             }
+        }
+    }
+    for (const auto& asset_id : direct_logical_videos) {
+        auto& targets = realizations[asset_id];
+        if (targets.empty())
+            targets.insert(asset_id);
+        for (const auto& target : targets) {
+            if (!assets.contains(target) || assets.at(target).at("data").at("kind") != "video")
+                throw VideoError("Missing required Video Asset '" + target + "'.",
+                                 MediaFailureKind::InvalidContent);
+            required_videos[target].source_path =
+                assets.at(target).at("data").at("source").at("path").as<std::string>();
         }
     }
     for (const auto& asset_id : cinematic_logical_videos) {

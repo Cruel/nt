@@ -509,6 +509,8 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
     for (const auto& asset : project.assets()) {
         if (asset.kind == compiled::AssetKind::Video && asset.cinematic)
             add_video_realizations(asset.id, true);
+        if (asset.kind == compiled::AssetKind::Video && asset.direct_video)
+            add_video_realizations(asset.id, false);
     }
     std::unordered_set<std::string> media_paths;
     std::unordered_set<AssetId> prepared_video_assets;

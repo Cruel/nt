@@ -310,6 +310,17 @@ prepared_video_duration_ms(const ResolvedPreparedVideoMotion& motion) noexcept
     return resolved.frames.empty() ? std::nullopt : std::optional{std::move(resolved)};
 }
 
+[[nodiscard]] inline std::optional<ResolvedPreparedVideoMotion>
+resolve_direct_video_motion(const PreparedVideo& prepared, const compiled::VideoVisual& video)
+{
+    const auto duration = prepared_video_duration_ms(prepared);
+    if (!duration || !valid_motion_policy(video.policy()))
+        return std::nullopt;
+    return resolve_prepared_video_motion(
+        prepared,
+        compiled::VideoAnimationSourceRange{video.start_ms, video.end_ms.value_or(*duration)});
+}
+
 [[nodiscard]] inline std::size_t prepared_video_frame_at(const ResolvedPreparedVideoMotion& motion,
                                                          std::uint64_t time_ms) noexcept
 {

@@ -312,6 +312,7 @@ struct AssetResource {
     std::shared_ptr<const ModelSpawnCatalog> model_spawn = {};
     std::optional<ModelVrmCapabilities> model_vrm = std::nullopt;
     bool cinematic = false;
+    bool direct_video = false;
 };
 [[nodiscard]] inline std::optional<AudioLoopRange>
 resolve_audio_loop_range(const AssetResource& physical_asset,
@@ -546,7 +547,23 @@ struct AnimationVisual {
     std::optional<MotionPlaybackPolicy> playback = std::nullopt;
     bool operator==(const AnimationVisual&) const = default;
 };
-using Visual = std::variant<ImageVisual, AnimationVisual>;
+struct VideoVisual {
+    AssetId video;
+    std::uint64_t start_ms = 0;
+    std::optional<std::uint64_t> end_ms = std::nullopt;
+    bool autoplay = true;
+    double speed = 1.0;
+    bool loop = true;
+    [[nodiscard]] MotionPlaybackPolicy policy() const
+    {
+        MotionPlaybackPolicy result;
+        result.rate = speed;
+        result.repeat = loop ? MotionRepeat::Loop : MotionRepeat::Once;
+        return result;
+    }
+    bool operator==(const VideoVisual&) const = default;
+};
+using Visual = std::variant<ImageVisual, AnimationVisual, VideoVisual>;
 struct SpriteAnimationFrame {
     AssetId image;
     std::uint64_t duration_ms = 0;

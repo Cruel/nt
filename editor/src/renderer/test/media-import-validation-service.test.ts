@@ -12,6 +12,17 @@ import { validateImportedAudioVideo } from '../../main/services/media-import-val
 const tool = { executable: '/private/ffmpeg', bundled: true } as const;
 
 describe('media import validation', () => {
+  it('uses the auto-rotated display aspect for non-square pixels', async () => {
+    const preview = await validateImportedAudioVideo('/Project/portrait.mp4', 'video', {
+      tool,
+      run: async () => ({
+        stdout: 'x'.repeat(160 * 90 * 3),
+        stderr: 'Stream: Video: 720x576\n[Parsed_showinfo_0] sar:15/16 s:576x720',
+      }),
+    });
+    expect(preview).toMatchObject({ width: 540, height: 720 });
+  });
+
   it.each([
     ['audio', '-frames:a', '0:a:0'],
     ['video', '-frames:v', '0:v:0'],

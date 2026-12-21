@@ -343,6 +343,8 @@ export class VideoImportQueue {
       if (job.assetId && !existing.job.assetId) existing.job.assetId = job.assetId;
       if (job.clipLabel && !existing.job.clipLabel) existing.job.clipLabel = job.clipLabel;
       if (preview) {
+        if (preview.width && preview.height)
+          existing.status.displaySize = { width: preview.width, height: preview.height };
         if (preview.thumbnail && !existing.status.thumbnail)
           existing.status.thumbnail = preview.thumbnail;
         if (preview.width && !existing.status.width) existing.status.width = preview.width;
@@ -396,6 +398,10 @@ export class VideoImportQueue {
         }
       : {
           ...preview,
+          displaySize:
+            preview?.width && preview.height
+              ? { width: preview.width, height: preview.height }
+              : existing?.status.displaySize,
           thumbnail: preview?.thumbnail ?? existing?.status.thumbnail,
           width: preview?.width ?? existing?.status.width,
           height: preview?.height ?? existing?.status.height,
@@ -508,6 +514,7 @@ export class VideoImportQueue {
     entry.finishedElapsedMs = 0;
     entry.status = {
       thumbnail: entry.status.thumbnail,
+      displaySize: entry.status.displaySize,
       width: entry.status.width,
       height: entry.status.height,
       recipeKey: entry.recipeKey,
@@ -543,6 +550,7 @@ export class VideoImportQueue {
       entry.finishedElapsedMs = 0;
       entry.status = {
         thumbnail: entry.status.thumbnail,
+        displaySize: entry.status.displaySize,
         width: entry.status.width,
         height: entry.status.height,
         recipeKey: entry.recipeKey,

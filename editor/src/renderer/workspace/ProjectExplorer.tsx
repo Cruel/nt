@@ -1346,6 +1346,7 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
         resolveMaterialData(project, node.entityId).data?.role === 'engine-2d') ||
       (collection === 'assets' &&
         (project?.assets[node.entityId]?.data.kind === 'image' ||
+          project?.assets[node.entityId]?.data.kind === 'video' ||
           project?.assets[node.entityId]?.data.kind === 'model')));
   const visual = collection
     ? visualForCollection(collection)

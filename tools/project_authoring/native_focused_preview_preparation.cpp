@@ -2544,6 +2544,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         core::append_diagnostics(result.diagnostics,
                                  graph.value().shadow_caster_diagnostics(
                                      custom_shadow_vertex_materials(effective_materials)));
+        std::set<std::string> focused_asset_ids;
         if (!standalone_layout && !room) {
             const std::array<core::FeatureDependency, 1> roots{
                 composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
@@ -2551,6 +2552,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const auto closure = graph.value().runtime_demand(roots);
             if (!closure)
                 throw Failure(4, diagnostic_message(closure.error()));
+            for (const auto& resource : closure.value().resources)
+                if (const auto* id = std::get_if<core::AssetId>(&resource))
+                    focused_asset_ids.insert(id->text());
         }
         if (room) {
             std::vector<core::FeatureDependency> roots;
@@ -2579,6 +2583,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             for (const auto& resource : closure.value().resources)
                 if (const auto* id = std::get_if<core::AnimationId>(&resource))
                     animations.insert(id->text());
+                else if (const auto* asset = std::get_if<core::AssetId>(&resource))
+                    focused_asset_ids.insert(asset->text());
             auto& catalog_animations = data.at("animations");
             if (interactive && !character)
                 for (const auto& id : room_semantics->animation_ids)
@@ -2604,9 +2610,28 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
 
         // Only the private focused projection changes. Keep the authored motion,
         // canvas and node IDs in the validated graph and in the working Project.
+        std::set<std::string> staged;
+        const auto stage_placeholder = [&](const std::string& id) {
+            const auto status = options.video_placeholders.find(id);
+            if (!interactive || status == options.video_placeholders.end())
+                return false;
+            if (staged.insert(id).second) {
+                const bool failed = status->second == "failed";
+                if (!failed && status->second != "pending")
+                    throw Failure(4, "Invalid focused video status.");
+                staging.stage_resource("assets/.focused-video/" + id + ".png",
+                                       video_placeholder_png(failed),
+                                       Json::object({{"resourceId", "asset:" + id},
+                                                     {"sourceKind", "authoring-asset"},
+                                                     {"kind", "image"},
+                                                     {"assetId", id},
+                                                     {"sampling", "linear"},
+                                                     {"retainAlphaCoverage", true}}));
+            }
+            return true;
+        };
         if (interactive && (options.subject == "stage" || composition) &&
             !options.video_placeholders.empty()) {
-            std::set<std::string> staged;
             for (auto& animation_entry : data.at("animations").array_range()) {
                 auto& authored = media_project.at("animations")
                                      .at(animation_entry.at("id").as<std::string>())
@@ -2616,22 +2641,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     if (motion.at("kind") != "video")
                         continue;
                     const auto id = motion.at("video").at("id").as<std::string>();
-                    const auto status = options.video_placeholders.find(id);
-                    if (status == options.video_placeholders.end())
+                    if (!stage_placeholder(id))
                         continue;
-                    if (staged.insert(id).second) {
-                        const bool failed = status->second == "failed";
-                        if (!failed && status->second != "pending")
-                            throw Failure(4, "Invalid focused video status.");
-                        staging.stage_resource("assets/.focused-video/" + id + ".png",
-                                               video_placeholder_png(failed),
-                                               Json::object({{"resourceId", "asset:" + id},
-                                                             {"sourceKind", "authoring-asset"},
-                                                             {"kind", "image"},
-                                                             {"assetId", id},
-                                                             {"sampling", "linear"},
-                                                             {"retainAlphaCoverage", true}}));
-                    }
                     const auto original = std::find_if(
                         authored.array_range().begin(), authored.array_range().end(),
                         [&](const auto& item) { return item.at("id") == motion.at("id"); });
@@ -2648,6 +2659,33 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
         }
 
+        // Project selected direct visuals to placeholders while their media is pending.
+        // Ready pictures are admitted by asset identity and share the preparation cache.
+        std::set<std::string> direct_seen;
+        const auto project_direct = [&](const auto& self, Json& nodes) -> void {
+            for (auto& node : nodes.array_range()) {
+                if (node.contains("children"))
+                    self(self, node.at("children"));
+                if (!node.contains("visual"))
+                    continue;
+                auto& visual = node.at("visual");
+                if (!visual.is_object() || visual.at("kind") != "video")
+                    continue;
+                const auto id = visual.at("video").at("id").as<std::string>();
+                if (!focused_asset_ids.contains(id))
+                    continue;
+                if (stage_placeholder(id))
+                    visual = Json::object({{"kind", "image"}, {"image", visual.at("video")}});
+                else
+                    direct_seen.insert(id);
+            }
+        };
+        for (const auto* family : {"stages", "compositions"})
+            if (data.contains(family) && data.at(family).is_array())
+                for (auto& record : data.at(family).array_range())
+                    if (record.contains("nodes"))
+                        project_direct(project_direct, record.at("nodes"));
+
         // The authored graph is validated before its video motions are
         // projected onto the existing focused preview's private stream
         // transport. This is the same encoded VP9/alpha representation
@@ -2661,6 +2699,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         std::vector<PreparedMediaLease> media_leases;
         try {
             MediaPreparationOptions media_options;
+            media_options.focused_direct_videos.assign(direct_seen.begin(), direct_seen.end());
             media_options.ffmpeg_threads = resolve_background_ffmpeg_threads();
             prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
                                          cancelled, root, {}, private_dir, std::nullopt,

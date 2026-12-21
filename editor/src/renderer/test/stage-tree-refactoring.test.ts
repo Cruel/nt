@@ -169,7 +169,7 @@ describe('stage-node-presets', () => {
     const refByPicker: Record<string, string> = {
       image: 'poster',
       animation: 'walk',
-      video: 'intro-video',
+      video: 'clip-video',
       model: 'hero-model',
       composition: 'comp-c',
       layout: 'hud',
@@ -194,6 +194,82 @@ describe('stage-node-presets', () => {
         }
       }
     }
+  });
+
+  it('places Video Assets without Animations and fits known source dimensions', () => {
+    const project = makeFixtureProject();
+    project.animations = {};
+    expect(eligibleRecordsForPreset(project, 'video').map((item) => item.id)).toEqual([
+      'clip-video',
+    ]);
+    expect(
+      resolveExplorerDropPreset(
+        project,
+        { collection: 'assets', id: 'clip-video', projectInstanceId: 'test' },
+        'canvas-2d',
+      ),
+    ).toEqual({ presetId: 'video', referenceId: 'clip-video' });
+    const node = buildPresetStageNode({
+      presetId: 'video',
+      space: 'canvas-2d',
+      siblingIds: [],
+      allNodes: [],
+      project,
+      referenceId: 'clip-video',
+      videoDimensions: { width: 3840, height: 2160 },
+    });
+    expect(node.bounds).toEqual({ x: -960, y: -540, width: 1920, height: 1080 });
+    expect(node.visual).toMatchObject({
+      kind: 'video',
+      startMs: 0,
+      endMs: null,
+      autoplay: true,
+      speed: 1,
+      loop: true,
+    });
+  });
+
+  it('allows direct video on a flat World visual and rejects conflicting attachments and invalid trims', () => {
+    const project = makeFixtureProject();
+    project.animations = {};
+    const node = buildPresetStageNode({
+      presetId: 'video',
+      space: 'world-3d',
+      siblingIds: ['clip-video'],
+      allNodes: [],
+      project,
+      referenceId: 'clip-video',
+      videoDimensions: { width: 540, height: 1080 },
+    });
+    expect(node.id).not.toBe('clip-video');
+    expect(node.bounds).toEqual({ x: -0.25, y: -0.5, width: 0.5, height: 1 });
+    expect(attachmentViolations('world-3d', node)).toEqual([]);
+    expect(attachmentViolations('world-3d', { ...node, mesh: { primitive: 'plane' } })).not.toEqual(
+      [],
+    );
+    expect(
+      attachmentViolations('world-3d', {
+        ...node,
+        composition: { $ref: { collection: 'compositions', id: 'comp-a' } },
+      }),
+    ).not.toEqual([]);
+    const trimmed = {
+      ...node,
+      visual: {
+        ...node.visual,
+        startMs: 120,
+        endMs: 240,
+        autoplay: false,
+        speed: 0.5,
+        loop: false,
+      },
+    };
+    expect(stageNodeSchema.parse(JSON.parse(JSON.stringify(trimmed)))).toMatchObject(trimmed);
+    for (const invalid of [{ endMs: 120 }, { speed: 0 }, { loop: undefined }, { animation: null }])
+      expect(
+        stageNodeSchema.safeParse({ ...trimmed, visual: { ...trimmed.visual, ...invalid } })
+          .success,
+      ).toBe(false);
   });
 
   it('builds compound 3D Layout Panel with plane mesh, unique layoutSurface, and rect inputRegion', () => {
@@ -239,7 +315,7 @@ describe('stage-node-presets', () => {
       project,
       referenceId: 'poster',
     });
-    expect(img2d.bounds).toEqual({ x: -128, y: -64, width: 256, height: 128 });
+    expect(img2d.bounds).toEqual({ x: -400, y: -200, width: 800, height: 400 });
 
     const anim3d = buildPresetStageNode({
       presetId: 'animation',
@@ -258,9 +334,9 @@ describe('stage-node-presets', () => {
     });
     expect(eligibleForCompB.map((o) => o.id)).toEqual(['comp-c']);
 
-    // Video picker only includes animations with video motions.
+    // Video picker lists Video Assets directly.
     const videos = eligibleRecordsForPreset(project, 'video');
-    expect(videos.map((o) => o.id)).toEqual(['intro-video']);
+    expect(videos.map((o) => o.id)).toEqual(['clip-video']);
   });
 
   it('infers primary types, secondary badges, and explorer drop eligibility', () => {

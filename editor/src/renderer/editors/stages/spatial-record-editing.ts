@@ -1,3 +1,4 @@
+import { videoDisplaySize, videoVisual, aspectPreservingBounds } from './stage-visual-placement';
 import {
   attachmentViolations,
   billboardViolation,
@@ -55,6 +56,11 @@ export async function commitCanvasDrop(
   )
     throw new Error('Canvas drop preview was superseded.');
   let nodeId = '';
+  const videoDimensions =
+    record.collection === 'assets' &&
+    initial.admittedProject?.assets[record.id]?.data.kind === 'video'
+      ? await videoDisplaySize(initial.projectSessionId, record.id)
+      : undefined;
   const result = await projectEdits.execute(() => {
     const latest = useProjectStore.getState();
     const project = latest.admittedProject;
@@ -78,10 +84,15 @@ export async function commitCanvasDrop(
     let dimensions: { width: number; height: number } | undefined;
     if (record.collection === 'assets') {
       const asset = project.assets[record.id]?.data;
-      if (asset?.kind !== 'image' || !asset.imageMetadata)
-        throw new Error('Only Image Assets can be dropped onto a Canvas Stage.');
-      dimensions = asset.imageMetadata;
-      node.visual = { kind: 'image', image: { $ref: { collection: 'assets', id: record.id } } };
+      if (asset?.kind === 'video') {
+        dimensions = videoDimensions;
+        node.visual = videoVisual(record.id);
+      } else if (asset?.kind !== 'image' || !asset.imageMetadata)
+        throw new Error('Only Image and Video Assets can be dropped onto a Canvas Stage.');
+      else {
+        dimensions = asset.imageMetadata;
+        node.visual = { kind: 'image', image: { $ref: { collection: 'assets', id: record.id } } };
+      }
     } else if (record.collection === 'animations') {
       const animation = project.animations[record.id]?.data;
       if (!animation) throw new Error('Animation no longer exists.');
@@ -97,17 +108,15 @@ export async function commitCanvasDrop(
       node.composition = { $ref: { collection: 'compositions', id: record.id } };
     } else {
       throw new Error(
-        'Only Image Assets, Animations, and Compositions can be dropped onto a Canvas Stage.',
+        'Only Image and Video Assets, Animations, and Compositions can be dropped onto a Canvas Stage.',
       );
     }
-    if (dimensions) {
-      // Match the Stage node creation tool: a 256-unit longest side, centered
-      // on the drop point, preserving the source aspect ratio.
-      const scale = 256 / Math.max(dimensions.width, dimensions.height);
-      const width = dimensions.width * scale,
-        height = dimensions.height * scale;
-      node.bounds = { x: -width / 2, y: -height / 2, width, height };
-    }
+    if (dimensions || node.visual?.kind === 'video')
+      node.bounds = aspectPreservingBounds(
+        dimensions,
+        'canvas-2d',
+        project.settings.display.referenceResolution,
+      );
     return defaultProjectFieldCommand(
       {
         path: buildJsonPointer([...owner.dataPath, 'nodes']),

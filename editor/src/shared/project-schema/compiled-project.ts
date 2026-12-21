@@ -25,7 +25,11 @@ import {
   fontFamilySchema,
   textStyleSchema,
 } from './authoring-typography';
-import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
+import {
+  videoPlacementFields,
+  motionPlaybackPolicySchema,
+  animationMarkerSchema,
+} from './authoring-animations';
 import {
   audioFilterMutationSchemaFor,
   compiledAudioFilterTargetSchema,
@@ -97,7 +101,7 @@ const interactableReferenceSchema = typedReference('interactable');
 const interactionReferenceSchema = typedReference('interaction');
 const layoutReferenceSchema = typedReference('layout');
 const materialReferenceSchema = typedReference('material');
-export const compiledVisualSchema = z.discriminatedUnion('kind', [
+const compiledRasterVisualSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('image'), image: assetReferenceSchema }),
   strict({
     kind: z.literal('animation'),
@@ -105,6 +109,12 @@ export const compiledVisualSchema = z.discriminatedUnion('kind', [
     motionId: id.nullable(),
     playback: motionPlaybackPolicySchema.nullable(),
   }),
+]);
+export const compiledVisualSchema = z.discriminatedUnion('kind', [
+  ...compiledRasterVisualSchema.options,
+  strict({ kind: z.literal('video'), video: assetReferenceSchema, ...videoPlacementFields }).refine(
+    (v) => v.endMs === null || v.endMs > v.startMs,
+  ),
 ]);
 const compiledMaterialRoleSchema = z.enum([
   'engine-2d',
@@ -1219,7 +1229,7 @@ const characterLayerCompositionSchema = strict({
   materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
   offset: vector2Schema,
   scale: finiteNumber.positive(),
-  visual: compiledVisualSchema.nullable(),
+  visual: compiledRasterVisualSchema.nullable(),
   anchor: vector2Schema,
   visible: z.boolean(),
 });
@@ -1232,7 +1242,7 @@ const characterAnimationLayerFrameSchema = strict({
   material: materialReferenceSchema.nullable().optional(),
   materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
   materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-  visual: compiledVisualSchema.nullable().optional(),
+  visual: compiledRasterVisualSchema.nullable().optional(),
   offset: vector2Schema.optional(),
   scale: finiteNumber.positive().optional(),
   anchor: vector2Schema.optional(),
@@ -1305,7 +1315,7 @@ const characterLayerOverrideSchema = strict({
   material: materialReferenceSchema.nullable().optional(),
   materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
   materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-  visual: compiledVisualSchema.nullable().optional(),
+  visual: compiledRasterVisualSchema.nullable().optional(),
   visible: z.boolean().optional(),
 });
 const characterProfileLayerOverridesSchema = strict({
@@ -1524,7 +1534,7 @@ const interactableDefinitionSchema = strict({
     material: materialReferenceSchema.nullable(),
     materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
     materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-    visual: compiledVisualSchema.nullable(),
+    visual: compiledRasterVisualSchema.nullable(),
     cursor: cursorTargetSchema.nullable().default(null),
     mesh: strict({
       primitive: z.enum(['box', 'plane']),
@@ -2759,6 +2769,7 @@ export const assetResourceSchema = z
       path: z.string().min(1),
       localized: z.array(localizedAssetRealizationSchema).optional(),
       cinematic: z.boolean().optional(),
+      directVideo: z.boolean().optional(),
     }),
     strict({
       aliases: z.array(z.string().min(1)),
@@ -2826,7 +2837,10 @@ const animationResourceSchema = strict({
                 denominator: z.number().int().positive().safe(),
               }),
             }),
-            strict({ mode: z.literal('retain-percent'), percent: z.number().int().min(1).max(100) }),
+            strict({
+              mode: z.literal('retain-percent'),
+              percent: z.number().int().min(1).max(100),
+            }),
           ])
           .optional(),
       }),

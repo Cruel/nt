@@ -773,6 +773,11 @@ private:
                 if (!asset || attribute(asset, "kind") != "image")
                     report(path + "/visual/image/$ref", "spatial.invalid_visual_image",
                            "Visual must reference a valid Image Asset '" + id + "'.");
+            } else if (kind == "video") {
+                const auto id = reference(field(visual, "video"));
+                if (attribute(data("assets", id), "kind") != "video")
+                    report(path + "/visual/video/$ref", "spatial.invalid_visual_video",
+                           "Visual must reference a valid Video Asset '" + id + "'.");
             } else if (kind == "animation") {
                 const auto id = reference(field(visual, "animation"));
                 const auto* animation = data("animations", id);

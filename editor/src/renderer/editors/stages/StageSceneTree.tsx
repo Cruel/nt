@@ -1,3 +1,4 @@
+import { videoDisplaySize } from './stage-visual-placement';
 import {
   useCallback,
   useEffect,
@@ -248,6 +249,7 @@ export function StageSceneTree({
 }) {
   const { t } = useTranslation('workspace');
   const project = useProjectStore((state) => state.admittedProject);
+  const projectSessionId = useProjectStore((state) => state.projectSessionId);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const mutationFailure = useCommandStore((state) => state.nativeMutationFailure);
 
@@ -367,6 +369,10 @@ export function StageSceneTree({
       referenceId?: string,
     ) => {
       await runMutation(async () => {
+        const videoDimensions =
+          presetId === 'video' && referenceId
+            ? await videoDisplaySize(projectSessionId, referenceId)
+            : undefined;
         const { result, newPath } = await commitSpatialNodeInsert(
           collection,
           recordId,
@@ -380,6 +386,7 @@ export function StageSceneTree({
               allNodes,
               project: latestProject,
               referenceId,
+              videoDimensions,
             }),
           t('stageTree.command.addNode'),
         );
@@ -391,7 +398,17 @@ export function StageSceneTree({
         }
       });
     },
-    [collection, recordId, space, runMutation, expandPathAncestors, onSelectNode, onError, t],
+    [
+      collection,
+      recordId,
+      space,
+      runMutation,
+      expandPathAncestors,
+      onSelectNode,
+      onError,
+      t,
+      projectSessionId,
+    ],
   );
 
   const handleChoosePreset = useCallback(

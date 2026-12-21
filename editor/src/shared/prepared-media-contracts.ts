@@ -68,6 +68,7 @@ export interface VideoPreparationStatus {
   failureKind?: MediaFailureKind;
   message?: string;
   thumbnail?: string;
+  displaySize?: { width: number; height: number };
   width?: number;
   height?: number;
   endpointMs?: number;

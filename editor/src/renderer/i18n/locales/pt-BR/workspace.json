@@ -495,6 +495,11 @@
       "setActiveCamera": "Definir câmera ativa da viewport"
     },
     "visual": {
+      "videoStart": "Início (ms)",
+      "videoEnd": "Fim (ms)",
+      "videoSpeed": "Velocidade",
+      "videoAutoplay": "Reprodução automática",
+      "videoLoop": "Repetir",
       "sourceKind": "Origem",
       "kindImage": "Imagem",
       "kindAnimation": "Animação",
@@ -502,7 +507,7 @@
       "kindColor": "Retângulo de Cor",
       "imageAsset": "Recurso de Imagem",
       "animationAsset": "Animação",
-      "videoAsset": "Animação de Vídeo",
+      "videoAsset": "Recurso de vídeo",
       "motion": "Movimento",
       "defaultMotion": "Padrão ({{id}})",
       "color": "Cor",
@@ -695,7 +700,7 @@
     "pickerEmpty": {
       "image": "Nenhum ativo de imagem existe neste projeto ainda.",
       "animation": "Nenhuma animação existe neste projeto ainda.",
-      "video": "Nenhuma animação de vídeo existe neste projeto ainda.",
+      "video": "Importe um recurso de vídeo para colocá-lo aqui.",
       "model": "Nenhum ativo de modelo 3D existe neste projeto ainda.",
       "composition": "Nenhuma composição elegível está disponível.",
       "layout": "Nenhum layout existe neste projeto ainda."

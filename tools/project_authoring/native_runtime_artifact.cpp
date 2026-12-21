@@ -14,6 +14,7 @@
 #include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/message_realization.hpp>
 #include <noveltea/core/rich_text.hpp>
+#include <noveltea/core/spatial_stage.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -674,6 +675,29 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         // A motion may be selected dynamically even when it is not the default.
         std::set<std::string> animation_only_videos;
         std::set<std::string> cinematic_videos;
+        std::set<std::string> direct_videos;
+        const auto collect_direct_videos = [&](const auto& self,
+                                               const std::vector<core::StageNode>& nodes) -> void {
+            for (const auto& node : nodes) {
+                for (const auto& attachment : node.attachments) {
+                    const auto* visual = std::get_if<core::Visual>(&attachment);
+                    if (!visual || !visual->source)
+                        continue;
+                    if (const auto* video =
+                            std::get_if<core::compiled::VideoVisual>(&*visual->source)) {
+                        direct_videos.insert(video->video.text());
+                        referenced.insert(video->video.text());
+                    }
+                }
+                self(self, node.children);
+            }
+        };
+        if (const auto* spatial = compiled.spatial()) {
+            for (const auto& [_, stage] : spatial->stages)
+                collect_direct_videos(collect_direct_videos, stage.nodes);
+            for (const auto& [_, composition] : spatial->compositions)
+                collect_direct_videos(collect_direct_videos, composition.nodes);
+        }
         for (const auto& animation : compiled.animations())
             for (const auto& motion : animation.motions)
                 if (motion.video) {
@@ -693,7 +717,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             if (!authored_assets.contains(asset_id))
                 continue;
             const auto& asset_data = object(authored_assets.at(asset_id), "data");
-            if (string(asset_data, "kind") == "video" && !animation_only_videos.contains(asset_id))
+            if (string(asset_data, "kind") == "video" &&
+                !animation_only_videos.contains(asset_id) && !direct_videos.contains(asset_id))
                 cinematic_videos.insert(asset_id);
         }
         // Also honor explicit Lua additionalDependencies targeting a Video Asset
@@ -865,6 +890,10 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                 has_mappings = !mappings.empty();
             }
             if (kind == "video") {
+                if (direct_videos.contains(id))
+                    entry["directVideo"] = true;
+                else
+                    entry.erase("directVideo");
                 if (cinematic_videos.contains(id))
                     entry["cinematic"] = true;
                 else

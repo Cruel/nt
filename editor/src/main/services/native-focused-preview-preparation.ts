@@ -103,6 +103,24 @@ function focusedVideos(snapshot: NativeFocusedWorkingPreparation, options: Optio
         if (item.kind === 'video' && item.video) logicalIds.add(item.video.$ref.id);
       }
     }
+    // The native working snapshot already contains the focused dependency closure.
+    const collectNodes = (value: unknown): void => {
+      if (!Array.isArray(value)) return;
+      for (const node of value) {
+        if (!node || typeof node !== 'object') continue;
+        if (node.visual?.kind === 'video') {
+          const visual = motion.parse(node.visual);
+          if (visual.video) logicalIds.add(visual.video.$ref.id);
+        }
+        collectNodes(node.children);
+      }
+    };
+    for (const family of ['stages', 'compositions'] as const) {
+      const records = z
+        .record(z.string(), z.object({ data: z.object({ nodes: z.unknown() }).optional() }))
+        .parse(snapshot.project?.[family] ?? {});
+      for (const record of Object.values(records)) collectNodes(record.data?.nodes);
+    }
     for (const id of logicalIds) {
       const physical = snapshot.localizedAssets[id] ?? id;
       const state = options.demandVideo?.(physical);

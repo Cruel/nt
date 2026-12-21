@@ -668,10 +668,10 @@ Result<StageOccurrences, Diagnostics> RoomStageProjection::prepare(
                     asset && asset->width && asset->height)
                     return Size{static_cast<float>(*asset->width),
                                 static_cast<float>(*asset->height)};
-            } else if (const auto* animation = project.find_animation(
-                           std::get<compiled::AnimationVisual>(visual).animation)) {
-                return Size{static_cast<float>(animation->canvas.width),
-                            static_cast<float>(animation->canvas.height)};
+            } else if (const auto* selected = std::get_if<compiled::AnimationVisual>(&visual)) {
+                if (const auto* animation = project.find_animation(selected->animation))
+                    return Size{static_cast<float>(animation->canvas.width),
+                                static_cast<float>(animation->canvas.height)};
             }
             return std::nullopt;
         },

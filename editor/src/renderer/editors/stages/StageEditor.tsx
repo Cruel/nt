@@ -374,10 +374,11 @@ export function StageEditor({
     () =>
       layers.some(
         ({ node }) =>
-          node.visual?.kind === 'animation' &&
-          project?.animations[node.visual.animation.$ref.id]?.data.motions.some(
-            (motion) => motion.kind === 'video',
-          ),
+          node.visual?.kind === 'video' ||
+          (node.visual?.kind === 'animation' &&
+            project?.animations[node.visual.animation.$ref.id]?.data.motions.some(
+              (motion) => motion.kind === 'video',
+            )),
       ),
     [layers, project],
   );

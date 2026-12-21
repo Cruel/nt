@@ -515,6 +515,17 @@ export function validateRoomData(
                   'spatial.invalid_visual_image',
                 ),
               );
+          } else if (visual?.kind === 'video') {
+            const id = visual.video.$ref.id;
+            if (parseAssetData(project.assets[id]?.data)?.kind !== 'video')
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/visual/video/$ref`,
+                  `Visual must reference a valid Video Asset '${id}'.`,
+                  'error',
+                  'spatial.invalid_visual_video',
+                ),
+              );
           } else if (visual?.kind === 'animation') {
             const id = visual.animation.$ref.id;
             const animation = project.animations[id];

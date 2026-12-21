@@ -903,7 +903,7 @@ class Validator {
                 issue(errors, path + "/loopRange", "semantic." + id,
                       "A loop range requires loop playback.");
         } else if (id == "animation.source-range") {
-            if (value && value->is_object() &&
+            if (value && value->is_object() && !value->at("endMs").is_null() &&
                 value->at("endMs").as<std::int64_t>() <= value->at("startMs").as<std::int64_t>())
                 issue(errors, path + "/endMs", "semantic." + id,
                       "Video source range end must be after its start.");

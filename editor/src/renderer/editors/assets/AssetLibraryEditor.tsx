@@ -286,14 +286,17 @@ export function AssetLibraryEditor({ tab }: WorkbenchEditorProps) {
           {assets.map((asset) => (
             <div
               key={asset.id}
-              draggable={asset.data?.kind === 'image'}
+              draggable={asset.data?.kind === 'image' || asset.data?.kind === 'video'}
               onDragStart={(event) => {
                 const record = {
                   projectInstanceId: useProjectStore.getState().projectInstanceId,
                   collection: 'assets',
                   id: asset.id,
                 };
-                if (asset.data?.kind !== 'image' || !isCanvasDropRecord(record)) {
+                if (
+                  (asset.data?.kind !== 'image' && asset.data?.kind !== 'video') ||
+                  !isCanvasDropRecord(record)
+                ) {
                   event.preventDefault();
                   return;
                 }

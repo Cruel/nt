@@ -426,6 +426,22 @@ struct StructuredAssetDependencyIndex::Impl {
                          collection_diagnostics, context, retain_alpha_coverage);
             return;
         }
+        if (const auto* video = std::get_if<core::compiled::VideoVisual>(&visual)) {
+            const auto* asset = find_asset(video->video);
+            const auto found = prepared_videos.find(asset ? asset->id : video->video);
+            const auto resolved = found == prepared_videos.end()
+                                      ? std::nullopt
+                                      : core::resolve_direct_video_motion(*found->second, *video);
+            if (!resolved || resolved->frames.empty()) {
+                add_diagnostic(collection_diagnostics, "assets.prefetch_invalid_video_policy",
+                               std::string(context) + " requires a playable prepared video");
+                return;
+            }
+            auto request = prepared_video_texture_request(*resolved, 0);
+            const auto cache_key = make_texture_cache_key(request, source_generation);
+            output.add({.request = std::move(request), .cache_key = cache_key});
+            return;
+        }
         const auto& selected = std::get<core::compiled::AnimationVisual>(visual);
         const auto found = animations.find(selected.animation);
         if (found == animations.end()) {

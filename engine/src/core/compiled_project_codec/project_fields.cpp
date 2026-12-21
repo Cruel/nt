@@ -1609,7 +1609,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
     } else if (*kind == AssetKind::Audio) {
         decoder.object(value, pointer, {"aliases", "audioLoop", "id", "kind", "localized", "path"});
     } else if (*kind == AssetKind::Video) {
-        decoder.object(value, pointer, {"aliases", "cinematic", "id", "kind", "localized", "path"});
+        decoder.object(value, pointer,
+                       {"aliases", "cinematic", "directVideo", "id", "kind", "localized", "path"});
     } else if (*kind == AssetKind::Model) {
         decoder.object(value, pointer,
                        {"aliases", "id", "kind", "localized", "path", "modelSpawn", "modelVrm"});
@@ -1716,6 +1717,14 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
             return std::nullopt;
         cinematic = *parsed;
     }
+    bool direct_video = false;
+    if (const auto* direct_value = json_access::member(value, "directVideo");
+        *kind == AssetKind::Video && direct_value) {
+        auto parsed = decoder.boolean(*direct_value, pointer_child(pointer, "directVideo"));
+        if (!parsed)
+            return std::nullopt;
+        direct_video = *parsed;
+    }
     if (!id || !path || !aliases || !localized ||
         (*kind == AssetKind::Image &&
          (!sampling || !width || !height || *width == 0 || *height == 0)))
@@ -1757,7 +1766,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
                          std::move(audio_loop),
                          std::move(spawn),
                          vrm,
-                         cinematic};
+                         cinematic,
+                         direct_video};
 }
 
 std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& value,
@@ -1783,6 +1793,38 @@ std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& valu
         if (!image)
             return std::nullopt;
         return Visual{ImageVisual{std::move(*image)}};
+    }
+    if (*kind == "video") {
+        if (!decoder.object(value, pointer,
+                            {"kind", "video", "startMs", "endMs", "autoplay", "speed", "loop"}))
+            return std::nullopt;
+        const auto* asset = decoder.member(value, "video", pointer);
+        const auto* start = decoder.member(value, "startMs", pointer);
+        const auto* end = decoder.member(value, "endMs", pointer);
+        const auto* play = decoder.member(value, "autoplay", pointer);
+        const auto* rate = decoder.member(value, "speed", pointer);
+        const auto* repeat = decoder.member(value, "loop", pointer);
+        if (!asset || !start || !end || !play || !rate || !repeat)
+            return std::nullopt;
+        auto video =
+            decode_reference<AssetId>(decoder, *asset, pointer_child(pointer, "video"), "asset");
+        auto start_ms =
+            decoder.unsigned_integer<std::uint64_t>(*start, pointer_child(pointer, "startMs"));
+        auto end_ms =
+            end->is_null()
+                ? std::nullopt
+                : decoder.unsigned_integer<std::uint64_t>(*end, pointer_child(pointer, "endMs"));
+        auto autoplay = decoder.boolean(*play, pointer_child(pointer, "autoplay"));
+        auto speed = decoder.finite_number(*rate, pointer_child(pointer, "speed"));
+        auto loop = decoder.boolean(*repeat, pointer_child(pointer, "loop"));
+        if (!video || !start_ms || (!end->is_null() && !end_ms) || !autoplay || !speed || !loop)
+            return std::nullopt;
+        if (*speed <= 0 || (end_ms && *end_ms <= *start_ms)) {
+            decoder.error(k_code_number, "Invalid video playback speed or trim.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        return Visual{VideoVisual{*video, *start_ms, end_ms, *autoplay, *speed, *loop}};
     }
     if (*kind == "animation") {
         if (!decoder.object(value, pointer, {"animation", "kind", "motionId", "playback"}))
@@ -1814,7 +1856,7 @@ std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& valu
         return Visual{
             AnimationVisual{std::move(*animation), std::move(motion), std::move(playback)}};
     }
-    decoder.error(k_code_enum, "Visual kind must be 'image' or 'animation'.",
+    decoder.error(k_code_enum, "Visual kind must be 'image', 'video' or 'animation'.",
                   pointer_child(pointer, "kind"));
     return std::nullopt;
 }
