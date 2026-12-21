@@ -33,6 +33,8 @@ their visible category and message must use plain, localizable product language 
 - `docs/editor/CLI_PERFORMANCE.md` — native daemon validation profiling, reproducible size-scaling
   measurements, repeated source-proof/preparation costs, and optimization follow-up constraints.
 - `docs/editor/AGENT_KIT.md` — embedded/generated coding-agent guidance, schemas, versioning, and sync behavior.
+- [Agent Kit audit and public documentation proposal](plans/AGENT_KIT_AND_SITE.md) — gaps in
+  source-less authoring and proposed checks for separate agent and website guides.
 - `docs/editor/SCRIPTC_COMPATIBILITY.md` — archived ScriptC/QuickJS architecture and retirement
   notes; the current direct-C++ CLI contract is documented in `docs/editor/CLI.md`.
 - `docs/editor/NATIVE_CLI_CUTOVER_HANDOFF.md` — classified shipped/candidate/build-only CLI roots,
