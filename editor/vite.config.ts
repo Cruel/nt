@@ -363,8 +363,12 @@ export default defineConfig({
         command: 'node scripts/certify-native-cli-inventory.mjs --source-only',
         cache: false,
       },
+      'check:materials': {
+        command: 'node ../scripts/contracts/generate-materials.mjs --check',
+        cache: false,
+      },
       'check:stage-node-attachments': {
-        command: 'node ../scripts/generate-stage-node-attachment-registry.mjs --check',
+        command: 'node ../scripts/contracts/generate-stage-node-attachments.mjs --check',
         cache: false,
       },
       'check:all': {
@@ -373,6 +377,7 @@ export default defineConfig({
           'check:types',
           'check:schema-version-policy:run',
           'check:graph-field-metadata',
+          'check:materials',
           'check:stage-node-attachments',
           'check:native-schema',
           'check:native-cli-inventory',

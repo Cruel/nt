@@ -4104,6 +4104,8 @@ TEST_CASE("Stage attachment registry enforces exclusivity, pairings, and billboa
         const auto result = validate_stage_node(conflict, StageSpace::Canvas2D);
         REQUIRE_FALSE(result);
         CHECK(result.error().front().code == "spatial.attachment_conflict");
+        CHECK(result.error().front().message ==
+              "Conflicting Stage Node attachments: visual and text.");
     }
     // 2) Model + Mesh preserves model.drawable_conflict.
     {

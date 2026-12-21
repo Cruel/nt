@@ -266,7 +266,10 @@ from the current directory until it finds *strong* NovelTea evidence. It does
 not run workspace preflight and can prepare a missing, malformed or unsupported
 `project.yaml`. Evidence is strong when a recognizable workspace-schema
 discriminator, an authentic managed `AGENTS.md` bootstrap, or two independently
-recognizable canonical source files are present. A lone unrecognizable
+recognizable canonical source files are present. Repair recognizes canonical
+sparse records from all workspace collections, including Layout metadata at
+`records/layouts/<id>/layout.yaml`. Record IDs must match their owning file or
+Layout directory. A lone unrecognizable
 `project.yaml` is weak evidence: choose the directory explicitly and supply
 `--confirm-weak` after inspecting the candidate; otherwise preparation exits 4
 without writing. A directory without evidence cannot be prepared, even with

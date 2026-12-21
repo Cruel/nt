@@ -6,7 +6,7 @@ NovelTea does not expose Shader as an authored Project record. Materials are the
 
 Built-in Material Presets provide the default rendering contract for ordinary Materials. A preset defines the Material role, engine shader stages, interface/binding metadata, default render state, and preview harness. Presets are engine-owned stable contracts and are not Project records.
 
-The canonical engine-owned registry is `engine/material-contracts/material-contract-registry.json`. It defines seven roles and twenty-three preset contracts, including reserved renderer interface slots, standard-semantic availability, sampler stages and policies, pipeline state, deterministic preview fixtures, and the inputs used to derive each contract fingerprint. `scripts/generate-material-contract-registry.mjs` deterministically produces checked-in TypeScript and C++ projections; normal native builds consume the C++ projection directly and do not require Node. CI runs the generator in drift-check mode.
+The canonical engine-owned registry is `engine/contracts/materials.json`. It defines seven roles and twenty-three preset contracts, including reserved renderer interface slots, standard-semantic availability, sampler stages and policies, pipeline state, deterministic preview fixtures, and the inputs used to derive each contract fingerprint. `scripts/contracts/generate-materials.mjs` deterministically produces checked-in TypeScript and C++ projections; normal native builds consume the C++ projection directly and do not require Node. CI runs the generator in drift-check mode.
 
 Each preset keeps its stable `noveltea.material-preset:<preset>:1` identity and also has a derived `sha256:` contract fingerprint. The identity names the V1 contract while the fingerprint changes when its canonical resolved ABI inputs change. Source-program compilation carries both values so cache/program identity cannot silently reuse a program compiled against a different resolved contract.
 
@@ -229,8 +229,8 @@ Internal runtime shader/program types may continue to use shader-oriented termin
 ## Primary implementation files
 
 ```text
-engine/material-contracts/material-contract-registry.json
-scripts/generate-material-contract-registry.mjs
+engine/contracts/materials.json
+scripts/contracts/generate-materials.mjs
 engine/include/noveltea/render/material_contract.hpp
 engine/src/render/material_contract_registry.generated.hpp
 editor/src/shared/project-schema/material-contract-registry.generated.ts

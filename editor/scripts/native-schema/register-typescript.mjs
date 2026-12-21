@@ -21,6 +21,12 @@ registerHooks({
     }
   },
   load(url, context, next) {
+    if (url.endsWith('native_cli_help.txt?raw'))
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: `export default ${JSON.stringify(readFileSync(fileURLToPath(url), 'utf8'))};`,
+      };
     if (url.endsWith('.json'))
       return {
         format: 'module',

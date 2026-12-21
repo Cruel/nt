@@ -17,8 +17,8 @@ const docsRoot = isLatest ? '/docs' : '/docs/dev';
     <code>?</code> permits omission, <code>? ... = value</code> identifies an omission default,
     and unmarked fields are required. Collection-qualified references in record YAML use bare IDs;
     registry/owner-qualified references retain their explicit identity. Numbers are finite.
-    Semantic examples below are checked normalized JSON fragments, not copy-ready source YAML;
-    use the Agent Kit's checked YAML examples for authoring. Run the read-only
+    The checked YAML examples show tracked source. Semantic JSON fragments show normalized values.
+    Run the read-only
     <code>noveltea validate</code> for contextual and cross-record constraints.
   </p>
 
@@ -32,6 +32,13 @@ const docsRoot = isLatest ? '/docs' : '/docs/dev';
         <summary>Shape and constraints</summary>
         <pre><code>{renderSchemaNotation(document.model)}</code></pre>
       </details>
+      {document.yamlExamples.map((example) => (
+        <details>
+          <summary>{example.title}</summary>
+          <p>{example.description}</p>
+          <pre><code>{example.yaml}</code></pre>
+        </details>
+      ))}
       {schemaDocumentationEntries(document.model).map(({ path, documentation }) => (
         <section>
           <h3><code>{path}</code></h3>
@@ -54,6 +61,41 @@ const docsRoot = isLatest ? '/docs' : '/docs/dev';
       ))}
     </section>
   ))}
+  <section class="schema-reference__document" id="materials">
+    <h2>{reference.contracts.materials.title}</h2>
+    {reference.contracts.materials.roles.map((role) => (
+      <details>
+        <summary>{role.id} reserved inputs</summary>
+        <pre><code>{JSON.stringify(role.reservedInterface, null, 2)}</code></pre>
+      </details>
+    ))}
+    {reference.contracts.materials.presets.map((preset) => (
+      <details>
+        <summary>{preset.label} ({preset.id})</summary>
+        <pre><code>{JSON.stringify(preset, null, 2)}</code></pre>
+      </details>
+    ))}
+  </section>
+  <section class="schema-reference__document" id="stage-attachments">
+    <h2>{reference.contracts['stage-attachments'].title}</h2>
+    <p>Choose at most one attachment in each exclusivity group. Explicit conflicts apply in both directions.</p>
+    <pre><code>{JSON.stringify(reference.contracts['stage-attachments'].spaceRules, null, 2)}</code></pre>
+    {reference.contracts['stage-attachments'].attachments.map((attachment) => (
+      <details>
+        <summary>{attachment.id}</summary>
+        <pre><code>{JSON.stringify(attachment, null, 2)}</code></pre>
+      </details>
+    ))}
+  </section>
+  <section class="schema-reference__document" id="cli">
+    <h2>{reference.contracts.cli.title}</h2>
+    {reference.contracts.cli.sections.map((section) => (
+      <details>
+        <summary>{section.heading}</summary>
+        <pre><code>{section.text}</code></pre>
+      </details>
+    ))}
+  </section>
 </div>
 
 <style>

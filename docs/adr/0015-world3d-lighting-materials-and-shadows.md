@@ -7,7 +7,7 @@ Status: accepted (2026-12-14; specification: `Cruel/nt#795`; integration: #805; 
 Introduce `3D World` Stage illumination, a first-class `ShaderRole::Engine3D` Material contract
 (covering unlit pass-through, bounded glTF metallic-roughness PBR, stylized cel/toon with Fresnel
 rim, and custom project shaders), and opt-in per-Stage 2D shadow maps on top of `RenderHost`,
-`material-contract-registry.json`, and the Prepared Model pipeline—while preserving `#653` 2D baseline
+`materials.json`, and the Prepared Model pipeline—while preserving `#653` 2D baseline
 and unlit parity, `MODULE_BOUNDARY_POLICY.md`, `SCHEMA_VERSION_POLICY.md`, and six-axis runtime
 invariance:
 
@@ -57,7 +57,7 @@ invariance:
      `commit_light` batches (with post-blend domain clamping).
 
 2. **Unified `ShaderRole::Engine3D` Contract, Bounded glTF PBR, Stylized Toon & Unified Overrides:**
-   - Add `ShaderRole::Engine3D` to `engine/material-contracts/material-contract-registry.json` (7
+   - Add `ShaderRole::Engine3D` to `engine/contracts/materials.json` (7
      roles / 23 presets) with three built-in presets—`engine-3d-unlit`, `engine-3d-pbr`, and
      `engine-3d-toon` (stepped diffuse bands, shadow tint, optional specular highlight, and Fresnel
      rim; no optional ramp texture)—plus custom `.sc` shader overrides compiled across `glsl-330`
@@ -156,7 +156,7 @@ invariance:
 - `PreparedModelVertex`, `PreparedModelMaterial`, and `ModelBinding` undergo a single atomic
   cutover under `docs/architecture/SCHEMA_VERSION_POLICY.md` (retaining version `1` in
   `contracts.tsv`, coordinated after Model Foundation `#786`).
-- `material-contract-registry.json` expands to 7 roles and 23 presets (`engine-3d` plus its three
+- `materials.json` expands to 7 roles and 23 presets (`engine-3d` plus its three
   presets), regenerated across C++ and TypeScript projections and compiled across `glsl-330`,
   `essl-300`, and `metal`.
 - `bgfx_renderer_internal.hpp` reallocates 16 views from `native_video_view_capacity` (`232 -> 216`)

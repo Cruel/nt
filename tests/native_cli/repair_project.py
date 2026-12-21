@@ -1,6 +1,7 @@
 """#616: certify candidate repair through the relocated public native CLI."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,13 +35,14 @@ with tempfile.TemporaryDirectory(prefix='noveltea-repair-cli-') as temporary:
         return path
 
     def canonical_record(root, collection, ident):
-        path = root / 'records' / collection / f'{ident}.yaml'
+        path = root / 'records' / collection / (
+            f'{ident}/layout.yaml' if collection == 'layouts' else f'{ident}.yaml')
         path.parent.mkdir(parents=True, exist_ok=True)
-        shapes = {
-            'rooms': '  displayName: Room\n  stages: []\n',
-            'characters': '  profiles: []\n',
-        }
-        path.write_text(f'id: {ident}\nlabel: {ident}\ndata:\n{shapes[collection]}')
+        reference = damaged / '.noveltea/agent/reference/records' / f'{collection}.md'
+        example = re.search(r'^```yaml\n(.*?)^```$', reference.read_text(encoding='utf-8'), re.M | re.S)
+        assert example, reference
+        path.write_text(re.sub(r'^id: .+$', f'id: {ident}', example[1], count=1, flags=re.M),
+                        encoding='utf-8')
         return path
 
     def repair(root, *extra, code=0, environment=env):
@@ -90,6 +92,38 @@ with tempfile.TemporaryDirectory(prefix='noveltea-repair-cli-') as temporary:
     assert kit['schema'] == 'noveltea.agent-kit.manifest'
     assert (damaged / '.noveltea/agent/GUIDE.md').is_file()
     assert repair(damaged)['agentKitChanged'] is False
+
+    # Use the shipped, codec-checked examples as sparse record witnesses. Pair
+    # each collection with a Script Module, using a Layout to witness scripts.
+    collections = (
+        'animations', 'archetypes', 'assets', 'characters', 'compositions', 'dialogues',
+        'interactables', 'interactions', 'layouts', 'maps', 'materials', 'motion-tracks',
+        'rooms', 'scenes', 'scripts', 'stages', 'tests', 'variables', 'verbs',
+    )
+    assert set(collections) == {path.stem.removesuffix('.schema') for path in
+                                (damaged / '.noveltea/agent/schemas/records').glob('*.schema.json')}
+    for collection in collections:
+        sparse = candidate(f'sparse-{collection}')
+        first_source = canonical_record(sparse, collection, 'first')
+        assert repair(sparse, code=3)['diagnostics'][0]['code'] == 'REPAIR_CANDIDATE_NOT_RECOGNIZED'
+        second_source = canonical_record(
+            sparse, 'layouts' if collection == 'scripts' else 'scripts', 'second')
+        recognized = repair(sparse)
+        assert recognized['candidateRecognition'] == 'strong'
+        assert set(recognized['candidateEvidence']) == {
+            source.relative_to(sparse).as_posix() for source in (first_source, second_source)
+        }
+
+    flat = candidate('flat-layout')
+    canonical_record(flat, 'scripts', 'script')
+    layout = canonical_record(flat, 'layouts', 'example')
+    layout.rename(layout.parent.with_suffix('.yaml'))
+    assert repair(flat, code=3)['diagnostics'][0]['code'] == 'REPAIR_CANDIDATE_NOT_RECOGNIZED'
+    if os.name != 'nt':
+        layout.parent.rmdir()
+        layout.parent.symlink_to(scratch / 'sparse-layouts/records/layouts/first',
+                                 target_is_directory=True)
+        assert repair(flat, code=3)['diagnostics'][0]['code'] == 'REPAIR_CANDIDATE_NOT_RECOGNIZED'
 
     newer = candidate('newer')
     (newer / 'project.yaml').write_text('schema: noveltea.project.workspace\nschemaVersion: 999\n')

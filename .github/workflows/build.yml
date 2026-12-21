@@ -116,9 +116,9 @@ jobs:
       - name: Install workspace dependencies for YAML contract tests
         run: pnpm install --frozen-lockfile
       - name: Verify Material contract projections
-        run: node scripts/generate-material-contract-registry.mjs --check
+        run: node scripts/contracts/generate-materials.mjs --check
       - name: Verify Stage Node attachment projections
-        run: node scripts/generate-stage-node-attachment-registry.mjs --check
+        run: node scripts/contracts/generate-stage-node-attachments.mjs --check
       - name: Build host contracts with generated schema outputs
         run: |
           cmake -S tools/project_authoring -B build/native-authoring -DCMAKE_BUILD_TYPE=Release -DNOVELTEA_BUILD_AUTHORING_NODE_ADDON=ON

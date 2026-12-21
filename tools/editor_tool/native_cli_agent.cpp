@@ -151,49 +151,25 @@ std::optional<std::string> unsafe_agent_kit_target(const fs::path& root)
                    ".noveltea/agent must be a real directory.");
 }
 
-bool matches_source_record(const fs::path& file)
+constexpr std::string_view repair_record_collections[] = {
+    "animations", "archetypes",    "assets",       "characters", "compositions",
+    "dialogues",  "interactables", "interactions", "layouts",    "maps",
+    "materials",  "motion-tracks", "rooms",        "scenes",     "scripts",
+    "stages",     "tests",         "variables",    "verbs",
+};
+
+bool matches_source_record(const fs::path& file, std::string_view collection)
 {
-    if (!is_file(file) || file.extension() != ".yaml")
+    if (!is_file(file))
         return false;
     const auto decoded = authoring::open_yaml_source(read_file(file));
     if (!decoded.accepted)
         return false;
+    const auto id =
+        collection == "layouts" ? file.parent_path().filename().string() : file.stem().string();
     const auto value = json_access::parse(decoded.source_json).value_or(Json::null());
-    if (!value.is_object() ||
-        json_access::value_or(value, "id", Json::null()) != file.stem().string() ||
-        !json_access::value_or(value, "label", Json::null()).is_string() ||
-        !json_access::value_or(value, "data", Json::null()).is_object())
-        return false;
-    const auto id = file.stem().string();
-    if (id.empty() || !std::all_of(id.begin(), id.end(), [](unsigned char ch) {
-            return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
-        }))
-        return false;
-    // Generic id/label/data alone also occur in unrelated YAML catalogs.
-    // Require a collection-specific authoring shape before counting evidence.
-    const auto& data = value.at("data");
-    const auto family = file.parent_path().filename().string();
-    const std::array<std::pair<std::string_view, std::string_view>, 15> signatures{{
-        {"animations", "motions"},
-        {"archetypes", "instanceKind"},
-        {"assets", "source"},
-        {"characters", "profiles"},
-        {"dialogues", "blocks"},
-        {"interactables", "presentation"},
-        {"interactions", "rules"},
-        {"layouts", "source"},
-        {"materials", "base"},
-        {"rooms", "stages"},
-        {"scenes", "events"},
-        {"scripts", "source"},
-        {"tests", "steps"},
-        {"variables", "type"},
-        {"verbs", "slots"},
-    }};
-    for (const auto& [collection, signature] : signatures)
-        if (collection == family)
-            return data.contains(std::string(signature));
-    return false;
+    return value.is_object() && json_access::value_or(value, "id", Json::null()) == id &&
+           authoring::normalize_compaction_source(collection, decoded.source_json).accepted;
 }
 
 bool matches_context_source(const fs::path& file, std::string_view kind)
@@ -515,20 +491,22 @@ RepairCandidateEvidence inspect_repair_candidate(const fs::path& root)
     }
     const auto records = root / "records";
     if (fs::is_directory(safe_status(records))) {
-        for (const auto* collection :
-             {"animations", "archetypes", "assets", "characters", "dialogues", "interactables",
-              "interactions", "layouts", "materials", "rooms", "scenes", "scripts", "tests",
-              "variables", "verbs", "stages", "compositions", "motion-tracks"}) {
+        for (const auto collection : repair_record_collections) {
             const auto folder = records / collection;
             if (!fs::is_directory(safe_status(folder)))
                 continue;
             std::vector<fs::path> candidates;
-            for (const auto& entry : fs::directory_iterator(folder))
-                if (entry.path().extension() == ".yaml" && is_file(entry.path()))
+            for (const auto& entry : fs::directory_iterator(folder)) {
+                if (collection == "layouts") {
+                    if (fs::is_directory(safe_status(entry.path())))
+                        candidates.push_back(entry.path() / "layout.yaml");
+                } else if (entry.path().extension() == ".yaml") {
                     candidates.push_back(entry.path());
+                }
+            }
             std::sort(candidates.begin(), candidates.end());
             for (const auto& path : candidates) {
-                if (matches_source_record(path))
+                if (matches_source_record(path, collection))
                     evidence.sources.push_back(path.lexically_relative(root).generic_string());
                 if (evidence.sources.size() >= 2)
                     break;

@@ -56,6 +56,11 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     assert active_text.read_bytes() == (source / 'editor/agent-kit/technical/ACTIVE_TEXT.md').read_bytes()
     assert '[font=family-id]' in active_text.read_text()
     assert 'technical/ACTIVE_TEXT.md' in (agent / 'reference/common.md').read_text()
+    assert {'reference/materials.md', 'reference/stage-attachments.md', 'reference/cli.md'} <= files.keys()
+    assert 'u_tint' in (agent / 'reference/materials.md').read_text(encoding='utf-8')
+    assert (source / 'tools/editor_tool/native_cli_help.txt').read_text(encoding='utf-8').strip() in (
+        agent / 'reference/cli.md').read_text(encoding='utf-8')
+    assert '"y":' in (agent / 'reference/records/stages.md').read_text(encoding='utf-8')
     assert json_cli('--version')['buildIdentity']
 
     # A markup diagnostic must lead the agent to editable source and the
@@ -71,6 +76,12 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
         content: {text: "[f=sys]Sample[/f]", markup: active-text}
         bounds: {x: 0, "y": 0, width: 400, height: 100}
 '''
+    stage.write_text(stage_source + text_node.replace(
+        '      text:', '      visualColor: "#ffffff"\n      text:').replace('[f=sys]Sample[/f]', 'Sample'))
+    invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
+    conflict = next(d for d in invalid['diagnostics']
+                    if d['code'] == 'semantic.spatial.attachment_conflict')
+    assert 'visualColor and text' in conflict['message'], conflict
     stage.write_text(stage_source + text_node)
     invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
     diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
@@ -156,6 +167,15 @@ data:
     assert layout['roles']['title']['authoringUrl'] == 'system|/ui/title/default-title.rml'
     assert layout['roles']['debug-overlay']['builtinFallback'] is False
     assert layout['baselines']['implicit'] is True
+    assert set(layout['contextual']) == {'verb-menu', 'inventory', 'vn-controls'}
+    indexed = {layer['path'] for layer in layout['baselines']['cascade'] if 'path' in layer}
+    for entry in (*layout['roles'].values(), *layout['contextual'].values()):
+        if entry['document']:
+            indexed.add(entry['document'])
+        indexed.update(entry['supportingFiles'])
+    assert indexed == {path.relative_to(source / 'engine/assets/system').as_posix()
+                       for path in (source / 'engine/assets/system/ui').rglob('*') if path.is_file()}
+
     assert 'agentBootstrapStatus' in first
     again = json_cli('--project', str(project), 'agent', 'sync')
     assert again['agentKitChanged'] is False

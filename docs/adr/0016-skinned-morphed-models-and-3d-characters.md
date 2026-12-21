@@ -37,7 +37,7 @@ regressing 2D/unlit performance or unchanged `sc2:` Save Contract hashes:
      `s_skinMatrices` on `Engine3D` sampler stage `15` (free alongside ADR `0015`'s `0..14` stage
      layout, with `POINT` + `CLAMP` flags), and `u_skinParams` (`vec4(skinScanlineV, invWidth,
      hasSkin, 0.0)` where `skinScanlineV = (scanline + 0.5) / atlasHeight` for exact texel-center
-     `POINT` sampling) in `material-contract-registry.json`, sampled with `highp`
+     `POINT` sampling) in `materials.json`, sampled with `highp`
      `texture2DLod(..., 0.0)` across `glsl-330`, `essl-300`, and `metal`. Require
      `BGFX_CAPS_VERTEX_TEXTURE` + `RGBA32F` vertex-texture capability and fail closed on capability
      or scanline-capacity exhaustion (preserving prior committed pixels and leases; no speculative

@@ -11,6 +11,13 @@ export async function load(url, context, nextLoad) {
       source: `export const NOVELTEA_VERSION = ${JSON.stringify(version)}; export const NOVELTEA_BUILD_IDENTITY = 'native-agent-kit-build';`,
     };
   }
+  if (url.endsWith('native_cli_help.txt?raw')) {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: `export default ${JSON.stringify(readFileSync(new URL(url), 'utf8'))};`,
+    };
+  }
   if (url.endsWith('.json'))
     return {
       format: 'module',

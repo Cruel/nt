@@ -1913,20 +1913,18 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     add_count(A::reactiveDrivers, static_cast<unsigned>(node.reactive_drivers.size()));
     if (const auto invalid = registry::validate(counts, canvas, world, billboard);
         !invalid.empty()) {
-        const auto model_index = static_cast<unsigned>(A::model);
-        std::uint32_t present = 0;
-        for (unsigned i = 0; i < counts.size(); ++i)
-            if (counts[i])
-                present |= 1u << i;
+        const bool involves_model = invalid.id == "model" || invalid.conflicts_with == "model";
         const bool model_drawable_conflict =
-            counts[model_index] > 1 ||
-            (counts[model_index] > 0 && (present & registry::rules[model_index].conflicts) != 0 &&
-             counts[static_cast<unsigned>(A::composition)] == 0);
-        if (model_drawable_conflict)
-            return fail<void>("model.drawable_conflict",
-                              "Model is exclusive with other primary drawables on its Stage Node.");
-        return fail<void>("spatial.attachment_conflict",
-                          "Invalid Stage Node attachment: " + std::string(invalid));
+            (invalid.primary_pair && involves_model) ||
+            (invalid.id == "model" && invalid.conflicts_with.empty() &&
+             counts[static_cast<unsigned>(A::model)] > 1);
+        const auto code =
+            model_drawable_conflict ? "model.drawable_conflict" : "spatial.attachment_conflict";
+        if (!invalid.conflicts_with.empty())
+            return fail<void>(code,
+                              "Conflicting Stage Node attachments: " + std::string(invalid.id) +
+                                  " and " + std::string(invalid.conflicts_with) + ".");
+        return fail<void>(code, "Invalid Stage Node attachment: " + std::string(invalid.id));
     }
     std::set<std::uint32_t> tracked;
     for (const auto& attachment : node.attachments) {

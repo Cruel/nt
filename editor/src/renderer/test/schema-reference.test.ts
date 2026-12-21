@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { z } from 'zod';
+import nativeAgentSource from '../../../../tools/editor_tool/native_cli_agent.cpp?raw';
+import { authoringRecordSchemas } from '../../shared/project-schema/authoring-records';
+import { createNovelTeaAgentKitPayload } from '../../shared/agent-kit/agent-kit';
+import {
+  loadAgentKitProvenance,
+  loadAgentKitSourceFiles,
+  loadAgentKitSystemLayoutSourceFiles,
+} from '../../shared/agent-kit/source';
 import {
   normalizeSchemaReference,
   renderSchemaNotation,
@@ -15,6 +23,51 @@ import {
 } from '../../shared/project-schema/schema-reference';
 
 describe('compact schema reference', () => {
+  it('keeps repair recognition aligned with the workspace and reference collections', () => {
+    const nativeInventory = nativeAgentSource.match(/repair_record_collections\[\] = \{([^}]+)\}/);
+    expect(nativeInventory).not.toBeNull();
+    const nativeCollections = [...nativeInventory![1]!.matchAll(/"([^"]+)"/g)].map(
+      (entry) => entry[1]!,
+    );
+    const authoringCollections = Object.keys(authoringRecordSchemas).sort();
+    expect(nativeCollections.sort()).toEqual(authoringCollections);
+    expect(
+      Object.keys(schemaSources)
+        .filter((path) => path.startsWith('records/'))
+        .map((path) => path.slice('records/'.length, -'.schema.json'.length))
+        .sort(),
+    ).toEqual(authoringCollections);
+  });
+
+  it('fails Agent Kit generation for an unindexed system UI file', () => {
+    expect(() =>
+      createNovelTeaAgentKitPayload(loadAgentKitSourceFiles(), loadAgentKitProvenance(), {
+        ...loadAgentKitSystemLayoutSourceFiles(),
+        'ui/runtime/unindexed.rml': '<rml/>',
+      }),
+    ).toThrow("Unindexed built-in Layout source 'ui/runtime/unindexed.rml'.");
+  });
+
+  it('shares checked spatial source and engine contract references with the website', () => {
+    const website = createNovelTeaWebsiteSchemaReference();
+    const files = createNovelTeaCompactReferenceFiles();
+    const example = website.documents.find(({ id }) => id === 'records/stages')!.yamlExamples[0]!;
+    expect(example.yaml).toContain('"y":');
+    expect(files['records/stages.md']).toContain(example.yaml);
+    for (const name of ['StageRef', 'CompositionRef', 'MotionTrackRef', 'StageTextContent']) {
+      expect(files['common.md']).toContain(`\n${name} =`);
+    }
+    expect(
+      website.contracts.materials.presets.find(({ id }) => id === 'postprocess-tint')?.parameters,
+    ).toMatchObject({ u_tint: { type: 'color', default: [1, 1, 1, 1] } });
+    expect(
+      website.contracts['stage-attachments'].attachments.find(({ id }) => id === 'text')?.group,
+    ).toBe('primary');
+    expect(
+      website.contracts.cli.sections.find(({ heading }) => heading === 'Commands')?.text,
+    ).toContain('repair project');
+  });
+
   it('preserves input requirements, defaults and scalar/array constraints', () => {
     const model = normalizeSchemaReference(
       z
@@ -238,7 +291,7 @@ describe('compact schema reference', () => {
       [...common.matchAll(/^([A-Za-z_$][A-Za-z0-9_$]*) = /gm)].map((match) => match[1]!),
     );
     for (const [path, text] of Object.entries(files)) {
-      if (!path.endsWith('.md') || path === 'common.md' || path === 'index.md') continue;
+      if (!Object.hasOwn(schemaSources, path.replace(/\.md$/, '.schema.json'))) continue;
       for (const match of text.matchAll(/^([A-Za-z_$][A-Za-z0-9_$]*) = /gm)) {
         const name = match[1]!;
         definitionLocations.set(name, [...(definitionLocations.get(name) ?? []), path]);

@@ -148,15 +148,47 @@ function jsonText(value: unknown): string {
 function systemLayoutManifestText(
   systemLayoutSourceFiles: Readonly<Record<string, string>>,
 ): string {
-  for (const role of systemLayoutRoleValues) {
-    const reference = systemLayoutReferenceByRole[role];
+  const indexed = new Set<string>();
+  function layoutEntry(
+    id: string,
+    reference: { readonly document: string | null; readonly supportingFiles: readonly string[] },
+  ) {
     for (const relativePath of [reference.document, ...reference.supportingFiles]) {
-      if (relativePath !== null && !Object.hasOwn(systemLayoutSourceFiles, relativePath))
+      if (relativePath === null) continue;
+      if (!Object.hasOwn(systemLayoutSourceFiles, relativePath))
         throw new Error(
-          `Built-in system Layout reference for '${role}' requires missing source '${relativePath}'.`,
+          `Built-in Layout reference for '${id}' requires missing source '${relativePath}'.`,
         );
+      indexed.add(relativePath);
     }
+    return {
+      builtinFallback: reference.document !== null,
+      document: reference.document,
+      authoringUrl: reference.document === null ? null : `system|/${reference.document}`,
+      supportingFiles: reference.supportingFiles,
+    };
   }
+
+  const roles = Object.fromEntries(
+    systemLayoutRoleValues.map((role) => [
+      role,
+      layoutEntry(role, systemLayoutReferenceByRole[role]),
+    ]),
+  );
+  const contextual = {
+    'verb-menu': layoutEntry('verb-menu', {
+      document: 'ui/runtime/verb-menu.rml',
+      supportingFiles: ['ui/runtime/verb-menu.rcss', 'ui/runtime/verb-menu.lua'],
+    }),
+    inventory: layoutEntry('inventory', {
+      document: 'ui/runtime/inventory.rml',
+      supportingFiles: ['ui/runtime/inventory.rcss', 'ui/runtime/inventory.lua'],
+    }),
+    'vn-controls': layoutEntry('vn-controls', {
+      document: 'ui/runtime/vn-controls.rml',
+      supportingFiles: ['ui/runtime/runtime_game.rcss', 'ui/runtime/vn-buttons.rml'],
+    }),
+  };
 
   const baselineLayers = [
     {
@@ -173,6 +205,12 @@ function systemLayoutManifestText(
   for (const layer of baselineLayers) {
     if (!Object.hasOwn(systemLayoutSourceFiles, layer.path))
       throw new Error(`Universal RCSS baseline requires missing source '${layer.path}'.`);
+    indexed.add(layer.path);
+  }
+
+  for (const relativePath of Object.keys(systemLayoutSourceFiles)) {
+    if (!indexed.has(relativePath))
+      throw new Error(`Unindexed built-in Layout source '${relativePath}'.`);
   }
 
   return jsonText({
@@ -188,20 +226,8 @@ function systemLayoutManifestText(
       ],
       cascade: [...baselineLayers, { id: 'template-rcss' }, { id: 'document-rcss' }],
     },
-    roles: Object.fromEntries(
-      systemLayoutRoleValues.map((role) => {
-        const reference = systemLayoutReferenceByRole[role];
-        return [
-          role,
-          {
-            builtinFallback: reference.document !== null,
-            document: reference.document,
-            authoringUrl: reference.document === null ? null : `system|/${reference.document}`,
-            supportingFiles: reference.supportingFiles,
-          },
-        ];
-      }),
-    ),
+    roles,
+    contextual,
   });
 }
 

@@ -624,10 +624,10 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::guard), Condition>);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::priority), std::int64_t>);
     STATIC_REQUIRE(std::variant_size_v<compiled::SubjectSelector> == 7);
-    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 36);
-    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<34, compiled::SceneInstruction>,
-                                  compiled::SetStageLightInstruction>);
+    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 37);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<35, compiled::SceneInstruction>,
+                                  compiled::SetStageLightInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<36, compiled::SceneInstruction>,
                                   compiled::PlayVideoInstruction>);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueSegment> == 5);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueBlock> == 3);
@@ -705,6 +705,8 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<32, compiled::SceneInstruction>,
                                   compiled::AudioFilterInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<33, compiled::SceneInstruction>,
+                                  compiled::StagePlaybackInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<34, compiled::SceneInstruction>,
                                   compiled::ModelPlaybackInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<0, compiled::DialogueSegment>,
                                   compiled::DialogueLineSegment>);

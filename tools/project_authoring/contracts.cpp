@@ -1392,9 +1392,25 @@ class Validator {
                         issue(errors, location + "/transform/billboard", "semantic." + id,
                               "Billboard requires World3D.");
                     if (const auto invalid = registry::validate(counts, canvas, world, billboard);
-                        !invalid.empty())
-                        issue(errors, location + "/" + std::string(invalid), "semantic." + id,
-                              "Invalid Stage Node attachment: " + std::string(invalid));
+                        !invalid.empty()) {
+                        const auto authored_field = [&](std::string_view attachment) {
+                            if (attachment == "visual" && !node.contains("visual"))
+                                return node.contains("visualColor")
+                                           ? std::string_view("visualColor")
+                                           : std::string_view("materialApplication");
+                            if (attachment == "inputRegions" && !node.contains("inputRegions"))
+                                return std::string_view("inputRegion");
+                            return attachment;
+                        };
+                        const auto field = std::string(authored_field(invalid.id));
+                        const auto message =
+                            invalid.conflicts_with.empty()
+                                ? "Invalid Stage Node attachment: " + field
+                                : "Conflicting Stage Node attachments: " + field + " and " +
+                                      std::string(authored_field(invalid.conflicts_with)) + ".";
+                        issue(errors, location + "/" + field,
+                              "semantic.spatial.attachment_conflict", message);
+                    }
                     if (node.contains("layoutSurface") && node.contains("mesh") &&
                         node.at("mesh").is_object()) {
                         const auto& mesh = node.at("mesh");
