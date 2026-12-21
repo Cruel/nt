@@ -84,10 +84,10 @@ repository.
    schema/generation tests and the relevant behavioral/Feature Lab/native tests; follow repository
    formatting, lint, and validation requirements for touched code.
 
-   For every changed hand-authored Agent Kit payload document, verify its provenance against the exact
-   repository evidence used to establish the new claims. The referenced revision must contain that
-   evidence; a new review date or source-area list paired with a pre-change revision is stale provenance.
-   Add or advance a provenance source identity when the existing revision cannot substantiate the change.
+   For every changed hand-authored Agent Kit payload document, update its section-level content
+   fingerprints in `editor/agent-kit-provenance.json` and run
+   `node scripts/contracts/check-docs-drift.mjs --target agent-kit`. Never watch `.cpp`
+   implementation files.
 
    Inventory the final working tree and classify modified and untracked paths as refinement-produced or
    pre-existing/unrelated. Keep unrelated state out of the refinement change set and report it explicitly
@@ -108,19 +108,26 @@ repository.
 
 Use the current architecture in `docs/editor/AGENT_KIT.md` as authority if it evolves. The baseline is:
 
-- `docs/public/concepts/` owns the shared human/agent mental model: public meaning, relationships,
-  invariants, lifecycle, and observable semantics. Keep engine/editor implementation architecture out.
-- `editor/agent-kit/GUIDE.md` owns top-level routing among concepts, generated reference, workflow,
-  technical material, and raw-schema fallback. Fix a weak pointer here instead of copying the routed
-  fact into another surface.
+- `editor/agent-kit/guides/` owns coding-agent invariant guides covering domain ownership, state
+  boundaries, spatial/3D/humanoid, Stage Controllers, interactions, story/VN/Profiles/Rollback,
+  audio/video, presentation/localization, and authored Tests (human creator guides live independently
+  in `site/src/content/docs/docs/dev/guides/`).
+- `editor/agent-kit/GUIDE.md` owns top-level task and diagnostic routing among `guides/`, generated
+  `reference/`, `types/noveltea.lua`, `examples/`, `workflows/`, `technical/`, `system-layouts/`,
+  and raw `schemas/`. Fix a weak pointer here instead of copying the routed fact into another surface.
+- `engine/contracts/*.json` own declarative single-source public registries (Materials, Stage Node
+  attachments, RmlUi `noveltea` data model, runtime Lua API, Stage Controller API), paired with live
+  runtime parity tests and codegen under `scripts/contracts/`.
 - Canonical Zod schemas plus `withSchemaDocumentation` own exact serialized shape and non-obvious
   field-local semantics, constraints, lifecycle notes, relationships, and schema-checked examples.
   Generated compact reference and raw schemas derive from this source; do not hand-maintain a parallel
   domain reference.
+- `tests/doc-examples/` owns minimal two-seam runnable example Projects (verified by headless CLI and
+  live `GameHost` tests) projected into both Agent Kit `examples/` and website reference pages.
 - `editor/agent-kit/workflows/` owns concise coding-agent procedure: file-first editing, command choice,
   validation/testing discipline, and operational gotchas. It is not a second engine-domain manual.
 - `editor/agent-kit/technical/` owns focused authoring/runtime surfaces that Project schemas cannot
-  express, such as Lua, RmlUi, shader, and system Layout behavior.
+  express, such as ActiveText, Lua 5.5, Stage Controllers, RmlUi, shader invariants, and system Layout behavior.
 - `engine/assets/system/ui/` plus the generated system-layout manifest own exact built-in UI source and
   role/path facts. Stable automation identities are supported tooling contracts and should be semantic.
 - Feature Lab is a warning/error-clean canonical demonstration of supported behavior. Put deliberately
@@ -132,8 +139,8 @@ Use the current architecture in `docs/editor/AGENT_KIT.md` as authority if it ev
 - Supported author-facing diagnostics are executable contract too. Improve the validator/CLI/runtime
   diagnostic and test it when the behavior is correct but the reported reason/action is insufficient;
   do not use prose documentation as a substitute for an actionable diagnostic at the failing seam.
-- `editor/agent-kit-provenance.json` owns reviewed source revisions/areas for hand-authored payload
-  documents changed by the refinement.
+- `editor/agent-kit-provenance.json` owns granular non-C++ watch entries and SHA-256 content
+  fingerprints verified offline by `scripts/contracts/check-docs-drift.mjs`.
 
 ## Refinement bar
 

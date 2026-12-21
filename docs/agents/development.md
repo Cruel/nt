@@ -13,9 +13,9 @@ These levels describe scope, not a fixed command list.
 
 | Level | Boundary | Required scope |
 | --- | --- | --- |
-| V1 — Implementation | Individual implementation ticket (default) | Compile affected targets, exercise focused behavioral and regression tests, run relevant typechecking and contract/policy checks, and review the change. |
-| V2 — Integration certification | Assembled specification or integration ticket | Full relevant regression suites, cross-feature interactions, applicable Feature Lab, Web/WASM and platform integration, performance and specification acceptance gates. |
-| V3 — Release qualification | Production or release boundary | Required platform matrix, packaged artifacts, deployment/distribution checks, Extended Qualification and human acceptance where applicable. |
+| V1 — Implementation | Individual implementation ticket (default) | Compile affected targets, exercise focused behavioral and regression tests, run relevant typechecking and contract/policy checks (including live contract parity tests, codegen `--check`, and affected `tests/doc-examples/` checks), and review the change. |
+| V2 — Integration certification | Assembled specification or integration ticket | Full relevant regression suites, cross-feature interactions, applicable Feature Lab, Web/WASM and platform integration, Agent Kit drift review (`node scripts/contracts/check-docs-drift.mjs --target agent-kit`), performance and specification acceptance gates. |
+| V3 — Release qualification | Production or release boundary | Required platform matrix, packaged artifacts, Website release-checkout drift gate (`node scripts/contracts/check-docs-drift.mjs --target site --root <release-checkout>`), deployment/distribution checks, Extended Qualification and human acceptance where applicable. |
 
 - Do not routinely run complete native/editor suites, exhaustive certification, full Feature Lab,
   statistical benchmarks, or release/platform matrices for V1. Escalate only when a concrete risk,
@@ -77,6 +77,27 @@ Implementation-only invariants without a meaningful manual manifestation are aut
 editor-only capabilities are outside the runtime Lab. If applicable Lab coverage cannot yet be added
 because the Lab or required infrastructure is unavailable, record that gap and its follow-up rather
 than claiming coverage or silently treating it as not applicable.
+
+## Public contract and documentation gates
+
+Follow [ADR 0022](../adr/0022-public-contracts-agent-kit-and-site-docs.md) for the separation
+between machine-checked contracts (`engine/contracts/`, Zod workspace schemas, source-codec
+defaults, CLI help, system UI assets), runnable examples (`tests/doc-examples/`), and
+audience-specific prose (`editor/agent-kit/` vs. `site/`):
+
+- **V1 (contract/example parity):** Ordinary internal C++ refactors never require touching contract
+  JSONs or prose provenance. Changes to public APIs, schemas, attachment rules, Material presets,
+  system UI files, or runnable doc examples must update their owning contract/example and pass
+  parity/codegen checks.
+- **V2 (Agent Kit drift review):** Run `node scripts/contracts/check-docs-drift.mjs --target agent-kit`
+  and review any flagged guides under `editor/agent-kit/` before updating their section-level
+  content fingerprints in `editor/agent-kit-provenance.json`.
+- **V3 (Website release-checkout drift gate):** Run
+  `node scripts/contracts/check-docs-drift.mjs --target site --root <release-checkout>` against the
+  exact release checkout being promoted so public docs never ship stale feature guides.
+
+The drift checker is strictly offline (no git history required, safe on shallow CI clones) and
+never watches `.cpp` implementation files.
 
 ## Documentation
 

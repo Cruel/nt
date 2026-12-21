@@ -255,7 +255,6 @@ find_program(NOVELTEA_NATIVE_NODE_EXECUTABLE NAMES node REQUIRED)
 file(GLOB_RECURSE _native_agent_kit_sources CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/tests/doc-examples/*"
     "${CMAKE_SOURCE_DIR}/editor/agent-kit/*"
-    "${CMAKE_SOURCE_DIR}/docs/public/concepts/*"
     "${CMAKE_SOURCE_DIR}/engine/assets/system/ui/*"
     "${CMAKE_SOURCE_DIR}/editor/src/shared/project-schema/*.ts"
     "${CMAKE_SOURCE_DIR}/editor/src/shared/project-workspace/*.ts")

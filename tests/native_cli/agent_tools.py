@@ -186,7 +186,35 @@ data:
         diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
         assert diagnostic['sourceUrl'] == 'project:/records/stages/layered.yaml', diagnostic
         assert diagnostic['path'] == '/stages/layered/data/nodes/@bad-text/text/content/source/text'
-    assert (agent / 'concepts').is_dir()
+    assert (agent / 'guides').is_dir()
+    assert not (agent / 'concepts').exists()
+    assert {
+        'guides/project-model.md',
+        'guides/spatial-and-3d.md',
+        'guides/stage-controllers.md',
+        'guides/interactions.md',
+        'guides/story-and-vn.md',
+        'guides/audio-and-video.md',
+        'guides/presentation-and-localization.md',
+        'guides/authored-tests.md',
+        'workflows/AUTHORING.md',
+        'technical/SHADERS.md',
+    } <= files.keys()
+    assert 'typography.yaml' in (agent / 'workflows/AUTHORING.md').read_text(encoding='utf-8')
+    assert 'Cinematic Playback' in (agent / 'guides/audio-and-video.md').read_text(encoding='utf-8')
+    assert 'verify-spatial' in (agent / 'guides/authored-tests.md').read_text(encoding='utf-8')
+    # Verify relative Markdown links across generated Agent Kit documents resolve inside the synced kit.
+    import re
+    link_re = re.compile(r'\[[^\]]+\]\(([^)#]+)(?:#[^)]*)?\)')
+    for rel in ('GUIDE.md', *(f for f in files if f.startswith(('guides/', 'workflows/', 'technical/SHADERS.md')))):
+        doc = agent / rel
+        text = doc.read_text(encoding='utf-8')
+        for target in link_re.findall(text):
+            if target.startswith(('http://', 'https://', 'mailto:')):
+                continue
+            resolved = (doc.parent / target).resolve()
+            assert resolved.exists(), (rel, target, resolved)
+            assert resolved.is_relative_to(agent.resolve()), (rel, target, resolved)
     assert (agent / 'system-layouts/manifest.json').is_file()
     layout = json.loads((agent / 'system-layouts/manifest.json').read_text())
     assert layout['roles']['title']['authoringUrl'] == 'system|/ui/title/default-title.rml'

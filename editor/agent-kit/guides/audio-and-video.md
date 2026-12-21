@@ -1,0 +1,110 @@
+# Audio and Video Authoring Contract
+
+Read this guide for desired vs. transient audio, smooth Voice Ducking, intro-to-loop markers,
+seeking, owner-scoped Audio Filters, unified Speech Signals, silent Stage/Animation Video, and
+shipped synchronized Cinematic Playback. Exact Lua signatures live in
+[`../reference/lua-api.md`](../reference/lua-api.md) and [`../types/noveltea.lua`](../types/noveltea.lua);
+see [`../examples/audio-voice-speech.md`](../examples/audio-voice-speech.md) for a runnable
+voice/speech witness.
+
+## Audio: desired vs. transient and bus isolation
+
+- **Desired audio** (music, ambience, desired loops) persists in Save File Format V1 and restores
+  cleanly across Load and Rollback. **Transient audio** (one-shot SFX, disposable Stage Controller
+  `ctx:play_sfx`, active playhead cursors) does not persist as desired state.
+- `AudioPurpose::UiSound` runs on an isolated bus tracking player `sfx` volume so `sound-effect`
+  DSP filters never muffle Shell/UI feedback.
+- Signal path order:
+  `Source/Instance DSP (HPF → LPF → Reverb) → Bus DSP (HPF → LPF → Reverb) → Smooth Bus Ducking → Bus User Volume → Master Volume`.
+
+## Smooth Voice Ducking
+
+- `VoiceDuckingSettings` (`enabled`, `musicGain`, `ambienceGain`, `attackMs` default `80`,
+  `releaseMs` default `350`, `holdMs` default `100`) applies an orthogonal bus-level multiplier on
+  `Music` and `Ambience`, independent of player volume sliders and per-track fades.
+- Driven by the count of actively playing, unpaused, `duck: true` Voices: `0→1` attacks from the
+  current in-flight gain, overlapping voices do not restart attack/hold, and `1→0` holds the
+  in-flight gain for `holdMs` before releasing on unscaled audio-engine time.
+
+## Intro-to-loop markers, `startMs`, and `Disposable` `audio.seek`
+
+- Audio `Asset` records declare optional `audioLoop: { startMs, endMs }` (`0 <= startMs < endMs`,
+  integer ms). Desired looping cues inherit the resolved localized physical Asset's `audioLoop`
+  unless overridden with `loopRange: inherit | full | { startMs, endMs }`.
+- Runtime range mismatches emit non-fatal `audio.loop_range_out_of_bounds` and fall back to
+  full-file looping. Updating only `loopRange` on a live loop primes off-callback after candidate
+  admission and swaps cleanly at the next block boundary.
+- `startMs` applies **only** when starting newly created or replaced playback—never on
+  re-upsert, Load, Rollback, or locale swap.
+- `noveltea.audio.seek(target, timeMs, options)` is strictly `Disposable` and generation-tagged:
+  - Looping track at/past `endFrame` → non-fatal `audio.seek_out_of_range`, clamps to `startFrame`.
+  - One-shot at/past EOF → non-fatal `audio.seek_clamped_eof`, stops and completes the exact
+    `AudioOperationId` (resuming an awaiting `play_and_wait` once).
+  - Unrecoverable backend seek error → emits `audio.seek_failed` (cancels awaiting one-shot;
+    leaves desired loop at prior valid position).
+
+## Owner-scoped Audio Filters
+
+- Real-time DSP (`high-pass`, `low-pass`, `reverb`) is persisted in desired state keyed by
+  `(declaringOwner, target, filterKind)`, targeting either a non-UI bus (`music`, `ambience`,
+  `voice`, `sound-effect`—never `ui-sound`) or an owner-qualified desired instance.
+- Competing owners arbitrate by precedence (`Dialogue > Scene > CurrentRoom > NamedRoom > Session`,
+  topmost active frame breaking same-kind ties) rather than stacking duplicate filters.
+- `high-pass`/`low-pass` support `cutoffHz` `[20, 20000]`, `order` `{2, 4}` (wet-to-wet ~`12 ms`
+  live crossfade), and `wet` `[0, 1]`. `reverb` provides `roomSize`/`damping`/`wet`/`width`.
+- `fadeMs` glides smoothly in-flight; DSP delay lines and ramps are strictly `Disposable` (snapped
+  on Skip, zeroed on Load/Rollback). Exposed via Scene `audio-filter`, Dialogue `audio-filter` cues,
+  and `noveltea.audio.set_filter` / `clear_filter` / `filter_state` (not Stage Controllers).
+
+## Unified Speech Signal (`auto | voice | text`)
+
+- Two disposable per-frame signals tagged by speaker `CharacterId` and global `any`:
+  - `voiceRms` (`0..1`): tapped pre-user-volume and pre-Voice-filters on active, unpaused,
+    `speechSync: true` Voices (`speechSync: false` opts out grunts/barks).
+  - `textActivity` (`0..1`): live while `ActiveText` is actively revealing with zero pause and no
+    inline `[wait]`.
+- In `auto`, an active eligible unpaused Voice takes precedence over `textActivity`. Quiet blocks
+  use hangover/release decay; natural Voice EOF hard-stops Character (`voice` mode) or decays
+  `speech-reactive` drivers; Load/Rollback/manual stop/scrub reset both immediately to `0`.
+
+## Video: silent visual placement vs. shipped Cinematic Playback
+
+NovelTea separates **video-only picture placement** from **synchronized Cinematic Playback** so
+placing a looping visual never unexpectedly starts an audio track:
+
+- **Silent Stage Video placement:** A Stage Visual Node may reference a Video Asset directly
+  (no wrapper Animation needed). Always silent; never packages embedded source audio.
+- **Silent Animation video motions:** Use an Animation record when you need reusable named motions
+  and timeline markers. Still strictly silent.
+- **Explicit Stage playback controls:** Obtain a live handle via
+  `noveltea.presentation.stage_playback(...)` to control direct video or raster Animation playback
+  at runtime (see [`../reference/lua-api.md`](../reference/lua-api.md)). Only playback explicitly
+  controlled by Scene or Lua persists across Save/Load/Rollback; ambient autoplay may restart and
+  Lua handles must be re-acquired after Hydration.
+- **Shipped synchronized Cinematic Playback:**
+  - **Prepared media:** Video pictures stay video-only (`opaque.webm` + optional `alpha.webp`).
+    Only Video Assets used cinematically (Scene `play-video` or Lua cinematic playback) extract a
+    separate 48 kHz stereo FLAC (`cinematicAudio`) and optional canonical `cinematicSubtitles`
+    (`.srt`/`.vtt` imported as `kind: text` Assets linked via `videoSubtitles: [{ locale, asset }]`,
+    resolved independently via locale fallback). Silent-only Video Assets fail packaging if
+    unexpected cinematic audio or subtitles appear.
+  - **Sync & drift policy:** Active audible unmuted `1.0×` playback uses the **audio master clock**
+    (deadband `<= 15 ms`, soft slew `(15, 80] ms`, hard resync `> 80 ms` without rewinding video).
+    Silent, muted, paused, or non-`1.0×` playback uses the gameplay clock (non-`1.0×` mutes/pauses
+    audio and re-seeks on return to `1.0×`). On Web, blocked autoplay holds video and audio cleanly
+    until a user gesture unlocks `AudioContext`.
+  - **Authoring & Lua API:** Scene Event `play-video` defaults to `owner: "invocation"`,
+    `waitForCompletion: true`, `audioSource: "embedded"`, `volume: 1`, `muted: false`,
+    `backgroundAudioMix: "pause"`. Lua exposes `noveltea.presentation.play_video`,
+    `play_video_and_wait` (returning `(ok, err, outcome)` where `outcome` is `"completed"`,
+    `"failed"`, or `"started"`), `set_video_volume`, and `set_video_muted`.
+  - **Background audio mixing:** Precedence across concurrent cinematics is
+    **`Pause > Duck > Continue`**. Holds are released on completion, cancel, owner teardown, or
+    failure; `reset()` restores gains immediately.
+  - **Checkpoints & failure recovery:** Blocking `play-video` holds a `CausalBarrier` (deferring
+    saves until the next checkpoint boundary; restoring the prior checkpoint replays the cinematic).
+    Missing media or decode/audio failures emit a `Warning` diagnostic and resolve cleanly without
+    stranding Flow.
+  - **Scope note:** Only the shipped silent placement, explicit Stage playback, and synchronized
+    Cinematic Playback features described above are supported; do not invent unshipped video
+    editing, multi-track compositing, or alternate playback APIs.

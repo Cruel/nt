@@ -1,0 +1,120 @@
+# Stages, 3D World Lighting, Models, and Humanoid Avatars
+
+Read this guide for Rooms, Stage ownership, coordinate conventions, attachment exclusivity,
+World3D lighting/shadows, Materials, prepared Models, animation blending, and VRM 1.0/VRMA 1.0.
+Exact shapes and rules live in:
+
+- [`../reference/stage-attachments.md`](../reference/stage-attachments.md) — generated Stage Node attachment exclusivity, spaces, conflicts, and pairings
+- [`../reference/materials.md`](../reference/materials.md) — generated Material roles, reserved uniforms/samplers, and built-in presets
+- [`../reference/records/rooms.md`](../reference/records/rooms.md), [`../reference/records/stages.md`](../reference/records/stages.md), [`../reference/records/compositions.md`](../reference/records/compositions.md), [`../reference/records/motion-tracks.md`](../reference/records/motion-tracks.md)
+- [`../examples/model-articulation.md`](../examples/model-articulation.md) — runnable Model + VRM gaze witness
+
+## Rooms, Stages, and continuity
+
+- **Rooms** own authoritative navigation (`Exits`), `Features`, lifecycle, `Reachability`, and an
+  ordered `stages` stack. **Maps** project Room/Exit topology; they never create a second graph.
+- **Stages** are either `canvas-2d` (Y-down logical units; camera position is pan offset from
+  reference center `(W/2, H/2)`) or `world-3d` (right-handed Y-up meters; cameras look along `-Z`).
+- Standalone Stages default to `room-local` (fresh occurrence per Room entry). `continuous` retains
+  one live occurrence across Rooms that mount it (at most once per Room; leaving all mounting Rooms
+  releases it). Gameplay state belongs in Properties/Locations, never in live Stage handles.
+- Inline Stages default to `canvas-2d` and slot `default`. A Room may layer a `world-3d` Stage
+  beneath a `canvas-2d` Stage.
+- Room `slotClaims` link Node paths to exact Interactable Instances without changing `Location`.
+  `dropSurface` claims commit a Stage-root transform and Location on drop; dropped instances do not
+  follow subsequent surface motion.
+
+## Stage Node attachment exclusivity
+
+- Do **not** memorize attachment conflicts—check
+  [`../reference/stage-attachments.md`](../reference/stage-attachments.md).
+- Primary drawables (`visual` including `visualColor`/`materialApplication` quads, `mesh`, `model`,
+  and `text`) are **mutually exclusive** (at most one per Stage Node).
+- Intentional pairings preserved by the registry:
+  - `layoutSurface` (`world-3d`) requires one un-materialed `plane` `mesh` and allows at most one
+    rectangular `inputRegion` on the same Node.
+  - `canvasLayout` (`canvas-2d`) works standalone or overlaid on a `visual` Node.
+- `composition` mounts are containers: no primary drawable, `camera`, `light`, `layoutSurface`, or
+  `canvasLayout` on the mounting Node.
+- Composable non-drawables (`inputRegions`, `dropSurface`, `light`, `camera`, `controller`,
+  `reactiveDrivers`, `motion`, `flatten`) combine per the registry's space/cardinality rules.
+
+## Visuals, Input Regions, and picking
+
+- Canvas draws sort by plane (`background`, `content`, `overlay`) then `painterOrder`. Bounds are
+  local to the Node; avoid double-offsetting `position` and `bounds`.
+- Aspect-preserving `sourceUv` uses top-left normalized UVs. Regions outside a crop clip rather than
+  stretch.
+- `InputRegion`s define hit geometry only; Room `regionBindings` supply semantic targets. Inert
+  `none` targets are valid. Indexed mask images require Nearest sampling (red 1–255 = hit).
+- Visual Nodes may reference **Video Assets** directly (always silent; see
+  [`audio-and-video.md`](audio-and-video.md)).
+
+## World3D lighting, Materials, and shadows
+
+- `light` attachments exist only on `world-3d` Stages/Compositions (max 1 per Node, deriving
+  position and `-Z` direction from world transform). Lighting is **strictly Stage-scoped** (Stage A
+  never lights Stage B).
+- Four kinds: `hemisphere` (linearly summed CPU fill pair), `directional`, `point`, and `spot`
+  (glTF `KHR_lights_punctual` attenuation/cone falloff).
+- Per-Stage caps: **8 direct lights** (`directional`, `point`, `spot`) and **1 `directional` + 2
+  `spot` shadow casters** (max 3 total; overflow ranks deterministically by `(castShadows desc,
+  directional first, authored tree order)` and demotes excess casters rather than failing).
+- Unlit surfaces (`engine-3d-unlit`, `Visual`, `Text`, `LayoutSurface`) bypass lights and tone
+  mapping. Lit surfaces with zero active lights render emissive-only.
+- Stage `toneMapping` (`aces` default on `world-3d`, `reinhard`, or `none`) is rejected on
+  `canvas-2d`.
+- `Engine3D` Materials support `engine-3d-unlit`, `engine-3d-pbr`, `engine-3d-toon`, `engine-3d-mtoon`,
+  and custom `.sc` overrides. `alphaMode` (`opaque | mask | blend`, `alphaCutoff`) and `doubleSided`
+  are `Engine3D`-only. Per-slot Model overrides use unified `MaterialApplication`.
+- Check [`../reference/materials.md`](../reference/materials.md) for parameter defaults, sampler
+  stages, and reserved inputs (and [`../technical/SHADERS.md`](../technical/SHADERS.md) for shader
+  invariants). Shadow passes allocate zero GPU targets when shadows are unused; custom vertex-stage
+  shadow casters are rejected at validation.
+
+## Prepared Models, skinning, morphing, and layered blending
+
+- Models are prepared on the host (`noveltea asset inspect <id>`, `noveltea stage import-gltf`)
+  with verified Ozz clip fidelity and unified 7-attribute geometry (`Model Asset` under `assets`).
+- GPU skinning supports up to **256 joints/skin**, **64 skins/asset**, and **4 influences/vertex**
+  via vertex texture `s_skinMatrices` (sampler stage `15`). Sparse CPU morphing supports up to **64
+  morph targets/mesh** (`morph` bindings fan out across matching mesh nodes by target name or
+  revision-pinned `(mesh/node, ordinal)`).
+- `nodeVisibility` hides meshes on a node subtree while preserving joint matrix evaluation.
+- Animation blending uses **8 layers (`0..7`)** per `(ModelNode, T|R|S)` and morph target:
+  - Layer `0` supports disjoint-channel concurrency; layers `1..7` hold at most 1 active clip + 1
+    `Disposable` outgoing crossfade clip (`override` or `additive`, weight `[0, 1]`, optional subtree
+    `mask`).
+  - Pose composition stages: (1) rest → (2) clip layers `0..7` → (3) authored/desired overrides,
+    `morphWeights`, `nodeVisibility` → (4) seekable `Motion Track`s → (4.5) authoritative IK, gaze,
+    and node constraints → (5) **visual-only `Disposable`** (`Stage Controller` overrides, pointer
+    gaze, smoothing, VRM expression arbitration, blink/speech, SpringBones).
+- Gameplay `InputRegion.model_node` tracks **Stages 1–4.5 only**—never Stage 5 disposable state or
+  dangling SpringBone descendants (`blocked_tracking_nodes`).
+- Morph-only clips require only `model-3d`; Ozz TRS clips or bounded Ozz IK derive `model-3d-ozz`.
+
+## Humanoid VRM 1.0, VRMA 1.0, and MToon
+
+- Both `.vrm` avatars and standalone animation-only `.vrma` libraries are `AssetKind::Model`
+  (mounting a `.vrma` as a renderable `Model` fails with `model.animation_only_asset`).
+- Strictly **VRM 1.0 / VRMA 1.0** (`VRMC_vrm`, `VRMC_vrm_animation`, `VRMC_materials_mtoon`,
+  `VRMC_springBone` + `_extended_collider`, `VRMC_node_constraint`). **Legacy VRM 0.x is rejected**
+  (`model.unsupported_vrm_version`). `firstPerson` is ignored with a diagnostic.
+- `VRMC_materials_mtoon` maps to `engine-3d-mtoon` (taking precedence over co-authored
+  `KHR_materials_unlit`), supporting shade/matcap/rim/UV-anim/outlines (`worldCoordinates` or
+  `screenCoordinates`) and 4 deterministic draw tiers (`OPAQUE`, `MASK`, `BLEND`+`transparentWithZWrite`,
+  `BLEND`).
+- External `.vrma` clips (`clipAsset`) retarget at runtime across compatible VRM 1.0 rigs.
+  Expression arbitration handles `block` (`> 0` zeroes target) and additive `blend` across
+  `morphTargetBinds`, `materialColorBinds`, and `textureTransformBinds`; `isBinary` rounds after
+  attenuation.
+- Bounded IK provides up to **4 two-bone chains** plus anatomical `chest → neck → head` aim,
+  composed with `lookAt` (`bone` or `expression` `RangeMap`s). Both VRM avatars and non-VRM `.glb`
+  models share the same gaze/IK schema.
+- SpringBones run fixed-step Verlet (`120 Hz`, max `6` substeps/frame), reset to current upstream
+  pose on Load, Rollback, Skip, remount, teleport (`> 2.0 m`), static scrub, and `noveltea render`.
+  Hard admission caps per Asset: `64` springs, `256` joints, `128` colliders, `64` groups, `4,096`
+  joint×collider pairs, `256` constraints.
+- Reachable VRM/VRMA/`engine-3d-mtoon`/IK features derive `compiledFeatures: model-3d-vrm`.
+  Use `noveltea render model|character|stage` with `--vrma`, `--gaze-target`, and `--target-node`
+  to inspect static output.

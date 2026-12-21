@@ -1,13 +1,36 @@
 # Assets, Shaders, and Materials
 
-Use `.noveltea/agent/concepts/presentation-and-localization.md` for the public Asset/Material model and
-the generated reference for exact record shapes. This page contains only shader/Asset workflow facts
-that are not represented by the Project schema.
+Use [`../guides/presentation-and-localization.md`](../guides/presentation-and-localization.md) for
+Asset/Material/shader ownership and [`../reference/materials.md`](../reference/materials.md) for
+the exact generated shader roles, reserved uniforms/samplers, parameter defaults, and sampler
+policies.
 
-Add files with `noveltea asset import <path>...`; files already under `assets/` are registered in place. Use `noveltea asset audit` to list unregistered files there. Asset records preserve their complete current import/provenance metadata; do not discard fields merely because they look machine-generated. Asset source paths are explicit and are not renamed simply because an Asset record ID changes.
+## Workflow essentials
 
-Materials are semantic authoring records rooted in engine-provided Material Presets or another Material. Shader code is source under `shaders/`, not a Shader record or Asset. Preset-backed Materials need no project shader files; use **Customize Shader** when project-owned source is needed, and reuse shader logic through source composition such as `#include`. Use `noveltea shaders compile` when native shader compilation is required. Do not invoke or distribute a separate shaderc executable for NovelTea workflows; raw bgfx-compatible forwarding is available as `noveltea shaderc ...`.
+- Add files with `noveltea asset import <path>...` (`noveltea asset audit` lists unregistered files
+  under `assets/`). Preserve complete import/provenance metadata on Asset records.
+- Materials are semantic records rooted in engine presets or another Material. Shader source lives
+  under `shaders/` (not a Shader record or Asset). Reuse shared logic via `#include`.
+- Compile native shaders with `noveltea shaders compile` (raw forwarding: `noveltea shaderc ...`).
 
-Material roles define renderer-owned inputs and pipeline behavior. In particular, NovelTea Material fragment outputs are premultiplied RGBA unless the role explicitly documents otherwise. When a custom shader has a straight-alpha color, include `noveltea_shader.sc` and write `noveltea_premultiply_alpha(color)` to `gl_FragColor` rather than returning straight RGBA. The helper computes `vec4(rgb * a, a)`.
+## Shader-authoring invariants
 
-Do not premultiply values that are already premultiplied. `engine.postprocess_source` is a premultiplied composition texture, so postprocess shaders should normally transform it in premultiplied space and return it directly. Renderer-owned samplers and other reserved inputs come from the selected Material role; do not replace their sources in authoring data.
+- **Premultiplied alpha output:** Material fragment outputs are premultiplied RGBA unless a role
+  explicitly documents otherwise. For straight-alpha colors, `#include "noveltea_shader.sc"` and
+  write `noveltea_premultiply_alpha(color)` (`vec4(rgb * a, a)`) to `gl_FragColor`. Do **not**
+  double-premultiply `engine.postprocess_source` (it is already premultiplied).
+- **Reserved renderer inputs:** Renderer-owned samplers and uniforms come from the selected role in
+  [`../reference/materials.md`](../reference/materials.md); never override their sources in
+  authoring data.
+- **World3D (`engine-3d`) ceilings:** Stay within WebGL 2 / GLES 3.0 floors across `glsl-330`,
+  `essl-300`, and `metal`: **7 vertex attributes** (`a_position`, `a_normal`, `a_tangent`,
+  `a_texcoord0`, `a_color0`, `a_indices`, `a_weight`) and **16 sampler stages (`0..15`)** — stages
+  `0..10` material/MToon textures, `12..14` shadow maps (`s_shadowMap0..2`), and `15` GPU skinning
+  matrices (`s_skinMatrices`). Use `highp` float for world positions, light vectors, shadow depth,
+  and PBR specular math; avoid dynamic sampler-array indexing. Custom vertex-stage shaders cannot
+  act as shadow casters.
+- **ActiveText (`active-text`) per-glyph rules:** Text draws run per-glyph against the hybrid
+  coverage/SDF atlas (`s_textAtlas`, stage `0`) with renderer-owned `u_textStyleOutline`,
+  `u_textStyleShadow`, `u_textStyleGlow`, and `u_textStyleParams`. `[fx=material-id ...]` spans
+  affect glyphs without warping inline `[icon=...]` images (icons inherit reveal/tint only).
+  Inner Material spans replace outer ones.

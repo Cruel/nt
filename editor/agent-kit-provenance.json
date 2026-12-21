@@ -1,59 +1,14 @@
 {
   "sources": {
-    "noveltea-active-text-v1": {
+    "noveltea": {
       "kind": "repository",
       "repository": "https://github.com/Cruel/nt.git",
-      "revision": "cd668349084c63a7e2e48a94771ea4f5570e0391"
-    },
-    "noveltea-motion-policy-397": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "2582bd9e666eb239f378455390be84f63236432f"
+      "revision": "85a2c85cece21f202e56b43b19d8432fa5ddcb9f"
     },
     "lua-5.5-manual": {
       "kind": "web",
       "url": "https://www.lua.org/manual/5.5/manual.html",
       "version": "5.5"
-    },
-    "noveltea": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "10357105438f9d72cc6766be04827f3ea7bea8af"
-    },
-    "noveltea-agent-kit-composition": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "ae7e3b042b23d5d904fbe949fe6ab50399f1027b"
-    },
-    "noveltea-agent-refinement-254": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "ed4174a34052c57d3c7989ee8ca88d24b256112f"
-    },
-    "noveltea-feature-lab-255": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "2b3c957ef22bade17329127345fd09453b2e603f"
-    },
-    "noveltea-feature-lab-256-followup": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "92cc870474f3a8f1145af5defb995e8e22d36f77"
-    },
-    "noveltea-interaction-authoring": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "d37126c820cba98e22461dcff6bf6a4cde527de7"
-    },
-    "noveltea-interaction-contract": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "9216a7f3c136834c8b6d28599bbc6fb1685c62c9"
-    },
-    "noveltea-shared-concepts": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "679c4d137831697a5444807a47071289bf77530b"
     },
     "rmlui": {
       "kind": "repository",
@@ -69,365 +24,432 @@
       "kind": "repository",
       "repository": "https://github.com/mikke89/RmlUiDoc.git",
       "revision": "23cc335d8c67c12c706dee4b8ddec9416e4c4280"
-    },
-    "noveltea-room-stage-cutover": {
-      "kind": "repository",
-      "repository": "https://github.com/Cruel/nt.git",
-      "revision": "756c4290d77037463c20b64803d14d71076ae99f"
     }
   },
   "documents": {
     "GUIDE.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Route agents through shared concepts, generated compact reference, one agent-only workflow, and focused technical authoring references without restoring a parallel domain manual.",
+      "reviewed": "2026-12-21",
+      "strategy": "Concise task and diagnostic router connecting agent-only guides, generated contracts, LuaLS stubs, runnable examples, workflows, technical references, system layouts, and raw JSON Schemas.",
       "sources": [
         {
-          "source": "noveltea-active-text-v1",
+          "source": "noveltea",
           "areas": [
-            "tools/editor_tool/native_cli_agent.cpp",
-            "docs/rendering/TEXT_IMPLEMENTATION.md"
+            "docs/adr/0022-public-contracts-agent-kit-and-site-docs.md",
+            "tools/editor_tool/native_cli_help.txt"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0022-public-contracts-agent-kit-and-site-docs.md",
+          "sha256": "e9f137701068d1000cee420eeeca8c1e9d559c2c0647ad23a41acac474520873"
         },
         {
-          "source": "noveltea-agent-kit-composition",
-          "areas": [
-            "docs/editor/AGENT_KIT.md",
-            "editor/src/cli/agent-kit.ts",
-            "editor/src/cli/agent-sync.ts",
-            "editor/src/shared/project-schema/schema-reference.ts"
-          ]
-        },
-        {
-          "source": "noveltea-room-stage-cutover",
-          "areas": [
-            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-            "editor/src/shared/project-schema/authoring-spatial.ts",
-            "editor/src/shared/project-schema/authoring-rooms.ts"
-          ]
+          "input": "tools/editor_tool/native_cli_help.txt",
+          "sha256": "4c5a12bc38ec9a7745470f25653de09313054e9eb6b82fda3fe6f41077263e41"
         }
       ]
     },
-    "concepts/authored-tests.md": {
-      "reviewed": "2026-10-05",
-      "strategy": "Share the canonical public authored-Test mental model byte-for-byte with the human documentation surface, including tooling-only Test compilation, canonical save-slot identity, engine-owned semantic settling, warning-only Handoff witnesses, and CLI playback verdict precedence; leave exact step payloads to generated reference and execution workflow to agent-only guidance.",
+    "guides/audio-and-video.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Invariant-first agent guide covering desired vs. transient audio, smooth Voice Ducking, intro/loop markers, Disposable seeking, Audio Filters, Speech Signal, silent Stage/Animation Video, and shipped synchronized Cinematic Playback.",
       "sources": [
         {
-          "source": "noveltea-shared-concepts",
-          "areas": ["docs/engine/TEST.md", "editor/src/cli/"]
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0012-audio-dsp-looping-and-speech-reactivity.md",
+            "docs/adr/0020-video-assets-and-playback.md",
+            "docs/adr/0021-video-preparation.md",
+            "engine/contracts/lua-api.json"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0012-audio-dsp-looping-and-speech-reactivity.md",
+          "sha256": "b129fdde3c3a1d3d9ebd935db1bfb970a546ca50c8f083f6f6c4eebcb427d1ad"
         },
         {
-          "source": "noveltea-agent-refinement-254",
+          "input": "docs/adr/0020-video-assets-and-playback.md",
+          "sha256": "f97e6f3fe94df75584c57e7f6a18da8c1579a003e5c2e3e0f2d7293882d383dd"
+        },
+        {
+          "input": "docs/adr/0021-video-preparation.md",
+          "sha256": "01ac1685cdc85bdb317383a20ab42bcf95d4b5737d517d746a3a3273a118a6fe"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.audio",
+          "sha256": "01387b3fe1cccecccd4eca5f1f31f471949e05debf5c72b480785f7e26252b9e"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.presentation",
+          "sha256": "9b16844b5d86f53158ad3a101c93ed9196ac761d822ff3961fab1d6068a2d361"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#types.StagePlaybackHandle",
+          "sha256": "a95ea6c9b982621a7c14183cc7fe896cc2dfd7c656b1225816bb729e1772b72c"
+        }
+      ]
+    },
+    "guides/authored-tests.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Invariant-first authored-Test guide delegating exact input/expectation vocabularies to generated reference while covering zero-duration settle, isolated player state, ui-click addressing, --verify-spatial, and simulated-outcome limits.",
+      "sources": [
+        {
+          "source": "noveltea",
           "areas": [
             "editor/src/shared/project-schema/authoring-tests.ts",
-            "editor/src/shared/project-schema/test-playback-project.ts",
-            "editor/src/shared/runtime-artifact-preparation.ts",
-            "tools/editor_tool/tooling_native.cpp",
-            "tools/editor_tool/tooling_ui_test_runner.cpp",
-            "tests/projects/feature-lab/records/tests/scene-director-flow.json",
-            "tests/projects/feature-lab/records/tests/script-and-data-flow.json"
+            "tools/editor_tool/native_cli_help.txt"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "editor/src/shared/project-schema/authoring-tests.ts",
+          "sha256": "e463d92acebc2533f8b70a159ffd5946198093d5a3716c66181953f7968bcaf4"
+        },
+        {
+          "input": "tools/editor_tool/native_cli_help.txt",
+          "sha256": "4c5a12bc38ec9a7745470f25653de09313054e9eb6b82fda3fe6f41077263e41"
         }
       ]
     },
-    "concepts/interactions.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Extract author-visible discovery, resolution, eligibility, fallback, and Builder contracts from the post-#253 engine audit; keep exact shapes in generated metadata and testing procedure in the agent workflow.",
+    "guides/interactions.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Invariant-first guide for Verbs, subjects, selectors, named slots, Offer discovery vs. execution authority, structural containment resolution, fallback, Command Builder lifecycle, and Reachability.",
       "sources": [
         {
-          "source": "noveltea-shared-concepts",
+          "source": "noveltea",
           "areas": [
-            "docs/architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md",
+            "editor/src/shared/project-schema/authoring-verbs.ts",
             "editor/src/shared/project-schema/authoring-interactions.ts",
-            "editor/src/shared/project-schema/authoring-verbs.ts"
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+          "sha256": "21b476684132a03a1cefc760bd5938f8124f6059468f29b95edc50d7cace0835"
         },
         {
-          "source": "noveltea-interaction-contract",
-          "areas": [
-            "docs/engine/VERB.md",
-            "docs/engine/INTERACTION.md",
-            "docs/engine/CONDITION.md",
-            "docs/engine/GAMEPLAY_COMMAND.md",
-            "engine/src/runtime/runtime_executor_interaction.cpp",
-            "tests/script/typed_interaction_execution_tests.cpp"
-          ]
+          "input": "editor/src/shared/project-schema/authoring-interactions.ts",
+          "sha256": "366e74293e5afc5d707ec00adb796ed97114968c533c476bc7aacbc001ddf660"
         },
         {
-          "source": "noveltea-room-stage-cutover",
-          "areas": [
-            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-            "editor/src/shared/project-schema/authoring-spatial.ts",
-            "editor/src/shared/project-schema/authoring-rooms.ts"
-          ]
+          "input": "editor/src/shared/project-schema/authoring-verbs.ts",
+          "sha256": "82eed78fdfd9bf57aed8a2c6572c1e0e152a1ccfe65e0fb98ec4c767cfdbea14"
         }
       ]
     },
-    "concepts/overview.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Share one audience-neutral overview of NovelTea's public authoring concepts and the authored/runtime/presentation boundaries used by both humans and coding agents.",
+    "guides/presentation-and-localization.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Invariant-first guide for Layout ownership and ActiveText role routing, typography.yaml, Asset/Material/Shader boundaries, and stable Message/localized media identity.",
       "sources": [
         {
-          "source": "noveltea-shared-concepts",
-          "areas": [
-            "docs/architecture/DOMAIN_COLLECTIONS_AND_RELATIONSHIPS.md",
-            "docs/engine/OVERVIEW.md",
-            "docs/engine/PROJECT.md"
-          ]
-        },
-        {
-          "source": "noveltea-room-stage-cutover",
-          "areas": [
-            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-            "editor/src/shared/project-schema/authoring-spatial.ts",
-            "editor/src/shared/project-schema/authoring-rooms.ts"
-          ]
-        }
-      ]
-    },
-    "concepts/presentation-and-localization.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Share the stable public boundaries among Layout presentation, Assets/Materials, and localization identity while leaving RmlUi, shader, and localization workflow details to focused references.",
-      "sources": [
-        {
-          "source": "noveltea-active-text-v1",
+          "source": "noveltea",
           "areas": [
             "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
-            "docs/rendering/TEXT_IMPLEMENTATION.md"
+            "engine/contracts/rmlui-data-model.json",
+            "editor/src/shared/project-schema/authoring-layouts.ts",
+            "editor/src/shared/project-schema/authoring-localization.ts"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
+          "sha256": "68fc888a3edb089e0b25b0759acd040eba02b63a7c7e30ecbf8508d47683c1b8"
         },
         {
-          "source": "noveltea-shared-concepts",
-          "areas": [
-            "docs/engine/LAYOUT.md",
-            "docs/engine/MATERIAL.md",
-            "docs/engine/ASSET.md",
-            "docs/editor/project/PROJECT_WORKSPACE_FORMAT.md"
-          ]
+          "input": "editor/src/shared/project-schema/authoring-layouts.ts",
+          "sha256": "555e1473426b0a55003e4e86dd141aec550cde3e505d3098c9c2145e38ec2f13"
         },
         {
-          "source": "noveltea-room-stage-cutover",
-          "areas": ["editor/src/shared/project-schema/authoring-spatial.ts"]
+          "input": "editor/src/shared/project-schema/authoring-localization.ts",
+          "sha256": "48a9b5f100ac304918e6659758565d55cd85bb5bf8babf4065566506ac67c502"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#components",
+          "sha256": "dc1f41bf184ee52633ef5d73d4a3ad66ef6a2422b75b3aec397b29a15c00803b"
         }
       ]
     },
-    "concepts/project-model.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Share the canonical public ownership and identity model for Projects, Definitions, Instances, occurrences, Archetypes, Traits, Properties, and authored versus runtime state.",
+    "guides/project-model.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Invariant-first guide for Project ownership, stable identity, Definitions/Instances/occurrences, file-backed Script Modules, Archetypes/Traits/Properties, four-way state separation (Profile vs. Save vs. Rollback vs. Disposable), and distribution notices.",
       "sources": [
         {
-          "source": "noveltea-shared-concepts",
+          "source": "noveltea",
           "areas": [
-            "docs/engine/PROJECT.md",
-            "docs/engine/TRAIT.md",
-            "docs/engine/VARIABLE.md",
-            "editor/src/shared/project-schema/"
+            "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
+            "editor/src/shared/project-schema/authoring-project.ts",
+            "editor/src/shared/project-schema/authoring-script-modules.ts",
+            "editor/src/shared/project-workspace/sparse-record-yaml-source.ts"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
+          "sha256": "b3ff67d3f45141130021c94d2d1651963e57243eeba136163e5b2c83c2d66199"
         },
         {
-          "source": "noveltea-room-stage-cutover",
+          "input": "editor/src/shared/project-schema/authoring-project.ts",
+          "sha256": "eec076a62152cb6e2571285e6fa9eeca15ca827924be780f5f34bb8b05fda14a"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-script-modules.ts",
+          "sha256": "006d11a3d0877b496eee9b8ce18e56c7f056534d80f6781aacb7d3082fbd440e"
+        },
+        {
+          "input": "editor/src/shared/project-workspace/sparse-record-yaml-source.ts",
+          "sha256": "a9eb0089b23853b78f6a692382c1b28f2f2afff970f9dd24854188a393632326"
+        }
+      ]
+    },
+    "guides/spatial-and-3d.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Invariant-first guide for Rooms, Stages, Stage Node attachment exclusivity, World3D lighting/shadows, Materials, prepared Models, skinning/morphs/layers, and VRM 1.0/VRMA 1.0/MToon/SpringBones/IK.",
+      "sources": [
+        {
+          "source": "noveltea",
           "areas": [
             "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-            "editor/src/shared/project-schema/authoring-spatial.ts",
-            "editor/src/shared/project-schema/authoring-rooms.ts"
+            "docs/adr/0013-prepared-models-and-animation-evaluators.md",
+            "docs/adr/0015-world3d-lighting-materials-and-shadows.md",
+            "docs/adr/0016-skinned-morphed-models-and-3d-characters.md",
+            "docs/adr/0017-humanoid-characters-vrm-vrma-mtoon.md",
+            "docs/adr/0019-stage-node-attachment-registry-and-exclusivity.md",
+            "engine/contracts/stage-node-attachments.json",
+            "engine/contracts/materials.json"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+          "sha256": "21b476684132a03a1cefc760bd5938f8124f6059468f29b95edc50d7cace0835"
+        },
+        {
+          "input": "docs/adr/0013-prepared-models-and-animation-evaluators.md",
+          "sha256": "74d3aed7abd0d839999d8b36ebf6c022d864605ec78add177b83e21973a60212"
+        },
+        {
+          "input": "docs/adr/0015-world3d-lighting-materials-and-shadows.md",
+          "sha256": "77ba7a95114e01585722f36beb87987fb1891ac329df3c0a08b1c0a50e36135e"
+        },
+        {
+          "input": "docs/adr/0016-skinned-morphed-models-and-3d-characters.md",
+          "sha256": "455d37d1cdbd4047943d870115dd2b866494390511646db3fb287176cbf0e5db"
+        },
+        {
+          "input": "docs/adr/0017-humanoid-characters-vrm-vrma-mtoon.md",
+          "sha256": "2ed37da5024719930dcbdb0239e1144ac503d4fe0cc40014c12b3ba8504ed89a"
+        },
+        {
+          "input": "docs/adr/0019-stage-node-attachment-registry-and-exclusivity.md",
+          "sha256": "d186de2a9f5f1b55063853ad74ef28aaf846f7bd12209646306e833c212966cd"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-rooms.ts",
+          "sha256": "3a3b0bb03418fa5681d5a5dcb890d5fd1aa74960529f9c2d79a089de6fc63be9"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-spatial.ts",
+          "sha256": "6b1b16ffa7e4dbff70bd52b8a27df92ede61e13d47701f33b321feb2a504db57"
+        },
+        {
+          "input": "engine/contracts/materials.json#roles[id=engine-3d]",
+          "sha256": "017710975fc2404f424e7df4ed114d57a8b88653ae53d5f4c1269d44b3e01a7e"
+        },
+        {
+          "input": "engine/contracts/stage-node-attachments.json",
+          "sha256": "dfc404f401f09966aacec236f3eb742bfab3eb8924679b047a920457d7cfc067"
         }
       ]
     },
-    "concepts/story.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Share the canonical public relationship among persistent Characters, Dialogue conversation graphs, ordered Scene orchestration, exact Interaction subjects, and detached Scene lifetime ownership without reproducing record variants.",
+    "guides/stage-controllers.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Concise invariant guide for Stage Controllers and modal Stage Activities linking to technical/STAGE_CONTROLLERS.md, reference/stage-controller-api.md, and examples/stage-activity-puzzle.md.",
       "sources": [
         {
-          "source": "noveltea-shared-concepts",
-          "areas": ["docs/engine/CHARACTER.md", "docs/engine/DIALOGUE.md", "docs/engine/SCENE.md"]
+          "source": "noveltea",
+          "areas": [
+            "docs/adr/0010-stage-controllers-and-activities.md",
+            "engine/contracts/stage-controller-api.json"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0010-stage-controllers-and-activities.md",
+          "sha256": "f65246ab76b98ced410641e8d9dec73168ef389712cede76b14daec8bb330fd4"
         },
         {
-          "source": "noveltea-agent-refinement-254",
+          "input": "engine/contracts/stage-controller-api.json#authority",
+          "sha256": "90c1acabe670b4f89986bfd918d4944c84b7df89d7da8842de12e70680557331"
+        },
+        {
+          "input": "engine/contracts/stage-controller-api.json#budgets",
+          "sha256": "1b96a90c52629b476a4b11965f0610e10696733e32901c30057c52fe46f573df"
+        }
+      ]
+    },
+    "guides/story-and-vn.md": {
+      "reviewed": "2026-12-21",
+      "strategy": "Invariant-first guide for Characters, Dialogues, retained Dialogue Windows, Scenes, Player Profiles, Rollback/Rollforward, VN playback loop, voiceLocale, and Input Actions.",
+      "sources": [
+        {
+          "source": "noveltea",
           "areas": [
+            "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
+            "editor/src/shared/project-schema/authoring-characters.ts",
+            "editor/src/shared/project-schema/authoring-dialogues.ts",
             "editor/src/shared/project-schema/authoring-scenes.ts",
-            "engine/src/runtime/runtime_session.cpp",
-            "tests/script/typed_runtime_session_tests.cpp",
-            "tests/projects/feature-lab/records/scenes/director-flow-child.json",
-            "tests/projects/feature-lab/records/scenes/background-stories.json"
-          ]
-        },
-        {
-          "source": "noveltea-room-stage-cutover",
-          "areas": [
-            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-            "editor/src/shared/project-schema/authoring-spatial.ts",
-            "editor/src/shared/project-schema/authoring-rooms.ts"
+            "engine/contracts/lua-api.json",
+            "engine/contracts/rmlui-data-model.json"
           ]
         }
-      ]
-    },
-    "concepts/world-and-objects.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Share the canonical public world-object model for Rooms, exact Interactable Instances, Features, Inventories, Location, quantity, and Map projection without agent-specific editing recipes.",
-      "sources": [
+      ],
+      "watches": [
         {
-          "source": "noveltea-shared-concepts",
-          "areas": [
-            "docs/engine/INTERACTABLE.md",
-            "docs/engine/MAP.md",
-            "editor/src/shared/project-schema/authoring-rooms.ts",
-            "editor/src/shared/project-schema/authoring-inventories.ts"
-          ]
+          "input": "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
+          "sha256": "b3ff67d3f45141130021c94d2d1651963e57243eeba136163e5b2c83c2d66199"
         },
         {
-          "source": "noveltea-room-stage-cutover",
-          "areas": [
-            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-            "editor/src/shared/project-schema/authoring-spatial.ts",
-            "editor/src/shared/project-schema/authoring-rooms.ts"
-          ]
+          "input": "editor/src/shared/project-schema/authoring-characters.ts",
+          "sha256": "0f62b6a256c0669d190baa02a1f97e833c0df6ed92faf323da94687a4922184a"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-dialogues.ts",
+          "sha256": "ef8cba5f5dfa95fc1034cd856aa9f5beb20b17c930aad840a6365b82e2b7bede"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-scenes.ts",
+          "sha256": "ffc7d99c98124bf480342290b92bde11b79d46b8d0f9506723f935338cb7fb22"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.profile",
+          "sha256": "51ca1a27d06bab30b261d912f825dd17022f01efdaa44151b3a663556f59ca3a"
+        },
+        {
+          "input": "engine/contracts/lua-api.json#namespaces.rollback",
+          "sha256": "f82f1396919fafca9343e7195fcfb752fe71e593c8185c87ff071b1afc335d14"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#roots.profile",
+          "sha256": "615b3048dd0997686274e72314126721d3459b5636910b025ea316d23838027a"
         }
       ]
     },
     "technical/ACTIVE_TEXT.md": {
-      "reviewed": "2026-12-07",
-      "strategy": "Document the strict author-visible markup grammar and reference constraints not expressible by YAML schemas.",
+      "reviewed": "2026-12-21",
+      "strategy": "Document strict ActiveText BBCode v1 markup grammar, inline icons, pacing tags, and validation rules not expressible in YAML schemas.",
       "sources": [
         {
-          "source": "noveltea-active-text-v1",
+          "source": "noveltea",
           "areas": [
-            "engine/src/core/rich_text.cpp",
-            "engine/src/core/compiled_project_validation.cpp",
-            "docs/rendering/TEXT_IMPLEMENTATION.md"
+            "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
+            "docs/adr/0014-canonical-sparse-yaml-and-inline-text-icons.md"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
+          "sha256": "68fc888a3edb089e0b25b0759acd040eba02b63a7c7e30ecbf8508d47683c1b8"
+        },
+        {
+          "input": "docs/adr/0014-canonical-sparse-yaml-and-inline-text-icons.md",
+          "sha256": "51deb11f77b4a8854f7f0e2cd033f19e9c9b9d7a3e857c2303bf715daea8ed66"
         }
       ]
     },
     "technical/LAYOUTS.md": {
-      "reviewed": "2026-10-03",
-      "strategy": "Keep only runtime/Layout authoring behavior that generated Project reference cannot express; derive role/path/baseline facts from the generated system-layout manifest and exact shipped source.",
+      "reviewed": "2026-12-21",
+      "strategy": "Runtime/Layout authoring behavior outside Project schemas; built-in role/path/baseline facts derive from engine/assets/system/ui/ and system-layouts/manifest.json.",
       "sources": [
         {
-          "source": "noveltea-agent-kit-composition",
+          "source": "noveltea",
           "areas": [
-            "docs/engine/LAYOUT.md",
-            "docs/ui/OVERVIEW.md",
             "editor/src/shared/project-schema/authoring-layouts.ts",
-            "editor/src/cli/agent-kit.ts",
             "engine/assets/system/ui/"
           ]
         },
         {
-          "source": "noveltea-interaction-authoring",
-          "areas": [
-            "engine/assets/system/ui/runtime/verb-menu.rml",
-            "engine/assets/system/ui/runtime/command-builder.rml",
-            "tests/projects/feature-lab/records/tests/verbs-and-offers-menu-ui.json",
-            "tests/projects/feature-lab/records/tests/verbs-and-offers-rebind-ui.json"
-          ]
-        },
-        {
-          "source": "noveltea-feature-lab-255",
-          "areas": [
-            "engine/src/runtime/runtime_executor.cpp",
-            "engine/src/runtime/runtime_executor_interaction.cpp",
-            "engine/src/runtime/runtime_executor_room.cpp",
-            "tools/editor_tool/tooling_ui_test_runner.cpp",
-            "tests/projects/feature-lab/records/scenes/layout-counter.json",
-            "tests/projects/feature-lab/README.md"
-          ]
-        },
-        {
           "source": "rmlui",
-          "areas": ["Documentation/", "Include/RmlUi/Core/"]
+          "areas": [
+            "Documentation/",
+            "Include/RmlUi/Core/"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "editor/src/shared/project-schema/authoring-layouts.ts",
+          "sha256": "555e1473426b0a55003e4e86dd141aec550cde3e505d3098c9c2145e38ec2f13"
+        },
+        {
+          "input": "engine/assets/system/ui/",
+          "sha256": "346f8c35e5f9b1cd05162aaabdbf54fd2f90a4ef58eccdee488600feaa3e2e95"
         }
       ]
     },
     "technical/LUA.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Treat NovelTea's exact Lua 5.5.0 dependency, sandbox initialization, Script Module helper/Bootstrap lifecycle, runtime bindings, capability profiles, owner-scoped desired Material/motion policy, and Runtime UI Lua bindings as the authoring authority; use the Lua 5.5 manual only for upstream language/library semantics and omit ordinary Lua tutorial material.",
+      "reviewed": "2026-12-21",
+      "strategy": "Document Lua 5.5.0 sandbox, Script Module lifecycle, and capability-profile semantics; exact signatures live in generated reference/lua-api.md and types/noveltea.lua.",
       "sources": [
         {
           "source": "lua-5.5-manual",
           "areas": [
-            "Lua 5.5 language and standard-library semantics for the libraries NovelTea opens"
+            "Lua 5.5 language and standard-library semantics for opened libraries"
           ]
         },
         {
-          "source": "noveltea-agent-refinement-254",
+          "source": "noveltea",
           "areas": [
-            "cmake/NovelTeaLua.cmake (Lua 5.5.0 archive SHA256 57ccc32bbbd005cab75bcc52444052535af691789dba2b9016d5c50640d68b3d)",
-            "docs/runtime/LUA_RUNTIME.md",
-            "docs/engine/SCRIPT_MODULE.md",
-            "engine/src/script/lua/bind_noveltea.cpp",
-            "engine/src/script/lua/bind_typed_script_host.cpp",
-            "engine/src/script/lua/bind_runtime_capabilities.cpp",
-            "engine/src/script/lua/script_runtime.cpp",
-            "engine/include/noveltea/runtime/runtime_capabilities.hpp",
-            "engine/src/ui/rmlui/runtime_ui_action_gateway.cpp",
-            "engine/src/ui/rmlui/runtime_ui.cpp",
-            "editor/src/shared/authoring-source-references.ts",
-            "tests/projects/feature-lab/scripts/feature-lab-bootstrap.lua",
-            "tests/projects/feature-lab/scripts/notice-board.lua"
+            "cmake/NovelTeaLua.cmake",
+            "engine/contracts/lua-api.json"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "cmake/NovelTeaLua.cmake",
+          "sha256": "208eb05603e855ba2e2de40e7ce2321e45cb13d7b83fd3d36b69450dfc90c0d0"
         },
         {
-          "source": "noveltea-feature-lab-255",
-          "areas": [
-            "engine/src/script/lua/bind_runtime_capabilities.cpp",
-            "engine/src/script/lua/runtime_script_api.cpp",
-            "engine/src/runtime/runtime_command_gateway.cpp",
-            "tests/projects/feature-lab/scripts/layout-counter-ui.lua"
-          ]
+          "input": "engine/contracts/lua-api.json#profiles",
+          "sha256": "01e9f77d6aa73cf6a30e461064be80987efb3888e846aeafa8df6880541c1f4f"
         },
         {
-          "source": "noveltea-feature-lab-256-followup",
-          "areas": [
-            "engine/src/script/lua/bind_runtime_capabilities.cpp",
-            "docs/runtime/STATE_AND_PLAYBACK.md",
-            "docs/ui/RMLUI_RUNTIME_UI.md",
-            "engine/src/host/game_host.cpp",
-            "engine/src/ui/rmlui/runtime_ui_action_gateway.cpp",
-            "tests/host/game_host_tests.cpp",
-            "tests/ui/runtime_ui_action_gateway_tests.cpp"
-          ]
-        },
-        {
-          "source": "noveltea-motion-policy-397",
-          "areas": [
-            "engine/src/script/lua/bind_runtime_capabilities.cpp",
-            "engine/src/script/lua/runtime_script_api.cpp",
-            "engine/include/noveltea/core/motion_policy.hpp",
-            "docs/runtime/LUA_RUNTIME.md",
-            "docs/engine/ANIMATION.md"
-          ]
-        },
-        {
-          "source": "noveltea-room-stage-cutover",
-          "areas": [
-            "tests/projects/spatial-reference-e/scripts/resolve-hooks.lua",
-            "engine/src/",
-            "docs/engine/ROOM.md"
-          ]
+          "input": "engine/contracts/lua-api.json#returnConventions",
+          "sha256": "a5bcdada36c2cd7cc48e009d0c82a7f7a959f08e9eae1772313f62c8a63b85f3"
         }
       ]
     },
     "technical/RCSS_REFERENCE.md": {
-      "reviewed": "2026-08-16",
-      "strategy": "Reconcile the complete built-in RCSS property, shorthand, unit, function, inheritance, and extension surface against NovelTea's exact pinned patched RmlUi source; use upstream docs only to clarify semantics and explicitly preserve source/profile identifiers for drift certification.",
+      "reviewed": "2026-12-21",
+      "strategy": "Reconcile supported RCSS properties, shorthands, units, and extensions against the pinned patched RmlUi profile.",
       "sources": [
         {
           "source": "noveltea",
           "areas": [
             "cmake/NovelTeaRmlUi.cmake",
-            "cmake/patches/rmlui-feature-calc-noveltea-presentation.patch"
+            "cmake/patches/rmlui-feature-calc-noveltea-dynamic-fallback-fonts.patch",
+            "cmake/patches/rmlui-feature-calc-noveltea-font-raster.patch",
+            "cmake/patches/rmlui-feature-calc-noveltea-lua-listener-lifetime.patch",
+            "cmake/patches/rmlui-feature-calc-noveltea-presentation.patch",
+            "cmake/patches/rmlui-noveltea-lua-error-severity.patch",
+            "cmake/patches/rmlui-noveltea-lua-pointer-ownership.patch"
           ]
         },
         {
           "source": "rmlui",
           "areas": [
-            "Source/Core/StyleSheetSpecification.cpp",
-            "Source/Core/PropertySpecification.cpp",
-            "Source/Core/PropertyParserNumber.cpp",
-            "Source/Core/PropertyParserColour.cpp",
-            "Source/Core/PropertyParserTransform.cpp",
-            "Source/Core/Factory.cpp",
-            "Source/Core/CalculationParser.cpp"
+            "Documentation/",
+            "Include/RmlUi/Core/"
           ]
         },
         {
@@ -435,241 +457,314 @@
           "areas": [
             "pages/rcss/property_index.html",
             "pages/rcss/decorators.html",
-            "pages/rcss/filters.html",
-            "pages/rcss/animations_transitions_transforms.html",
-            "pages/rcss/custom_properties.html",
-            "pages/rcss/media_queries.html"
+            "pages/rcss/filters.html"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "cmake/NovelTeaRmlUi.cmake",
+          "sha256": "446f5618401a384c8fcc154924be1c0fe39c83dce0fbe96a5ced60a650f17e72"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-dynamic-fallback-fonts.patch",
+          "sha256": "eabc10c8b95f8287f27a4979b4aac28da31e83c1143786f14fb79f47d2be19f3"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-font-raster.patch",
+          "sha256": "2e259f79b14f78ff37c868f23fca0c59a33dac0d35744c4e0eba2c96e7ac4f50"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-lua-listener-lifetime.patch",
+          "sha256": "b519e72f0dfe1666445dccfddedf9ebf884f48ecb61ecd2ce5cddeb71327ff27"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-presentation.patch",
+          "sha256": "95c2fdee763da0b2d87cf13e0ee9aac690d09d13e62069ccf0b0ecf87732cbc8"
+        },
+        {
+          "input": "cmake/patches/rmlui-noveltea-lua-error-severity.patch",
+          "sha256": "915b7a49e69adc8a3523e1f0e6fec6b748ed5db10be11c17111db66f405978a8"
+        },
+        {
+          "input": "cmake/patches/rmlui-noveltea-lua-pointer-ownership.patch",
+          "sha256": "d2218173bbde8be648c24be0f8b2cd844e75b17f4fdc3cfe06f149e66c87d4e8"
         }
       ]
     },
     "technical/RMLUI.md": {
-      "reviewed": "2026-08-16",
-      "strategy": "Use the pinned NovelTea RmlUi source and universal baseline contract as the compatibility authority and upstream RmlUi documentation for concise semantics; include only browser-assumption differences and NovelTea resource rules that affect authored RML/RCSS.",
+      "reviewed": "2026-12-21",
+      "strategy": "Document pinned RmlUi browser-assumption differences and baseline resource rules affecting authored RML/RCSS.",
       "sources": [
         {
           "source": "noveltea",
           "areas": [
             "cmake/NovelTeaRmlUi.cmake",
+            "cmake/patches/rmlui-feature-calc-noveltea-dynamic-fallback-fonts.patch",
+            "cmake/patches/rmlui-feature-calc-noveltea-font-raster.patch",
+            "cmake/patches/rmlui-feature-calc-noveltea-lua-listener-lifetime.patch",
             "cmake/patches/rmlui-feature-calc-noveltea-presentation.patch",
-            "docs/engine/LAYOUT.md",
-            "docs/ui/RMLUI_RUNTIME_UI.md",
-            "editor/src/shared/project-schema/authoring-layouts.ts",
+            "cmake/patches/rmlui-noveltea-lua-error-severity.patch",
+            "cmake/patches/rmlui-noveltea-lua-pointer-ownership.patch",
             "engine/assets/system/ui/baseline/"
           ]
         },
         {
           "source": "rmlui",
           "areas": [
-            "readme.md",
-            "Source/Core/CalculationParser.cpp",
-            "Source/Core/StyleSheetSpecification.cpp",
-            "Source/Core/StyleSheetParser.cpp",
-            "Source/Core/StyleSheetNode.cpp"
+            "readme.md"
           ]
         },
         {
           "source": "rmlui-docs",
           "areas": [
             "pages/rml.html",
-            "pages/rml/documents.html",
-            "pages/rml/templates.html",
-            "pages/rcss.html",
-            "pages/rcss/selectors.html",
-            "pages/rcss/flexboxes.html",
-            "pages/rcss/animations_transitions_transforms.html",
-            "pages/rcss/custom_properties.html",
-            "pages/rcss/media_queries.html",
-            "pages/rcss/decorators.html",
-            "pages/rcss/sprite_sheets.html"
+            "pages/rcss.html"
           ]
         },
         {
           "source": "rmlui-docs-html4",
-          "areas": ["pages/rml/html4_style_sheet.md"]
+          "areas": [
+            "pages/rml/html4_style_sheet.md"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "cmake/NovelTeaRmlUi.cmake",
+          "sha256": "446f5618401a384c8fcc154924be1c0fe39c83dce0fbe96a5ced60a650f17e72"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-dynamic-fallback-fonts.patch",
+          "sha256": "eabc10c8b95f8287f27a4979b4aac28da31e83c1143786f14fb79f47d2be19f3"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-font-raster.patch",
+          "sha256": "2e259f79b14f78ff37c868f23fca0c59a33dac0d35744c4e0eba2c96e7ac4f50"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-lua-listener-lifetime.patch",
+          "sha256": "b519e72f0dfe1666445dccfddedf9ebf884f48ecb61ecd2ce5cddeb71327ff27"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-presentation.patch",
+          "sha256": "95c2fdee763da0b2d87cf13e0ee9aac690d09d13e62069ccf0b0ecf87732cbc8"
+        },
+        {
+          "input": "cmake/patches/rmlui-noveltea-lua-error-severity.patch",
+          "sha256": "915b7a49e69adc8a3523e1f0e6fec6b748ed5db10be11c17111db66f405978a8"
+        },
+        {
+          "input": "cmake/patches/rmlui-noveltea-lua-pointer-ownership.patch",
+          "sha256": "d2218173bbde8be648c24be0f8b2cd844e75b17f4fdc3cfe06f149e66c87d4e8"
+        },
+        {
+          "input": "engine/assets/system/ui/baseline/",
+          "sha256": "bee894a9e0012aa8a5c6f12dd57109ae3b1530df3b79cb97086da4b76ec80903"
         }
       ]
     },
     "technical/RMLUI_CUSTOM_COMPONENTS.md": {
-      "reviewed": "2026-09-11",
-      "strategy": "Document only the supported NovelTea `nt-*` authoring contract, reserved engine system Message behavior, and visible limitations of ActiveText/Map hosts; keep generated markup and C++ rendering/lifecycle machinery explicitly outside the public surface.",
+      "reviewed": "2026-12-21",
+      "strategy": "Document NovelTea nt-* custom element authoring behavior alongside generated reference/rmlui-data-model.md.",
       "sources": [
         {
           "source": "noveltea",
           "areas": [
-            "docs/ui/RMLUI_CUSTOM_COMPONENTS.md",
-            "docs/ui/RMLUI_DATA_MODEL_CONTRACT.md",
-            "editor/src/shared/authoring-rml-localization-lowering.ts",
-            "editor/src/shared/project-schema/system-messages.ts",
-            "engine/src/core/message_realization.cpp",
-            "engine/src/ui/rmlui/rmlui_custom_components.cpp",
-            "engine/src/ui/rmlui/active_text_presenter.cpp",
-            "engine/src/ui/rmlui/runtime_ui.cpp",
-            "engine/assets/system/ui/runtime/runtime_game.rml"
+            "engine/contracts/rmlui-data-model.json",
+            "editor/src/shared/project-schema/system-messages.ts"
           ]
         },
         {
           "source": "rmlui",
-          "areas": ["Include/RmlUi/Core/Element.h", "Source/Core/Factory.cpp"]
+          "areas": [
+            "RmlUi custom element documentation"
+          ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "editor/src/shared/project-schema/system-messages.ts",
+          "sha256": "e12dc65430f420bca3ba03cce728f8d94995a3ab13675b62e816af55fa303e8d"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#components",
+          "sha256": "dc1f41bf184ee52633ef5d73d4a3ad66ef6a2422b75b3aec397b29a15c00803b"
         }
       ]
     },
     "technical/RMLUI_DATA_BINDING.md": {
-      "reviewed": "2026-08-28",
-      "strategy": "Expose the exact NovelTea `noveltea` model and callback contract, then reconcile only the RmlUi data-binding and expression semantics needed to author against it safely; exclude native projection/publication implementation details.",
+      "reviewed": "2026-12-21",
+      "strategy": "Document RmlUi data-binding expression semantics against the generated noveltea data model contract.",
       "sources": [
         {
           "source": "noveltea",
           "areas": [
-            "docs/ui/RMLUI_DATA_MODEL_CONTRACT.md",
-            "engine/src/ui/rmlui/runtime_ui_data_model.cpp",
-            "engine/assets/system/ui/runtime/runtime_game.rml",
-            "engine/assets/system/ui/menu/"
-          ]
-        },
-        {
-          "source": "rmlui",
-          "areas": [
-            "Source/Core/DataExpression.cpp",
-            "Source/Core/DataViewDefault.cpp",
-            "Source/Core/DataControllerDefault.cpp",
-            "Source/Core/DataTypeRegister.cpp",
-            "Source/Core/Factory.cpp"
+            "engine/contracts/rmlui-data-model.json",
+            "engine/assets/system/ui/runtime/runtime_game.rml"
           ]
         },
         {
           "source": "rmlui-docs",
           "areas": [
             "pages/data_bindings.html",
-            "pages/data_bindings/model.html",
-            "pages/data_bindings/expressions.html",
-            "pages/data_bindings/views_and_controllers.html"
+            "pages/data_bindings/expressions.html"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "engine/contracts/rmlui-data-model.json#callbacks",
+          "sha256": "3bf09278eafa7c0d9f9a82b2a07c5ef79fc846975e9e4de139b7a0eaa2279b3e"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#dataRmlAllowlist",
+          "sha256": "a84253ae65c2787e65bdeec3bec722edf8447c36e6d549270fa50ab0d51a8387"
+        },
+        {
+          "input": "engine/contracts/rmlui-data-model.json#roots",
+          "sha256": "a94c15d0f2be45bbf64688dd82ae5819e8cc40d3f0861aeae488a482da4e2811"
         }
       ]
     },
     "technical/RMLUI_LUA.md": {
-      "reviewed": "2026-08-16",
-      "strategy": "Treat NovelTea's Layout realization and the pinned RmlUi Lua binding source as authoritative for authored RML/Layout Lua; document only event/script/element/document behavior and explicitly exclude RmlUi host-management facilities owned by NovelTea.",
+      "reviewed": "2026-12-21",
+      "strategy": "Document RmlUi-authored Layout Lua event/element/document surface under NovelTea’s pinned Lua 5.5 + RmlUi profile.",
       "sources": [
         {
           "source": "noveltea",
           "areas": [
             "cmake/NovelTeaRmlUi.cmake",
             "cmake/NovelTeaLua.cmake",
-            "docs/ui/RMLUI_RUNTIME_UI.md",
-            "docs/editor/project/AUTHORING_DEPENDENCY_GRAPH.md",
-            "docs/engine/LAYOUT.md",
-            "engine/src/host/layout_realizer.cpp",
-            "engine/src/script/lua/script_runtime.cpp",
-            "engine/src/ui/rmlui/runtime_ui_action_gateway.cpp",
-            "engine/src/ui/rmlui/runtime_ui.cpp",
-            "editor/src/shared/authoring-source-analysis.ts",
             "editor/src/shared/project-schema/authoring-layouts.ts"
           ]
         },
         {
           "source": "rmlui",
           "areas": [
-            "Source/Lua/LuaEventListener.cpp",
-            "Source/Lua/LuaDocument.cpp",
-            "Source/Lua/Element.cpp",
-            "Source/Lua/ElementStyleProxy.cpp",
-            "Source/Lua/Event.cpp",
-            "Source/Lua/Document.cpp",
-            "Source/Lua/Context.cpp",
-            "Source/Lua/RmlUi.cpp",
-            "Source/Lua/Utilities.cpp"
+            "Include/RmlUi/Lua/"
           ]
         },
         {
           "source": "lua-5.5-manual",
           "areas": [
-            "Lua 5.5 function, table, coroutine, and lexical semantics used by RmlUi-authored Lua"
+            "Lua 5.5 function, table, and lexical semantics"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "cmake/NovelTeaLua.cmake",
+          "sha256": "208eb05603e855ba2e2de40e7ce2321e45cb13d7b83fd3d36b69450dfc90c0d0"
+        },
+        {
+          "input": "cmake/NovelTeaRmlUi.cmake",
+          "sha256": "446f5618401a384c8fcc154924be1c0fe39c83dce0fbe96a5ced60a650f17e72"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-dynamic-fallback-fonts.patch",
+          "sha256": "eabc10c8b95f8287f27a4979b4aac28da31e83c1143786f14fb79f47d2be19f3"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-font-raster.patch",
+          "sha256": "2e259f79b14f78ff37c868f23fca0c59a33dac0d35744c4e0eba2c96e7ac4f50"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-lua-listener-lifetime.patch",
+          "sha256": "b519e72f0dfe1666445dccfddedf9ebf884f48ecb61ecd2ce5cddeb71327ff27"
+        },
+        {
+          "input": "cmake/patches/rmlui-feature-calc-noveltea-presentation.patch",
+          "sha256": "95c2fdee763da0b2d87cf13e0ee9aac690d09d13e62069ccf0b0ecf87732cbc8"
+        },
+        {
+          "input": "cmake/patches/rmlui-noveltea-lua-error-severity.patch",
+          "sha256": "915b7a49e69adc8a3523e1f0e6fec6b748ed5db10be11c17111db66f405978a8"
+        },
+        {
+          "input": "cmake/patches/rmlui-noveltea-lua-pointer-ownership.patch",
+          "sha256": "d2218173bbde8be648c24be0f8b2cd844e75b17f4fdc3cfe06f149e66c87d4e8"
+        },
+        {
+          "input": "editor/src/shared/project-schema/authoring-layouts.ts",
+          "sha256": "555e1473426b0a55003e4e86dd141aec550cde3e505d3098c9c2145e38ec2f13"
         }
       ]
     },
     "technical/SHADERS.md": {
-      "reviewed": "2026-10-02",
-      "strategy": "Keep only author-visible Asset/shader workflow and rendering invariants that are not represented by generated Project schema/reference; route Asset/Material concepts and exact record shape elsewhere.",
+      "reviewed": "2026-12-21",
+      "strategy": "Thin shader-authoring invariants (premultiplied alpha, #include, World3D sampler/attribute ceilings, ActiveText per-glyph rules) linking to generated reference/materials.md.",
       "sources": [
         {
-          "source": "noveltea-agent-kit-composition",
+          "source": "noveltea",
           "areas": [
-            "docs/assets/OVERVIEW.md",
-            "docs/rendering/OVERVIEW.md",
-            "editor/src/shared/project-schema/authoring-assets.ts",
+            "engine/contracts/materials.json",
             "editor/src/shared/project-schema/authoring-shaders.ts"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "editor/src/shared/project-schema/authoring-shaders.ts",
+          "sha256": "a39b1c8f2a4cd4dc676022d4c95954ba46f956e7ed94fab603863b5db7267396"
+        },
+        {
+          "input": "engine/contracts/materials.json#roles[id=active-text]",
+          "sha256": "33093045d0a8cb5988629ef2556d94c54547ff3ea2f99560c4b831f80bb346c5"
+        },
+        {
+          "input": "engine/contracts/materials.json#roles[id=engine-3d]",
+          "sha256": "017710975fc2404f424e7df4ed114d57a8b88653ae53d5f4c1269d44b3e01a7e"
+        },
+        {
+          "input": "engine/contracts/materials.json#roles[id=postprocess]",
+          "sha256": "bef064f65aace950e22bfa77f25752d89903698170449f8c36524a6107bef46e"
         }
       ]
     },
     "technical/STAGE_CONTROLLERS.md": {
       "reviewed": "2026-12-21",
-      "strategy": "Document Stage Controller and modal Stage Activity behavioral rules (isolation, Ambient vs. Activity authority, atomic batch rollback, save/rollback teardown, resource allowlists, and input routing) while delegating exact API shapes and budgets to engine/contracts/stage-controller-api.json.",
+      "strategy": "Document Stage Controller and modal Stage Activity behavioral rules (isolation, Ambient vs. Activity authority, atomic batch rollback, save/rollback teardown, resource allowlists, input routing) while delegating exact API shapes and budgets to engine/contracts/stage-controller-api.json.",
       "sources": [
         {
           "source": "noveltea",
           "areas": [
-            "engine/contracts/stage-controller-api.json",
-            "engine/src/script/lua/bind_stage_controller.cpp",
-            "engine/src/script/lua/script_runtime.cpp",
-            "engine/include/noveltea/core/spatial_stage.hpp",
-            "engine/include/noveltea/script/stage_controller_context.hpp",
-            "docs/runtime/LUA_RUNTIME.md"
+            "docs/adr/0010-stage-controllers-and-activities.md",
+            "engine/contracts/stage-controller-api.json"
           ]
+        }
+      ],
+      "watches": [
+        {
+          "input": "docs/adr/0010-stage-controllers-and-activities.md",
+          "sha256": "f65246ab76b98ced410641e8d9dec73168ef389712cede76b14daec8bb330fd4"
+        },
+        {
+          "input": "engine/contracts/stage-controller-api.json",
+          "sha256": "c536a2073c5e9dd5d58a77f7289695ec7a0cc0770e5730ebb12992a43a322285"
         }
       ]
     },
     "workflows/AUTHORING.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Keep one concise coding-agent operating procedure for file-first inspection/editing, canonical record initialization, transaction choice, workspace safety, localization mutation, coherent validation, and authored-Test execution.",
+      "reviewed": "2026-12-21",
+      "strategy": "Concise coding-agent operating procedure for file-first editing, typography.yaml, CLI/transaction routing, validation, spatial verification, and localization workflows.",
       "sources": [
         {
-          "source": "noveltea-agent-kit-composition",
+          "source": "noveltea",
           "areas": [
-            "docs/editor/AGENT_KIT.md",
-            "docs/editor/CLI.md",
-            "docs/editor/project/PROJECT_WORKSPACE_FORMAT.md",
-            "editor/src/cli/",
-            "editor/src/shared/project-workspace/"
-          ]
-        },
-        {
-          "source": "noveltea-interaction-contract",
-          "areas": [
-            "docs/engine/INTERACTION.md",
-            "docs/runtime/plans/FEATURE_LAB_INVENTORY.md",
-            "tests/projects/feature-lab/README.md",
-            "tests/script/typed_interaction_execution_tests.cpp"
-          ]
-        },
-        {
-          "source": "noveltea-feature-lab-256-followup",
-          "areas": ["docs/editor/CLI.md", "tests/projects/feature-lab/README.md"]
-        },
-        {
-          "source": "noveltea-room-stage-cutover",
-          "areas": [
-            "tests/projects/feature-lab/",
-            "editor/src/shared/project-schema/authoring-spatial.ts",
-            "editor/src/shared/project-schema/authoring-rooms.ts"
+            "tools/editor_tool/native_cli_help.txt",
+            "editor/src/shared/project-workspace/sparse-record-yaml-source.ts"
           ]
         }
-      ]
-    },
-    "concepts/spatial-presentation.md": {
-      "reviewed": "2026-12-09",
-      "strategy": "Explain spatial ownership, geometry, lifetime, and gameplay links; leave exact shapes and examples to generated references.",
-      "sources": [
+      ],
+      "watches": [
         {
-          "source": "noveltea-room-stage-cutover",
-          "areas": [
-            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-            "editor/src/shared/project-schema/authoring-spatial.ts",
-            "editor/src/shared/project-schema/authoring-rooms.ts"
-          ]
+          "input": "editor/src/shared/project-workspace/",
+          "sha256": "985dff606ed9865c75013b2ea5351669d6e21c3e388aebf336ad88cdb7e1f089"
+        },
+        {
+          "input": "tools/editor_tool/native_cli_help.txt",
+          "sha256": "4c5a12bc38ec9a7745470f25653de09313054e9eb6b82fda3fe6f41077263e41"
         }
       ]
     }

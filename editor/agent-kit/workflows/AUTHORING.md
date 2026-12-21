@@ -1,13 +1,13 @@
 # File-first authoring workflow
 
-Use this page for coding-agent operating procedure. Domain meaning belongs in `concepts/`; exact
+Use this page for coding-agent operating procedure. Domain meaning belongs in `guides/`; exact
 serialized structure and non-obvious schema semantics belong in the generated `reference/` pages.
 
 ## Inspect before editing
 
 Start from the installed contract, not assumptions:
 
-1. Read the relevant concept page.
+1. Read the relevant guide under `guides/`.
 2. Read the matching generated reference page.
 3. Inspect nearby project records for local conventions and existing IDs/references.
 4. For a new top-level record, use `noveltea entity create <collection> <id>` when practical and edit
@@ -19,7 +19,8 @@ way to learn NovelTea semantics when the compact reference already explains them
 ## Edit authored source, not generated state
 
 The project root contains `project.yaml`. Editable source lives in the Project workspace:
-`project.yaml`, `traits.yaml`, `editor.yaml`, `i18n/`, `records/`, `scripts/`, `shaders/`, and `assets/`.
+`project.yaml`, `traits.yaml`, `typography.yaml`, `editor.yaml`, `i18n/`, `records/`, `scripts/`,
+`shaders/`, and `assets/`.
 Do not author against generated `.noveltea/` state. When an editor diagnostic
 explicitly identifies unsaved working source, the editable exception is
 `.noveltea/editor/working/files/<same-project-relative-path>`; inspect
@@ -55,10 +56,26 @@ of guessing from the sparse YAML alone.
 Ordinary field changes are direct source edits. Do not invent field-level setter commands.
 
 Use the CLI when the operation needs canonical initialization, whole-project reference knowledge,
-transactions, external tooling, or execution. Common examples are entity create/rename/delete/usages,
-Asset import/audit, localization workflows, shader compilation, authored Tests, Project transport,
-and package/platform export. Use `noveltea --help` for the installed command surface and `--json`
-where supported when deterministic machine-readable output is useful.
+transactions, external tooling, or execution. Key commands:
+
+- **Workspace recovery:** `noveltea repair project [<dir>]` (`--confirm-weak` only for a lone weak
+  manifest) restores `.noveltea/agent/`, the managed `AGENTS.md` block, and a missing `.gitignore`
+  without modifying authored source.
+- **Asset/Model/Stage authoring:** `noveltea asset import`, `noveltea asset audit`,
+  `noveltea asset inspect <id>` (scenes, skins, morphs, clips, bindings, VRM meta),
+  `noveltea stage import-gltf <asset-id> <stage-id>`, `noveltea media-tool check` (FFmpeg check).
+- **Entity/reference transactions:** `entity create/inspect/rename/delete`, `usages`.
+- **Localization & shaders:** `localization sync/reconcile/view/accept/review`, `shaders compile`.
+- **Static rendering & verification:** `noveltea render status --json`, then `render model <asset-id>`,
+  `render character <id>` (`--profile`, `--pose`, `--expression`, `--appearance`),
+  `render material <id>` (`--shape cube|plane`), `render stage|room|composition|animation|layout|text-style`.
+  Humanoid overrides on `render model|character|stage`: `--vrma <asset-id>[:<clip>]`,
+  `--gaze-target <none|camera|world:x,y,z|node:path|anchor:id>`, and `--target-node <path>` (stage only).
+- **Tests & spatial verification:** `noveltea test run [<id>] --verify-spatial --json`.
+- **Packaging & export:** `package export`, `platform export`.
+
+Use `noveltea --help` or `reference/cli.md` for the complete command surface and `--json` where
+supported for machine-readable output.
 
 Use `--dry-run` on semantic mutations when the command supports it. A semantic command evaluates the
 current project, so diagnostics produced while a multi-record edit is only half complete are not the
@@ -139,7 +156,7 @@ Layout records are directories. In `records/layouts/<layout-id>/layout.yaml`, a 
 
 ## Prove Interaction behavior at the right surface
 
-Read `concepts/interactions.md` first, then generated `reference/records/verbs.md`,
+Read `guides/interactions.md` first, then generated `reference/records/verbs.md`,
 `reference/records/interactions.md`, and `reference/records/tests.md`. Do not infer discovery from
 execution: successful direct `run-interaction` is not proof of Offer discovery.
 

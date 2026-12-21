@@ -1,6 +1,6 @@
 # Layout runtime authoring
 
-Use `.noveltea/agent/concepts/presentation-and-localization.md` for the Layout concept and
+Use `.noveltea/agent/guides/presentation-and-localization.md` for the Layout concept and
 `.noveltea/agent/reference/records/layouts.md` for exact Layout metadata/source modes. For authored
 RML/RCSS read `.noveltea/agent/technical/RMLUI.md`; for RML event Lua or dedicated Layout Lua read
 `.noveltea/agent/technical/RMLUI_LUA.md` together with `.noveltea/agent/technical/LUA.md`.

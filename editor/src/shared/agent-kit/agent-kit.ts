@@ -42,6 +42,18 @@ const provenanceSourceSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
 ]);
+const provenanceWatchSchema = z
+  .object({
+    input: z
+      .string()
+      .min(1)
+      .refine(
+        (value) => !/\.(?:cpp|cc|cxx|c|h|hpp)(?:$|[# ])/i.test(value),
+        'Agent-kit provenance watches must never reference C/C++ implementation files.',
+      ),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict();
 const provenanceDocumentSchema = z
   .object({
     reviewed: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -56,6 +68,7 @@ const provenanceDocumentSchema = z
           .strict(),
       )
       .min(1),
+    watches: z.array(provenanceWatchSchema).min(1),
   })
   .strict();
 const agentKitProvenanceSchema = z
