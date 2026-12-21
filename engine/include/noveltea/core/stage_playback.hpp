@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -25,6 +26,7 @@ struct StageMotionLoop {
 };
 struct StageMotionRange {
     std::uint32_t start_ms, end_ms;
+    bool operator==(const StageMotionRange&) const = default;
 };
 using StageMotionControl =
     std::variant<StageMotionPlay, StageMotionStop, StageMotionSpeed, StageMotionLoop,
@@ -36,6 +38,16 @@ enum class StageMotionControlError {
     InvalidPosition,
     FiniteOperationActive
 };
+struct ControlledStagePlayback {
+    double time_ms;
+    double speed;
+    bool paused;
+    bool stopped;
+    bool loop;
+    std::optional<StageMotionRange> range;
+    bool operator==(const ControlledStagePlayback&) const = default;
+};
+
 struct StageMotionPosition {
     double time_ms = 0;
     std::size_t frame_index = 0;
@@ -47,6 +59,12 @@ struct StageMotionPosition {
     bool stopped = false;
     bool completed = false;
     std::shared_ptr<const PlaybackIdentity> identity = {};
+    std::optional<StageMotionRange> range = {};
+
+    [[nodiscard]] ControlledStagePlayback snapshot() const
+    {
+        return {time_ms, speed, paused, stopped, loop, range};
+    }
 };
 
 } // namespace noveltea

@@ -2972,6 +2972,8 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
     std::set<SavedStageNodeKey> keys;
     for (const auto& [key, value] : save.stage_desired)
         keys.insert(key);
+    for (const auto& [key, value] : save.controlled_playback)
+        keys.insert(key);
     for (const auto& [key, value] : save.stage_lights)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_features)
@@ -3007,6 +3009,20 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
              {"compositionInputs", inputs == save.stage_composition_inputs.end()
                                        ? jsoncons::json::null()
                                        : encode_composition_inputs(inputs->second)}});
+        if (const auto it = save.controlled_playback.find(key);
+            it != save.controlled_playback.end()) {
+            const auto& value = it->second;
+            auto range = value.range ? jsoncons::json::object({{"startMs", value.range->start_ms},
+                                                               {"endMs", value.range->end_ms}})
+                                     : jsoncons::json::null();
+            record.insert_or_assign("controlledPlayback",
+                                    jsoncons::json::object({{"timeMs", value.time_ms},
+                                                            {"speed", value.speed},
+                                                            {"paused", value.paused},
+                                                            {"stopped", value.stopped},
+                                                            {"loop", value.loop},
+                                                            {"range", std::move(range)}}));
+        }
         if (playback != save.model_playback.end())
             record.insert_or_assign("modelPlayback", encode_model_playback(playback->second));
         if (const auto light = save.stage_lights.find(key); light != save.stage_lights.end())
@@ -3031,6 +3047,7 @@ struct SavedStageRecords {
     SavedModelPlaybackState playback;
     SavedStageCompositionInputs inputs;
     SavedStageLightState lights;
+    SavedControlledStagePlayback controlled;
 };
 
 std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::json& value,
@@ -3050,7 +3067,8 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         const auto path = child(pointer, std::to_string(i));
         if (!d.object(entry, path,
                       {"owner", "slot", "address", "transform", "feature", "motion",
-                       "modelPlayback", "modelMotionPhase", "compositionInputs", "light"}))
+                       "modelPlayback", "modelMotionPhase", "compositionInputs", "light",
+                       "controlledPlayback"}))
             return std::nullopt;
         const auto* owner_value = d.member(entry, "owner", path);
         const auto* slot_value = d.member(entry, "slot", path);
@@ -3058,6 +3076,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         const auto* transform_value = d.member(entry, "transform", path);
         const auto* feature_value = d.member(entry, "feature", path);
         const auto* motion_value = d.member(entry, "motion", path);
+        const auto* controlled = json_access::member(entry, "controlledPlayback");
         const auto* playback_value = json_access::member(entry, "modelPlayback");
         const auto* phase_value = json_access::member(entry, "modelMotionPhase");
         const auto* light_value = json_access::member(entry, "light");
@@ -3073,7 +3092,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         SavedStageNodeKey key{std::move(*owner), std::move(*slot), std::move(*address)};
         if (!keys.insert(key).second ||
             (transform_value->is_null() && feature_value->is_null() && motion_value->is_null() &&
-             !playback_value && !phase_value && !light_value &&
+             !controlled && !playback_value && !phase_value && !light_value &&
              composition_inputs_value->is_null())) {
             d.error(k_value, "Duplicate or empty saved Stage Node record.", path);
             return std::nullopt;
@@ -3106,6 +3125,41 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
             if (!motion)
                 return std::nullopt;
             result.motion.emplace(key, std::move(*motion));
+        }
+        if (controlled) {
+            const auto pp = child(path, "controlledPlayback");
+            if (!d.object(*controlled, pp,
+                          {"timeMs", "speed", "paused", "stopped", "loop", "range"}))
+                return std::nullopt;
+            const auto number = [&](std::string_view name) {
+                const auto* field = d.member(*controlled, name, pp);
+                return field ? d.finite_number(*field, child(pp, name)) : std::nullopt;
+            };
+            const auto flag = [&](std::string_view name) {
+                const auto* field = d.member(*controlled, name, pp);
+                return field ? d.boolean(*field, child(pp, name)) : std::nullopt;
+            };
+            auto time = number("timeMs"), speed = number("speed");
+            auto paused = flag("paused"), stopped = flag("stopped"), loop = flag("loop");
+            const auto* range = d.member(*controlled, "range", pp);
+            if (!time || !speed || !paused || !stopped || !loop || !range)
+                return std::nullopt;
+            ControlledStagePlayback state{*time, *speed, *paused, *stopped, *loop, {}};
+            if (!range->is_null()) {
+                const auto rp = child(pp, "range");
+                if (!d.object(*range, rp, {"startMs", "endMs"}))
+                    return std::nullopt;
+                const auto* start = d.member(*range, "startMs", rp);
+                const auto* end = d.member(*range, "endMs", rp);
+                if (!start || !end)
+                    return std::nullopt;
+                auto from = d.unsigned_integer<std::uint32_t>(*start, child(rp, "startMs"));
+                auto to = d.unsigned_integer<std::uint32_t>(*end, child(rp, "endMs"));
+                if (!from || !to)
+                    return std::nullopt;
+                state.range = StageMotionRange{*from, *to};
+            }
+            result.controlled.emplace(key, state);
         }
         if (playback_value) {
             auto playback = decode_model_playback(d, *playback_value, child(path, "modelPlayback"));
@@ -3965,15 +4019,16 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
         !desired_audio || !desired_audio_filters || !presented_text || !active_choice)
         return std::nullopt;
     return SavedPresentationRecords{
-        std::move(stage_records->desired),  std::move(stage_records->features),
-        std::move(stage_records->motion),   std::move(stage_records->phases),
-        std::move(stage_records->playback), std::move(stage_records->inputs),
-        std::move(*motion_selections),      std::move(*material_selections),
-        std::move(*material_parameters),    std::move(*postprocess_effects),
-        std::move(*mounted_stages),         std::move(*layouts),
-        std::move(*layout_state_slots),     std::move(*desired_audio),
-        std::move(*desired_audio_filters),  std::move(*presented_text),
-        std::move(*active_choice),          std::move(stage_records->lights)};
+        std::move(stage_records->desired),   std::move(stage_records->features),
+        std::move(stage_records->motion),    std::move(stage_records->phases),
+        std::move(stage_records->playback),  std::move(stage_records->inputs),
+        std::move(*motion_selections),       std::move(*material_selections),
+        std::move(*material_parameters),     std::move(*postprocess_effects),
+        std::move(*mounted_stages),          std::move(*layouts),
+        std::move(*layout_state_slots),      std::move(*desired_audio),
+        std::move(*desired_audio_filters),   std::move(*presented_text),
+        std::move(*active_choice),           std::move(stage_records->lights),
+        std::move(stage_records->controlled)};
 }
 
 } // namespace noveltea::core::save_state_codec

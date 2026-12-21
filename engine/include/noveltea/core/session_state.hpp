@@ -177,6 +177,7 @@ protected:
     std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
+    ControlledStagePlaybackState m_controlled_playback;
     ModelMotionPhaseState m_model_motion_phases;
     ModelPlaybackState m_model_playback;
     CompositionDesiredInputs m_stage_composition_inputs;
@@ -404,6 +405,14 @@ public:
     [[nodiscard]] const StageDesiredState& stage_desired_state() const noexcept
     {
         return m_stage_desired;
+    }
+    [[nodiscard]] const ControlledStagePlaybackState& controlled_playback() const noexcept
+    {
+        return m_controlled_playback;
+    }
+    void control_stage_playback(const StageNodeKey& key, const StageMotionPosition& position)
+    {
+        m_controlled_playback.insert_or_assign(key, position.snapshot());
     }
     [[nodiscard]] const StageMotionState& stage_motion_state() const noexcept
     {

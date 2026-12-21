@@ -129,6 +129,7 @@ struct SavedPresentationRecords {
     std::optional<PresentedTextState> presented_text;
     std::optional<ActiveChoiceState> active_choice;
     SavedStageLightState stage_lights;
+    SavedControlledStagePlayback controlled_playback;
 };
 
 jsoncons::json encode_presentation_records(const CompiledProject& project, const SaveState& save);

@@ -913,6 +913,7 @@ struct StageSnapshot {
     // state remains in SessionState, including dormant Room-owned values.
     StageDesiredState desired = {};
     StageMotionState desired_motion = {};
+    ControlledStagePlaybackState controlled_playback = {};
     ModelMotionPhaseState model_motion_phases = {};
     ModelPlaybackState model_playback = {};
     std::map<MotionTrackId, MotionTrack> motion_tracks = {};
@@ -1552,6 +1553,8 @@ public:
     [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
     [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;
     [[nodiscard]] const StageSnapshot& snapshot() const { return m_snapshot; }
+    void bind_controlled_playback(const ControlledStagePlaybackState& playback,
+                                  const StageOccurrences& previous);
     void bind_activity(StageSnapshot::Activity activity);
     // Preserve mounted occurrence identity while preparing an atomic authored
     // transform edit. Composition-expanded nodes are never writable here.

@@ -617,6 +617,14 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
 
+    state->m_controlled_playback.clear();
+    for (const auto& [key, playback] : save.controlled_playback) {
+        auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        state->m_controlled_playback.emplace(
+            StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, playback);
+    }
     state->m_model_motion_phases.clear();
     for (const auto& [key, phase] : save.model_motion_phases) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);

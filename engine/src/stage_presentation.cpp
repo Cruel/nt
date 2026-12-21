@@ -787,6 +787,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     // Multiple occurrences of the same resolved authored definition share compiled
     // data, with separate evaluator storage and clocks.
     std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
+    std::map<StageSpriteKey, const ControlledStagePlayback*> playback_by_sprite;
     for (const auto& stage : candidate->snapshot->stages) {
         std::set<core::AssetId> controller_models;
         for (const auto& node : stage.nodes)
@@ -799,6 +800,15 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                              controller->inferred_dependencies.models.end());
                 }
         for (const auto& node : stage.nodes) {
+            const auto& controls = candidate->snapshot->controlled_playback;
+            if (const auto it = controls.find(node.key); it != controls.end()) {
+                // Scene and Lua address the first Visual attachment of the mounted node.
+                for (std::size_t i = 0; i < node.attachments.size(); ++i)
+                    if (std::holds_alternative<core::Visual>(node.attachments[i])) {
+                        playback_by_sprite.emplace(StageSpriteKey{node.occurrence, i}, &it->second);
+                        break;
+                    }
+            }
             for (std::size_t i = 0; i < node.attachments.size(); ++i) {
                 if (const auto* model = std::get_if<core::Model>(&node.attachments[i])) {
 #if NOVELTEA_ENABLE_MODEL_3D
@@ -1524,10 +1534,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 regions.push_back(&target.region);
         }
         for (const auto& [key, visual] : visuals) {
+            const auto playback = playback_by_sprite.find(key);
             auto prepared = prepare_sprite(
                 candidate->sprites, previous ? &previous->sprites : nullptr,
                 previous ? &previous->dormant_motions : nullptr, key, visual, world.has_value(),
-                panel_material_keys.contains(key), m_resources, refresh_resources, m_clock);
+                panel_material_keys.contains(key), m_resources, refresh_resources, m_clock,
+                playback == playback_by_sprite.end() ? nullptr : playback->second);
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
             if (visual.automatic_track && visual.automatic_track->blink_timing) {

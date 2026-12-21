@@ -388,7 +388,8 @@ core::Result<void, core::Diagnostics> sample_track_pose(const StageSpriteResourc
 core::Result<void, core::Diagnostics>
 prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* dormant,
                StageSpriteKey key, const core::Visual& visual, bool world, bool panel_material,
-               SpriteResourceResolver& resources, bool refresh_resources, const Clock& clock)
+               SpriteResourceResolver& resources, bool refresh_resources, const Clock& clock,
+               const ControlledStagePlayback* playback)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (sprites.contains(key))
@@ -546,6 +547,27 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                     sprite.motion_phase_ms = phase;
                 }
             }
+        }
+    }
+    if (playback && !sprite.playback.identity) {
+        const auto duration = motion_duration(sprite.resource);
+        const auto start = playback->range ? playback->range->start_ms : 0;
+        const auto end = playback->range ? playback->range->end_ms : duration;
+        if (end > duration || start >= end || playback->time_ms > end - start)
+            return failure<void>("stage.invalid_playback",
+                                 "Saved playback exceeds the prepared motion.");
+        sprite.playback.range = playback->range;
+        sprite.playback.speed = playback->speed;
+        sprite.playback.loop = playback->loop;
+        sprite.playback.stopped = playback->stopped;
+        sprite.motion_paused = playback->paused;
+        sprite.motion_anchor_ms = start + playback->time_ms;
+        sprite.started_at.reset();
+        sprite.motion_phase_ms =
+            desired_motion_phase(sprite, clock.value_or(core::RuntimeClockUpdate{}));
+        if (!sprite.resource.video_stream) {
+            const auto& selected = motion_frame(sprite.resource, sprite.motion_phase_ms);
+            set_displayed(sprite, selected.texture, selected.texture_lease);
         }
     }
     // Compatible republication keeps the token. Replacing the visual in the same
@@ -1098,7 +1120,7 @@ sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClo
     return Result::success({static_cast<double>(phase - start), index, count, sprite.motion_paused,
                             static_cast<double>(end - start), policy.rate, loop,
                             sprite.playback.stopped, !loop && phase >= end,
-                            sprite.playback.identity});
+                            sprite.playback.identity, sprite.playback.range});
 }
 
 core::Result<SpriteMotionAnchor, StageMotionControlError>

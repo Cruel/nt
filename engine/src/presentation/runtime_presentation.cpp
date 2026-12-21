@@ -2828,6 +2828,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         if (!desired)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired).error());
+        candidate.value_if()->bind_controlled_playback(state.controlled_playback(),
+                                                       stages->previous);
         auto desired_motion = candidate.value_if()->bind_desired_motion(state.stage_motion_state());
         auto desired_lights = candidate.value_if()->bind_desired_lights(state.stage_light_state());
         if (!desired_lights)

@@ -288,9 +288,9 @@ select known markers and `end`; the backend checks actual timing when media is p
 Static Visuals fail with `Unsupported`, absent occurrences with
 `MissingOccurrence`, and non-finite/out-of-bounds addressing with `InvalidPosition`, without
 mutating prior realization.
-Compatible publication/prepared swaps retain control anchors; selection replacement, disposal,
-reset/load/reconstruction discard them. Finite named-motion operations are separate coordinator-owned requests and transient
-controls cannot override them.
+Compatible publication and prepared-resource swaps retain playback anchors. Reconstruction
+creates fresh anchors from [controlled playback](#stage-playback-controls). Finite named-motion
+operations own their target until settlement and exclude direct controls.
 
 Custom Interactable Hotspots may own motion-local normalized rectangle tracks without putting
 interaction data on the reusable Animation resource. Runtime samples those tracks from the same
@@ -403,3 +403,16 @@ origin. Frame zero is the first overlapping sample, including a partially trimme
 Indexed video uses actual sample durations, including variable frame rates. Unindexed
 video rejects frame requests. Speed must be finite in (0, 64]. Stop holds zero, Restart
 plays from zero, and Play resumes or starts over after completion.
+
+The first successful Scene or Lua mutation makes the occurrence explicitly controlled.
+Looking up a handle, reading status and rejected commands leave ambient autoplay alone.
+Stop, Restart and natural completion keep control. Owner expiry, unmounting and replacement
+of the target or its visual clear it. A continuous Stage keeps its physical owner across
+Room changes, even when a different slot refers to it.
+
+Save and Rollback checkpoints store an optional `controlledPlayback` object on the
+`stageNodes` record identified by owner, slot and full Composition address. Absence means
+ambient playback, which may restart. The object holds range-relative `timeMs`, effective
+`speed`, `loop`, `paused`, `stopped` and `range` (null for the authored timeline, otherwise
+`startMs` and exclusive `endMs`). Load and Rollback sample that position on a fresh timeline
+and resume only playing instances. No decoder, live handle or Lua execution is restored.

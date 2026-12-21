@@ -2527,35 +2527,66 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         }
         return std::nullopt;
     };
-    for (const auto& [key, patch] : save.stage_lights) {
+    const auto saved_attachment = [&]<class T>(const SavedStageNodeKey& key) -> std::optional<T> {
         const auto* spatial = project.spatial();
         const auto stage = saved_stage_id(key);
-        std::optional<Light> light;
-        if (spatial && stage) {
-            if (key.address.composition_instances.empty()) {
-                const auto* target = find_mounted_stage_node(
-                    *spatial, RoomStageMount{key.slot, *stage}, key.address);
-                if (target)
-                    for (const auto& attachment : target->attachments)
-                        if (const auto* candidate = std::get_if<Light>(&attachment))
-                            light = *candidate;
-            } else {
-                const StageMountKey mount{
-                    SessionPresentationOwner{PresentationSessionId::from_number(1)}, key.slot};
-                CompositionDesiredInputs desired;
-                for (const auto& [input_key, inputs] : save.stage_composition_inputs)
-                    if (input_key.owner == key.owner && input_key.slot == key.slot)
-                        desired.emplace(StageNodeKey{mount, input_key.address}, inputs);
-                StageOccurrences empty;
-                auto expanded =
-                    empty.prepare_with_composition_inputs(*spatial, {{mount, *stage}}, {}, desired);
-                if (expanded)
-                    if (const auto* target = expanded.value().resolve({mount, key.address}))
-                        for (const auto& attachment : target->attachments)
-                            if (const auto* candidate = std::get_if<Light>(&attachment))
-                                light = *candidate;
+        if (!spatial || !stage)
+            return std::nullopt;
+        const auto select = [](const auto* target) -> std::optional<T> {
+            if (target)
+                for (const auto& attachment : target->attachments)
+                    if (const auto* candidate = std::get_if<T>(&attachment))
+                        return *candidate;
+            return std::nullopt;
+        };
+        if (key.address.composition_instances.empty())
+            return select(
+                find_mounted_stage_node(*spatial, RoomStageMount{key.slot, *stage}, key.address));
+        const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                                  key.slot};
+        CompositionDesiredInputs desired;
+        for (const auto& [input_key, inputs] : save.stage_composition_inputs)
+            if (input_key.owner == key.owner && input_key.slot == key.slot)
+                desired.emplace(StageNodeKey{mount, input_key.address}, inputs);
+        StageOccurrences empty;
+        auto expanded =
+            empty.prepare_with_composition_inputs(*spatial, {{mount, *stage}}, {}, desired);
+        return expanded ? select(expanded.value().resolve({mount, key.address})) : std::nullopt;
+    };
+    for (const auto& [key, value] : save.controlled_playback) {
+        const auto visual = saved_attachment.operator()<Visual>(key);
+        bool valid = false;
+        std::optional<std::uint64_t> duration;
+        if (visual && visual->source) {
+            if (const auto* video = std::get_if<compiled::VideoVisual>(&*visual->source)) {
+                valid = true;
+                if (video->end_ms)
+                    duration = *video->end_ms - video->start_ms;
+            } else if (const auto* source =
+                           std::get_if<compiled::AnimationVisual>(&*visual->source)) {
+                if (const auto* animation = project.find_animation(source->animation))
+                    for (const auto& motion : animation->motions)
+                        if (motion.id == source->motion.value_or(animation->default_motion)) {
+                            valid = true;
+                            duration = compiled::motion_duration_ms(motion);
+                        }
             }
         }
+        if (value.range) {
+            const auto [start, end] = *value.range;
+            valid = valid && start < end && (!duration || end <= *duration);
+            duration = end - start;
+        }
+        if (!valid || !valid_saved_stage_key(project, save, key) ||
+            !valid_stage_node_address(key.address) || !std::isfinite(value.time_ms) ||
+            value.time_ms < 0 || (duration && value.time_ms > *duration) ||
+            !std::isfinite(value.speed) || value.speed <= 0 ||
+            (value.stopped && (!value.paused || value.time_ms != 0)))
+            error("save_codec.invalid_presentation_record",
+                  "Controlled playback has an invalid owner, motion, position or policy.");
+    }
+    for (const auto& [key, patch] : save.stage_lights) {
+        const auto light = saved_attachment.operator()<Light>(key);
         if (!valid_saved_stage_key(project, save, key) || !light || patch == LightOverride{} ||
             !apply_light_override(*light, patch, LightOverridePolicy::Sampled))
             error("save_codec.invalid_presentation_record",

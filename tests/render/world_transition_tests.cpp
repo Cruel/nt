@@ -1,4 +1,5 @@
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/world_presentation.hpp"
@@ -98,10 +99,12 @@ public:
                                                             std::string_view) override
     {
         const auto* animation = std::get_if<compiled::AnimationVisual>(&visual);
-        if (!animation)
+        const auto* video = std::get_if<compiled::VideoVisual>(&visual);
+        if (!animation && !video)
             return Result<WorldPreparedVisual, Diagnostics>::failure(
                 {{.code = "test.not_animation", .message = "expected Animation Visual"}});
-        const auto motion = animation->motion.value_or(id<AnimationMotionId>("idle"));
+        const auto motion = video ? id<AnimationMotionId>("inspect")
+                                  : animation->motion.value_or(id<AnimationMotionId>("idle"));
         if (motion == id<AnimationMotionId>("missing")) {
             return Result<WorldPreparedVisual, Diagnostics>::failure(
                 {{.code = "test.motion_missing", .message = "missing motion resource"}});
@@ -123,7 +126,7 @@ public:
              {.handle = static_cast<std::uint16_t>(first + 1), .width = 64, .height = 64},
              std::nullopt}};
         result.texture = result.animation_frames.front().texture;
-        result.motion_policy = animation->playback;
+        result.motion_policy = video ? video->policy() : animation->playback;
         if (motion == id<AnimationMotionId>("inspect"))
             result.video_stream = inspection_video;
         return Result<WorldPreparedVisual, Diagnostics>::success(std::move(result));
@@ -205,6 +208,9 @@ Result<bool, Diagnostics> publish_stage(StagePresentationBackend& backend,
         occurrences, catalog,
         {{owner, input.publication.current_room, nullptr, draft, {}, {}, true, nullptr, &bounded}});
     REQUIRE(prepared);
+    if (input.publication.stages)
+        prepared.value().bind_controlled_playback(input.publication.stages->controlled_playback,
+                                                  occurrences);
     draft.publication.stages = std::make_shared<const StageSnapshot>(prepared.value().snapshot());
     auto admitted = backend.reconcile(draft.publication, viewport);
     if (admitted)
@@ -1975,7 +1981,10 @@ TEST_CASE("Stage playback clips address variable duration samples and reject sta
     StagePresentationBackend world(resources);
     StageOccurrences occurrences;
     StageTransitionBackend transitions(world);
-    REQUIRE(publish_stage(world, occurrences, motion_snapshot(1, "inspect"), {640, 360}));
+    auto initial = motion_snapshot(1, "inspect");
+    if (GENERATE(false, true))
+        initial.interactables.front().visual = compiled::VideoVisual{id<AssetId>("clue")};
+    REQUIRE(publish_stage(world, occurrences, initial, {640, 360}));
     auto key = world.frame()->sprites.begin()->first;
     RuntimeClockUpdate clock;
     world.realize(clock);
@@ -2017,6 +2026,36 @@ TEST_CASE("Stage playback clips address variable duration samples and reject sta
     REQUIRE(node);
     const auto address = node->key;
     REQUIRE(transitions.stage_playback(address, key.node, identity.get(), nullptr, clock));
+    clock.gameplay_time += std::chrono::milliseconds{7};
+    const bool paused = GENERATE(false, true);
+    if (paused)
+        REQUIRE(transitions.control_motion(key, StageMotionPause{}, clock));
+    auto saved = std::make_shared<StageSnapshot>();
+    saved->controlled_playback.emplace(address, status().snapshot());
+    auto reentry = initial;
+    video = std::make_shared<DeferredVideoStream>();
+    video->final_ready = true;
+    resources.inspection_video = video;
+    reentry.publication.stages = saved;
+    StageOccurrences restored_occurrences;
+    StagePresentationBackend restored(resources);
+    StageTransitionBackend resumed(restored);
+    REQUIRE(publish_stage(restored, restored_occurrences, reentry, {640, 360}));
+    clock.gameplay_time += std::chrono::seconds{10};
+    restored.realize(clock);
+    const auto fresh = restored.frame()->sprites.begin()->first;
+    auto held = restored.motion_position(fresh, clock).value();
+    CHECK(held.identity != identity);
+    CHECK(held.paused == paused);
+    CHECK(held.time_ms == 14);
+    CHECK(held.duration_ms == 50);
+    CHECK(video->requested_time_ms == 44);
+    if (paused)
+        REQUIRE(resumed.control_motion(fresh, StageMotionResume{}, clock));
+    clock.gameplay_time += std::chrono::milliseconds{5};
+    restored.realize(clock);
+    CHECK(restored.motion_position(fresh, clock).value().time_ms == 24);
+    CHECK(video->requested_time_ms == 54);
     REQUIRE(publish_stage(world, occurrences, motion_snapshot(2, "open"), {640, 360}));
     StageMotionControl pause = StageMotionPause{};
     CHECK_FALSE(transitions.stage_playback(address, key.node, identity.get(), &pause, clock));

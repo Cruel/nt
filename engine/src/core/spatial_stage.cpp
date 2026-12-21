@@ -3478,6 +3478,31 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
     return Result<ModelPlayback, Diagnostics>::success(std::move(next));
 }
 
+void StageOccurrences::bind_controlled_playback(const ControlledStagePlaybackState& playback,
+                                                const StageOccurrences& previous)
+{
+    m_snapshot.controlled_playback.clear();
+    const auto visual = [](const MountedStageNode& node) -> const Visual* {
+        for (const auto& attachment : node.attachments)
+            if (const auto* value = std::get_if<Visual>(&attachment))
+                return value;
+        return nullptr;
+    };
+    for (const auto& [key, value] : playback) {
+        const auto* node = resolve(key);
+        const auto* current = node ? visual(*node) : nullptr;
+        if (!current)
+            continue;
+        if (const auto* old = previous.resolve(key)) {
+            const auto* source = visual(*old);
+            if (!source || old->occurrence != node->occurrence ||
+                source->source != current->source || source->clock != current->clock)
+                continue;
+        }
+        m_snapshot.controlled_playback.emplace(key, value);
+    }
+}
+
 Result<void, Diagnostics>
 StageOccurrences::bind_model_playback(const ModelPlaybackState& model_playback)
 {
@@ -3997,9 +4022,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     });
     std::vector<EvaluatedStageNode> target_nodes;
     if (needs_targets) {
-        auto settled = evaluate_stage_layers(
-            stage, desired, samples.motion_replace, samples.finite, samples.motion_additive,
-            samples.disposable, {});
+        auto settled = evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
+                                             samples.motion_additive, samples.disposable, {});
         if (!settled)
             return Result::failure(std::move(settled).error());
         target_nodes = std::move(settled).value();

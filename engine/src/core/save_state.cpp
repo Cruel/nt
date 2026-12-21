@@ -481,6 +481,17 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         }
     }
 
+    for (const auto& [key, playback] : session.m_controlled_playback) {
+        auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if()) {
+            SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
+            if (!save.controlled_playback.emplace(std::move(saved_key), playback).second)
+                return Result<SaveState, Diagnostics>::failure(
+                    {{"spatial.duplicate_saved_key", "Duplicate controlled Stage playback key"}});
+        }
+    }
     for (const auto& [key, phase] : session.m_model_motion_phases) {
         auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
         if (!owner)

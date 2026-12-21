@@ -2060,7 +2060,12 @@ core::Result<StageMotionPosition, core::Diagnostics> RuntimeCommandGateway::stag
     const auto* node = core::mounted_stage_node(m_services->controller_stage_snapshot(), key);
     if (!node)
         return Result::failure(gateway_error("playback.unpublished", "Stage node is unavailable."));
-    return m_services->stage_playback(key, node->occurrence, expected, control);
+    auto result = m_services->stage_playback(key, node->occurrence, expected, control);
+    if (result && control) {
+        m_state.control_stage_playback(key, result.value());
+        record_structural_mutation();
+    }
+    return result;
 }
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,

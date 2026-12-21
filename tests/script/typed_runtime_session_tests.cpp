@@ -795,6 +795,14 @@ public:
                 position.time_ms = seek->time_ms;
             else if (std::holds_alternative<StageMotionPause>(*control))
                 position.paused = true;
+            else if (const auto* speed = std::get_if<StageMotionSpeed>(control);
+                     speed && speed->speed > 0)
+                position.speed = speed->speed;
+            else if (const auto* range = std::get_if<StageMotionRange>(control)) {
+                position.range = *range;
+                position.time_ms = 0;
+            } else if (const auto* loop = std::get_if<StageMotionLoop>(control))
+                position.loop = loop->loop;
             else
                 return Result::failure({{"playback.unsupported", "Unsupported test command."}});
         }
@@ -824,6 +832,12 @@ public:
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override
     {
         reconciled_snapshots.push_back(snapshot);
+        if (snapshot.stages)
+            for (const auto& [key, saved] : snapshot.stages->controlled_playback) {
+                auto [it, inserted] = playback.try_emplace(key.mount.slot.text());
+                if (inserted)
+                    it->second.time_ms = saved.time_ms;
+            }
         if (reject_reconcile ||
             (reject_reconcile_call && reconciled_snapshots.size() == *reject_reconcile_call))
             return core::Result<void, core::Diagnostics>::failure(
@@ -7395,7 +7409,8 @@ TEST_CASE("runtime Lua Material Parameters and postprocess effects stay semantic
 
 TEST_CASE("Scene and Lua Stage playback target independent mounted occurrences")
 {
-    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+    const bool video = GENERATE(false, true);
+    Fixture fixture("scene-program.json", {}, [video](jsoncons::json& document) {
         document["resources"]["animations"] =
             core::json_access::parse(
                 R"([{"id":"rain","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence","markers":[],"frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":100}]}]}])")
@@ -7405,14 +7420,27 @@ TEST_CASE("Scene and Lua Stage playback target independent mounted occurrences")
  {"id":"rain","bounds":{"x":0,"y":0,"width":64,"height":32},"visual":{"kind":"animation","animation":{"kind":"animation","id":"rain"},"motionId":null,"playback":null}}],
  "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},"target":{"kind":"viewport"}}]})")
                                          .value());
+        if (video) {
+            document["resources"]["assets"].push_back(
+                core::json_access::parse(
+                    R"({"id":"video-source","kind":"video","path":"assets/video/source.mp4","aliases":[]})")
+                    .value());
+            document["stages"][document["stages"].size() - 1]["nodes"][1]["visual"] =
+                core::json_access::parse(
+                    R"({"kind":"video","video":{"kind":"asset","id":"video-source"},"startMs":0,"endMs":100,"autoplay":true,"speed":1,"loop":true})")
+                    .value();
+        }
         document["sessionStages"] =
             core::json_access::parse(
-                R"([{"slotId":"left","stage":{"kind":"stage","id":"rain-stage"}},{"slotId":"right","stage":{"kind":"stage","id":"rain-stage"}}])")
+                R"([{"slotId":"left","stage":{"kind":"stage","id":"rain-stage"}},{"slotId":"right","stage":{"kind":"stage","id":"rain-stage"}},{"slotId":"ambient","stage":{"kind":"stage","id":"rain-stage"}}])")
                 .value();
         auto& opening = document["definitions"]["scenes"][1];
         opening["program"]["events"] = scene_events(core::json_access::parse(R"([
  {"id":"seek","kind":"stage-playback","owner":"runtime-session","target":{"slotId":"left","address":{"compositionInstances":[],"terminal":["rain"]}},"command":{"action":"seek","timeMs":35}},
- {"id":"hold","kind":"wait-input","skippable":false}])")
+ {"id":"seek-right","kind":"stage-playback","owner":"runtime-session","target":{"slotId":"right","address":{"compositionInstances":[],"terminal":["rain"]}},"command":{"action":"seek","timeMs":42}},
+ {"id":"pause-right","kind":"stage-playback","owner":"runtime-session","target":{"slotId":"right","address":{"compositionInstances":[],"terminal":["rain"]}},"command":{"action":"pause"}},
+ {"id":"hold","kind":"show-text","text":{"markup":"plain","source":{"kind":"inline","text":"Clue"}},"speaker":null,"autosaveSafePoint":false,"wait":"input"},
+ {"id":"next","kind":"show-text","text":{"markup":"plain","source":{"kind":"inline","text":"Next"}},"speaker":null,"autosaveSafePoint":false,"wait":"input"}])")
                                                         .value());
         opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
         document["flowPrediction"] = nullptr;
@@ -7430,6 +7458,9 @@ TEST_CASE("Scene and Lua Stage playback target independent mounted occurrences")
  local left=get('left')
  local right=get('right')
  assert(left:status().position_ms==35)
+ assert(get('ambient'):status())
+ assert(left:set_range(10,80) and left:set_speed(2) and left:set_loop(true) and left:seek(35))
+ assert(right:set_range(5,95) and right:set_speed(0.5))
  assert(right:seek(70))
  assert(right:pause())
  assert(right:status().state=='paused' and right:status().position_ms==70)
@@ -7440,6 +7471,66 @@ TEST_CASE("Scene and Lua Stage playback target independent mounted occurrences")
  saved_playback=left
  )",
                                 "stage-playback"));
+    // Manual saves use the latest settled checkpoint. The backend has advanced past the seek.
+    fixture.presentation.playback.at("left").time_ms = 45;
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::seconds{1}})
+                .diagnostics.empty());
+    const auto slot = core::TypedSaveSlotId::manual(37);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    const auto encoded = fixture.saves.read_slot(slot);
+    REQUIRE(encoded);
+    const auto decoded =
+        core::decode_save_state_text(fixture.project, encoded.value(), "stage-playback");
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().controlled_playback.size() == 2);
+    auto invalid = decoded.value();
+    invalid.controlled_playback.begin()->second.range = StageMotionRange{50, 40};
+    CHECK_FALSE(core::encode_save_state_text(fixture.project, invalid));
+    ScriptRuntime load_runtime;
+    REQUIRE(load_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(load_runtime, fixture.project);
+    RecordingScriptPort load_scripts{load_runtime};
+    FakePresentationRuntime loaded;
+    auto restored = runtime::RuntimeSession::restore(
+        fixture.project, load_scripts, test_support::presentation_model(), loaded, fixture.saves,
+        slot, "en", fixture.runtime_budget);
+    REQUIRE(restored);
+    REQUIRE(restored.value()->publish_initial_state().diagnostics.empty());
+    REQUIRE_FALSE(loaded.reconciled_snapshots.empty());
+    const auto& controls = loaded.reconciled_snapshots.back().stages->controlled_playback;
+    REQUIRE(controls.size() == 2);
+    for (const auto& [key, value] : controls) {
+        if (key.mount.slot.text() == "left")
+            CHECK(value ==
+                  ControlledStagePlayback{45, 2, false, false, true, StageMotionRange{10, 80}});
+        else {
+            CHECK(key.mount.slot.text() == "right");
+            CHECK(value ==
+                  ControlledStagePlayback{70, 0.5, true, false, false, StageMotionRange{5, 95}});
+        }
+    }
+    REQUIRE(dispatch_settled(*fixture.session, core::ContinueInput{}).diagnostics.empty());
+    const auto* target =
+        fixture.session->checkpoint_service().rollback_history().backward_target(1);
+    REQUIRE(target);
+    ScriptRuntime rollback_runtime;
+    REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(rollback_runtime, fixture.project);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rewound;
+    auto rollback = fixture.session->prepare_rollback_candidate(target->id, rollback_scripts,
+                                                                rewound, fixture.saves);
+    REQUIRE(rollback);
+    REQUIRE(rollback.value()->publish_initial_state().diagnostics.empty());
+    REQUIRE_FALSE(rewound.reconciled_snapshots.empty());
+    const auto& prior = rewound.reconciled_snapshots.back().stages->controlled_playback;
+    REQUIRE(prior.size() == 2);
+    for (const auto& [key, value] : prior) {
+        const bool left = key.mount.slot.text() == "left";
+        CHECK(value.time_ms == (left ? 35 : 42));
+        CHECK(value.paused == !left);
+        CHECK_FALSE(value.range);
+    }
     fixture.presentation.playback.erase("left");
     REQUIRE(execute_session_lua(
         fixture, "local ok,err=saved_playback:pause(); assert(not ok and err)", "stale-playback"));

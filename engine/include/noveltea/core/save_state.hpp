@@ -206,6 +206,7 @@ struct SavedStageNodeKey {
 
 using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
 using SavedStageLightState = std::map<SavedStageNodeKey, LightOverride>;
+using SavedControlledStagePlayback = std::map<SavedStageNodeKey, ControlledStagePlayback>;
 using SavedStageMotionState = std::map<SavedStageNodeKey, DesiredStageNodeMotion>;
 using SavedModelMotionPhases = std::map<SavedStageNodeKey, ModelMotionPhase>;
 using SavedModelPlaybackState = std::map<SavedStageNodeKey, SavedModelPlayback>;
@@ -500,6 +501,7 @@ struct SaveState {
     std::vector<SavedDetachedFlowExecution> detached_flows;
     std::vector<SavedExecutionProvenance> execution_provenance;
     SavedStageLightState stage_lights = {};
+    SavedControlledStagePlayback controlled_playback = {};
 };
 
 [[nodiscard]] Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,

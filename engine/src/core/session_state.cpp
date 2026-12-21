@@ -1282,6 +1282,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_motion,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_controlled_playback,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_model_motion_phases,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_model_playback,
@@ -1353,6 +1355,8 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
     std::erase_if(m_stage_desired, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_lights, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_motion, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_controlled_playback,
+                  [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_model_motion_phases,
                   [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_model_playback, [&](const auto& entry) { return entry.first.mount == key; });
@@ -1387,6 +1391,8 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
             std::erase_if(m_stage_lights,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_motion,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_controlled_playback,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_model_motion_phases,
                           [&](const auto& entry) { return entry.first.mount == key; });

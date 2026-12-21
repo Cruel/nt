@@ -633,6 +633,20 @@ core::Diagnostics RuntimeSession::settle_transaction(bool capture_rollback)
         .rollback_capture_enabled =
             m_running && capture_rollback && m_runtime_budget.capture_rollback,
     };
+    // Sample the same clock and effective marker/range policy as the displayed occurrence.
+    // During hydration or while a mount is dormant there may be no backend to query.
+    for (auto& [key, saved] : m_kernel->state().m_controlled_playback) {
+        if (saved.paused)
+            continue;
+        const auto* node = m_stage_occurrences.resolve(key);
+        if (!node)
+            continue;
+        auto position = m_presentation.stage_playback(key, node->occurrence, nullptr, nullptr);
+        if (position && position.value().time_ms != saved.time_ms) {
+            saved.time_ms = position.value().time_ms;
+            m_transaction_impacts.record(MutationImpact::TimeStateChanged);
+        }
+    }
     const RuntimeTransactionMutations mutations{
         .structural =
             m_transaction_impacts.contains(runtime::MutationImpact::StructuralStateChanged),
@@ -2434,6 +2448,13 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
              .severity = core::ErrorSeverity::Warning});
     }
     if (stage_changed) {
+        // A retained owner may go dormant. Only retire a binding on a mounted replacement.
+        const auto& next = stages.candidate->snapshot();
+        std::erase_if(m_kernel->state().m_controlled_playback, [&](const auto& entry) {
+            return !next.controlled_playback.contains(entry.first) &&
+                   std::ranges::find(next.stages, entry.first.mount, &core::MountedStage::key) !=
+                       next.stages.end();
+        });
         if (m_pending_operation_publication)
             m_pending_operation_publication->previous_stages.emplace(
                 std::move(m_stage_occurrences));

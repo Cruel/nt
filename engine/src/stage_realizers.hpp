@@ -111,7 +111,8 @@ append_sprite_binding_samples(QuadBatch& samples, const StageSpriteResource& res
 core::Result<void, core::Diagnostics>
 prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* dormant,
                StageSpriteKey key, const core::Visual& visual, bool world, bool panel_material,
-               SpriteResourceResolver& resources, bool refresh_resources, const Clock& clock);
+               SpriteResourceResolver& resources, bool refresh_resources, const Clock& clock,
+               const ControlledStagePlayback* playback);
 void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
                              const core::StageSnapshot& snapshot, const Sprites* previous,
                              const DormantMotions* previous_dormant);
