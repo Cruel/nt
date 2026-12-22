@@ -17,8 +17,18 @@ import {
 } from '../../shared/project-schema/authoring-video';
 import {
   animationMarkerTime,
+  DEFAULT_VIDEO_FILTERING,
+  DEFAULT_VIDEO_TRANSPARENCY,
   validateAnimationData,
+  validateVideoPlacementData,
+  visualSchema,
 } from '../../shared/project-schema/authoring-animations';
+import { compiledVisualSchema } from '../../shared/project-schema/compiled-project';
+import {
+  PREPARED_MEDIA_SCHEMA,
+  PREPARED_MEDIA_VERSION,
+  preparedMediaManifestSchema,
+} from '../../shared/prepared-media';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { assetDataSchema } from '../../shared/project-schema/authoring-assets';
 import { typedProjectSettingsSchema } from '../../shared/project-schema/authoring-project-settings';
@@ -436,5 +446,170 @@ describe('authoring-video settings and precedence', () => {
     expect(diagnoseVideoAssetTimelines(project as never, 'clip', { clip: 2000 })).toEqual([]);
     expect(diagnoseVideoAssetTimelines(project as never, 'clip', { clip: 10000 })).toEqual([]);
     expect(validateAnimationData(project, 'anim1', project.animations.anim1.data)).toEqual([]);
+  });
+
+  it('supports sparse optional video transparency and filtering defaults plus external mask validation', () => {
+    expect(DEFAULT_VIDEO_TRANSPARENCY).toEqual({ mode: 'auto' });
+    expect(DEFAULT_VIDEO_FILTERING).toBe('linear');
+
+    const sparseAuthored = visualSchema.parse({
+      kind: 'video',
+      video: { $ref: { collection: 'assets', id: 'clip' } },
+      startMs: 0,
+      endMs: null,
+      autoplay: true,
+      speed: 1,
+      loop: true,
+    });
+    expect(sparseAuthored.kind).toBe('video');
+
+    const compiledMasked = compiledVisualSchema.parse({
+      kind: 'video',
+      video: { kind: 'asset', id: 'clip' },
+      startMs: 0,
+      endMs: 2000,
+      autoplay: true,
+      speed: 1,
+      loop: false,
+      transparency: { mode: 'external-mask', mask: { kind: 'asset', id: 'mask-vid' } },
+      filtering: 'nearest',
+    });
+    expect(compiledMasked.kind).toBe('video');
+
+    const hashA = 'a'.repeat(64);
+    const hashB = 'b'.repeat(64);
+    expect(
+      preparedMediaManifestSchema.safeParse({
+        schema: PREPARED_MEDIA_SCHEMA,
+        version: PREPARED_MEDIA_VERSION,
+        videos: [
+          {
+            assetId: 'mask-vid',
+            representation: 'opaque-vp9-webm',
+            contentHash: hashA,
+            browserVideo: {
+              path: `assets/.prepared-media/${hashA}/opaque.webm`,
+              width: 96,
+              height: 64,
+            },
+            samples: [{ durationMs: 40 }],
+            maskAlphaWebp: {
+              contentHash: hashB,
+              path: `assets/.prepared-media/${hashB}/alpha.webp`,
+              width: 96,
+              height: 64,
+            },
+          },
+        ],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      preparedMediaManifestSchema.safeParse({
+        schema: PREPARED_MEDIA_SCHEMA,
+        version: PREPARED_MEDIA_VERSION,
+        videos: [
+          {
+            assetId: 'mask-vid',
+            representation: 'opaque-vp9-webm',
+            contentHash: hashA,
+            browserVideo: {
+              path: `assets/.prepared-media/${hashA}/opaque.webm`,
+              width: 96,
+              height: 64,
+            },
+            samples: [{ durationMs: 40 }],
+            maskAlphaWebp: {
+              contentHash: hashB,
+              path: `assets/.prepared-media/${hashB}/alpha.webp`,
+              width: 32,
+              height: 32,
+            },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    const project = createAuthoringProject();
+    project.assets.clip = {
+      id: 'clip',
+      label: 'Clip',
+      data: {
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/clip.mp4' },
+        aliases: [],
+        imageMetadata: null,
+        preview: { durationSeconds: 2.0 },
+      },
+    };
+    project.assets.shortMask = {
+      id: 'shortMask',
+      label: 'Short Mask',
+      data: {
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/short-mask.mp4' },
+        aliases: [],
+        imageMetadata: null,
+        preview: { durationSeconds: 1.0 },
+      },
+    };
+    project.assets.audioWrong = {
+      id: 'audioWrong',
+      label: 'Audio',
+      data: {
+        kind: 'audio',
+        source: { type: 'project-file', path: 'assets/audio/test.ogg' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+
+    expect(
+      validateVideoPlacementData(
+        project,
+        {
+          video: { $ref: { collection: 'assets', id: 'clip' } },
+          startMs: 0,
+          endMs: null,
+          transparency: {
+            mode: 'external-mask',
+            mask: { $ref: { collection: 'assets', id: 'missing-mask' } },
+          },
+        },
+        '/visual',
+      ).map((d) => d.code),
+    ).toEqual(['video.mask.asset-missing']);
+
+    expect(
+      validateVideoPlacementData(
+        project,
+        {
+          video: { $ref: { collection: 'assets', id: 'clip' } },
+          startMs: 0,
+          endMs: null,
+          transparency: {
+            mode: 'external-mask',
+            mask: { $ref: { collection: 'assets', id: 'audioWrong' } },
+          },
+        },
+        '/visual',
+      ).map((d) => d.code),
+    ).toEqual(['video.mask.asset-kind']);
+
+    expect(
+      validateVideoPlacementData(
+        project,
+        {
+          video: { $ref: { collection: 'assets', id: 'clip' } },
+          startMs: 0,
+          endMs: null,
+          transparency: {
+            mode: 'external-mask',
+            mask: { $ref: { collection: 'assets', id: 'shortMask' } },
+          },
+        },
+        '/visual',
+      ).map((d) => d.code),
+    ).toEqual(['video.mask.timeline-mismatch']);
   });
 });

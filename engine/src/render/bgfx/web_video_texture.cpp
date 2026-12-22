@@ -349,7 +349,7 @@ public:
                        .path = m_request.path,
                        .width = m_request.video_sample->width,
                        .height = m_request.video_sample->height,
-                       .sampler = MaterialTextureSampler::ClampLinear,
+                       .sampler = m_request.sampler,
                        .mip_count = 1,
                        .alpha_coverage = std::nullopt,
                        .video_source = m_session->source,

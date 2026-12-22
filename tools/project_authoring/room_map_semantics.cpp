@@ -778,6 +778,17 @@ private:
                 if (attribute(data("assets", id), "kind") != "video")
                     report(path + "/visual/video/$ref", "spatial.invalid_visual_video",
                            "Visual must reference a valid Video Asset '" + id + "'.");
+                if (const auto* transparency = field(visual, "transparency");
+                    transparency && attribute(transparency, "mode") == "external-mask") {
+                    const auto mask_id = reference(field(transparency, "mask"));
+                    const auto* mask_asset = data("assets", mask_id);
+                    const auto mask_kind = attribute(mask_asset, "kind");
+                    if (!mask_asset || (mask_kind != "image" && mask_kind != "video"))
+                        report(path + "/visual/transparency/mask/$ref",
+                               "spatial.invalid_visual_video_mask",
+                               "External video mask must reference a valid Image or Video Asset '" +
+                                   mask_id + "'.");
+                }
             } else if (kind == "animation") {
                 const auto id = reference(field(visual, "animation"));
                 const auto* animation = data("animations", id);

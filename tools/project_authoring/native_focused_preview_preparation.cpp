@@ -2678,6 +2678,20 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     visual = Json::object({{"kind", "image"}, {"image", visual.at("video")}});
                 else
                     direct_seen.insert(id);
+                if (visual.is_object() && visual.contains("transparency") &&
+                    visual.at("transparency").is_object() &&
+                    json_access::value_or(visual.at("transparency"), "mode", std::string{}) ==
+                        "external-mask" &&
+                    visual.at("transparency").contains("mask") &&
+                    visual.at("transparency").at("mask").is_object() &&
+                    visual.at("transparency").at("mask").contains("id")) {
+                    const auto mask_id =
+                        visual.at("transparency").at("mask").at("id").as<std::string>();
+                    if (focused_asset_ids.contains(mask_id) &&
+                        media_project.at("assets").contains(mask_id) &&
+                        media_project.at("assets").at(mask_id).at("data").at("kind") == "video")
+                        direct_seen.insert(mask_id);
+                }
             }
         };
         for (const auto* family : {"stages", "compositions"})
@@ -2796,6 +2810,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                            {"assetId", alpha_id},
                                                            {"width", alpha.at("width")},
                                                            {"height", alpha.at("height")}});
+                }
+                if (entry.contains("maskAlphaWebp")) {
+                    const auto& mask = entry.at("maskAlphaWebp");
+                    const auto mask_hash = mask.at("contentHash").as<std::string>();
+                    const auto mask_id = "prepared-video-" + mask_hash.substr(0, 16) + "-alpha";
+                    stage_media(mask.at("path").as<std::string>(), mask_id, "video-alpha",
+                                mask.at("width"), mask.at("height"));
+                    focused_video["maskAlpha"] = Json::object({{"contentHash", mask_hash},
+                                                               {"assetId", mask_id},
+                                                               {"width", mask.at("width")},
+                                                               {"height", mask.at("height")}});
                 }
                 prepared_videos.push_back(std::move(focused_video));
             }

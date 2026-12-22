@@ -2018,6 +2018,176 @@ void certify_platform_video_exports(const fs::path& projects_dir)
 
     std::cout << "Platform video export certification passed.\n";
 }
+
+void certify_video_transparency_and_filtering(const fs::path& projects_dir)
+{
+    const auto feature_lab = projects_dir / "feature-lab";
+    const auto video_fixture = feature_lab / "assets/video/opaque-colors.mp4";
+    if (!fs::is_regular_file(video_fixture))
+        return;
+    fs::path real_ffmpeg;
+    if (const auto* env_ffmpeg = std::getenv("NOVELTEA_FFMPEG"); env_ffmpeg && *env_ffmpeg)
+        real_ffmpeg = env_ffmpeg;
+    else
+        real_ffmpeg =
+            projects_dir.parent_path().parent_path() / "build/cli/linux/tools/ffmpeg/bin/ffmpeg";
+    if (!fs::is_regular_file(real_ffmpeg)) {
+        std::cout
+            << "Skipping video transparency/filtering certification (pinned FFmpeg unavailable).\n";
+        return;
+    }
+
+    const auto scratch =
+        fs::temp_directory_path() /
+        ("noveltea-video-transparency-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct ScratchGuard {
+        fs::path path;
+        ~ScratchGuard()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } guard{scratch};
+
+    const auto project_root = scratch / "project";
+    const auto pic_rel = std::string("assets/video/picture.mp4");
+    const auto mask_a_rel = std::string("assets/video/mask-a.mp4");
+    const auto mask_b_rel = std::string("assets/video/mask-b.mp4");
+    fs::create_directories((project_root / pic_rel).parent_path());
+    fs::copy_file(video_fixture, project_root / pic_rel);
+    fs::copy_file(video_fixture, project_root / mask_a_rel);
+    // Slightly modify mask-b metadata so it has a distinct source hash with identical timing.
+    const auto mask_b_cmd =
+        "\"" + real_ffmpeg.string() + "\" -nostdin -hide_banner -loglevel error -y -i \"" +
+        (project_root / pic_rel).string() + "\" -metadata comment=mask-b -c copy \"" +
+        (project_root / mask_b_rel).string() + "\"";
+    require(std::system(mask_b_cmd.c_str()) == 0 && fs::is_regular_file(project_root / mask_b_rel),
+            "Failed to generate distinct mask-b video fixture.");
+
+    const auto pic_bytes = read_file_bytes(project_root / pic_rel);
+    const auto mask_a_bytes = read_file_bytes(project_root / mask_a_rel);
+    const auto mask_b_bytes = read_file_bytes(project_root / mask_b_rel);
+    const jsoncons::json revisions =
+        jsoncons::json::object({{pic_rel, authoring::exact_source_revision(pic_bytes)},
+                                {mask_a_rel, authoring::exact_source_revision(mask_a_bytes)},
+                                {mask_b_rel, authoring::exact_source_revision(mask_b_bytes)}});
+
+    const auto wrapper = scratch / "counting-ffmpeg.sh";
+    const auto log_path = scratch / "ffmpeg-transparency.log";
+    write_file_bytes(wrapper, "#!/usr/bin/env bash\n"
+                              "set -euo pipefail\n"
+                              "REAL_FFMPEG=\"" +
+                                  real_ffmpeg.string() +
+                                  "\"\n"
+                                  "LOG_PATH=\"" +
+                                  log_path.string() +
+                                  "\"\n"
+                                  "kind=\"other\"\n"
+                                  "prev=\"\"\n"
+                                  "seen_input=0\n"
+                                  "for arg in \"$@\"; do\n"
+                                  "  if [[ \"$prev\" == \"-c:v\" && \"$arg\" == \"libvpx-vp9\" && "
+                                  "\"$seen_input\" == 1 ]]; "
+                                  "then kind=\"video_encode\"; fi\n"
+                                  "  if [[ \"$arg\" == -i ]]; then seen_input=1; fi\n"
+                                  "  prev=\"$arg\"\n"
+                                  "done\n"
+                                  "echo \"$kind\" >> \"$LOG_PATH\"\n"
+                                  "exec \"$REAL_FFMPEG\" \"$@\"\n");
+    fs::permissions(wrapper, fs::perms::owner_all, fs::perm_options::replace);
+    const ScopedEnv env_ffmpeg("NOVELTEA_FFMPEG", wrapper.string());
+    const auto reset_counts = [&]() {
+        std::error_code ignored;
+        fs::remove(log_path, ignored);
+    };
+
+    const auto make_video_asset = [](const std::string& rel_path) {
+        return jsoncons::json::object(
+            {{"data",
+              jsoncons::json::object(
+                  {{"kind", "video"}, {"source", jsoncons::json::object({{"path", rel_path}})}})}});
+    };
+    const auto make_asset_ref = [](const std::string& id) {
+        return jsoncons::json::object(
+            {{"$ref", jsoncons::json::object({{"collection", "assets"}, {"id", id}})}});
+    };
+    const auto make_project = [&](const std::string& filtering, const std::string& mask_id) {
+        auto visual = jsoncons::json::object(
+            {{"kind", "video"},
+             {"video", make_asset_ref("pic")},
+             {"startMs", 0},
+             {"endMs", jsoncons::json::null()},
+             {"autoplay", true},
+             {"speed", 1},
+             {"loop", true},
+             {"filtering", filtering},
+             {"transparency", jsoncons::json::object({{"mode", "external-mask"},
+                                                      {"mask", make_asset_ref(mask_id)}})}});
+        auto node = jsoncons::json::object({{"id", "vid-node"}, {"visual", std::move(visual)}});
+        auto stage = jsoncons::json::object(
+            {{"data",
+              jsoncons::json::object({{"nodes", jsoncons::json::array({std::move(node)})}})}});
+        return jsoncons::json::object(
+            {{"settings",
+              jsoncons::json::object(
+                  {{"display",
+                    jsoncons::json::object(
+                        {{"referenceResolution",
+                          jsoncons::json::object({{"width", 1920}, {"height", 1080}})}})}})},
+             {"assets", jsoncons::json::object({{"pic", make_video_asset(pic_rel)},
+                                                {"mask-a", make_video_asset(mask_a_rel)},
+                                                {"mask-b", make_video_asset(mask_b_rel)}})},
+             {"stages", jsoncons::json::object({{"stage-1", std::move(stage)}})},
+             {"animations", jsoncons::json::object()}});
+    };
+
+    const auto run_prepare = [&](const std::string& filtering, const std::string& mask_id) {
+        auto artifact = make_empty_media_artifact();
+        cli::MediaPreparationOptions opts;
+        opts.focused_direct_videos = {"pic"};
+        cli::prepare_native_runtime_media(artifact, make_project(filtering, mask_id), revisions,
+                                          project_root, {}, {}, {}, {}, std::nullopt, nullptr, 0,
+                                          opts);
+        return extract_prepared_manifest(artifact).at("videos");
+    };
+
+    reset_counts();
+    const auto videos_linear = run_prepare("linear", "mask-a");
+    std::string pic_hash_1;
+    bool mask_a_has_luma = false;
+    for (const auto& entry : videos_linear.array_range()) {
+        if (entry.at("assetId") == "pic")
+            pic_hash_1 = entry.at("contentHash").as<std::string>();
+        if (entry.at("assetId") == "mask-a" && entry.contains("maskAlphaWebp"))
+            mask_a_has_luma = true;
+    }
+    require(!pic_hash_1.empty() && mask_a_has_luma,
+            "External mask video must produce a maskAlphaWebp sidecar alongside picture video.");
+
+    // Toggling filtering Linear -> Nearest triggers zero new encodes.
+    reset_counts();
+    const auto videos_nearest = run_prepare("nearest", "mask-a");
+    require(parse_ffmpeg_counts(log_path).video_encodes == 0,
+            "Changing video filtering from linear to nearest must trigger 0 new encodes.");
+
+    // Swapping only the external mask video reuses the unchanged picture bytes (exact contentHash).
+    reset_counts();
+    const auto videos_mask_b = run_prepare("nearest", "mask-b");
+    std::string pic_hash_2;
+    bool mask_b_has_luma = false;
+    for (const auto& entry : videos_mask_b.array_range()) {
+        if (entry.at("assetId") == "pic")
+            pic_hash_2 = entry.at("contentHash").as<std::string>();
+        if (entry.at("assetId") == "mask-b" && entry.contains("maskAlphaWebp"))
+            mask_b_has_luma = true;
+    }
+    require(pic_hash_2 == pic_hash_1 && mask_b_has_luma,
+            "Changing only the external mask must reuse unchanged picture bytes and produce the "
+            "new maskAlphaWebp.");
+
+    std::cout << "Video transparency and filtering certification passed.\n";
+}
 #endif
 } // namespace
 
@@ -2029,6 +2199,10 @@ int main(int argc, char** argv)
             return run_prepare_video_child(argv[2]);
         if (argc == 3 && std::string_view(argv[1]) == "--certify-cinematic-video-audio") {
             certify_cinematic_video_audio_preparation(fs::weakly_canonical(argv[2]));
+            return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--certify-video-transparency-filtering") {
+            certify_video_transparency_and_filtering(fs::weakly_canonical(argv[2]));
             return 0;
         }
 #endif
@@ -3591,6 +3765,7 @@ data:
         certify_cinematic_video_audio_preparation(fs::path(argv[1]).parent_path());
         certify_video_quality_and_resolution(fs::path(argv[1]).parent_path());
         certify_platform_video_exports(fs::path(argv[1]).parent_path());
+        certify_video_transparency_and_filtering(fs::path(argv[1]).parent_path());
 #endif
         std::cout << "Focused Stage preparation certification passed.\n";
         return 0;

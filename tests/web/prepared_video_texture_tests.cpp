@@ -75,6 +75,51 @@ int main()
     assert(resampled->frames.front().source_sample_index == 0);
     assert(resampled->frames.back().source_sample_index == 1);
 
-    std::puts(
-        "[web-video-request] decoupled sampling, unequal ranges, rational fps, and holds passed");
+    // Direct video placement: filtering changes draw sampler without changing media path/bytes.
+    core::PreparedVideo with_alpha = video;
+    with_alpha.alpha_webp = core::PreparedVideoAlpha{
+        std::string(64, 'b'), "assets/.prepared-media/" + std::string(64, 'b') + "/alpha.webp", 96,
+        64};
+    core::compiled::VideoVisual auto_linear{
+        .video = asset,
+        .start_ms = 0,
+        .end_ms = 200,
+        .transparency = {core::compiled::VideoTransparencyMode::Auto},
+        .filtering = core::compiled::VideoFiltering::Linear};
+    core::compiled::VideoVisual opaque_nearest{
+        .video = asset,
+        .start_ms = 0,
+        .end_ms = 200,
+        .transparency = {core::compiled::VideoTransparencyMode::Opaque},
+        .filtering = core::compiled::VideoFiltering::Nearest};
+    const auto resolved_auto = core::resolve_direct_video_motion(with_alpha, auto_linear);
+    const auto resolved_opaque = core::resolve_direct_video_motion(with_alpha, opaque_nearest);
+    assert(resolved_auto && resolved_opaque);
+    assert(resolved_auto->alpha_webp.has_value());
+    assert(!resolved_opaque->alpha_webp.has_value());
+    const auto req_linear = assets::prepared_video_texture_request(*resolved_auto, 0);
+    const auto req_nearest = assets::prepared_video_texture_request(*resolved_opaque, 0);
+    assert(req_linear.sampler == MaterialTextureSampler::ClampLinear);
+    assert(req_nearest.sampler == MaterialTextureSampler::ClampNearest);
+    assert(req_linear.video_sample->media_path == req_nearest.video_sample->media_path);
+
+    // External mask timeline validation: compatible passes, shorter mask fails.
+    core::PreparedVideo short_mask{
+        *core::AssetId::create("short-mask").value_if(),
+        std::string(64, 'c'),
+        core::PreparedBrowserVideo{
+            "assets/.prepared-media/" + std::string(64, 'c') + "/opaque.webm", 96, 64},
+        {{40}, {40}}};
+    core::compiled::VideoVisual masked_visual{
+        .video = asset,
+        .start_ms = 0,
+        .end_ms = 200,
+        .transparency = {core::compiled::VideoTransparencyMode::ExternalMask, short_mask.asset},
+        .filtering = core::compiled::VideoFiltering::Linear};
+    assert(core::validate_video_mask_timeline(with_alpha, with_alpha, masked_visual) ==
+           std::nullopt);
+    assert(core::validate_video_mask_timeline(with_alpha, short_mask, masked_visual).has_value());
+
+    std::puts("[web-video-request] decoupled sampling, unequal ranges, rational fps, filtering, "
+              "alpha, and holds passed");
 }

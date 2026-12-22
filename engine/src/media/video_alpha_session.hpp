@@ -25,10 +25,15 @@ public:
     [[nodiscard]] virtual std::shared_ptr<const SpriteVideoAlphaSample> retain_sample() const = 0;
     [[nodiscard]] virtual std::shared_ptr<const SpriteVideoAlphaHighlight>
     prepare_highlight(float threshold, assets::AssetManager& assets, std::string& error) = 0;
+    [[nodiscard]] virtual std::uint16_t width() const noexcept = 0;
+    [[nodiscard]] virtual std::uint16_t height() const noexcept = 0;
 };
 
 [[nodiscard]] std::unique_ptr<VideoAlphaSession>
 make_video_alpha_session(std::span<const std::uint8_t> bytes, std::uint16_t width,
                          std::uint16_t height, std::uint64_t duration_ms, std::string& error);
+
+[[nodiscard]] std::unique_ptr<VideoAlphaSession>
+make_static_image_video_alpha_session(std::span<const std::uint8_t> bytes, std::string& error);
 
 } // namespace noveltea::media

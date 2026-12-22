@@ -640,6 +640,7 @@ struct TypedEditorStagePreviewDocument {
             std::uint16_t height = 0;
         };
         std::optional<Alpha> alpha = std::nullopt;
+        std::optional<Alpha> mask_alpha = std::nullopt;
     };
     std::vector<PreparedVideo> prepared_videos;
     std::vector<TypedEditorLayoutPreviewDocument> layouts;

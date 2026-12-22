@@ -110,7 +110,7 @@ public:
             return fail({diagnostic(
                 "presentation.video_source_changed",
                 "Video stream source generation changed; reconstruct presentation.", m_context)});
-        if (m_representation.alpha_webp && !m_alpha &&
+        if ((m_representation.alpha_webp || m_representation.static_image_mask_path) && !m_alpha &&
             !prepare_alpha(m_representation.frames[m_current_index].source_time_ms))
             return fail({diagnostic("presentation.video_alpha_decoder_unavailable", m_alpha_error,
                                     m_context)});
@@ -236,7 +236,8 @@ public:
     bool frame_addressable() const noexcept override { return true; }
     bool has_alpha_mask() const noexcept override
     {
-        return m_representation.alpha_webp.has_value();
+        return m_representation.alpha_webp.has_value() ||
+               m_representation.static_image_mask_path.has_value();
     }
     std::uint64_t alpha_upload_count() const noexcept override
     {
@@ -279,16 +280,16 @@ public:
     }
     std::array<std::uint32_t, 2> alpha_extent() const noexcept override
     {
-        if (!m_alpha || !m_alpha->ready() || !m_representation.alpha_webp)
+        if (!m_alpha || !m_alpha->ready())
             return {};
-        return {m_representation.alpha_webp->width, m_representation.alpha_webp->height};
+        return {m_alpha->width(), m_alpha->height()};
     }
     bool sample_ready(std::uint64_t time_ms) const noexcept override
     {
         const auto target = core::prepared_video_frame_at(m_representation, time_ms);
         return m_state != assets::AssetRequestState::Failed &&
                m_generation == m_assets.source_generation_on_owner() &&
-               (!m_representation.alpha_webp || (m_alpha && m_alpha->ready())) &&
+               (!has_alpha_mask() || (m_alpha && m_alpha->ready())) &&
                m_representation.frames[m_current_index].source_sample_index ==
                    m_representation.frames[target].source_sample_index;
     }
@@ -296,6 +297,25 @@ public:
 private:
     bool prepare_alpha(std::uint64_t initial_source_time)
     {
+        if (m_representation.static_image_mask_path) {
+            const auto& path = *m_representation.static_image_mask_path;
+            const auto source = m_assets.stat(path);
+            if (!source || source.value->uncompressed_size > 128u * 1024u * 1024u) {
+                m_alpha_error = "External image mask is missing or exceeds the source budget.";
+                return false;
+            }
+            const auto bytes = m_assets.read_binary(path);
+            if (!bytes) {
+                m_alpha_error = "External image mask cannot be read: " + bytes.error.message;
+                return false;
+            }
+            auto session =
+                media::make_static_image_video_alpha_session(bytes.value->bytes, m_alpha_error);
+            if (!session || !session->ready())
+                return false;
+            m_alpha = std::move(session);
+            return true;
+        }
         if (!m_representation.alpha_webp)
             return true;
         const auto& alpha = *m_representation.alpha_webp;
@@ -310,13 +330,14 @@ private:
             m_alpha_error = "Prepared alpha WebP cannot be read: " + bytes.error.message;
             return false;
         }
-        if (m_representation.source_duration_ms == 0) {
+        const auto alpha_duration =
+            m_representation.alpha_source_duration_ms.value_or(m_representation.source_duration_ms);
+        if (alpha_duration == 0) {
             m_alpha_error = "Prepared alpha video has an invalid duration.";
             return false;
         }
-        auto session =
-            media::make_video_alpha_session(bytes.value->bytes, alpha.width, alpha.height,
-                                            m_representation.source_duration_ms, m_alpha_error);
+        auto session = media::make_video_alpha_session(bytes.value->bytes, alpha.width,
+                                                       alpha.height, alpha_duration, m_alpha_error);
         if (!session || !session->sample(initial_source_time, m_alpha_error))
             return false;
         m_alpha = std::move(session);
@@ -954,8 +975,14 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
                                    bool autoplay, const std::string& source, Rect content_rect) {
         result.video_content_rect = content_rect;
         result.animation_key += ":video:" + prepared_video->content_hash;
+        if (prepared_video->filtering == core::compiled::VideoFiltering::Nearest)
+            result.animation_key += ":filter:nearest";
         if (prepared_video->alpha_webp)
             result.animation_key += ":alpha:" + prepared_video->alpha_webp->content_hash;
+        else if (prepared_video->static_image_mask_path)
+            result.animation_key += ":static-mask:" + *prepared_video->static_image_mask_path;
+        else
+            result.animation_key += ":opaque";
         const auto seed_phase =
             autoplay && m_preview_sample_time_ms
                 ? core::raster_motion_phase(policy, duration, result.motion_loop_ms,
@@ -998,9 +1025,42 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
             mapped != m_resolved_video_assets.end())
             id = mapped->second.text();
         const auto found = m_prepared_videos.find(id);
-        const auto resolved = found == m_prepared_videos.end()
-                                  ? std::nullopt
-                                  : core::resolve_direct_video_motion(found->second, *video);
+        auto resolved = found == m_prepared_videos.end()
+                            ? std::nullopt
+                            : core::resolve_direct_video_motion(found->second, *video);
+        if (resolved &&
+            video->transparency.mode == core::compiled::VideoTransparencyMode::ExternalMask &&
+            video->transparency.mask) {
+            auto mask_id = video->transparency.mask->text();
+            if (const auto mapped = m_resolved_video_assets.find(mask_id);
+                mapped != m_resolved_video_assets.end())
+                mask_id = mapped->second.text();
+            if (const auto mask_video = m_prepared_videos.find(mask_id);
+                mask_video != m_prepared_videos.end()) {
+                if (const auto error = core::validate_video_mask_timeline(
+                        found->second, mask_video->second, *video))
+                    return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
+                        {diagnostic("presentation.video_mask_timeline_mismatch", *error, context)});
+                if (!mask_video->second.mask_alpha_webp)
+                    return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
+                        {diagnostic("presentation.video_mask_unavailable",
+                                    "External mask Video Asset '" + mask_id +
+                                        "' is missing its prepared grayscale mask sidecar.",
+                                    context)});
+                resolved->alpha_webp = mask_video->second.mask_alpha_webp;
+                resolved->alpha_source_duration_ms =
+                    core::prepared_video_duration_ms(mask_video->second);
+            } else if (const auto mask_image = m_images.find(video->transparency.mask->text());
+                       mask_image != m_images.end()) {
+                resolved->static_image_mask_path = mask_image->second.logical_path;
+            } else {
+                return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
+                    {diagnostic("presentation.video_mask_unresolved",
+                                "External video mask Asset '" + video->transparency.mask->text() +
+                                    "' is not available in the presentation catalog.",
+                                context)});
+            }
+        }
         const auto duration = resolved ? core::prepared_video_duration_ms(*resolved) : std::nullopt;
         if (!duration)
             return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(

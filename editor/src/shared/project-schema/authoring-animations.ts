@@ -115,13 +115,109 @@ export const rasterVisualSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+export const videoTransparencySchema = z.discriminatedUnion('mode', [
+  strict({ mode: z.literal('auto') }),
+  strict({ mode: z.literal('opaque') }),
+  strict({
+    mode: z.literal('external-mask'),
+    mask: assetRefSchema,
+  }),
+]);
+
+export const videoFilteringSchema = z.enum(['linear', 'nearest']);
+
+export type VideoTransparency = z.infer<typeof videoTransparencySchema>;
+export type VideoFiltering = z.infer<typeof videoFilteringSchema>;
+
+export const DEFAULT_VIDEO_TRANSPARENCY: VideoTransparency = Object.freeze({ mode: 'auto' });
+export const DEFAULT_VIDEO_FILTERING: VideoFiltering = 'linear';
+
+export const VIDEO_MASK_DURATION_TOLERANCE_MS = 34;
+
 export const videoPlacementFields = {
   startMs: z.number().int().nonnegative(),
   endMs: z.number().int().positive().nullable(),
   autoplay: z.boolean(),
   speed: z.number().finite().positive(),
   loop: z.boolean(),
+  transparency: videoTransparencySchema.optional(),
+  filtering: videoFilteringSchema.optional(),
 };
+
+export function validateVideoPlacementData(
+  project: AuthoringProject,
+  video: {
+    video: z.infer<typeof assetRefSchema>;
+    startMs: number;
+    endMs: number | null;
+    transparency?: VideoTransparency;
+  },
+  path: string,
+): (ProjectValidationDiagnosticLike & { path: string })[] {
+  const diagnostics: (ProjectValidationDiagnosticLike & { path: string })[] = [];
+  if (!video.transparency || video.transparency.mode !== 'external-mask') return diagnostics;
+  const maskId = video.transparency.mask.$ref.id;
+  const maskAsset = project.assets[maskId];
+  const maskData = maskAsset ? parseAssetData(maskAsset.data) : null;
+  const maskPath = `${path}/transparency/mask/$ref`;
+  if (!maskAsset) {
+    diagnostics.push({
+      severity: 'error',
+      path: maskPath,
+      category: 'Stages',
+      code: 'video.mask.asset-missing',
+      message: `Missing video mask Asset '${maskId}'.`,
+    });
+    return diagnostics;
+  }
+  if (maskData?.kind !== 'image' && maskData?.kind !== 'video') {
+    diagnostics.push({
+      severity: 'error',
+      path: maskPath,
+      category: 'Stages',
+      code: 'video.mask.asset-kind',
+      message: `Video mask Asset '${maskId}' must be an Image or Video Asset.`,
+    });
+    return diagnostics;
+  }
+  if (maskData.kind === 'video') {
+    const maskDurationMs =
+      maskData.preview?.durationSeconds !== undefined
+        ? Math.round(maskData.preview.durationSeconds * 1000)
+        : null;
+    const pictureAsset = project.assets[video.video.$ref.id];
+    const pictureData = pictureAsset ? parseAssetData(pictureAsset.data) : null;
+    const pictureDurationMs =
+      pictureData?.kind === 'video' && pictureData.preview?.durationSeconds !== undefined
+        ? Math.round(pictureData.preview.durationSeconds * 1000)
+        : null;
+    if (maskDurationMs !== null) {
+      if (video.endMs !== null) {
+        if (maskDurationMs + VIDEO_MASK_DURATION_TOLERANCE_MS < video.endMs) {
+          diagnostics.push({
+            severity: 'error',
+            path: `${path}/transparency/mask`,
+            category: 'Stages',
+            code: 'video.mask.timeline-mismatch',
+            message: `Video mask '${maskId}' duration (${maskDurationMs} ms) is shorter than the trimmed end (${video.endMs} ms).`,
+          });
+        }
+      } else if (
+        pictureDurationMs !== null &&
+        Math.abs(maskDurationMs - pictureDurationMs) > VIDEO_MASK_DURATION_TOLERANCE_MS
+      ) {
+        diagnostics.push({
+          severity: 'error',
+          path: `${path}/transparency/mask`,
+          category: 'Stages',
+          code: 'video.mask.timeline-mismatch',
+          message: `Video mask '${maskId}' duration (${maskDurationMs} ms) does not match picture duration (${pictureDurationMs} ms).`,
+        });
+      }
+    }
+  }
+  return diagnostics;
+}
 
 export const visualSchema = withSchemaDocumentation(
   z.discriminatedUnion('kind', [

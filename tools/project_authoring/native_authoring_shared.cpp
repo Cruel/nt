@@ -176,6 +176,11 @@ Json visual(const Json& source)
     if (string(source, "kind") == "video") {
         auto result = source;
         result["video"] = reference(source.at("video"), "asset");
+        if (result.contains("transparency") && result.at("transparency").is_object()) {
+            auto& transparency = result.at("transparency");
+            if (string(transparency, "mode") == "external-mask" && transparency.contains("mask"))
+                transparency["mask"] = reference(transparency.at("mask"), "asset");
+        }
         return result;
     }
     if (string(source, "kind") == "animation")

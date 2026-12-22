@@ -42,6 +42,10 @@ struct MediaPreparationOptions {
     // Editor Play "Wait when needed" mode: include verified cached media and
     // defer unready videos without invoking FFmpeg during Play startup.
     bool cache_only = false;
+    // False when the caller explicitly selects opaque or external-mask transparency,
+    // so embedded alpha probing and WebP encoding are skipped without changing the
+    // picture's content-addressed cache key.
+    bool extract_embedded_alpha = true;
 };
 
 struct MediaPreparationError : std::runtime_error {

@@ -97,6 +97,8 @@ describe('SceneEditor', () => {
         autoplay: true,
         speed: 1,
         loop: true,
+        transparency: { mode: 'auto' },
+        filtering: 'linear',
       },
     });
     project.compositions.panel = { id: 'panel', label: 'Panel', data: composition };
@@ -485,7 +487,10 @@ describe('SceneEditor', () => {
     project.scripts.controller = {
       id: 'controller',
       label: 'Controller script',
-      data: { kind: 'script-module', source: { kind: 'project-file', path: 'scripts/bootstrap.lua' } },
+      data: {
+        kind: 'script-module',
+        source: { kind: 'project-file', path: 'scripts/bootstrap.lua' },
+      },
     };
     project.stages.activity = {
       id: 'activity',

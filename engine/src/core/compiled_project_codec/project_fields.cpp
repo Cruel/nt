@@ -1885,7 +1885,8 @@ std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& valu
     }
     if (*kind == "video") {
         if (!decoder.object(value, pointer,
-                            {"kind", "video", "startMs", "endMs", "autoplay", "speed", "loop"}))
+                            {"kind", "video", "startMs", "endMs", "autoplay", "speed", "loop",
+                             "transparency", "filtering"}))
             return std::nullopt;
         const auto* asset = decoder.member(value, "video", pointer);
         const auto* start = decoder.member(value, "startMs", pointer);
@@ -1893,6 +1894,8 @@ std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& valu
         const auto* play = decoder.member(value, "autoplay", pointer);
         const auto* rate = decoder.member(value, "speed", pointer);
         const auto* repeat = decoder.member(value, "loop", pointer);
+        const auto* transparency_value = json_access::member(value, "transparency");
+        const auto* filtering_value = json_access::member(value, "filtering");
         if (!asset || !start || !end || !play || !rate || !repeat)
             return std::nullopt;
         auto video =
@@ -1906,14 +1909,61 @@ std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& valu
         auto autoplay = decoder.boolean(*play, pointer_child(pointer, "autoplay"));
         auto speed = decoder.finite_number(*rate, pointer_child(pointer, "speed"));
         auto loop = decoder.boolean(*repeat, pointer_child(pointer, "loop"));
-        if (!video || !start_ms || (!end->is_null() && !end_ms) || !autoplay || !speed || !loop)
+        std::optional<VideoTransparency> transparency = VideoTransparency{};
+        if (transparency_value) {
+            transparency.reset();
+            const auto tp = pointer_child(pointer, "transparency");
+            if (transparency_value->is_object()) {
+                const auto* mode_value = decoder.member(*transparency_value, "mode", tp);
+                const auto mode = mode_value
+                                      ? decoder.string(*mode_value, pointer_child(tp, "mode"))
+                                      : std::nullopt;
+                if (mode && *mode == "auto" && decoder.object(*transparency_value, tp, {"mode"})) {
+                    transparency = VideoTransparency{VideoTransparencyMode::Auto, std::nullopt};
+                } else if (mode && *mode == "opaque" &&
+                           decoder.object(*transparency_value, tp, {"mode"})) {
+                    transparency = VideoTransparency{VideoTransparencyMode::Opaque, std::nullopt};
+                } else if (mode && *mode == "external-mask" &&
+                           decoder.object(*transparency_value, tp, {"mode", "mask"})) {
+                    const auto* mask_value = decoder.member(*transparency_value, "mask", tp);
+                    auto mask = mask_value
+                                    ? decode_reference<AssetId>(decoder, *mask_value,
+                                                                pointer_child(tp, "mask"), "asset")
+                                    : std::nullopt;
+                    if (mask)
+                        transparency = VideoTransparency{VideoTransparencyMode::ExternalMask,
+                                                         std::move(*mask)};
+                } else if (mode) {
+                    decoder.error(k_code_unknown, "Unsupported video transparency mode.",
+                                  pointer_child(tp, "mode"));
+                }
+            } else {
+                decoder.error(k_code_type, "Expected an object.", tp);
+            }
+        }
+        std::optional<VideoFiltering> filtering = VideoFiltering::Linear;
+        if (filtering_value) {
+            filtering.reset();
+            if (auto f = decoder.string(*filtering_value, pointer_child(pointer, "filtering"))) {
+                if (*f == "linear")
+                    filtering = VideoFiltering::Linear;
+                else if (*f == "nearest")
+                    filtering = VideoFiltering::Nearest;
+                else
+                    decoder.error(k_code_unknown, "Unsupported video filtering mode.",
+                                  pointer_child(pointer, "filtering"));
+            }
+        }
+        if (!video || !start_ms || (!end->is_null() && !end_ms) || !autoplay || !speed || !loop ||
+            !transparency || !filtering)
             return std::nullopt;
         if (*speed <= 0 || (end_ms && *end_ms <= *start_ms)) {
             decoder.error(k_code_number, "Invalid video playback speed or trim.",
                           std::string(pointer));
             return std::nullopt;
         }
-        return Visual{VideoVisual{*video, *start_ms, end_ms, *autoplay, *speed, *loop}};
+        return Visual{VideoVisual{*video, *start_ms, end_ms, *autoplay, *speed, *loop,
+                                  std::move(*transparency), *filtering}};
     }
     if (*kind == "animation") {
         if (!decoder.object(value, pointer, {"animation", "kind", "motionId", "playback"}))

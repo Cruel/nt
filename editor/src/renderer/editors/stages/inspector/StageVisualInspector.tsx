@@ -7,6 +7,11 @@ import { Button } from '@/components/ui/button';
 import { ColorField } from '@/components/ui/color-field';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 import type { StageTransientScrubController } from '@/preview/use-stage-transient-scrub';
+import {
+  DEFAULT_VIDEO_FILTERING,
+  DEFAULT_VIDEO_TRANSPARENCY,
+  validateVideoPlacementData,
+} from '../../../../shared/project-schema/authoring-animations';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import { imageNormalizedRectSchema } from '../../../../shared/project-schema/authoring-hotspots';
 import { emptyMaterialApplication } from '../../../../shared/project-schema/authoring-material-applications';
@@ -358,6 +363,105 @@ export function StageVisualInspector({
               />
             </label>
           ))}
+          <label className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              {t('stageInspector.visual.videoTransparency')}
+            </span>
+            <select
+              aria-label={t('stageInspector.visual.videoTransparency')}
+              value={(video.transparency ?? DEFAULT_VIDEO_TRANSPARENCY).mode}
+              disabled={disabled}
+              onChange={(event) => {
+                const mode = event.currentTarget.value as 'auto' | 'opaque' | 'external-mask';
+                if (mode === 'external-mask') {
+                  const firstMask = imageAssets[0] ?? videoAssets[0];
+                  if (!firstMask) return;
+                  void commit({
+                    visual: {
+                      ...video,
+                      transparency: {
+                        mode: 'external-mask',
+                        mask: { $ref: { collection: 'assets', id: firstMask.id } },
+                      },
+                    },
+                  });
+                  return;
+                }
+                void commit({
+                  visual: { ...video, transparency: { mode } },
+                });
+              }}
+              className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+            >
+              <option value="auto">{t('stageInspector.visual.videoTransparencyAuto')}</option>
+              <option value="opaque">{t('stageInspector.visual.videoTransparencyOpaque')}</option>
+              <option value="external-mask">
+                {t('stageInspector.visual.videoTransparencyExternalMask')}
+              </option>
+            </select>
+          </label>
+          {(video.transparency ?? DEFAULT_VIDEO_TRANSPARENCY).mode === 'external-mask' &&
+          video.transparency?.mode === 'external-mask' ? (
+            <div className="space-y-1">
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-muted-foreground">
+                  {t('stageInspector.visual.videoMaskAsset')}
+                </span>
+                <select
+                  aria-label={t('stageInspector.visual.videoMaskAsset')}
+                  value={video.transparency.mask.$ref.id}
+                  disabled={disabled}
+                  onChange={(event) => {
+                    const maskId = event.currentTarget.value;
+                    if (!maskId) return;
+                    void commit({
+                      visual: {
+                        ...video,
+                        transparency: {
+                          mode: 'external-mask',
+                          mask: { $ref: { collection: 'assets', id: maskId } },
+                        },
+                      },
+                    });
+                  }}
+                  className="h-6 max-w-[160px] rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+                >
+                  {[...imageAssets, ...videoAssets].map((record) => (
+                    <option key={record.id} value={record.id}>
+                      {record.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {project
+                ? validateVideoPlacementData(project, video, '/visual').map((diag) => (
+                    <div key={`${diag.code}:${diag.path}`} className="text-[11px] text-destructive">
+                      {diag.message}
+                    </div>
+                  ))
+                : null}
+            </div>
+          ) : null}
+          <label className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              {t('stageInspector.visual.videoFiltering')}
+            </span>
+            <select
+              aria-label={t('stageInspector.visual.videoFiltering')}
+              value={video.filtering ?? DEFAULT_VIDEO_FILTERING}
+              disabled={disabled}
+              onChange={(event) => {
+                const filtering = event.currentTarget.value as 'linear' | 'nearest';
+                void commit({
+                  visual: { ...video, filtering },
+                });
+              }}
+              className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+            >
+              <option value="linear">{t('stageInspector.visual.videoFilteringLinear')}</option>
+              <option value="nearest">{t('stageInspector.visual.videoFilteringNearest')}</option>
+            </select>
+          </label>
           {onCreateAnimationFromVideo ? (
             <Button
               type="button"

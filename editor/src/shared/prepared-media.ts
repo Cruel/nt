@@ -118,6 +118,12 @@ export const preparedMediaManifestSchema = strict({
         width: z.number().int().positive().max(8192),
         height: z.number().int().positive().max(8192),
       }).optional(),
+      maskAlphaWebp: strict({
+        contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
+        path: z.string().min(1),
+        width: z.number().int().positive().max(8192),
+        height: z.number().int().positive().max(8192),
+      }).optional(),
       cinematicAudio: strict({
         contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
         path: z.string().min(1),
@@ -164,8 +170,30 @@ export const preparedMediaManifestSchema = strict({
         });
       }
       if (
+        video.maskAlphaWebp &&
+        video.maskAlphaWebp.path !== preparedVideoAlphaPackagePath(video.maskAlphaWebp.contentHash)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['maskAlphaWebp', 'path'],
+          message: 'Video mask alpha path must match its content-addressed private WebP layout.',
+        });
+      }
+      if (
+        video.maskAlphaWebp &&
+        (video.maskAlphaWebp.width !== video.browserVideo.width ||
+          video.maskAlphaWebp.height !== video.browserVideo.height)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['maskAlphaWebp'],
+          message: 'Video mask alpha dimensions must match the prepared browser video dimensions.',
+        });
+      }
+      if (
         video.cinematicAudio &&
-        video.cinematicAudio.path !== preparedVideoAudioPackagePath(video.cinematicAudio.contentHash)
+        video.cinematicAudio.path !==
+          preparedVideoAudioPackagePath(video.cinematicAudio.contentHash)
       ) {
         ctx.addIssue({
           code: 'custom',

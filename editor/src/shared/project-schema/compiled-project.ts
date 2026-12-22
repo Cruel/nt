@@ -111,11 +111,21 @@ const compiledRasterVisualSchema = z.discriminatedUnion('kind', [
     playback: motionPlaybackPolicySchema.nullable(),
   }),
 ]);
+export const compiledVideoTransparencySchema = z.discriminatedUnion('mode', [
+  strict({ mode: z.literal('auto') }),
+  strict({ mode: z.literal('opaque') }),
+  strict({ mode: z.literal('external-mask'), mask: assetReferenceSchema }),
+]);
+const { transparency: _authoredVideoTransparency, ...compiledVideoPlacementFields } =
+  videoPlacementFields;
 export const compiledVisualSchema = z.discriminatedUnion('kind', [
   ...compiledRasterVisualSchema.options,
-  strict({ kind: z.literal('video'), video: assetReferenceSchema, ...videoPlacementFields }).refine(
-    (v) => v.endMs === null || v.endMs > v.startMs,
-  ),
+  strict({
+    kind: z.literal('video'),
+    video: assetReferenceSchema,
+    ...compiledVideoPlacementFields,
+    transparency: compiledVideoTransparencySchema.optional(),
+  }).refine((v) => v.endMs === null || v.endMs > v.startMs),
 ]);
 const compiledMaterialRoleSchema = z.enum([
   'engine-2d',

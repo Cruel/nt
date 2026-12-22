@@ -7,8 +7,10 @@ TextureAssetRequest prepared_video_texture_request(const core::ResolvedPreparedV
 {
     const auto& frame = motion.frames[index];
     const auto& video = motion.browser_video;
-    TextureAssetRequest request{.path = "project:/" + video.path,
-                                .sampler = MaterialTextureSampler::ClampLinear};
+    const auto sampler = motion.filtering == core::compiled::VideoFiltering::Nearest
+                             ? MaterialTextureSampler::ClampNearest
+                             : MaterialTextureSampler::ClampLinear;
+    TextureAssetRequest request{.path = "project:/" + video.path, .sampler = sampler};
     // The private WebM representation is shared by native and browser decoding.
     // Rounded semantic boundaries can precede codec PTS; sample inside the source interval.
     const double time = static_cast<double>(frame.source_time_ms) +

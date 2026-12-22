@@ -460,6 +460,8 @@ make_loose_project_load_input(core::CompiledProject project,
         add_file(video.browser_video.path);
         if (video.alpha_webp)
             add_file(video.alpha_webp->path);
+        if (video.mask_alpha_webp)
+            add_file(video.mask_alpha_webp->path);
         if (video.cinematic_audio)
             add_file(video.cinematic_audio->path);
         for (const auto& subtitle : video.cinematic_subtitles)

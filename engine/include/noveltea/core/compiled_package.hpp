@@ -140,6 +140,7 @@ struct PreparedVideo {
     PreparedBrowserVideo browser_video;
     std::vector<PreparedVideoSample> samples;
     std::optional<PreparedVideoAlpha> alpha_webp = std::nullopt;
+    std::optional<PreparedVideoAlpha> mask_alpha_webp = std::nullopt;
     std::optional<PreparedVideoAudio> cinematic_audio = std::nullopt;
     std::vector<PreparedVideoSubtitle> cinematic_subtitles = {};
     [[nodiscard]] const PreparedVideoSubtitle* find_subtitle(std::string_view locale) const noexcept
@@ -165,7 +166,10 @@ struct ResolvedPreparedVideoMotion {
     PreparedBrowserVideo browser_video;
     std::optional<PreparedVideoAlpha> alpha_webp = std::nullopt;
     std::uint64_t source_duration_ms = 0;
+    std::optional<std::uint64_t> alpha_source_duration_ms = std::nullopt;
+    std::optional<std::string> static_image_mask_path = std::nullopt;
     std::vector<PreparedVideoMotionFrame> frames;
+    compiled::VideoFiltering filtering = compiled::VideoFiltering::Linear;
     bool operator==(const ResolvedPreparedVideoMotion&) const = default;
 };
 
@@ -328,15 +332,56 @@ prepared_video_duration_ms(const ResolvedPreparedVideoMotion& motion) noexcept
     return resolved.frames.empty() ? std::nullopt : std::optional{std::move(resolved)};
 }
 
+constexpr std::uint64_t video_mask_duration_tolerance_ms = 34;
+
+[[nodiscard]] inline std::optional<std::string>
+validate_video_mask_timeline(const PreparedVideo& picture, const PreparedVideo& mask,
+                             const compiled::VideoVisual& visual)
+{
+    const auto picture_duration = prepared_video_duration_ms(picture);
+    const auto mask_duration = prepared_video_duration_ms(mask);
+    if (!picture_duration || picture.samples.empty())
+        return "Picture video has no valid duration.";
+    if (!mask_duration || mask.samples.empty())
+        return "External video mask has no valid duration.";
+    std::uint64_t max_frame_ms = video_mask_duration_tolerance_ms;
+    for (const auto& s : picture.samples)
+        if (s.duration_ms > max_frame_ms)
+            max_frame_ms = s.duration_ms;
+    for (const auto& s : mask.samples)
+        if (s.duration_ms > max_frame_ms)
+            max_frame_ms = s.duration_ms;
+    if (visual.end_ms) {
+        if (*mask_duration + max_frame_ms < *visual.end_ms)
+            return "External video mask duration (" + std::to_string(*mask_duration) +
+                   " ms) is shorter than the trimmed end (" + std::to_string(*visual.end_ms) +
+                   " ms).";
+    } else {
+        const auto diff = *mask_duration > *picture_duration ? *mask_duration - *picture_duration
+                                                             : *picture_duration - *mask_duration;
+        if (diff > max_frame_ms)
+            return "External video mask duration (" + std::to_string(*mask_duration) +
+                   " ms) does not match picture duration (" + std::to_string(*picture_duration) +
+                   " ms).";
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] inline std::optional<ResolvedPreparedVideoMotion>
 resolve_direct_video_motion(const PreparedVideo& prepared, const compiled::VideoVisual& video)
 {
     const auto duration = prepared_video_duration_ms(prepared);
     if (!duration || !valid_motion_policy(video.policy()))
         return std::nullopt;
-    return resolve_prepared_video_motion(
+    auto resolved = resolve_prepared_video_motion(
         prepared,
         compiled::VideoAnimationSourceRange{video.start_ms, video.end_ms.value_or(*duration)});
+    if (!resolved)
+        return std::nullopt;
+    resolved->filtering = video.filtering;
+    if (video.transparency.mode != compiled::VideoTransparencyMode::Auto)
+        resolved->alpha_webp.reset();
+    return resolved;
 }
 
 [[nodiscard]] inline std::size_t prepared_video_frame_at(const ResolvedPreparedVideoMotion& motion,

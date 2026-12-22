@@ -6813,3 +6813,193 @@ TEST_CASE("world hotspot capture revalidates release containment and presentatio
     CHECK_FALSE(removed_release.consumed);
     CHECK_FALSE(removed_release.target);
 }
+
+TEST_CASE("Direct Stage video transparency modes, external masks, and filtering resolve cleanly",
+          "[presentation][video]")
+{
+    const auto picture_id = id<AssetId>("vid-picture");
+    const auto mask_video_id = id<AssetId>("vid-mask");
+    const auto short_mask_id = id<AssetId>("vid-short-mask");
+    const auto no_sidecar_mask_id = id<AssetId>("vid-no-sidecar");
+    const auto mask_image_id = id<AssetId>("img-mask");
+    const std::string pic_hash(64, 'a');
+    const std::string embedded_alpha_hash(64, 'b');
+    const std::string mask_vid_hash(64, 'c');
+    const std::string mask_alpha_hash(64, 'd');
+    const std::string short_mask_hash(64, 'e');
+
+    PreparedVideo picture{
+        .asset = picture_id,
+        .content_hash = pic_hash,
+        .browser_video = {"assets/.prepared-media/" + pic_hash + "/opaque.webm", 160, 80},
+        .samples = {{40}, {60}, {100}},
+        .alpha_webp = PreparedVideoAlpha{
+            embedded_alpha_hash, "assets/.prepared-media/" + embedded_alpha_hash + "/alpha.webp",
+            160, 80}};
+    PreparedVideo mask_video{
+        .asset = mask_video_id,
+        .content_hash = mask_vid_hash,
+        .browser_video = {"assets/.prepared-media/" + mask_vid_hash + "/opaque.webm", 160, 80},
+        .samples = {{40}, {60}, {100}},
+        .mask_alpha_webp = PreparedVideoAlpha{
+            mask_alpha_hash, "assets/.prepared-media/" + mask_alpha_hash + "/alpha.webp", 160, 80}};
+    PreparedVideo short_mask{
+        .asset = short_mask_id,
+        .content_hash = short_mask_hash,
+        .browser_video = {"assets/.prepared-media/" + short_mask_hash + "/opaque.webm", 160, 80},
+        .samples = {{40}, {40}},
+        .mask_alpha_webp = PreparedVideoAlpha{
+            mask_alpha_hash, "assets/.prepared-media/" + mask_alpha_hash + "/alpha.webp", 160, 80}};
+    PreparedVideo no_sidecar_mask{
+        .asset = no_sidecar_mask_id,
+        .content_hash = mask_vid_hash,
+        .browser_video = {"assets/.prepared-media/" + mask_vid_hash + "/opaque.webm", 160, 80},
+        .samples = {{40}, {60}, {100}}};
+
+    assets::AssetManager assets;
+    AssetWorldPresentationResourceResolver resolver(assets);
+    std::uint16_t next_handle = 300;
+    const auto seed_direct_lease = [&](const PreparedVideo& video,
+                                       const compiled::VideoVisual& visual) {
+        const auto resolved = core::resolve_direct_video_motion(video, visual);
+        REQUIRE(resolved);
+        const auto req = assets::prepared_video_texture_request(*resolved, 0);
+        const auto key = assets::make_texture_cache_key(req, assets.source_generation_on_owner());
+        auto control = std::make_shared<TextureLeaseControl>(
+            assets::TextureAsset{.handle = next_handle++,
+                                 .path = req.path,
+                                 .width = req.video_sample->width,
+                                 .height = req.video_sample->height,
+                                 .sampler = req.sampler},
+            key);
+        control->retain_pin_on_owner();
+        return assets::StructuredAssetLeaseRecord{
+            {req, key},
+            assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control)};
+    };
+
+    const compiled::VideoVisual auto_linear{
+        .video = picture_id,
+        .start_ms = 0,
+        .end_ms = std::nullopt,
+        .autoplay = true,
+        .speed = 1.0,
+        .loop = true,
+        .transparency = {compiled::VideoTransparencyMode::Auto, std::nullopt},
+        .filtering = compiled::VideoFiltering::Linear};
+    const compiled::VideoVisual opaque_nearest{
+        .video = picture_id,
+        .start_ms = 0,
+        .end_ms = std::nullopt,
+        .autoplay = true,
+        .speed = 1.0,
+        .loop = true,
+        .transparency = {compiled::VideoTransparencyMode::Opaque, std::nullopt},
+        .filtering = compiled::VideoFiltering::Nearest};
+    const compiled::VideoVisual static_image_mask{
+        .video = picture_id,
+        .start_ms = 0,
+        .end_ms = std::nullopt,
+        .autoplay = true,
+        .speed = 1.0,
+        .loop = true,
+        .transparency = {compiled::VideoTransparencyMode::ExternalMask, mask_image_id},
+        .filtering = compiled::VideoFiltering::Linear};
+    const compiled::VideoVisual moving_video_mask{
+        .video = picture_id,
+        .start_ms = 0,
+        .end_ms = std::nullopt,
+        .autoplay = true,
+        .speed = 1.0,
+        .loop = true,
+        .transparency = {compiled::VideoTransparencyMode::ExternalMask, mask_video_id},
+        .filtering = compiled::VideoFiltering::Linear};
+    const compiled::VideoVisual incompatible_mask{
+        .video = picture_id,
+        .start_ms = 0,
+        .end_ms = std::nullopt,
+        .autoplay = true,
+        .speed = 1.0,
+        .loop = true,
+        .transparency = {compiled::VideoTransparencyMode::ExternalMask, short_mask_id},
+        .filtering = compiled::VideoFiltering::Linear};
+    const compiled::VideoVisual missing_sidecar_mask{
+        .video = picture_id,
+        .start_ms = 0,
+        .end_ms = std::nullopt,
+        .autoplay = true,
+        .speed = 1.0,
+        .loop = true,
+        .transparency = {compiled::VideoTransparencyMode::ExternalMask, no_sidecar_mask_id},
+        .filtering = compiled::VideoFiltering::Linear};
+    const compiled::VideoVisual missing_asset_mask{
+        .video = picture_id,
+        .start_ms = 0,
+        .end_ms = std::nullopt,
+        .autoplay = true,
+        .speed = 1.0,
+        .loop = true,
+        .transparency = {compiled::VideoTransparencyMode::ExternalMask,
+                         id<AssetId>("missing-mask")},
+        .filtering = compiled::VideoFiltering::Linear};
+
+    std::vector<assets::StructuredAssetLeaseRecord> leases;
+    leases.push_back(seed_direct_lease(picture, auto_linear));
+    leases.push_back(seed_direct_lease(picture, opaque_nearest));
+    assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(std::move(leases)));
+
+    resolver.bind_catalog({.images = {{.asset_id = mask_image_id,
+                                       .logical_path = "project:/assets/images/mask.png",
+                                       .width = 160,
+                                       .height = 80}},
+                           .prepared_videos = {picture, mask_video, short_mask, no_sidecar_mask}});
+
+    const auto res_auto = resolver.resolve_visual(auto_linear, std::nullopt, "auto");
+    REQUIRE(res_auto);
+    REQUIRE(res_auto.value().video_stream);
+    CHECK(res_auto.value().video_stream->has_alpha_mask());
+    CHECK(res_auto.value().texture->sampler == MaterialTextureSampler::ClampLinear);
+    CHECK(res_auto.value().animation_key.find(":alpha:" + embedded_alpha_hash) !=
+          std::string::npos);
+
+    const auto res_opaque = resolver.resolve_visual(opaque_nearest, std::nullopt, "opaque");
+    REQUIRE(res_opaque);
+    REQUIRE(res_opaque.value().video_stream);
+    CHECK_FALSE(res_opaque.value().video_stream->has_alpha_mask());
+    CHECK(res_opaque.value().texture->sampler == MaterialTextureSampler::ClampNearest);
+    CHECK(res_opaque.value().texture->path == res_auto.value().texture->path);
+    CHECK(res_opaque.value().animation_key.find(":filter:nearest") != std::string::npos);
+    CHECK(res_opaque.value().animation_key.find(":opaque") != std::string::npos);
+
+    const auto res_img_mask = resolver.resolve_visual(static_image_mask, std::nullopt, "img-mask");
+    REQUIRE(res_img_mask);
+    REQUIRE(res_img_mask.value().video_stream);
+    CHECK(res_img_mask.value().video_stream->has_alpha_mask());
+    CHECK(res_img_mask.value().animation_key.find(":static-mask:project:/assets/images/mask.png") !=
+          std::string::npos);
+
+    const auto res_vid_mask = resolver.resolve_visual(moving_video_mask, std::nullopt, "vid-mask");
+    REQUIRE(res_vid_mask);
+    REQUIRE(res_vid_mask.value().video_stream);
+    CHECK(res_vid_mask.value().video_stream->has_alpha_mask());
+    CHECK(res_vid_mask.value().animation_key.find(":alpha:" + mask_alpha_hash) !=
+          std::string::npos);
+    CHECK(res_auto.value().animation_key != res_vid_mask.value().animation_key);
+
+    const auto res_bad_mask =
+        resolver.resolve_visual(incompatible_mask, std::nullopt, "short-mask");
+    REQUIRE_FALSE(res_bad_mask);
+    REQUIRE_FALSE(res_bad_mask.error().empty());
+    CHECK(res_bad_mask.error().front().code == "presentation.video_mask_timeline_mismatch");
+
+    const auto res_no_sidecar =
+        resolver.resolve_visual(missing_sidecar_mask, std::nullopt, "no-sidecar");
+    REQUIRE_FALSE(res_no_sidecar);
+    REQUIRE_FALSE(res_no_sidecar.error().empty());
+    CHECK(res_no_sidecar.error().front().code == "presentation.video_mask_unavailable");
+
+    const auto res_missing = resolver.resolve_visual(missing_asset_mask, std::nullopt, "missing");
+    REQUIRE_FALSE(res_missing);
+    REQUIRE_FALSE(res_missing.error().empty());
+    CHECK(res_missing.error().front().code == "presentation.video_mask_unresolved");
+}

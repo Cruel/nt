@@ -359,6 +359,21 @@ Result<void, Diagnostics> LoadedCompiledPackage::install_prepared_video(Prepared
             return Result<void, Diagnostics>::failure(std::move(diagnostics));
         }
     }
+    if (video.mask_alpha_webp) {
+        const auto& mask = *video.mask_alpha_webp;
+        const bool valid_mask_hash = is_valid_sha256(mask.content_hash);
+        const auto expected_mask_path =
+            valid_mask_hash ? ("assets/.prepared-media/" + mask.content_hash + "/alpha.webp")
+                            : std::string{};
+        if (!valid_mask_hash || !ProjectPackageWriter::is_allowed_package_path(mask.path) ||
+            mask.path != expected_mask_path || mask.width != video.browser_video.width ||
+            mask.height != video.browser_video.height) {
+            add_assembly_error(diagnostics, "runtime_package.invalid_video_alpha",
+                               "Installed prepared video mask alpha failed validation.",
+                               "/prepared_media");
+            return Result<void, Diagnostics>::failure(std::move(diagnostics));
+        }
+    }
     if (video.cinematic_audio) {
         const auto& audio = *video.cinematic_audio;
         const bool valid_audio_hash = is_valid_sha256(audio.content_hash);
@@ -382,6 +397,8 @@ Result<void, Diagnostics> LoadedCompiledPackage::install_prepared_video(Prepared
     ensure_entry(video.browser_video.path);
     if (video.alpha_webp)
         ensure_entry(video.alpha_webp->path);
+    if (video.mask_alpha_webp)
+        ensure_entry(video.mask_alpha_webp->path);
     if (video.cinematic_audio)
         ensure_entry(video.cinematic_audio->path);
     for (const auto& subtitle : video.cinematic_subtitles)
@@ -610,6 +627,8 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
         media_paths.insert(prepared.browser_video.path);
         if (prepared.alpha_webp)
             media_paths.insert(prepared.alpha_webp->path);
+        if (prepared.mask_alpha_webp)
+            media_paths.insert(prepared.mask_alpha_webp->path);
         if (prepared.cinematic_audio)
             media_paths.insert(prepared.cinematic_audio->path);
         for (const auto& subtitle : prepared.cinematic_subtitles)
@@ -652,6 +671,25 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
                     "inventory matching the video dimensions (path=" +
                         alpha.path + ", validPath=" + (safe ? "yes" : "no") +
                         ", declared=" + (declared.contains(alpha.path) ? "yes" : "no") + ").",
+                    pointer);
+        }
+        if (prepared.mask_alpha_webp) {
+            const auto& mask = *prepared.mask_alpha_webp;
+            const bool valid_mask_hash = is_valid_sha256(mask.content_hash);
+            const auto expected_mask_path =
+                valid_mask_hash ? ("assets/.prepared-media/" + mask.content_hash + "/alpha.webp")
+                                : std::string{};
+            const bool safe = valid_mask_hash &&
+                              ProjectPackageWriter::is_allowed_package_path(mask.path) &&
+                              mask.path == expected_mask_path;
+            const bool dims_ok = mask.width > 0 && mask.height > 0 && mask.width <= 8192 &&
+                                 mask.height <= 8192 && mask.width == browser.width &&
+                                 mask.height == browser.height;
+            if (!safe || !declared.contains(mask.path) || !dims_ok)
+                add_assembly_error(
+                    diagnostics, "runtime_package.invalid_video_alpha",
+                    "Prepared video mask alpha must be a content-addressed private WebP in the "
+                    "package inventory matching the video dimensions.",
                     pointer);
         }
         if (prepared.cinematic_audio) {

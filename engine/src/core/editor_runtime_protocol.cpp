@@ -3801,8 +3801,8 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                 [&](const auto& value, const auto& path)
                     -> std::optional<TypedEditorStagePreviewDocument::PreparedVideo> {
                     if (!decoder.object(value, path,
-                                        {"alpha", "assetId", "contentHash", "height", "samples",
-                                         "streamAssetId", "width"}))
+                                        {"alpha", "assetId", "contentHash", "height", "maskAlpha",
+                                         "samples", "streamAssetId", "width"}))
                         return std::nullopt;
                     const auto* asset_value = decoder.member(value, "assetId", path);
                     const auto* hash_value = decoder.member(value, "contentHash", path);
@@ -3874,53 +3874,61 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                                       path + "/samples");
                         samples.reset();
                     }
-                    std::optional<TypedEditorStagePreviewDocument::PreparedVideo::Alpha> alpha;
-                    if (const auto* alpha_value = json_access::member(value, "alpha")) {
-                        const auto ap = path + "/alpha";
-                        if (decoder.object(*alpha_value, ap,
-                                           {"assetId", "contentHash", "height", "width"})) {
-                            const auto* ahash_value =
-                                decoder.member(*alpha_value, "contentHash", ap);
-                            const auto* aid_value = decoder.member(*alpha_value, "assetId", ap);
-                            const auto* aw_value = decoder.member(*alpha_value, "width", ap);
-                            const auto* ah_value = decoder.member(*alpha_value, "height", ap);
-                            auto ahash = ahash_value ? decoder.string(*ahash_value,
-                                                                      ap + "/contentHash", true)
-                                                     : std::nullopt;
-                            if (ahash && !is_valid_hash(*ahash)) {
-                                decoder.error(
-                                    wire::k_code_variant,
-                                    "Prepared video alpha contentHash must be lowercase SHA-256 "
-                                    "hex.",
-                                    ap + "/contentHash");
-                                ahash.reset();
-                            }
-                            auto aid = aid_value ? decoder.string(*aid_value, ap + "/assetId", true)
-                                                 : std::nullopt;
-                            auto aw = aw_value ? decoder.unsigned_integer<std::uint16_t>(
-                                                     *aw_value, ap + "/width")
-                                               : std::nullopt;
-                            auto ah = ah_value ? decoder.unsigned_integer<std::uint16_t>(
-                                                     *ah_value, ap + "/height")
-                                               : std::nullopt;
-                            if (aw && ah && width && height && (*aw != *width || *ah != *height)) {
-                                decoder.error(
-                                    wire::k_code_number,
-                                    "Prepared video alpha dimensions must match the color stream.",
-                                    ap);
-                                aw.reset();
-                                ah.reset();
-                            }
-                            if (ahash && aid && aw && ah)
-                                alpha = TypedEditorStagePreviewDocument::PreparedVideo::Alpha{
-                                    std::move(*ahash), std::move(*aid), *aw, *ah};
+                    const auto decode_alpha = [&](const char* field_name)
+                        -> std::optional<TypedEditorStagePreviewDocument::PreparedVideo::Alpha> {
+                        const auto* alpha_value = json_access::member(value, field_name);
+                        if (!alpha_value)
+                            return std::nullopt;
+                        const auto ap = path + "/" + field_name;
+                        if (!decoder.object(*alpha_value, ap,
+                                            {"assetId", "contentHash", "height", "width"}))
+                            return std::nullopt;
+                        const auto* ahash_value = decoder.member(*alpha_value, "contentHash", ap);
+                        const auto* aid_value = decoder.member(*alpha_value, "assetId", ap);
+                        const auto* aw_value = decoder.member(*alpha_value, "width", ap);
+                        const auto* ah_value = decoder.member(*alpha_value, "height", ap);
+                        auto ahash = ahash_value
+                                         ? decoder.string(*ahash_value, ap + "/contentHash", true)
+                                         : std::nullopt;
+                        if (ahash && !is_valid_hash(*ahash)) {
+                            decoder.error(
+                                wire::k_code_variant,
+                                "Prepared video alpha contentHash must be lowercase SHA-256 hex.",
+                                ap + "/contentHash");
+                            ahash.reset();
                         }
-                    }
+                        auto aid = aid_value ? decoder.string(*aid_value, ap + "/assetId", true)
+                                             : std::nullopt;
+                        auto aw = aw_value ? decoder.unsigned_integer<std::uint16_t>(*aw_value,
+                                                                                     ap + "/width")
+                                           : std::nullopt;
+                        auto ah = ah_value ? decoder.unsigned_integer<std::uint16_t>(*ah_value,
+                                                                                     ap + "/height")
+                                           : std::nullopt;
+                        if (aw && ah && width && height && (*aw != *width || *ah != *height)) {
+                            decoder.error(
+                                wire::k_code_number,
+                                "Prepared video alpha dimensions must match the color stream.", ap);
+                            aw.reset();
+                            ah.reset();
+                        }
+                        if (ahash && aid && aw && ah)
+                            return TypedEditorStagePreviewDocument::PreparedVideo::Alpha{
+                                std::move(*ahash), std::move(*aid), *aw, *ah};
+                        return std::nullopt;
+                    };
+                    auto alpha = decode_alpha("alpha");
+                    auto mask_alpha = decode_alpha("maskAlpha");
                     if (!asset || !hash || !stream_id || !width || !height || !samples)
                         return std::nullopt;
-                    return TypedEditorStagePreviewDocument::PreparedVideo{
-                        std::move(*asset), std::move(*hash),    std::move(*stream_id), *width,
-                        *height,           std::move(*samples), std::move(alpha)};
+                    return TypedEditorStagePreviewDocument::PreparedVideo{std::move(*asset),
+                                                                          std::move(*hash),
+                                                                          std::move(*stream_id),
+                                                                          *width,
+                                                                          *height,
+                                                                          std::move(*samples),
+                                                                          std::move(alpha),
+                                                                          std::move(mask_alpha)};
                 }))
             result.prepared_videos = std::move(*decoded);
         decoder.duplicate_ids(result.prepared_videos, "/preparedVideos",

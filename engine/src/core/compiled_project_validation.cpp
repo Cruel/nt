@@ -575,6 +575,26 @@ private:
                               "Stage video requires a Video Asset and valid playback range and "
                               "speed.",
                               path);
+                    if (value.transparency.mode == VideoTransparencyMode::ExternalMask) {
+                        if (!value.transparency.mask) {
+                            error("compiled_project.invalid_video_mask",
+                                  "External mask video transparency requires a mask Asset.",
+                                  path + "/transparency/mask");
+                        } else {
+                            require(m_assets, *value.transparency.mask, "asset",
+                                    path + "/transparency/mask");
+                            const auto* mask = asset(*value.transparency.mask);
+                            if (mask && mask->kind != AssetKind::Image &&
+                                mask->kind != AssetKind::Video)
+                                error("compiled_project.invalid_video_mask",
+                                      "Video mask Asset must be an Image or Video Asset.",
+                                      path + "/transparency/mask");
+                        }
+                    } else if (value.transparency.mask.has_value()) {
+                        error("compiled_project.invalid_video_mask",
+                              "Non-external video transparency mode must not specify a mask Asset.",
+                              path + "/transparency/mask");
+                    }
                 } else {
                     if (value.playback && path.find("/animationClips/") != std::string::npos)
                         error("compiled_project.unsupported_motion_policy",

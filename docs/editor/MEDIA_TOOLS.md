@@ -146,8 +146,11 @@ or exported packages; missing entries regenerate on demand while surviving verif
 reused after restart.
 Runtime-package assembly deduplicates identical outputs into
 `assets/.prepared-media/<contentHash>/opaque.webm` (and decoupled
-`assets/.prepared-media/<alphaContentHash>/alpha.webp`) with physical-asset-keyed `videos[]`
-entries and private `samples[]` duration metadata in `assets/.prepared-media/manifest.json`.
+`assets/.prepared-media/<alphaContentHash>/alpha.webp`, including optional `maskAlphaWebp`
+luminance sidecars for external grayscale mask Video Assets so picture bytes are reused unchanged
+when only the mask changes) with physical-asset-keyed `videos[]` entries and private `samples[]`
+duration metadata in `assets/.prepared-media/manifest.json`. Direct Stage video filtering
+(`linear` / `nearest`) is strictly a draw-time sampler choice and triggers zero re-encodes.
 PQ/HLG BT.2020
 video is tone-mapped through zimg linear-light float processing before 8-bit BT.709 output;
 unrecognized HDR primaries/matrix are rejected.

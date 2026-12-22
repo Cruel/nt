@@ -1187,7 +1187,7 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
                              bgfx_sampler_flags(draw.sampler));
             if (bgfx::isValid(draw.mask))
                 bgfx::setTexture(1, bgfx::UniformHandle{m_video_alpha_sampler}, draw.mask,
-                                 bgfx_sampler_flags(MaterialTextureSampler::ClampNearest));
+                                 bgfx_sampler_flags(draw.sampler));
         }
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
                        BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
@@ -1569,9 +1569,8 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
             bound.program = bgfx::ProgramHandle{m_video_alpha_program};
         }
         const auto stage = static_cast<std::uint8_t>(system_quad ? 1 : 15);
-        constexpr auto flags = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP |
-                               BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT |
-                               BGFX_SAMPLER_MIP_POINT;
+        const auto flags =
+            static_cast<std::uint32_t>(bgfx_backend::bgfx_sampler_flags(command.texture_sampler));
         if (prepared)
             prepared->samplers.push_back(
                 {stage, bgfx::UniformHandle{m_video_alpha_sampler}, mask, flags});
@@ -1683,8 +1682,7 @@ bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::ui
     if (masked)
         bgfx::setTexture(1, bgfx::UniformHandle{m_video_alpha_sampler},
                          bgfx::TextureHandle{command.video_alpha_mask->handle},
-                         BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_MIN_POINT |
-                             BGFX_SAMPLER_MAG_POINT | BGFX_SAMPLER_MIP_POINT);
+                         bgfx_backend::bgfx_sampler_flags(sampler));
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
                    BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
 

@@ -2102,12 +2102,32 @@ core::Result<void, core::Diagnostics> append_focused_prepared_videos(
                 core::PreparedVideoAlpha{entry.alpha->content_hash, alpha->logical_path.substr(9),
                                          entry.alpha->width, entry.alpha->height};
         }
+        std::optional<core::PreparedVideoAlpha> mask_alpha_webp;
+        if (entry.mask_alpha) {
+            const auto mask = std::ranges::find_if(request.resources, [&](const auto& value) {
+                return value.source_kind == "prepared-media" &&
+                       value.asset_id == entry.mask_alpha->asset_id;
+            });
+            if (mask == request.resources.end() || mask->kind != "video-alpha" || !mask->width ||
+                !mask->height || *mask->width != entry.mask_alpha->width ||
+                *mask->height != entry.mask_alpha->height ||
+                !mask->logical_path.starts_with("project:/") ||
+                !mask->logical_path.ends_with("/alpha.webp"))
+                return Result::failure(
+                    {error("editor_preview.prepared_video_alpha_invalid",
+                           "Focused video mask alpha must use the matching private lossless WebP "
+                           "sidecar and extent.")});
+            mask_alpha_webp = core::PreparedVideoAlpha{
+                entry.mask_alpha->content_hash, mask->logical_path.substr(9),
+                entry.mask_alpha->width, entry.mask_alpha->height};
+        }
         catalog.prepared_videos.push_back(core::PreparedVideo{
             .asset = entry.asset,
             .content_hash = entry.content_hash,
             .browser_video = {stream->logical_path.substr(9), entry.width, entry.height},
             .samples = entry.samples,
-            .alpha_webp = std::move(alpha_webp)});
+            .alpha_webp = std::move(alpha_webp),
+            .mask_alpha_webp = std::move(mask_alpha_webp)});
     }
     return Result::success();
 }

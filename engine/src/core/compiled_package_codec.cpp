@@ -659,10 +659,10 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
         for (std::size_t index = 0; index < videos_value->size(); ++index) {
             const auto pointer = "/videos/" + std::to_string(index);
             const auto* value = json_access::element(*videos_value, index);
-            if (!value ||
-                !decoder.object(*value, pointer,
-                                {"assetId", "representation", "contentHash", "browserVideo",
-                                 "samples", "alphaWebp", "cinematicAudio", "cinematicSubtitles"}))
+            if (!value || !decoder.object(*value, pointer,
+                                          {"assetId", "representation", "contentHash",
+                                           "browserVideo", "samples", "alphaWebp", "maskAlphaWebp",
+                                           "cinematicAudio", "cinematicSubtitles"}))
                 continue;
             const auto* asset_value = decoder.required(*value, "assetId", pointer);
             const auto* representation_value = decoder.required(*value, "representation", pointer);
@@ -763,6 +763,52 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                     if (alpha_hash && path && width && height)
                         alpha_webp = PreparedVideoAlpha{std::move(*alpha_hash), std::move(*path),
                                                         *width, *height};
+                }
+            }
+            std::optional<PreparedVideoAlpha> mask_alpha_webp;
+            if (const auto* mask_alpha = json_access::member(*value, "maskAlphaWebp")) {
+                const auto mp = pointer + "/maskAlphaWebp";
+                if (decoder.object(*mask_alpha, mp, {"contentHash", "path", "width", "height"})) {
+                    const auto* mask_hash_value = decoder.required(*mask_alpha, "contentHash", mp);
+                    const auto* path_value = decoder.required(*mask_alpha, "path", mp);
+                    const auto* width_value = decoder.required(*mask_alpha, "width", mp);
+                    const auto* height_value = decoder.required(*mask_alpha, "height", mp);
+                    auto mask_hash = mask_hash_value ? decoder.string(*mask_hash_value,
+                                                                      mp + "/contentHash", true)
+                                                     : std::nullopt;
+                    const bool valid_mask_hash = mask_hash && is_valid_sha256_hex(*mask_hash);
+                    if (mask_hash && !valid_mask_hash)
+                        decoder.error("invalid_hash",
+                                      "Video mask alpha content hash must be lowercase SHA-256 "
+                                      "hex.",
+                                      mp + "/contentHash");
+                    auto path =
+                        path_value ? decoder.string(*path_value, mp + "/path", true) : std::nullopt;
+                    auto width = width_value ? decoder.integer<std::uint16_t>(*width_value,
+                                                                              mp + "/width", true)
+                                             : std::nullopt;
+                    auto height =
+                        height_value
+                            ? decoder.integer<std::uint16_t>(*height_value, mp + "/height", true)
+                            : std::nullopt;
+                    const auto expected_mask_path =
+                        valid_mask_hash ? ("assets/.prepared-media/" + *mask_hash + "/alpha.webp")
+                                        : std::string{};
+                    if (path &&
+                        (!ProjectPackageWriter::is_allowed_package_path(*path) ||
+                         (valid_mask_hash ? *path != expected_mask_path
+                                          : (!path->starts_with("assets/.prepared-media/") ||
+                                             !path->ends_with("/alpha.webp")))))
+                        decoder.error("invalid_path",
+                                      "Video mask alpha path must match its content-addressed "
+                                      "private WebP layout.",
+                                      mp + "/path");
+                    if (width && height && (*width > 8192 || *height > 8192))
+                        decoder.error("out_of_range",
+                                      "Video mask alpha dimensions exceed decoder limits.", mp);
+                    if (mask_hash && path && width && height)
+                        mask_alpha_webp = PreparedVideoAlpha{std::move(*mask_hash),
+                                                             std::move(*path), *width, *height};
                 }
             }
             std::optional<PreparedVideoAudio> cinematic_audio;
@@ -914,10 +960,10 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                               "Prepared video requires at least one timed sample.",
                               pointer + "/samples");
             if (asset && representation && hash && browser_video && !samples.empty())
-                output.videos.push_back({std::move(*asset), std::move(*hash),
-                                         std::move(*browser_video), std::move(samples),
-                                         std::move(alpha_webp), std::move(cinematic_audio),
-                                         std::move(cinematic_subtitles)});
+                output.videos.push_back(
+                    {std::move(*asset), std::move(*hash), std::move(*browser_video),
+                     std::move(samples), std::move(alpha_webp), std::move(mask_alpha_webp),
+                     std::move(cinematic_audio), std::move(cinematic_subtitles)});
         }
     } else if (videos_value) {
         decoder.error("type", "Expected an array.", "/videos");

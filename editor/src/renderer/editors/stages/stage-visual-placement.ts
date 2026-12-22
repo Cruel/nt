@@ -10,6 +10,8 @@ export function videoVisual(id: string): NonNullable<StageNodeData['visual']> {
     autoplay: true,
     speed: 1,
     loop: true,
+    transparency: { mode: 'auto' },
+    filtering: 'linear',
   };
 }
 

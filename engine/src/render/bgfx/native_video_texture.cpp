@@ -302,7 +302,7 @@ core::Result<Texture, core::Diagnostics> upload(Session& session, const Request&
          .path = request.path,
          .width = frame.width,
          .height = frame.height,
-         .sampler = MaterialTextureSampler::ClampLinear,
+         .sampler = request.sampler,
          .mip_count = 1,
          .alpha_coverage = std::nullopt,
          .video_source = session.factory,

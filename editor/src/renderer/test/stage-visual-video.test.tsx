@@ -107,6 +107,8 @@ it('previews selected video transport around trim boundaries and Play All withou
     autoplay: false,
     speed: 0.5,
     loop: false,
+    transparency: { mode: 'auto' as const },
+    filtering: 'linear' as const,
   };
   const node = { id: 'clip-a', visual: authoredVisual };
   const sampleSpy = vi.fn().mockResolvedValue(undefined);
@@ -223,6 +225,8 @@ it('previews selected video transport around trim boundaries and Play All withou
     autoplay: false,
     speed: 0.5,
     loop: false,
+    transparency: { mode: 'auto' },
+    filtering: 'linear',
   });
   for (const call of videoPreparationStatus.mock.calls) {
     expect(call[2]).toBe(false);
@@ -252,6 +256,8 @@ it('creates Animation from Video Asset and promotes a Stage Node in one undoable
             autoplay: false,
             speed: 0.5,
             loop: false,
+            transparency: { mode: 'auto' },
+            filtering: 'linear',
           },
         },
         {
@@ -265,6 +271,8 @@ it('creates Animation from Video Asset and promotes a Stage Node in one undoable
             autoplay: true,
             speed: 1,
             loop: true,
+            transparency: { mode: 'auto' },
+            filtering: 'linear',
           },
         },
       ],
@@ -355,6 +363,8 @@ it('creates Animation from Video Asset and promotes a Stage Node in one undoable
     autoplay: true,
     speed: 1,
     loop: true,
+    transparency: { mode: 'auto' },
+    filtering: 'linear',
   });
 
   // Reopen/schema round-trip preserves promoted Animation and both placements.
@@ -380,6 +390,8 @@ it('creates Animation from Video Asset and promotes a Stage Node in one undoable
     autoplay: false,
     speed: 0.5,
     loop: false,
+    transparency: { mode: 'auto' },
+    filtering: 'linear',
   });
   expect(afterUndo.stages.hall.data.nodes[1]?.visual).toEqual(siblingNode.visual);
 
@@ -395,4 +407,106 @@ it('creates Animation from Video Asset and promotes a Stage Node in one undoable
   for (const call of videoPreparationStatus.mock.calls) {
     expect(call[2]).toBe(false);
   }
+});
+
+it('configures video transparency, external mask validation, and filtering without triggering encodes', async () => {
+  const project = makeVideoProject();
+  project.assets.mask_img = {
+    id: 'mask_img',
+    label: 'Mask Image',
+    data: {
+      ...assetDataFromImportMetadata({
+        kind: 'image',
+        projectRelativePath: 'assets/image/mask.png',
+        extension: '.png',
+        mimeType: 'image/png',
+        byteSize: 256,
+        contentHash: 'sha256:' + 'b'.repeat(64),
+        originalName: 'mask.png',
+        originalPath: '/tmp/mask.png',
+        importedAt: '2026-12-22T00:00:00.000Z',
+        imageMetadata: { width: 64, height: 64, hasAlpha: true, orientation: 1 },
+      }),
+    },
+  };
+  project.assets.short_mask_vid = {
+    id: 'short_mask_vid',
+    label: 'Short Mask Video',
+    data: {
+      ...assetDataFromImportMetadata({
+        kind: 'video',
+        projectRelativePath: 'assets/video/short-mask.mp4',
+        extension: '.mp4',
+        mimeType: 'video/mp4',
+        byteSize: 512,
+        contentHash: 'sha256:' + 'c'.repeat(64),
+        originalName: 'short-mask.mp4',
+        originalPath: '/tmp/short-mask.mp4',
+        importedAt: '2026-12-22T00:00:00.000Z',
+        imageMetadata: null,
+      }),
+      preview: { durationSeconds: 2 },
+    },
+  };
+  const onCommitPatch = vi.fn().mockResolvedValue(true);
+  const initialVisual = {
+    kind: 'video' as const,
+    video: { $ref: { collection: 'assets' as const, id: 'clip' } },
+    startMs: 0,
+    endMs: null,
+    autoplay: true,
+    speed: 1,
+    loop: true,
+    transparency: { mode: 'auto' as const },
+    filtering: 'linear' as const,
+  };
+  const props = {
+    space: 'canvas-2d' as const,
+    project,
+    disabled: false,
+    canFocusRegions: false,
+    onCommitPatch,
+  };
+  const view = render(
+    <StageVisualInspector {...props} node={{ id: 'node', visual: initialVisual }} />,
+  );
+
+  fireEvent.change(screen.getByLabelText('stageInspector.visual.videoTransparency'), {
+    target: { value: 'opaque' },
+  });
+  expect(onCommitPatch).toHaveBeenLastCalledWith({
+    visual: { ...initialVisual, transparency: { mode: 'opaque' } },
+  });
+
+  fireEvent.change(screen.getByLabelText('stageInspector.visual.videoTransparency'), {
+    target: { value: 'external-mask' },
+  });
+  expect(onCommitPatch).toHaveBeenLastCalledWith({
+    visual: {
+      ...initialVisual,
+      transparency: {
+        mode: 'external-mask',
+        mask: { $ref: { collection: 'assets', id: 'mask_img' } },
+      },
+    },
+  });
+
+  const mismatchedVisual = {
+    ...initialVisual,
+    transparency: {
+      mode: 'external-mask' as const,
+      mask: { $ref: { collection: 'assets' as const, id: 'short_mask_vid' } },
+    },
+  };
+  view.rerender(
+    <StageVisualInspector {...props} node={{ id: 'node', visual: mismatchedVisual }} />,
+  );
+  expect(screen.getByText(/does not match picture duration/)).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText('stageInspector.visual.videoFiltering'), {
+    target: { value: 'nearest' },
+  });
+  expect(onCommitPatch).toHaveBeenLastCalledWith({
+    visual: { ...mismatchedVisual, filtering: 'nearest' },
+  });
 });

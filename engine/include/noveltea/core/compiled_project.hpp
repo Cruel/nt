@@ -566,6 +566,20 @@ struct AnimationVisual {
     std::optional<MotionPlaybackPolicy> playback = std::nullopt;
     bool operator==(const AnimationVisual&) const = default;
 };
+enum class VideoTransparencyMode : std::uint8_t {
+    Auto,
+    Opaque,
+    ExternalMask,
+};
+struct VideoTransparency {
+    VideoTransparencyMode mode = VideoTransparencyMode::Auto;
+    std::optional<AssetId> mask = std::nullopt;
+    bool operator==(const VideoTransparency&) const = default;
+};
+enum class VideoFiltering : std::uint8_t {
+    Linear,
+    Nearest,
+};
 struct VideoVisual {
     AssetId video;
     std::uint64_t start_ms = 0;
@@ -573,6 +587,8 @@ struct VideoVisual {
     bool autoplay = true;
     double speed = 1.0;
     bool loop = true;
+    VideoTransparency transparency = {};
+    VideoFiltering filtering = VideoFiltering::Linear;
     [[nodiscard]] MotionPlaybackPolicy policy() const
     {
         MotionPlaybackPolicy result;

@@ -649,18 +649,56 @@ struct ColorConversion {
     return {{}, reduced};
 }
 
+[[nodiscard]] bool pixel_format_has_alpha(std::string_view name) noexcept
+{
+    return name.starts_with("yuva") || name.starts_with("gbrap") || name == "rgba" ||
+           name == "rgba64le" || name == "rgba64be" || name == "bgra" || name == "bgra64le" ||
+           name == "bgra64be" || name == "argb" || name == "abgr" || name.starts_with("ya") ||
+           name == "pal8";
+}
+
+[[nodiscard]] bool has_declared_alpha_mode(std::string_view diagnostics)
+{
+    std::string lower;
+    lower.reserve(diagnostics.size());
+    for (unsigned char ch : diagnostics)
+        lower.push_back(static_cast<char>(std::tolower(ch)));
+    std::size_t pos = 0;
+    while ((pos = lower.find("alpha_mode", pos)) != std::string::npos) {
+        pos += 10;
+        while (pos < lower.size() && (lower[pos] == ' ' || lower[pos] == '\t'))
+            ++pos;
+        if (pos < lower.size() && (lower[pos] == ':' || lower[pos] == '=')) {
+            ++pos;
+            while (pos < lower.size() && (lower[pos] == ' ' || lower[pos] == '\t'))
+                ++pos;
+            if (pos < lower.size() && lower[pos] == '1') {
+                const bool boundary = pos + 1 == lower.size() ||
+                                      !std::isalnum(static_cast<unsigned char>(lower[pos + 1]));
+                if (boundary)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] bool source_has_alpha(std::string_view diagnostics)
 {
-    static const std::regex format(R"(\bfmt:(\w+))");
-    const std::string text(diagnostics);
-    std::sregex_iterator current(text.begin(), text.end(), format), end;
+    std::istringstream stream{std::string(diagnostics)};
+    std::string line;
     bool found = false;
-    for (; current != end; ++current) {
+    while (std::getline(stream, line)) {
+        if (line.find("Parsed_showinfo_") == line.npos)
+            continue;
+        const auto pos = line.find("fmt:");
+        if (pos == line.npos)
+            continue;
+        const auto begin = pos + 4;
+        const auto end = line.find_first_of(" \t\r", begin);
+        const auto name = std::string_view(line).substr(begin, end - begin);
         found = true;
-        const auto name = (*current)[1].str();
-        if (!(name.starts_with("yuva") || name.starts_with("gbrap") || name == "rgba" ||
-              name == "bgra" || name == "argb" || name == "abgr" || name.starts_with("ya") ||
-              name == "pal8"))
+        if (!pixel_format_has_alpha(name))
             return false;
     }
     return found;
@@ -1359,10 +1397,11 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
     const auto browser_bytes = read(stage_video, 128ull * 1024 * 1024);
     if (browser_bytes.empty())
         throw VideoError("Prepared VP9 output is empty.");
+    const bool probe_embedded_alpha = inputs.options.extract_embedded_alpha;
     std::vector<std::string> decoder;
-    if (!reuse_original && probe.stderr_text.find("Video: vp") != std::string::npos &&
-        std::regex_search(probe.stderr_text,
-                          std::regex(R"(alpha_mode\s*:\s*1\b)", std::regex::icase))) {
+    if (probe_embedded_alpha && !reuse_original &&
+        probe.stderr_text.find("Video: vp") != std::string::npos &&
+        has_declared_alpha_mode(probe.stderr_text)) {
         const auto& header = probe.stderr_text;
         const std::regex codec_pattern(R"(Video: (vp8|vp9)\b)");
         std::smatch match;
@@ -1371,18 +1410,21 @@ encode_or_reuse_under_lock(const EncodeInputs& inputs, const std::function<bool(
                              MediaFailureKind::InvalidContent);
         decoder = {"-c:v", match[1] == "vp8" ? "libvpx" : "libvpx-vp9"};
     }
-    std::vector<std::string> alpha_probe{"-hide_banner"};
-    alpha_probe.insert(alpha_probe.end(), decoder.begin(), decoder.end());
-    alpha_probe.insert(alpha_probe.end(),
-                       {"-i", runtime_path_to_utf8(snapshot), "-map", "0:v:0", "-an", "-sn", "-dn",
-                        "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode", "passthrough", "-f",
-                        "null", "-"});
-    const auto alpha_diagnostics =
-        decoder.empty() ? probe.stderr_text
-                        : run_ffmpeg(alpha_probe, stage, cancelled, inputs.options).stderr_text;
-    const auto has_alpha = source_has_alpha(alpha_diagnostics);
-    if (!has_alpha && std::regex_search(alpha_diagnostics, std::regex(R"(alpha_mode\s*:\s*1\b)")))
-        throw VideoError("FFmpeg decoder discarded the declared source alpha channel.");
+    bool has_alpha = false;
+    if (probe_embedded_alpha) {
+        std::vector<std::string> alpha_probe{"-hide_banner"};
+        alpha_probe.insert(alpha_probe.end(), decoder.begin(), decoder.end());
+        alpha_probe.insert(alpha_probe.end(),
+                           {"-i", runtime_path_to_utf8(snapshot), "-map", "0:v:0", "-an", "-sn",
+                            "-dn", "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode",
+                            "passthrough", "-f", "null", "-"});
+        const auto alpha_diagnostics =
+            decoder.empty() ? probe.stderr_text
+                            : run_ffmpeg(alpha_probe, stage, cancelled, inputs.options).stderr_text;
+        has_alpha = source_has_alpha(alpha_diagnostics);
+        if (!has_alpha && has_declared_alpha_mode(alpha_diagnostics))
+            throw VideoError("FFmpeg decoder discarded the declared source alpha channel.");
+    }
     bool encoded_alpha = false;
     const auto stage_alpha = stage / "alpha.webp";
     if (has_alpha) {
@@ -1848,6 +1890,275 @@ InFlightRegistry& in_flight_registry()
     referenced_keys.insert(key);
     active_leases.push_back(std::move(lease));
     return append_cinematic_audio(destination, metadata, artifact, added_package_paths);
+}
+
+[[nodiscard]] std::optional<Json> verified_video_luma_mask_cache(const fs::path& destination,
+                                                                 const std::string& key,
+                                                                 std::uint16_t expected_width,
+                                                                 std::uint16_t expected_height)
+{
+    try {
+        const auto meta_path = destination / "focused-cache.json";
+        if (fs::is_symlink(fs::symlink_status(meta_path)) || !fs::is_regular_file(meta_path))
+            return std::nullopt;
+        const auto parsed = json_access::parse(read(meta_path, 4ull * 1024 * 1024));
+        if (!parsed || !parsed->is_object())
+            return std::nullopt;
+        const auto& metadata = *parsed;
+        if (metadata.size() != 9 || !metadata.contains("schema") || !metadata.contains("version") ||
+            !metadata.contains("contentHash") || !metadata.contains("representationVersion") ||
+            !metadata.contains("toolRelease") || !metadata.contains("width") ||
+            !metadata.contains("height") || !metadata.contains("alphaContentHash") ||
+            !metadata.contains("alphaSha256") ||
+            metadata.at("schema") != "noveltea.private.prepared-media-mask-cache" ||
+            metadata.at("version") != 1 || metadata.at("contentHash") != Json(key) ||
+            metadata.at("representationVersion") !=
+                Json(kCurrentPreparedMediaRepresentationVersion) ||
+            metadata.at("toolRelease") != Json(kCurrentPreparedMediaToolRelease) ||
+            metadata.at("width").as<std::uint16_t>() != expected_width ||
+            metadata.at("height").as<std::uint16_t>() != expected_height ||
+            !metadata.at("alphaContentHash").is_string() || !metadata.at("alphaSha256").is_string())
+            return std::nullopt;
+        const auto alpha_hash = metadata.at("alphaContentHash").as<std::string>();
+        const auto alpha_path = destination / "alpha.webp";
+        if (alpha_hash.size() != 64 ||
+            !std::all_of(
+                alpha_hash.begin(), alpha_hash.end(),
+                [](char ch) { return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'); }) ||
+            metadata.at("alphaSha256").as<std::string>() != "sha256:" + alpha_hash ||
+            fs::is_symlink(fs::symlink_status(alpha_path)) || !fs::is_regular_file(alpha_path))
+            return std::nullopt;
+        const auto bytes = read(alpha_path, 128ull * 1024 * 1024);
+        if (bytes.empty() ||
+            "sha256:" + digest(bytes) != metadata.at("alphaSha256").as<std::string>())
+            return std::nullopt;
+        return parsed;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+[[nodiscard]] Json append_video_luma_mask(const fs::path& destination, const Json& metadata,
+                                          Json& artifact,
+                                          std::set<std::string>& added_package_paths)
+{
+    const auto alpha_hash = metadata.at("alphaContentHash").as<std::string>();
+    const auto alpha_path = "assets/.prepared-media/" + alpha_hash + "/alpha.webp";
+    if (added_package_paths.insert(alpha_path).second) {
+        Json entry = Json::object({{"source", runtime_path_to_utf8(destination / "alpha.webp")},
+                                   {"packagePath", alpha_path},
+                                   {"storage", "stored"},
+                                   {"expectedSha256", metadata.at("alphaSha256")}});
+        artifact["packageOptions"]["fileEntries"].push_back(entry);
+        entry["assetId"] = "prepared-media:" + alpha_hash + ":video-mask-alpha";
+        entry["kind"] = "prepared-media";
+        artifact["fileEntries"].push_back(std::move(entry));
+    }
+    return Json::object({{"contentHash", alpha_hash},
+                         {"path", alpha_path},
+                         {"width", metadata.at("width")},
+                         {"height", metadata.at("height")}});
+}
+
+[[nodiscard]] std::optional<Json> prepare_video_luma_mask(
+    const std::string& relative, const Json& revisions, const fs::path& root, Json& artifact,
+    const std::function<bool()>& cancelled, const fs::path& cache_root,
+    const fs::path& read_cache_root,
+    const std::function<std::shared_ptr<WorkDirectoryGuard>()>& ensure_work_guard,
+    std::set<std::string>& added_package_paths, std::optional<std::uint64_t> cache_budget_bytes,
+    std::set<std::string>& referenced_keys, std::vector<PreparedMediaLease>& active_leases,
+    std::uint16_t width, std::uint16_t height, const Json& samples,
+    const MediaPreparationOptions& options = {}, bool allow_sha256 = false,
+    bool* out_cache_miss = nullptr)
+{
+    if (out_cache_miss)
+        *out_cache_miss = false;
+    const auto is_cancelled = [&]() {
+        return (cancelled && cancelled()) || (options.cancelled && options.cancelled());
+    };
+    if (is_cancelled())
+        throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
+    if (!revisions.contains(relative))
+        throw VideoError("External mask video source is missing an admitted physical revision.",
+                         MediaFailureKind::InvalidContent);
+    const auto input = source_path(root, relative);
+    const auto source = read(input, 512ull * 1024 * 1024);
+    if (!revisions.at(relative).is_string() ||
+        !(authoring::source_revision_matches(source, revisions.at(relative).as<std::string>()) ||
+          (allow_sha256 && revisions.at(relative).as<std::string>() == "sha256:" + digest(source))))
+        throw VideoError("External mask video source changed after Project admission.",
+                         MediaFailureKind::SourceDrift);
+
+    OrderedJson key_data =
+        OrderedJson::object({{"kind", "video-luma-mask"},
+                             {"width", width},
+                             {"height", height},
+                             {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
+                             {"toolRelease", kCurrentPreparedMediaToolRelease}});
+    const auto key = digest(source + std::string(1, '\0') + json_access::dump(key_data));
+    const auto& cache = cache_root.empty() ? root : cache_root;
+    const auto parent = cache / ".noveltea/build/prepared-media";
+    ensure_safe_cache_hierarchy(cache, parent);
+    const auto destination = parent / key;
+    {
+        std::error_code exists_error;
+        const auto status = fs::symlink_status(destination, exists_error);
+        if (!exists_error && fs::is_directory(status)) {
+            auto lease = acquire_prepared_media_lease(cache, key, cache_budget_bytes);
+            if (const auto cached =
+                    verified_video_luma_mask_cache(destination, key, width, height)) {
+                touch_prepared_media_entry(destination);
+                referenced_keys.insert(key);
+                active_leases.push_back(std::move(lease));
+                return append_video_luma_mask(destination, *cached, artifact, added_package_paths);
+            }
+        }
+    }
+    if (!read_cache_root.empty() && read_cache_root != cache) {
+        const auto read_parent = read_cache_root / ".noveltea/build/prepared-media";
+        ensure_safe_cache_hierarchy(read_cache_root, read_parent);
+        const auto read_destination = read_parent / key;
+        std::error_code read_exists_error;
+        const auto read_status = fs::symlink_status(read_destination, read_exists_error);
+        if (!read_exists_error && fs::is_directory(read_status)) {
+            auto lease = acquire_prepared_media_lease(read_cache_root, key, cache_budget_bytes);
+            if (const auto cached =
+                    verified_video_luma_mask_cache(read_destination, key, width, height)) {
+                touch_prepared_media_entry(read_destination);
+                active_leases.push_back(std::move(lease));
+                return append_video_luma_mask(read_destination, *cached, artifact,
+                                              added_package_paths);
+            }
+        }
+    }
+    if (options.cache_only) {
+        if (out_cache_miss)
+            *out_cache_miss = true;
+        return std::nullopt;
+    }
+
+    fs::create_directories(parent);
+    auto consumer_in_flight = register_prepared_media_in_flight(cache, key);
+    PreparedMediaKeyLock lock;
+    lock.acquire(parent, key, cancelled);
+    if (const auto cached = verified_video_luma_mask_cache(destination, key, width, height)) {
+        touch_prepared_media_entry(destination);
+        auto lease = acquire_prepared_media_lease(cache, key, cache_budget_bytes);
+        consumer_in_flight.release();
+        referenced_keys.insert(key);
+        active_leases.push_back(std::move(lease));
+        return append_video_luma_mask(destination, *cached, artifact, added_package_paths);
+    }
+
+    clear_prepared_media_reclaim_marker(cache, key);
+    const auto work_guard = ensure_work_guard ? ensure_work_guard() : nullptr;
+    const fs::path& stage_parent =
+        (work_guard && !work_guard->path.empty()) ? work_guard->path : parent;
+    fs::path stage;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    bool created = false;
+    for (int attempt = 0; attempt < 32 && !created; ++attempt) {
+        stage = stage_parent /
+                (key + ".partial-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+        created = fs::create_directory(stage);
+    }
+    if (!created)
+        throw VideoError("Unable to reserve an isolated video luma mask staging directory.");
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } cleanup{stage};
+    auto stage_in_flight = register_prepared_media_in_flight(cache, {}, stage);
+    const auto snapshot = stage / "source.snapshot";
+    write(snapshot, source);
+
+    Json durations = Json::array();
+    for (const auto& sample : samples.array_range())
+        durations.push_back(sample.at("durationMs"));
+
+    const auto stage_alpha = stage / "alpha.webp";
+    const auto luma_filter = "setpts=PTS-STARTPTS,scale=" + std::to_string(width) + ":" +
+                             std::to_string(height) +
+                             ",format=gray,format=rgba,geq=r=255:g=255:b=255:a=r(X\\,Y),showinfo";
+    std::vector<std::string> arguments{
+        "-nostdin", "-hide_banner", "-y",           "-i",          runtime_path_to_utf8(snapshot),
+        "-map",     "0:v:0",        "-an",          "-sn",         "-dn",
+        "-vf",      luma_filter,    "-fps_mode",    "passthrough", "-enc_time_base",
+        "1:1000",   "-c:v",         "libwebp_anim", "-lossless",   "1",
+        "-pix_fmt", "bgra",         "-f",           "webp",        "pipe:1"};
+    const auto alpha = native_alpha_encode(
+        Json::object({{"executable", runtime_path_to_utf8(absolute_ffmpeg_binary())},
+                      {"arguments", arguments},
+                      {"durationsMs", durations},
+                      {"width", width},
+                      {"height", height},
+                      {"outputPath", runtime_path_to_utf8(stage_alpha)}}));
+    if (!json_access::value_or(alpha, "ok", false))
+        throw VideoError(
+            "Native animated WebP luma mask preparation failed: " +
+            json_access::value_or(alpha, "error", std::string("invalid runtime luma mask")));
+    const auto alpha_bytes = read(stage_alpha, 128ull * 1024 * 1024);
+    if (alpha_bytes.empty())
+        throw VideoError("Animated WebP luma mask output is empty.");
+    const auto alpha_hash = digest(alpha_bytes);
+    const Json metadata =
+        Json::object({{"schema", "noveltea.private.prepared-media-mask-cache"},
+                      {"version", 1},
+                      {"contentHash", key},
+                      {"representationVersion", kCurrentPreparedMediaRepresentationVersion},
+                      {"toolRelease", kCurrentPreparedMediaToolRelease},
+                      {"width", width},
+                      {"height", height},
+                      {"alphaContentHash", alpha_hash},
+                      {"alphaSha256", "sha256:" + alpha_hash}});
+    if (is_cancelled())
+        throw VideoError("Video preparation was cancelled.", MediaFailureKind::Cancelled);
+    write(stage / "focused-cache.json", json_access::dump(metadata));
+    fs::remove(snapshot);
+    fs::remove(stage / "ffmpeg.stdout");
+    fs::remove(stage / "ffmpeg.stderr");
+
+    const auto existing_status = fs::symlink_status(destination);
+    if (fs::exists(existing_status) &&
+        (fs::is_symlink(existing_status) || !fs::is_directory(existing_status)))
+        throw VideoError("Existing video luma mask cache destination is not a safe directory.");
+    stage_in_flight.release();
+    fs::path displaced;
+    if (fs::exists(existing_status)) {
+        for (int attempt = 0; attempt < 32; ++attempt) {
+            auto candidate = parent / (key + ".damaged-" + std::to_string(nonce) + "-" +
+                                       std::to_string(attempt));
+            if (!fs::exists(fs::symlink_status(candidate))) {
+                displaced = std::move(candidate);
+                break;
+            }
+        }
+        if (displaced.empty())
+            throw VideoError("Unable to quarantine damaged video luma mask directory.");
+        fs::rename(destination, displaced);
+    }
+    try {
+        fs::rename(stage, destination);
+    } catch (...) {
+        if (!displaced.empty() && !fs::exists(destination)) {
+            std::error_code ignored;
+            fs::rename(displaced, destination, ignored);
+        }
+        throw;
+    }
+    if (!displaced.empty()) {
+        std::error_code ignored;
+        fs::remove_all(displaced, ignored);
+    }
+    auto lease = acquire_prepared_media_lease(cache, key, cache_budget_bytes);
+    consumer_in_flight.release();
+    referenced_keys.insert(key);
+    active_leases.push_back(std::move(lease));
+    return append_video_luma_mask(destination, metadata, artifact, added_package_paths);
 }
 
 [[nodiscard]] Json prepare_video(
@@ -2431,6 +2742,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
         std::string source_path;
         std::vector<PreparedVideoReference> references;
         bool cinematic = false;
+        bool external_mask = false;
     };
     std::map<std::string, AssetDemand> required_videos;
     std::set<std::string> added_package_paths;
@@ -2445,6 +2757,61 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     std::set<std::string> cinematic_logical_videos;
     std::set<std::string> direct_logical_videos(options.focused_direct_videos.begin(),
                                                 options.focused_direct_videos.end());
+    std::set<std::string> external_mask_logical_videos;
+    const auto collect_external_masks_from_nodes = [&](const auto& self,
+                                                       const Json& nodes) -> void {
+        if (!nodes.is_array())
+            return;
+        for (const auto& node : nodes.array_range()) {
+            if (node.contains("visual") && node.at("visual").is_object()) {
+                const auto& visual = node.at("visual");
+                if (json_access::value_or(visual, "kind", std::string{}) == "video" &&
+                    visual.contains("transparency") && visual.at("transparency").is_object() &&
+                    json_access::value_or(visual.at("transparency"), "mode", std::string{}) ==
+                        "external-mask" &&
+                    visual.at("transparency").contains("mask") &&
+                    visual.at("transparency").at("mask").is_object()) {
+                    const auto& mask_ref = visual.at("transparency").at("mask");
+                    std::string mask_id;
+                    if (mask_ref.contains("id") && mask_ref.at("id").is_string())
+                        mask_id = mask_ref.at("id").as<std::string>();
+                    else if (mask_ref.contains("$ref") && mask_ref.at("$ref").is_object() &&
+                             mask_ref.at("$ref").contains("id") &&
+                             mask_ref.at("$ref").at("id").is_string())
+                        mask_id = mask_ref.at("$ref").at("id").as<std::string>();
+                    if (!mask_id.empty() && assets.contains(mask_id) &&
+                        json_access::value_or(assets.at(mask_id).at("data"), "kind",
+                                              std::string{}) == "video") {
+                        external_mask_logical_videos.insert(mask_id);
+                    }
+                }
+            }
+            if (node.contains("children"))
+                self(self, node.at("children"));
+        }
+    };
+    if (artifact.contains("compiledProject")) {
+        const auto& compiled = artifact.at("compiledProject");
+        for (const auto* family : {"stages", "compositions"}) {
+            if (compiled.contains(family) && compiled.at(family).is_array()) {
+                for (const auto& rec : compiled.at(family).array_range()) {
+                    if (rec.contains("nodes"))
+                        collect_external_masks_from_nodes(collect_external_masks_from_nodes,
+                                                          rec.at("nodes"));
+                }
+            }
+        }
+    } else {
+        for (const auto* family : {"stages", "compositions"}) {
+            if (project.contains(family) && project.at(family).is_object()) {
+                for (const auto& [_, rec] : project.at(family).object_range()) {
+                    if (rec.contains("data") && rec.at("data").contains("nodes"))
+                        collect_external_masks_from_nodes(collect_external_masks_from_nodes,
+                                                          rec.at("data").at("nodes"));
+                }
+            }
+        }
+    }
     std::set<std::string> picture_only_cinematic_logical_videos;
     if (artifact.contains("compiledProject")) {
         const auto& compiled = artifact.at("compiledProject");
@@ -2557,6 +2924,20 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                 assets.at(target).at("data").at("source").at("path").as<std::string>();
         }
     }
+    for (const auto& asset_id : external_mask_logical_videos) {
+        auto& targets = realizations[asset_id];
+        if (targets.empty())
+            targets.insert(asset_id);
+        for (const auto& target : targets) {
+            if (!assets.contains(target) || assets.at(target).at("data").at("kind") != "video")
+                throw VideoError("Missing required external mask Video Asset '" + target + "'.",
+                                 MediaFailureKind::InvalidContent);
+            auto& demand = required_videos[target];
+            demand.source_path =
+                assets.at(target).at("data").at("source").at("path").as<std::string>();
+            demand.external_mask = true;
+        }
+    }
     for (const auto& asset_id : picture_only_cinematic_logical_videos) {
         if (!assets.contains(asset_id) || assets.at(asset_id).at("data").at("kind") != "video")
             throw VideoError("Cinematic video playback references an unknown or non-Video Asset '" +
@@ -2599,6 +2980,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     Json deferred_videos = Json::array();
     std::size_t extra_text_entries = 0;
     std::map<std::string, std::uint64_t> verified_durations_ms;
+    std::map<std::string, std::uint64_t> verified_max_frame_ms;
     for (const auto& [asset_id, demand] : required_videos) {
         try {
             const auto recipe = resolve_effective_video_picture_recipe(
@@ -2614,6 +2996,26 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             if (cache_miss) {
                 deferred_videos.push_back(asset_id);
                 continue;
+            }
+            if (demand.external_mask) {
+                const auto& bv = prepared.at("browserVideo");
+                if (auto mask_alpha = prepare_video_luma_mask(
+                        demand.source_path, revisions, root, artifact, cancelled, cache_root,
+                        read_cache_root, ensure_work_guard, added_package_paths, cache_budget_bytes,
+                        referenced_keys, active_leases, bv.at("width").as<std::uint16_t>(),
+                        bv.at("height").as<std::uint16_t>(), prepared.at("samples"), options, false,
+                        &cache_miss)) {
+                    prepared["maskAlphaWebp"] = std::move(*mask_alpha);
+                }
+                if (cache_miss) {
+                    auto& entries = artifact["packageOptions"]["fileEntries"];
+                    for (auto i = package_start; i < entries.size(); ++i)
+                        added_package_paths.erase(entries[i].at("packagePath").as<std::string>());
+                    entries.resize(package_start);
+                    artifact["fileEntries"].resize(files_start);
+                    deferred_videos.push_back(asset_id);
+                    continue;
+                }
             }
             if (demand.cinematic) {
                 if (auto audio = prepare_cinematic_audio(
@@ -2670,11 +3072,17 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                 }
             }
             std::uint64_t prepared_duration_ms = 0;
+            std::uint64_t max_frame_ms = 34;
             if (prepared.contains("samples") && prepared.at("samples").is_array()) {
-                for (const auto& sample : prepared.at("samples").array_range())
-                    prepared_duration_ms += sample.at("durationMs").as<std::uint64_t>();
+                for (const auto& sample : prepared.at("samples").array_range()) {
+                    const auto dur = sample.at("durationMs").as<std::uint64_t>();
+                    prepared_duration_ms += dur;
+                    if (dur > max_frame_ms)
+                        max_frame_ms = dur;
+                }
             }
             verified_durations_ms[asset_id] = prepared_duration_ms;
+            verified_max_frame_ms[asset_id] = max_frame_ms;
             manifest["videos"].push_back(std::move(prepared));
         } catch (const MediaPreparationError& error) {
             throw VideoError("Cannot prepare Video Asset '" + asset_id + "': " + error.what(),
@@ -2814,6 +3222,53 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                                                      "' duration (" + std::to_string(dur_ms) +
                                                      " ms).",
                                                  MediaFailureKind::InvalidContent);
+                            }
+                            if (visual.contains("transparency") &&
+                                visual.at("transparency").is_object() &&
+                                json_access::value_or(visual.at("transparency"), "mode",
+                                                      std::string{}) == "external-mask" &&
+                                visual.at("transparency").contains("mask") &&
+                                visual.at("transparency").at("mask").is_object() &&
+                                visual.at("transparency").at("mask").contains("id")) {
+                                const auto mask_logical_id =
+                                    visual.at("transparency").at("mask").at("id").as<std::string>();
+                                const auto& mask_targets = realizations[mask_logical_id];
+                                std::vector<std::string> mask_check_ids;
+                                if (mask_targets.empty())
+                                    mask_check_ids.push_back(mask_logical_id);
+                                else
+                                    mask_check_ids.assign(mask_targets.begin(), mask_targets.end());
+                                for (const auto& mask_target_id : mask_check_ids) {
+                                    const auto mask_dur_it =
+                                        verified_durations_ms.find(mask_target_id);
+                                    if (mask_dur_it == verified_durations_ms.end())
+                                        continue;
+                                    const auto mask_dur = mask_dur_it->second;
+                                    const auto tol =
+                                        std::max(verified_max_frame_ms[target_id],
+                                                 verified_max_frame_ms[mask_target_id]);
+                                    if (has_end) {
+                                        if (mask_dur + tol < end_ms)
+                                            throw VideoError(
+                                                "External video mask '" + mask_target_id +
+                                                    "' duration (" + std::to_string(mask_dur) +
+                                                    " ms) is shorter than the trimmed end (" +
+                                                    std::to_string(end_ms) + " ms) on " +
+                                                    owner_label + ".",
+                                                MediaFailureKind::InvalidContent);
+                                    } else {
+                                        const auto diff = mask_dur > dur_ms ? mask_dur - dur_ms
+                                                                            : dur_ms - mask_dur;
+                                        if (diff > tol)
+                                            throw VideoError(
+                                                "External video mask '" + mask_target_id +
+                                                    "' duration (" + std::to_string(mask_dur) +
+                                                    " ms) does not match picture duration (" +
+                                                    std::to_string(dur_ms) + " ms) on " +
+                                                    owner_label + ".",
+                                                MediaFailureKind::InvalidContent);
+                                    }
+                                }
                             }
                         }
                     }

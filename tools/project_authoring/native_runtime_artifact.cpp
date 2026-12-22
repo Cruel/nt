@@ -689,6 +689,16 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                             std::get_if<core::compiled::VideoVisual>(&*visual->source)) {
                         direct_videos.insert(video->video.text());
                         referenced.insert(video->video.text());
+                        if (video->transparency.mode ==
+                                core::compiled::VideoTransparencyMode::ExternalMask &&
+                            video->transparency.mask) {
+                            const auto mask_id = video->transparency.mask->text();
+                            referenced.insert(mask_id);
+                            if (authored_assets.contains(mask_id) &&
+                                string(object(authored_assets.at(mask_id), "data"), "kind") ==
+                                    "video")
+                                direct_videos.insert(mask_id);
+                        }
                     }
                 }
                 self(self, node.children);

@@ -1,6 +1,9 @@
 #include "media/video_alpha_session.hpp"
 
 #include <bgfx/bgfx.h>
+#include <bimg/bimg.h>
+#include <bimg/decode.h>
+#include <bx/allocator.h>
 
 #include <algorithm>
 #include <array>
@@ -197,6 +200,8 @@ public:
 
     bool ready() const noexcept override { return m_presented; }
     std::uint64_t upload_count() const noexcept override { return m_uploads; }
+    std::uint16_t width() const noexcept override { return m_decoder.width(); }
+    std::uint16_t height() const noexcept override { return m_decoder.height(); }
 
     std::shared_ptr<const SpriteVideoAlphaHighlight>
     prepare_highlight(float threshold, assets::AssetManager& assets, std::string& error) override
@@ -247,6 +252,166 @@ private:
     bool m_presented = false;
     std::uint64_t m_uploads = 0;
 };
+
+class StaticHighlight final : public SpriteVideoAlphaHighlight {
+public:
+    StaticHighlight(bgfx::TextureHandle source, bgfx::TextureHandle mask,
+                    std::shared_ptr<const void> residency)
+        : m_source(source), m_mask(mask), m_residency(std::move(residency))
+    {
+    }
+    ~StaticHighlight() override
+    {
+        if (bgfx::isValid(m_mask))
+            bgfx::destroy(m_mask);
+    }
+    std::optional<Texture> mask(Texture alpha_page) const noexcept override
+    {
+        if (bgfx::isValid(m_mask) && m_source.idx == alpha_page.handle)
+            return Texture{m_mask.idx};
+        return std::nullopt;
+    }
+
+private:
+    bgfx::TextureHandle m_source = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle m_mask = BGFX_INVALID_HANDLE;
+    std::shared_ptr<const void> m_residency;
+};
+
+class BgfxStaticImageAlphaSession final : public VideoAlphaSession {
+public:
+    ~BgfxStaticImageAlphaSession() override
+    {
+        if (bgfx::isValid(m_texture))
+            bgfx::destroy(m_texture);
+    }
+
+    bool open(std::span<const std::uint8_t> bytes, std::string& error)
+    {
+        if (bytes.empty() || bytes.size() > std::numeric_limits<std::uint32_t>::max()) {
+            error = "External image mask bytes are empty or exceed decode limits.";
+            return false;
+        }
+        bx::DefaultAllocator allocator;
+        bimg::ImageContainer* image =
+            bimg::imageParse(&allocator, bytes.data(), static_cast<std::uint32_t>(bytes.size()),
+                             bimg::TextureFormat::RGBA8);
+        if (!image) {
+            error = "bimg could not decode external image mask.";
+            return false;
+        }
+        bimg::ImageMip base_mip{};
+        const bool valid =
+            !image->m_cubeMap && image->m_width > 0 && image->m_height > 0 &&
+            image->m_width <= 8192 && image->m_height <= 8192 &&
+            bimg::imageGetNumSlices(*image) == 1 &&
+            bimg::imageGetRawData(*image, 0, 0, image->m_data, image->m_size, base_mip) &&
+            base_mip.m_format == bimg::TextureFormat::RGBA8;
+        if (!valid) {
+            bimg::imageFree(image);
+            error = "External image mask is not a supported 2D RGBA8 image within 8192x8192.";
+            return false;
+        }
+        m_width = static_cast<std::uint16_t>(base_mip.m_width);
+        m_height = static_cast<std::uint16_t>(base_mip.m_height);
+        const std::size_t pixel_count = static_cast<std::size_t>(m_width) * m_height;
+        m_alpha.resize(pixel_count);
+        const auto* rgba = static_cast<const std::uint8_t*>(base_mip.m_data);
+        for (std::size_t i = 0; i < pixel_count; ++i) {
+            const float r = rgba[i * 4 + 0];
+            const float g = rgba[i * 4 + 1];
+            const float b = rgba[i * 4 + 2];
+            const float a = rgba[i * 4 + 3] / 255.0f;
+            const float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            m_alpha[i] = static_cast<std::uint8_t>(std::clamp(std::lround(luma * a), 0l, 255l));
+        }
+        bimg::imageFree(image);
+
+        if (!bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::R8, BGFX_TEXTURE_NONE)) {
+            error = "The active GPU backend cannot allocate R8 video alpha textures.";
+            return false;
+        }
+        const auto* memory = bgfx::copy(m_alpha.data(), static_cast<std::uint32_t>(m_alpha.size()));
+        m_texture = bgfx::createTexture2D(m_width, m_height, false, 1, bgfx::TextureFormat::R8,
+                                          alpha_sampler_flags, memory);
+        if (!bgfx::isValid(m_texture)) {
+            error = "GPU allocation failed for external image mask R8 plane.";
+            return false;
+        }
+        m_uploads = 1;
+        return true;
+    }
+
+    bool sample(std::uint64_t, std::string&) override { return true; }
+    Texture texture() const noexcept override
+    {
+        return bgfx::isValid(m_texture) ? Texture{m_texture.idx} : Texture{};
+    }
+    std::optional<float> alpha_at(float u, float v) const noexcept override
+    {
+        return bgfx::isValid(m_texture) ? sample_alpha(m_alpha, m_width, m_height, u, v)
+                                        : std::nullopt;
+    }
+    bool ready() const noexcept override { return bgfx::isValid(m_texture); }
+    std::uint64_t upload_count() const noexcept override { return m_uploads; }
+    bool can_advance() const noexcept override { return true; }
+    std::uint16_t width() const noexcept override { return m_width; }
+    std::uint16_t height() const noexcept override { return m_height; }
+    std::shared_ptr<const SpriteVideoAlphaSample> retain_sample() const override
+    {
+        if (!bgfx::isValid(m_texture))
+            return {};
+        auto sample = m_replay.lock();
+        if (!sample) {
+            sample = std::make_shared<PinnedAlphaSample>(texture(), m_width, m_height, m_alpha);
+            m_replay = sample;
+        }
+        return sample;
+    }
+    std::shared_ptr<const SpriteVideoAlphaHighlight>
+    prepare_highlight(float threshold, assets::AssetManager& assets, std::string& error) override
+    {
+        if (!std::isfinite(threshold) || threshold < 0 || threshold > 1) {
+            error = "Invalid video alpha highlight threshold.";
+            return {};
+        }
+        unsigned cutoff = 0;
+        while (cutoff < 255 && static_cast<float>(cutoff) / 255.f < threshold)
+            ++cutoff;
+        const auto key = static_cast<std::uint8_t>(cutoff);
+        if (const auto found = m_highlights.find(key); found != m_highlights.end())
+            if (auto existing = found->second.lock())
+                return existing;
+        auto residency = assets.retain_video_alpha_highlight_residency_on_owner(
+            std::uint64_t{m_width} * m_height);
+        if (!residency) {
+            error = "Video alpha highlight residency is unavailable.";
+            return {};
+        }
+        const auto* memory = bgfx::alloc(static_cast<std::uint32_t>(m_alpha.size()));
+        std::transform(m_alpha.begin(), m_alpha.end(), memory->data, [&](std::uint8_t value) {
+            return static_cast<std::uint8_t>(value >= key ? 255 : 0);
+        });
+        const auto mask = bgfx::createTexture2D(
+            m_width, m_height, false, 1, bgfx::TextureFormat::R8, alpha_sampler_flags, memory);
+        if (!bgfx::isValid(mask)) {
+            error = "GPU allocation failed for external image mask highlight.";
+            return {};
+        }
+        auto result = std::make_shared<StaticHighlight>(m_texture, mask, std::move(residency));
+        m_highlights[key] = result;
+        return result;
+    }
+
+private:
+    bgfx::TextureHandle m_texture = BGFX_INVALID_HANDLE;
+    std::uint16_t m_width = 0;
+    std::uint16_t m_height = 0;
+    std::vector<std::uint8_t> m_alpha;
+    std::map<std::uint8_t, std::weak_ptr<StaticHighlight>> m_highlights;
+    mutable std::weak_ptr<const SpriteVideoAlphaSample> m_replay;
+    std::uint64_t m_uploads = 0;
+};
 } // namespace
 
 std::unique_ptr<VideoAlphaSession>
@@ -255,6 +420,15 @@ make_video_alpha_session(std::span<const std::uint8_t> bytes, std::uint16_t widt
 {
     auto session = std::make_unique<BgfxVideoAlphaSession>();
     if (!session->open(bytes, width, height, duration_ms, error))
+        return nullptr;
+    return session;
+}
+
+std::unique_ptr<VideoAlphaSession>
+make_static_image_video_alpha_session(std::span<const std::uint8_t> bytes, std::string& error)
+{
+    auto session = std::make_unique<BgfxStaticImageAlphaSession>();
+    if (!session->open(bytes, error))
         return nullptr;
     return session;
 }
