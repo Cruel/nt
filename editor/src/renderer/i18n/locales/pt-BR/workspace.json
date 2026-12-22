@@ -1,4 +1,19 @@
 {
+  "stageVideoTransport": {
+    "label": "Transporte de vídeo do palco",
+    "playAll": "Reproduzir todos",
+    "stopAll": "Parar todos",
+    "play": "Reproduzir",
+    "pause": "Pausar",
+    "stepBack": "Voltar um quadro",
+    "stepForward": "Avançar um quadro",
+    "scrub": "Percorrer vídeo selecionado",
+    "clipTimeLabel": "Tempo do clipe",
+    "clipTime": "Clipe {{current}} / {{duration}}",
+    "sourceTimeLabel": "Tempo da origem",
+    "sourceTime": "Origem {{current}} ({{start}}–{{end}})",
+    "selectVideoHint": "Selecione um nó de vídeo para percorrer ou avançar quadros"
+  },
   "stageNodePicker": {
     "label": "Nó",
     "select": "Selecionar nó do Stage…",
@@ -497,9 +512,11 @@
     "visual": {
       "videoStart": "Início (ms)",
       "videoEnd": "Fim (ms)",
+      "videoTrimSummary": "Clipe {{duration}} · Origem {{start}}–{{end}}",
       "videoSpeed": "Velocidade",
       "videoAutoplay": "Reprodução automática",
       "videoLoop": "Repetir",
+      "createAnimationFromVideo": "Criar Animação a partir do Vídeo",
       "sourceKind": "Origem",
       "kindImage": "Imagem",
       "kindAnimation": "Animação",

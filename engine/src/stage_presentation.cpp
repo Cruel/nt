@@ -2437,13 +2437,36 @@ StagePresentationBackend::prepare_replacement(
     return Result::success(std::move(candidate));
 }
 
-bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std::uint64_t> time_ms)
+bool StagePresentationBackend::set_focused_preview_sample_time(
+    std::optional<std::uint64_t> time_ms,
+    const std::optional<std::vector<core::StageNodeId>>& video_target_node_path)
 {
     if (!m_focused_replacement || !m_revision || (time_ms && *time_ms > 86'400'000))
+        return false;
+    if (video_target_node_path && (!time_ms || video_target_node_path->empty()))
         return false;
     const auto found = m_frames.find(*m_revision);
     if (found == m_frames.end())
         return false;
+    std::optional<core::StageOccurrenceId> target_occurrence;
+    if (video_target_node_path) {
+        const auto snap = m_snapshots.find(*m_revision);
+        if (snap == m_snapshots.end() || !snap->second.stages)
+            return false;
+        for (const auto& stage : snap->second.stages->stages) {
+            for (const auto& node : stage.nodes) {
+                if (node.key.address.composition_instances.empty() &&
+                    node.key.address.terminal == *video_target_node_path) {
+                    target_occurrence = node.occurrence;
+                    break;
+                }
+            }
+            if (target_occurrence)
+                break;
+        }
+        if (!target_occurrence)
+            return false;
+    }
     auto& frame = *found->second;
     m_character_audition_live = m_character_audition && !time_ms;
     frame.neutral_model_springs = time_ms || !m_live_spring_preview || !m_focused_live_mode;
@@ -2460,14 +2483,28 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
             batch.reset_mtoon_clock();
         }
     const auto epoch = time_ms ? std::optional{std::chrono::microseconds{0}} : std::nullopt;
-    for (auto& [_, sprite] : frame.sprites) {
+    for (auto& [sprite_key, sprite] : frame.sprites) {
         sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
             sprite.scroll_started_at = sprite.automatic_started_at = epoch;
         sprite.playback = {};
         if (!sprite.resource.animation_frames.empty())
             sprite.playback.identity = std::make_shared<PlaybackIdentity>();
-        sprite.motion_anchor_ms.reset();
-        sprite.motion_paused = false;
+        if (target_occurrence) {
+            if (sprite_key.node == *target_occurrence) {
+                // Editor transport samples the targeted video in 1x clip-relative time,
+                // independent of authored autoplay, speed, and loop settings.
+                sprite.motion_anchor_ms.reset();
+                sprite.motion_paused = false;
+                sprite.playback.speed = 1.0;
+                sprite.playback.loop = false;
+            } else {
+                sprite.motion_anchor_ms = sprite.resource.motion_initial_ms;
+                sprite.motion_paused = true;
+            }
+        } else {
+            sprite.motion_anchor_ms.reset();
+            sprite.motion_paused = false;
+        }
     }
     for (auto& [_, motion] : frame.ambient_motions)
         motion.started_at = epoch;

@@ -146,6 +146,7 @@ struct FocusedPreviewSampleTimeRequest {
         Replay
     };
     TextPlaybackAction text_playback_action = TextPlaybackAction::Sample;
+    std::optional<std::vector<StageNodeId>> video_target_node_path;
 };
 
 struct TypedFocusedRoomPreviewEnvironment {

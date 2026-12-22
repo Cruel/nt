@@ -2930,7 +2930,7 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
     wire::Decoder decoder("focused-preview-sample-time");
     if (!decoder.object(document, "/",
                         {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs",
-                         "textPlaybackAction"}))
+                         "textPlaybackAction", "videoTargetNodePath"}))
         return ResultType::failure(decoder.take_diagnostics());
     if (json_access::member_as<std::string>(document, "protocol") !=
             "noveltea.focused-preview-sample-time" ||
@@ -2951,7 +2951,8 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
     const auto* sample = decoder.member(document, "sampleTimeMs", "/");
     if (sample && !sample->is_null())
         request.sample_time_ms = integer("sampleTimeMs", 86'400'000, true);
-    if (const auto* action = json_access::member(document, "textPlaybackAction")) {
+    const auto* action = json_access::member(document, "textPlaybackAction");
+    if (action) {
         using Action = FocusedPreviewSampleTimeRequest::TextPlaybackAction;
         const auto decoded = decoder.enumeration<Action>(*action, "/textPlaybackAction",
                                                          {{"sample", Action::Sample},
@@ -2963,6 +2964,32 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
         if (!request.sample_time_ms)
             decoder.error(wire::k_code_number, "Text playback requires an explicit clock sample.",
                           "/sampleTimeMs");
+    }
+    if (const auto* target = json_access::member(document, "videoTargetNodePath")) {
+        if (!request.sample_time_ms)
+            decoder.error(wire::k_code_number,
+                          "Targeted video sample requires an explicit clock sample.",
+                          "/sampleTimeMs");
+        if (action)
+            decoder.error(wire::k_code_type,
+                          "videoTargetNodePath cannot be combined with textPlaybackAction.",
+                          "/videoTargetNodePath");
+        if (!target->is_array() || target->empty() || target->size() > max_stage_node_depth) {
+            decoder.error(wire::k_code_type,
+                          "videoTargetNodePath must be a non-empty bounded node path.",
+                          "/videoTargetNodePath");
+        } else {
+            std::vector<StageNodeId> path;
+            path.reserve(target->size());
+            for (std::size_t index = 0; index < target->size(); ++index) {
+                const auto element_pointer = "/videoTargetNodePath/" + std::to_string(index);
+                const auto id = decoder.id<StageNodeId>((*target)[index], element_pointer);
+                if (id)
+                    path.push_back(*id);
+            }
+            if (path.size() == target->size())
+                request.video_target_node_path = std::move(path);
+        }
     }
     auto diagnostics = decoder.take_diagnostics();
     if (!diagnostics.empty())

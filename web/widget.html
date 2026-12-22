@@ -1646,10 +1646,20 @@ thead, tbody, tfoot {
     }
 
     function setFocusedPreviewSampleTime(message) {
+      const targetPath = message.videoTargetNodePath;
+      const validTarget =
+        targetPath === undefined ||
+        (message.sampleTimeMs !== null &&
+          message.textPlaybackAction === undefined &&
+          Array.isArray(targetPath) &&
+          targetPath.length >= 1 &&
+          targetPath.length <= 128 &&
+          targetPath.every((segment) => typeof segment === 'string' && segment.length > 0));
       if (!Number.isSafeInteger(message.generation) || message.generation !== focusedApplySequence ||
           !Number.isSafeInteger(message.requestSeq) || message.requestSeq <= 0 ||
           (message.textPlaybackAction !== undefined &&
             (message.sampleTimeMs === null || !['sample', 'advance', 'click', 'replay'].includes(message.textPlaybackAction))) ||
+          !validTarget ||
           (message.sampleTimeMs !== null && (!Number.isSafeInteger(message.sampleTimeMs) ||
             message.sampleTimeMs < 0 || message.sampleTimeMs > 86400000)) ||
           !nativeExportAvailable('noveltea_preview_set_focused_sample_time')) {
@@ -1662,6 +1672,7 @@ thead, tbody, tfoot {
         requestSeq: message.requestSeq,
         sampleTimeMs: message.sampleTimeMs,
         ...(message.textPlaybackAction === undefined ? {} : { textPlaybackAction: message.textPlaybackAction }),
+        ...(targetPath === undefined ? {} : { videoTargetNodePath: targetPath }),
       });
       if (!Module.ccall('noveltea_preview_set_focused_sample_time', 'number', ['string'], [encoded])) {
         throw new Error('Native focused preview sample was rejected.');

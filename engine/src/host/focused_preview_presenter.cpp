@@ -3520,7 +3520,8 @@ bool FocusedPreviewPresenter::set_sample_time(
                 request.text_playback_action == Action::Click))
             return false;
     } else if (request.text_playback_action != Action::Sample ||
-               !m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms))
+               !m_dependencies.stage.set_focused_preview_sample_time(
+                   request.sample_time_ms, request.video_target_node_path))
         return false;
     state.sample_request_seq = request.request_seq;
     state.sample_time_ms = request.sample_time_ms;

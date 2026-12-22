@@ -1,4 +1,5 @@
 import { videoDisplaySize, videoVisual } from '../stage-visual-placement';
+import { formatVideoTimestamp } from '../StageVideoTransport';
 import { useMemo } from 'react';
 import { useProjectStore } from '@/project/project-store';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +24,7 @@ export interface StageVisualInspectorProps {
   disabled: boolean;
   canFocusRegions: boolean;
   onFocusRegions?: () => void;
+  onCreateAnimationFromVideo?: () => void;
   transientScrub?: StageTransientScrubController;
   onCommitPatch: (patch: Partial<StageNodeData>) => Promise<boolean>;
 }
@@ -34,6 +36,7 @@ export function StageVisualInspector({
   disabled,
   canFocusRegions,
   onFocusRegions,
+  onCreateAnimationFromVideo,
   transientScrub,
   onCommitPatch,
 }: StageVisualInspectorProps) {
@@ -304,6 +307,28 @@ export function StageVisualInspector({
               }}
             />
           </label>
+          {(() => {
+            const asset = project?.assets[video.video.$ref.id]?.data;
+            const durationSeconds =
+              asset?.kind === 'video' ? asset.preview?.durationSeconds : undefined;
+            const sourceDurationMs =
+              typeof durationSeconds === 'number' &&
+              Number.isFinite(durationSeconds) &&
+              durationSeconds > 0
+                ? Math.round(durationSeconds * 1000)
+                : null;
+            const effectiveEndMs = video.endMs ?? sourceDurationMs;
+            if (effectiveEndMs === null || effectiveEndMs <= video.startMs) return null;
+            return (
+              <div className="text-[11px] tabular-nums text-muted-foreground">
+                {t('stageInspector.visual.videoTrimSummary', {
+                  duration: formatVideoTimestamp(effectiveEndMs - video.startMs),
+                  start: formatVideoTimestamp(video.startMs),
+                  end: formatVideoTimestamp(effectiveEndMs),
+                })}
+              </div>
+            );
+          })()}
           <ScrubNumberField
             label={t('stageInspector.visual.videoSpeed')}
             value={video.speed}
@@ -333,6 +358,18 @@ export function StageVisualInspector({
               />
             </label>
           ))}
+          {onCreateAnimationFromVideo ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-1 w-full"
+              disabled={disabled}
+              onClick={onCreateAnimationFromVideo}
+            >
+              {t('stageInspector.visual.createAnimationFromVideo')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {mode === 'animation' && node.visual?.kind === 'animation' ? (

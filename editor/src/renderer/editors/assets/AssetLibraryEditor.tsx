@@ -9,7 +9,12 @@ import { useProjectStore } from '@/project/project-store';
 import { CANVAS_DROP_MIME, isCanvasDropRecord } from '../../../shared/preview-protocol';
 import { SAVE_UNIT_IDS, structuralSaveUnitId } from '@/project/save-unit-registry';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
-import { buildAssetDetailTabForRecord, buildImageGenerationTab } from '@/workbench/editor-registry';
+import {
+  buildAssetDetailTabForRecord,
+  buildDefaultRecordTab,
+  buildImageGenerationTab,
+} from '@/workbench/editor-registry';
+import { createAnimationFromVideoAsset } from '@/editors/stages/video-animation-promotion';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import {
   useWorkbenchEditorTabState,
@@ -105,6 +110,27 @@ function AssetContextMenu({
       >
         <Images className="h-3.5 w-3.5" /> Edit Image with ComfyUI
       </button>
+      {asset.data?.kind === 'video' ? (
+        <button
+          className={itemClass}
+          onClick={() => {
+            void createAnimationFromVideoAsset(asset.id).then(({ result, animationId, label }) => {
+              if (!result.ok) return;
+              const nextTab = buildDefaultRecordTab({
+                id: `animations:${animationId}`,
+                label,
+                type: 'animation',
+                collection: 'animations',
+                entityId: animationId,
+              });
+              if (nextTab) openTab(nextTab);
+            });
+            onClose();
+          }}
+        >
+          <Images className="h-3.5 w-3.5" /> Create Animation from Video
+        </button>
+      ) : null}
       <div className="my-1 h-px bg-border" />
       <button className={`${itemClass} text-destructive`} onClick={deleteAsset}>
         <Trash2 className="h-3.5 w-3.5" /> Delete

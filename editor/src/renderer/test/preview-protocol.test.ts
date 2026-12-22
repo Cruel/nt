@@ -349,6 +349,37 @@ describe('preview protocol validation', () => {
     for (const requestSeq of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
       expect(isEditorToPreviewMessage({ ...command, requestSeq })).toBe(false);
     expect(isEditorToPreviewMessage({ ...command, generation: 0 })).toBe(false);
+    expect(
+      isEditorToPreviewMessage({ ...command, sampleTimeMs: 250, videoTargetNodePath: ['clip'] }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        sampleTimeMs: 250,
+        videoTargetNodePath: ['group', 'clip'],
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({ ...command, sampleTimeMs: null, videoTargetNodePath: ['clip'] }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({ ...command, sampleTimeMs: 250, videoTargetNodePath: [] }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        sampleTimeMs: 250,
+        videoTargetNodePath: ['invalid id!'],
+      }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        sampleTimeMs: 250,
+        textPlaybackAction: 'sample',
+        videoTargetNodePath: ['clip'],
+      }),
+    ).toBe(false);
   });
   it('admits only revision-bound, unique direct Stage transform deltas', () => {
     const transform = {

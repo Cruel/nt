@@ -1,4 +1,5 @@
 import { useVideoPreparation } from '@/video/useVideoPreparation';
+import { createAnimationFromVideoAsset } from '@/editors/stages/video-animation-promotion';
 import { useCommandStore } from '@/commands/command-store';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { projectEdits } from '@/commands/project-editing';
@@ -89,6 +90,7 @@ import {
   Tags,
   Trash2,
   WholeWord,
+  Film,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -1139,6 +1141,32 @@ function ExplorerContextMenu({
           >
             <File className="h-3.5 w-3.5" /> Open
           </button>
+          {collection === 'assets' &&
+          node.entityId &&
+          parseAssetData(activeProject.assets[node.entityId]?.data)?.kind === 'video' ? (
+            <button
+              className={itemClass}
+              onClick={() => {
+                const targetId = node.entityId!;
+                void createAnimationFromVideoAsset(targetId).then(
+                  ({ result, animationId, label }) => {
+                    if (!result.ok) return;
+                    const nextTab = buildDefaultRecordTab({
+                      id: `animations:${animationId}`,
+                      label,
+                      type: 'animation',
+                      collection: 'animations',
+                      entityId: animationId,
+                    });
+                    if (nextTab) openTab(nextTab);
+                  },
+                );
+                onClose();
+              }}
+            >
+              <Film className="h-3.5 w-3.5" /> {t('stageInspector.visual.createAnimationFromVideo')}
+            </button>
+          ) : null}
           <button
             className={itemClass}
             onClick={() => {

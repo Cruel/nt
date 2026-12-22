@@ -28,7 +28,12 @@ import { referenceIndexFromCurrentGraph } from '@/project/authoring-graph-consum
 import { useCurrentAuthoringDependencyGraphSnapshot } from '@/project/authoring-dependency-graph-runtime';
 import { useProjectStore } from '@/project/project-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
-import { buildImageGenerationTab, type WorkbenchEditorProps } from '@/workbench/editor-registry';
+import {
+  buildDefaultRecordTab,
+  buildImageGenerationTab,
+  type WorkbenchEditorProps,
+} from '@/workbench/editor-registry';
+import { createAnimationFromVideoAsset } from '@/editors/stages/video-animation-promotion';
 import {
   captureScrollViewState,
   isScrollViewState,
@@ -401,6 +406,36 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
             }
           >
             Edit with ComfyUI
+          </Button>
+        ) : null}
+        {data.kind === 'video' ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void createAnimationFromVideoAsset(assetId)
+                .then(({ result, animationId, label }) => {
+                  if (!result.ok) {
+                    setMessage(
+                      result.diagnostics[0]?.message ?? 'Create Animation from Video failed.',
+                    );
+                    return;
+                  }
+                  const nextTab = buildDefaultRecordTab({
+                    id: `animations:${animationId}`,
+                    label,
+                    type: 'animation',
+                    collection: 'animations',
+                    entityId: animationId,
+                  });
+                  if (nextTab) openTab(nextTab);
+                })
+                .catch((error) =>
+                  setMessage(error instanceof Error ? error.message : String(error)),
+                );
+            }}
+          >
+            {t('stageInspector.visual.createAnimationFromVideo')}
           </Button>
         ) : null}
         <Button size="sm" variant="outline" onClick={() => void reimport()}>

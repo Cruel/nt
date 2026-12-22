@@ -111,6 +111,8 @@ import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focu
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
 import { MotionTrackTimeline } from './MotionTrackTimeline';
 import { FocusedControllerControls } from './FocusedControllerControls';
+import { StageVideoTransport } from './StageVideoTransport';
+import { promoteStageVideoNodeToAnimation } from './video-animation-promotion';
 import {
   handleField,
   handleTool,
@@ -209,17 +211,52 @@ export function StageEditor({
     toggleTimeline,
   } = useStageEditorLayout(trackCount, !!modelAudition);
   const layeredAudition = modelAudition && 'layers' in modelAudition ? modelAudition : undefined;
+  const layers = useMemo(() => {
+    const result: Layer[] = [];
+    function visit(nodes: StageNodeData[], path: string[], depth: number, stack: string[]) {
+      for (const node of nodes) {
+        const nextPath = [...path, node.id];
+        result.push({ key: JSON.stringify(nextPath), node, depth, compositionId: stack.at(-1) });
+        visit(node.children ?? [], nextPath, depth + 1, stack);
+        const compositionId = node.composition?.$ref.id;
+        if (!compositionId || stack.includes(compositionId)) continue;
+        const composition = project?.compositions[compositionId];
+        if (composition)
+          visit(composition.data.nodes, [...nextPath, 'composition:'], depth + 1, [
+            ...stack,
+            compositionId,
+          ]);
+      }
+    }
+    visit(stage?.data.nodes ?? [], [], 0, []);
+    return result;
+  }, [project, stage]);
+  const hasVideo = useMemo(
+    () =>
+      layers.some(
+        ({ node }) =>
+          node.visual?.kind === 'video' ||
+          (node.visual?.kind === 'animation' &&
+            project?.animations[node.visual.animation.$ref.id]?.data.motions.some(
+              (motion) => motion.kind === 'video',
+            )),
+      ),
+    [layers, project],
+  );
   const inputs = useMemo(
     () =>
       compositionSpace
         ? {
             space: compositionSpace,
             testInputs: compositionTestInputs,
-            sampleTimeMs: null,
+            sampleTimeMs: edit && hasVideo ? 0 : null,
             ...(modelAudition ? { modelAudition } : {}),
           }
-        : { sampleTimeMs: null, ...(modelAudition ? { modelAudition } : {}) },
-    [compositionSpace, compositionTestInputs, modelAudition],
+        : {
+            sampleTimeMs: edit && hasVideo ? 0 : null,
+            ...(modelAudition ? { modelAudition } : {}),
+          },
+    [compositionSpace, compositionTestInputs, edit, hasVideo, modelAudition],
   );
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const selectedKey = selectedKeys.at(-1);
@@ -350,38 +387,6 @@ export function StageEditor({
     [projectRevision, inputs],
   );
   const root = useMemo(() => ({ kind: rootKind, recordId: stageId }) as const, [stageId, rootKind]);
-  const layers = useMemo(() => {
-    const result: Layer[] = [];
-    function visit(nodes: StageNodeData[], path: string[], depth: number, stack: string[]) {
-      for (const node of nodes) {
-        const nextPath = [...path, node.id];
-        result.push({ key: JSON.stringify(nextPath), node, depth, compositionId: stack.at(-1) });
-        visit(node.children ?? [], nextPath, depth + 1, stack);
-        const compositionId = node.composition?.$ref.id;
-        if (!compositionId || stack.includes(compositionId)) continue;
-        const composition = project?.compositions[compositionId];
-        if (composition)
-          visit(composition.data.nodes, [...nextPath, 'composition:'], depth + 1, [
-            ...stack,
-            compositionId,
-          ]);
-      }
-    }
-    visit(stage?.data.nodes ?? [], [], 0, []);
-    return result;
-  }, [project, stage]);
-  const hasVideo = useMemo(
-    () =>
-      layers.some(
-        ({ node }) =>
-          node.visual?.kind === 'video' ||
-          (node.visual?.kind === 'animation' &&
-            project?.animations[node.visual.animation.$ref.id]?.data.motions.some(
-              (motion) => motion.kind === 'video',
-            )),
-      ),
-    [layers, project],
-  );
   // Resident editors may observe edits to their hierarchy from another tab.
   // Never re-admit a selection whose path no longer exists.
   useEffect(() => {
@@ -967,6 +972,19 @@ export function StageEditor({
                   }
                 : undefined
             }
+            onCreateAnimationFromVideo={(path) => {
+              void promoteStageVideoNodeToAnimation(collection, stageId, path)
+                .then(({ result }) => {
+                  setError(
+                    result.ok
+                      ? null
+                      : (result.diagnostics[0]?.message ?? 'Create Animation from Video rejected.'),
+                  );
+                })
+                .catch((reason) =>
+                  setError(reason instanceof Error ? reason.message : String(reason)),
+                );
+            }}
             onError={setError}
           />
         </Panel>
@@ -1100,6 +1118,21 @@ export function StageEditor({
                 </button>
               </div>
             )}
+            {edit && hasVideo && (
+              <StageVideoTransport
+                project={project}
+                projectSessionId={useProjectStore.getState().projectSessionId}
+                selectedNode={selection && !selection.compositionId ? selection.node : undefined}
+                selectedNodePath={
+                  selection && !selection.compositionId
+                    ? (JSON.parse(selection.key) as string[])
+                    : undefined
+                }
+                lease={lease}
+                generation={residentGeneration}
+                onError={setError}
+              />
+            )}
             {!edit &&
               !layeredAudition &&
               lease &&
@@ -1177,7 +1210,7 @@ export function StageEditor({
                   nodes={stage.data.nodes}
                   inputs={stage.data.kind === 'composition' ? stage.data.inputs : undefined}
                   edit={edit}
-                  lease={lease}
+                  lease={edit && hasVideo ? null : lease}
                   generation={residentGeneration}
                   previewDurationMs={modelAudition ? audition?.durationMs : undefined}
                   autoPlay={!!modelAudition && !layeredAudition}
@@ -1467,6 +1500,26 @@ export function StageEditor({
                             nodePath,
                           });
                         }}
+                        onCreateAnimationFromVideo={
+                          nodeReadOnly
+                            ? undefined
+                            : () => {
+                                void promoteStageVideoNodeToAnimation(collection, stageId, nodePath)
+                                  .then(({ result }) => {
+                                    setError(
+                                      result.ok
+                                        ? null
+                                        : (result.diagnostics[0]?.message ??
+                                            'Create Animation from Video rejected.'),
+                                    );
+                                  })
+                                  .catch((reason) =>
+                                    setError(
+                                      reason instanceof Error ? reason.message : String(reason),
+                                    ),
+                                  );
+                              }
+                        }
                         transientScrub={nodeReadOnly ? undefined : transientScrub}
                         onCommitPatch={(patch) =>
                           applyNodePatch(patch, t('stageInspector.commands.editVisual'))

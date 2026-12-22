@@ -1691,6 +1691,7 @@ export type EditorToPreviewMessage =
       requestSeq: number;
       sampleTimeMs: number | null;
       textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay';
+      videoTargetNodePath?: string[];
     }
   | {
       version: 1;
@@ -3468,10 +3469,31 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
       );
     case 'set-focused-preview-sample-time':
       return (
+        Object.keys(value).every((key) =>
+          [
+            'version',
+            'type',
+            'requestId',
+            'generation',
+            'requestSeq',
+            'sampleTimeMs',
+            'textPlaybackAction',
+            'videoTargetNodePath',
+          ].includes(key),
+        ) &&
         (value.textPlaybackAction === undefined ||
           (value.sampleTimeMs !== null &&
+            value.videoTargetNodePath === undefined &&
             typeof value.textPlaybackAction === 'string' &&
             ['sample', 'advance', 'click', 'replay'].includes(value.textPlaybackAction))) &&
+        (value.videoTargetNodePath === undefined ||
+          (value.sampleTimeMs !== null &&
+            Array.isArray(value.videoTargetNodePath) &&
+            value.videoTargetNodePath.length >= 1 &&
+            value.videoTargetNodePath.length <= 128 &&
+            value.videoTargetNodePath.every(
+              (segment) => typeof segment === 'string' && entityIdPattern.test(segment),
+            ))) &&
         typeof value.generation === 'number' &&
         Number.isSafeInteger(value.generation) &&
         value.generation > 0 &&

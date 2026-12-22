@@ -22,6 +22,7 @@ import {
   CornerLeftUp,
   Eye,
   EyeOff,
+  Film,
   Focus,
   MousePointerClick,
   Pencil,
@@ -230,6 +231,7 @@ export function StageSceneTree({
   onFrameNode,
   canEditRegions,
   onEditRegions,
+  onCreateAnimationFromVideo,
   onError,
 }: {
   collection: 'stages' | 'compositions';
@@ -245,6 +247,7 @@ export function StageSceneTree({
   onFrameNode: () => void;
   canEditRegions?: (path: string[]) => boolean;
   onEditRegions?: (path: string[]) => void;
+  onCreateAnimationFromVideo?: (path: string[]) => void;
   onError: (message: string | null) => void;
 }) {
   const { t } = useTranslation('workspace');
@@ -1082,6 +1085,15 @@ export function StageSceneTree({
                   <ContextMenuItem onClick={() => onEditRegions(entry.path)}>
                     <Scan className="size-3.5" aria-hidden="true" />
                     <span>{t('hotspots.focus.editRegions')}</span>
+                  </ContextMenuItem>
+                ) : null}
+                {entry.node.visual?.kind === 'video' && onCreateAnimationFromVideo ? (
+                  <ContextMenuItem
+                    disabled={mutationsDisabled}
+                    onClick={() => onCreateAnimationFromVideo(entry.path)}
+                  >
+                    <Film className="size-3.5" aria-hidden="true" />
+                    <span>{t('stageInspector.visual.createAnimationFromVideo')}</span>
                   </ContextMenuItem>
                 ) : null}
                 <ContextMenuSeparator />

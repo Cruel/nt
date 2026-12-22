@@ -539,7 +539,7 @@ type NodePatchOp =
   | { op: 'replace'; path: string; value: JsonValue }
   | { op: 'remove'; path: string };
 
-function locateSpatialNodePointer(
+export function locateSpatialNodePointer(
   owner: NonNullable<ReturnType<typeof spatialEditOwner>>,
   nodePath: readonly string[],
 ): { node: StageNodeData; pathParts: string[] } {

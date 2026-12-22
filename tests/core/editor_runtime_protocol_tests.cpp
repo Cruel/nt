@@ -30,6 +30,23 @@ TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-pr
         decode_focused_preview_sample_time_request_text(noveltea::core::json_access::dump(request));
     REQUIRE(live);
     CHECK_FALSE(live.value().sample_time_ms);
+    CHECK_FALSE(live.value().video_target_node_path);
+
+    jsoncons::json targeted =
+        jsoncons::json::object({{"protocol", "noveltea.focused-preview-sample-time"},
+                                {"protocolVersion", 1},
+                                {"generation", 4},
+                                {"requestSeq", 3},
+                                {"sampleTimeMs", 1250},
+                                {"videoTargetNodePath", jsoncons::json::array({"group", "clip"})}});
+    const auto targeted_decoded = decode_focused_preview_sample_time_request_text(
+        noveltea::core::json_access::dump(targeted));
+    REQUIRE(targeted_decoded);
+    REQUIRE(targeted_decoded.value().video_target_node_path);
+    REQUIRE(targeted_decoded.value().video_target_node_path->size() == 2);
+    CHECK((*targeted_decoded.value().video_target_node_path)[0].text() == "group");
+    CHECK((*targeted_decoded.value().video_target_node_path)[1].text() == "clip");
+
     SECTION("Missing sample") { request.erase("sampleTimeMs"); }
     SECTION("Fractional time") { request["sampleTimeMs"] = 0.5; }
     SECTION("Negative time") { request["sampleTimeMs"] = -1; }
@@ -39,6 +56,27 @@ TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-pr
     SECTION("Unsafe sequence") { request["requestSeq"] = 9007199254740992ULL; }
     SECTION("Unknown field") { request["revision"] = "unexpected"; }
     SECTION("Wrong version") { request["protocolVersion"] = 2; }
+    SECTION("Targeted video with null sample")
+    {
+        request["sampleTimeMs"] = nullptr;
+        request["videoTargetNodePath"] = jsoncons::json::array({"clip"});
+    }
+    SECTION("Targeted video with empty path")
+    {
+        request["sampleTimeMs"] = 100;
+        request["videoTargetNodePath"] = jsoncons::json::array();
+    }
+    SECTION("Targeted video with textPlaybackAction")
+    {
+        request["sampleTimeMs"] = 100;
+        request["textPlaybackAction"] = "sample";
+        request["videoTargetNodePath"] = jsoncons::json::array({"clip"});
+    }
+    SECTION("Targeted video with invalid node id")
+    {
+        request["sampleTimeMs"] = 100;
+        request["videoTargetNodePath"] = jsoncons::json::array({"not valid!"});
+    }
     CHECK_FALSE(decode_focused_preview_sample_time_request_text(
         noveltea::core::json_access::dump(request)));
 }

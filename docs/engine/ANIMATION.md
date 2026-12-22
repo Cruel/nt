@@ -24,6 +24,17 @@ looping and 1× speed. Disabling autoplay holds the first selected picture. Disa
 the final selected picture after completion. Trimming or transforming a placement reuses the
 prepared media.
 
+In Stage editing mode, Stages containing videos open on a still frame (`sampleTimeMs: 0`). The
+Stage video transport bar provides selected-video Play/Pause, scrubbing, and frame stepping (via
+optional `videoTargetNodePath` on `noveltea.focused-preview-sample-time`, independent of authored
+`autoplay`, `speed`, and `loop`), plus **Play All** to preview the Stage in motion. Trim controls
+and the transport bar display both clip-relative time and original source timestamps without
+mutating authored runtime settings. **Create Animation from Video** is available on Video Assets
+(Project Explorer, Asset Library, and Asset Inspector) and on direct video Stage Nodes (Visual
+Inspector and Scene Tree). Promoting a Stage Node creates the reusable Animation and replaces only
+that node's visual in one undoable edit, preserving transforms, bounds, trims, playback settings,
+sibling placements, and prepared media reuse without re-encoding.
+
 ## Video Asset Playback Markers and Source Replacement
 
 Video Assets may declare named `videoMarkers` (`{ id, timeMs }`) on the source timeline and optional

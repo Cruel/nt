@@ -10,21 +10,31 @@ export function useFocusedPreviewSampleTime(
   generation: number | undefined,
   sampleTimeMs: number | null,
   onError: (message: string) => void,
+  videoTargetNodePath?: readonly string[] | null,
 ) {
+  const targetKey = videoTargetNodePath?.length ? JSON.stringify(videoTargetNodePath) : '';
   const latestSample = useRef(sampleTimeMs);
   latestSample.current = sampleTimeMs;
+  const latestTarget = useRef<string[] | undefined>(
+    videoTargetNodePath?.length ? [...videoTargetNodePath] : undefined,
+  );
+  latestTarget.current = videoTargetNodePath?.length ? [...videoTargetNodePath] : undefined;
+  const latestTargetKey = useRef(targetKey);
+  latestTargetKey.current = targetKey;
   const latestError = useRef(onError);
   latestError.current = onError;
   const scheduleSample = useRef<(() => void) | null>(null);
   // A pending document suspends sends. Only leaving this playhead releases its clock.
   const residentGeneration = useRef<number | undefined>(undefined);
   const previousSample = useRef<number | null | undefined>(undefined);
+  const previousTargetKey = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!lease) return;
     return () => {
       const previous = residentGeneration.current;
       residentGeneration.current = undefined;
       previousSample.current = undefined;
+      previousTargetKey.current = undefined;
       if (!previous) return;
       const sequence = ++nextSampleRequest;
       void lease
@@ -38,6 +48,7 @@ export function useFocusedPreviewSampleTime(
     let current = true;
     let frame: number | null = null;
     let lastSent: number | null | undefined;
+    let lastSentTargetKey: string | undefined;
     let lastSequence = 0;
     // A pending frame reads the latest sample, not a stale render closure.
     const schedule = () => {
@@ -45,16 +56,32 @@ export function useFocusedPreviewSampleTime(
       frame = requestAnimationFrame(() => {
         frame = null;
         const sample = latestSample.current;
-        if (sample === lastSent) return;
-        const replay = lastSent === undefined && sample === previousSample.current;
+        const target = latestTarget.current;
+        const currentTargetKey = latestTargetKey.current;
+        if (sample === lastSent && currentTargetKey === lastSentTargetKey) return;
+        const replay =
+          lastSent === undefined &&
+          sample === previousSample.current &&
+          currentTargetKey === previousTargetKey.current;
         previousSample.current = lastSent = sample;
+        previousTargetKey.current = lastSentTargetKey = currentTargetKey;
         const sequence = ++nextSampleRequest;
         lastSequence = sequence;
         void lease
           .send(async (controller) => {
             // Even a null sample exits Live and clears the model playback epochs.
             if (replay && controller.isFocusedControllerActive(generation)) return;
-            await controller.setFocusedPreviewSampleTime(generation, sequence, sample);
+            if (target) {
+              await controller.setFocusedPreviewSampleTime(
+                generation,
+                sequence,
+                sample,
+                undefined,
+                target,
+              );
+            } else {
+              await controller.setFocusedPreviewSampleTime(generation, sequence, sample);
+            }
           })
           .catch((error: unknown) => {
             if (current && sequence === lastSequence && sample === latestSample.current)
@@ -72,5 +99,5 @@ export function useFocusedPreviewSampleTime(
   }, [lease, generation]);
   useEffect(() => {
     scheduleSample.current?.();
-  }, [sampleTimeMs]);
+  }, [sampleTimeMs, targetKey]);
 }

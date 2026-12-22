@@ -1,4 +1,19 @@
 {
+  "stageVideoTransport": {
+    "label": "⟦Stage video transport⟧",
+    "playAll": "⟦Play All⟧",
+    "stopAll": "⟦Stop All⟧",
+    "play": "⟦Play⟧",
+    "pause": "⟦Pause⟧",
+    "stepBack": "⟦Step backward one frame⟧",
+    "stepForward": "⟦Step forward one frame⟧",
+    "scrub": "⟦Scrub selected video⟧",
+    "clipTimeLabel": "⟦Clip time⟧",
+    "clipTime": "⟦Clip {{current}} / {{duration}}⟧",
+    "sourceTimeLabel": "⟦Source timestamp⟧",
+    "sourceTime": "⟦Source {{current}} ({{start}}–{{end}})⟧",
+    "selectVideoHint": "⟦Select a video node to scrub or step frames⟧"
+  },
   "stageNodePicker": {
     "label": "⟦Node⟧",
     "select": "⟦Select Stage Node…⟧",
@@ -497,9 +512,11 @@
     "visual": {
       "videoStart": "⟦Start (ms)⟧",
       "videoEnd": "⟦End (ms)⟧",
+      "videoTrimSummary": "⟦Clip {{duration}} · Source {{start}}–{{end}}⟧",
       "videoSpeed": "⟦Speed⟧",
       "videoAutoplay": "⟦Autoplay⟧",
       "videoLoop": "⟦Loop⟧",
+      "createAnimationFromVideo": "⟦Create Animation from Video⟧",
       "sourceKind": "⟦Source⟧",
       "kindImage": "⟦Image⟧",
       "kindAnimation": "⟦Animation⟧",

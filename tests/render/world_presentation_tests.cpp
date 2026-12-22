@@ -329,6 +329,25 @@ public:
     {
         if (const auto* image = std::get_if<compiled::ImageVisual>(&visual))
             return resolve(image->image, material, context);
+        if (const auto* video = std::get_if<compiled::VideoVisual>(&visual)) {
+            auto prepared = resolve(std::nullopt, material, context);
+            if (!prepared)
+                return prepared;
+            auto result = std::move(*prepared.value_if());
+            const auto first = m_textures.find("rain-a");
+            const auto second = m_textures.find("rain-b");
+            if (first == m_textures.end() || second == m_textures.end())
+                return Result<WorldPreparedVisual, Diagnostics>::failure(
+                    {{.code = "test.video_missing", .message = "missing fake video textures"}});
+            result.logical_size = Size{100.0f, 100.0f};
+            result.animation_key = "video:" + video->video.text();
+            result.motion_policy = video->policy();
+            result.animation_frames = {{5000, first->second, std::nullopt},
+                                       {5000, second->second, std::nullopt},
+                                       {5000, first->second, std::nullopt}};
+            result.texture = first->second;
+            return Result<WorldPreparedVisual, Diagnostics>::success(std::move(result));
+        }
         const auto& animation = std::get<compiled::AnimationVisual>(visual);
         if (animation.animation.text() == "alpha-video") {
             auto prepared = resolve(std::nullopt, material, context);
@@ -6662,6 +6681,82 @@ TEST_CASE("prepared video motions decouple ranges, canvases, alpha, playheads, a
         REQUIRE(restored);
         CHECK(restored.value().time_ms == 5000);
     }
+}
+
+TEST_CASE("Focused Stage video transport scrubs selected node independently of authored settings",
+          "[stage-backend][video]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("rain-a", 101, 100, 100);
+    resources.add_texture("rain-b", 102, 100, 100);
+    const auto clip_id = id<AssetId>("clip");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode left{.id = id<StageNodeId>("left")};
+    left.attachments.emplace_back(
+        core::Visual{.source = compiled::VideoVisual{clip_id, 30000, 45000, false, 0.5, false},
+                     .bounds = {0, 0, 50, 50}});
+    StageNode right{.id = id<StageNodeId>("right")};
+    right.attachments.emplace_back(
+        core::Visual{.source = compiled::VideoVisual{clip_id, 0, 15000, true, 1.0, true},
+                     .bounds = {50, 0, 50, 50}});
+    SpatialDefinitions definitions;
+    const auto stage = id<StageId>("clips");
+    definitions.stages.emplace(stage, Stage{stage,
+                                            StageSpace::Canvas2D,
+                                            {camera, left, right},
+                                            {{{{}, {camera.id}}, ViewportOutput{}}}});
+    const StageMount mount{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    core::RuntimePresentationSnapshot focused_snapshot;
+    focused_snapshot.revision = PresentationSnapshotRevision::from_number(1);
+    focused_snapshot.stages = snapshot;
+
+    StagePresentationBackend backend(resources);
+    auto prepared =
+        backend.prepare_replacement(resources, focused_snapshot, {100, 100}, {}, std::uint64_t{0});
+    REQUIRE(prepared);
+    auto& focused = *prepared.value();
+    const auto& nodes = snapshot->stages.front().nodes;
+    StageTransitionBackend transitions(focused);
+
+    // Targeted scrub samples 'left' at 1x clip-relative 5000 ms despite autoplay=false & speed=0.5,
+    // while keeping sibling 'right' still at 0 ms.
+    REQUIRE(focused.set_focused_preview_sample_time(
+        std::uint64_t{5000}, std::vector<StageNodeId>{id<StageNodeId>("left")}));
+    CHECK_FALSE(focused.set_focused_preview_sample_time(
+        std::uint64_t{5000}, std::vector<StageNodeId>{id<StageNodeId>("missing")}));
+    REQUIRE(focused.fixed_clock() != nullptr);
+    auto left_scrubbed = transitions.stage_playback(nodes[1].key, nodes[1].occurrence, nullptr,
+                                                    nullptr, *focused.fixed_clock());
+    auto right_still = transitions.stage_playback(nodes[2].key, nodes[2].occurrence, nullptr,
+                                                  nullptr, *focused.fixed_clock());
+    REQUIRE(left_scrubbed);
+    REQUIRE(right_still);
+    CHECK(left_scrubbed.value().time_ms == 5000);
+    CHECK(left_scrubbed.value().frame_index == 1);
+    CHECK_FALSE(left_scrubbed.value().paused);
+    CHECK(right_still.value().time_ms == 0);
+    CHECK(right_still.value().frame_index == 0);
+    CHECK(right_still.value().paused);
+    CHECK(focused.frame()->sprites.at(StageSpriteKey{nodes[1].occurrence, 0}).motion_phase_ms ==
+          5000);
+    CHECK(focused.frame()->sprites.at(StageSpriteKey{nodes[2].occurrence, 0}).motion_phase_ms == 0);
+
+    // Play All (null sampleTimeMs) unpauses both placements for live playback.
+    REQUIRE(focused.set_focused_preview_sample_time(std::nullopt));
+    auto left_all =
+        transitions.stage_playback(nodes[1].key, nodes[1].occurrence, nullptr, nullptr, {});
+    auto right_all =
+        transitions.stage_playback(nodes[2].key, nodes[2].occurrence, nullptr, nullptr, {});
+    REQUIRE(left_all);
+    REQUIRE(right_all);
+    CHECK_FALSE(left_all.value().paused);
+    CHECK_FALSE(right_all.value().paused);
 }
 
 TEST_CASE("world hotspot capture revalidates release containment and presentation generation")
