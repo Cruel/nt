@@ -150,8 +150,9 @@ Phase 1 introduces `ViewportEditOverlay` for all new spatial/3D Stages while fre
     depth provenance, retained visible + occluded coverage, stacked World output order, and alpha
     cutouts in packaged Electron WebGL2 (`web-editor-preview`) before fixing the exact outline
     pass count (since standard runtime World depth attachments are write-only). Bound mask
-    resource usage against the 24-slot `RenderSurfacePool` with a deterministic fallback on pool
-    exhaustion. Pair outlines with 3D helper wireframes for non-renderables (`Camera` frusta, empty
+    resource usage against the shared [Render Surface pool](../rendering/OVERVIEW.md#spatial-presentation-foundation)
+    (24 slots when this decision was made) with a deterministic fallback on exhaustion.
+    Pair outlines with 3D helper wireframes for non-renderables (`Camera` frusta, empty
     groups, `Input Region` attachments), a toggleable depth-write-free `XZ` reference grid, and
     depth-cleared 3D indexed-mesh gizmos with constant apparent screen size, grazing-angle
     fade/disable, and depth-aligned handle hit resolution.

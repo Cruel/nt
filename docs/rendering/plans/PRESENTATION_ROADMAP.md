@@ -78,7 +78,7 @@ flowchart LR
 
 | Spec | Dependencies | Readiness | Core Focus |
 |---|---|---|---|
-| **1. Visual Compositing & Grid Deformation** | None | **Ready to grill now** | Per-drawable `BlendMode` (including translucent `Multiply` rules), explicit non-Model texture metadata, subtree clipping/masking/blur/proxy surfaces, subdivided 2D `Visual` & 3D `plane` grids + stateless vertex-deformation presets + displaced bounds/culling/normals, viewport mask/channel inspector. |
+| **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **[Spec #905 published](https://github.com/Cruel/nt/issues/905)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
 | **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | None *(can run after or alongside Spec 1)* | **Ready to grill now** | Opt-in `RGBA16F` `RenderHost` surfaces, deferred linear-HDR tone mapping & display encoding (decoupled from inline 3D fragment shaders), selective pre-tonemap bloom, HDR/SDR composition boundary (`3D World` + `2D Canvas` + RmlUi), per-Stage-Output postprocess chains, strict SDR project parity. |
 | **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | Grill once Specs 1 & 2 `RenderHost` contracts settle | **Wave 1:** Multi-substep ping-pong MRT float pool, data-output Material contract, occurrence-scoped `Simulation Surface`s, pointer-UV & spatial impulse queue, `ReactiveSpring` impulses. **Wave 2:** `particle-process` role, `Particle Emitter`, particle-compatible draw contract, standard configurable preset, inline 1D LUT curve/gradient Material params, stateful Material previewer. |
 | **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
@@ -88,39 +88,23 @@ flowchart LR
 
 ---
 
-## Pre-Grilling Frontiers
+## Design Handoffs and Pre-Grilling Frontiers
 
 ### 1. Visual Compositing & Grid Deformation
 
-**Primary Goals:**
-1. Deliver core 2D/2.5D/3D compositing primitives (blending, masking, clipping, color matrix, blur, live proxy surfaces) without forcing unnecessary offscreen passes on ordinary draws.
-2. Enable Live2D-style illustrated character rigs, cloth sway, and foliage deformation across both `2D Canvas` and `3D World` using subdivided grids and stateless vertex-shader Material presets with correct bounds and culling.
+[Parent specification #905](https://github.com/Cruel/nt/issues/905) owns delivery and acceptance. The [design handoff](COMPOSITING_AND_GRID_DEFORMATION.md) records the agreed behavior, budgets, state boundaries and acceptance witnesses. [ADR 0023](../../adr/0023-stage-node-compositing-and-grid-deformation.md) explains attachment ownership, destination-preserving Multiply and the shared sampler allocation. Implementation is pending.
 
-**Planned Scope:**
-- **Zero-Pass Drawable Compositing & Explicit Mask Metadata:**
-  - Per-drawable `BlendMode` (`Normal`, `Add`, `Multiply`, `Screen`) on `Visual`, `Mesh`, and future `Particle Emitter` paths, with explicit premultiplied-alpha math—including how `Multiply` behaves over translucent destinations/flattened groups (allowing a bounded intermediate pass where fixed-function blending is mathematically insufficient).
-  - Explicit per-slot color-space (`linear` vs. `srgb`), alpha handling, and sampler metadata where needed on non-Model Material textures, plus lightweight Material mask parameters (`channel`, `invert`, `threshold`, `feather`) so single-node masking needs zero extra render targets.
-- **Scoped Subtree Compositing & Live Proxy Surfaces:**
-  - Opt-in subtree `clip_children`, declarative `AlphaMask`, built-in `ColorMatrix` color grading, and `flatten` subtree `blur` (explicitly bounded so offscreen Render Surfaces are allocated only when authored).
-  - Live proxy/mirror projections sampling a `Stage Output` `Render Surface` onto another node's `Visual` or `Mesh` through `RenderHost`'s acyclic DAG.
-- **Subdivided Grid Geometry & Built-In Vertex Deformation (`2D Canvas` and `3D World`):**
-  - Expose `columns` × `rows` subdivision directly on `2D Canvas` `Visual`s (without requiring `flatten`) and `3D World` `plane` `Mesh`es.
-  - Built-in stateless vertex-deformation Material presets (`Sway`, `Bend`, `Wave`, `Expand`, `Weighted Transform`, `Displacement Map`, `Interactive Ripple`) reading packed RGBA linear weight maps via explicit-LOD vertex fetches (`texture2DLod(..., 0.0)`) for WebGL2/GLES 3.0 parity.
-  - Explicit deformation coordinate-space, conservative displaced bounds/culling/clipping, lit normal/tangent correction, and 3D shadow-casting rules so displaced curtains/hair do not pop out at viewport edges.
-  - Defer a visual modifier-stack attachment and in-viewport weight painting until real authoring workflows demand a dynamic shader combiner.
-- **Editor Viewport Diagnostics:**
-  - Add viewport mask/channel inspection toggles (solo R/G/B/A, overlay mask, show unclipped, bypass compositing, grid wireframe toggle) to the native Editor preview toolbar.
+- **Compositing** — one registered singleton on eligible Stage Nodes. Normal, Add, Multiply and Screen use fixed-function blending. Direct Visual Masks and Color Matrix require no extra target. Canvas subtree effects use explicit flattening, bounded Gaussian blur and child clipping. Image slots declare color and alpha interpretation separately from physical texture residency.
+- **Deformation** — one registered singleton independent of Material selection. A shared grid supports Canvas Visuals, flattened results and World plane Meshes. Seven stateless behaviors share weight sampling and displaced position evaluation across eligible passes. Preserve undeformed gameplay picking and conservative visual bounds.
+- **Live Stage Outputs** — display-only camera feeds and mask sources use scoped mount slots, exclusions, validated acyclic dependencies and explicit sizing. Account for producer views, scratch, leases and retained transitions together.
+- **Control and acceptance** — ship typed numeric attachment channels, Composition bindings, Scene/Lua/controller control, Inspector editing and native diagnostic overlays. Keep Feature Lab as the regression baseline. Place the three permanent witnesses in `tests/projects/compositing-deformation-reference/`. [Interactive viewport handles](https://github.com/Cruel/nt/issues/925) are an independent follow-up.
 
-**Existing Code Seams to Read Before Grilling:**
+**Delivery order.** [#910](https://github.com/Cruel/nt/issues/910) reserves both Canvas effect sampler slots before [#915](https://github.com/Cruel/nt/issues/915) enables deformation weights and establishes the shared typed parameter descriptors. Later behaviors register against that contract. [#920](https://github.com/Cruel/nt/issues/920) uses it for persistence and animation. The compositing and World shader checkpoints stay within [#911](https://github.com/Cruel/nt/issues/911) and [#916](https://github.com/Cruel/nt/issues/916). [#924](https://github.com/Cruel/nt/issues/924) owns integrated certification, including native inspection of the reference Project.
+
+**Implementation entry points:**
 - `engine/src/render/bgfx/bgfx_material_binder.cpp`, `engine/src/render/bgfx/bgfx_geometry_submission.cpp`, `engine/src/render/bgfx/bgfx_world_mesh.cpp`, `engine/src/render/bgfx/bgfx_typed_asset_loader.cpp`
 - `engine/src/render/bgfx/bgfx_stage_surface_executor.cpp`, `engine/src/render/bgfx/render_surface_pool.hpp`
 - `engine/include/noveltea/core/spatial_stage.hpp` (`CanvasGridMesh`, `flatten`, `StageOutput`), `engine/contracts/materials.json`, `engine/contracts/stage-node-attachments.json`
-
-**Pre-Grilling Decision Frontier:**
-1. **`BlendMode` ownership & translucent `Multiply`:** Does `BlendMode` live on the Stage Node drawable/compositing block, on Material/MaterialApplication, or both? Lock exact bgfx blend states for `Normal`/`Add`/`Screen` and define the exact premultiplied math (or bounded intermediate pass) for `Multiply` over translucent flattened groups and `3D World` transparent tiers.
-2. **Subtree `clip_children` / `AlphaMask` / `blur` budgets:** How does subtree masking interact with existing `2D Canvas` `flatten`, `RenderSurfacePool` capacity, and nested masked groups? Is subtree `flatten`/masking `2D Canvas`-only initially or also supported on `3D World`?
-3. **Deformation coordinate spaces, bounds, culling & 3D shading:** Lock local artwork UV vs. atlas UV, local-space vs. world-space displacement, `columns × rows` caps, conservative displaced bounds padding (preventing frustum/scissor culling pop-out), lit normal/tangent recomputation, whether deformed 3D planes cast matching shadows, and confirm `Input Region` / `visual-alpha` picking stays strictly pre-deformation (authoritative neutral pose) for Replay determinism.
-4. **Live proxy/mirror `Render Surface` contract:** Exact cycle prevention, resolution sizing policy (authored logical dimensions vs. viewport-relative), and input-routing policy (display-only vs. forwarded UV hits).
 
 ---
 
@@ -223,8 +207,8 @@ flowchart LR
 
 **Planned Scope:**
 - **Expanded `MotionTrack` & `Composition` Input Targets:**
-  - Allow `MotionTrack` channels (and Scene cues) to animate numeric `Composition` inputs directly, propagating through `CompositionBindings` into child Materials, deformation uniforms, `Particle Emitter` multipliers, and `Simulation Surface` parameters.
-  - Add `MotionProperty` targets introduced by Specs 1–3 and 5 (compositing opacity/mask feather, emitter rate/speed multiplier, simulation parameters, `AudioSource` gain/pitch).
+  - Allow `MotionTrack` channels (and Scene cues) to animate numeric `Composition` inputs directly, propagating through `CompositionBindings` into child Materials, Compositing and Deformation parameters, `Particle Emitter` multipliers, and `Simulation Surface` parameters.
+  - Reuse the typed Compositing and Deformation targets delivered by Spec 1. Add remaining `MotionProperty` targets for emitter rate/speed multiplier, simulation parameters and `AudioSource` gain/pitch.
 - **Unified Parameter Binding Control & Evaluation Precedence:**
   - Consistent per-parameter Inspector menu (`Set Value`, `Bind Composition Input`, `Bind Property`, `Add Motion Track`, `Add Reactive Driver`, `Reset Override`) showing only type- and domain-compatible sources.
   - Preserve ADR `0005`'s exact separation of saved bindings/desired values, finite operation terminal state, and `Disposable` elapsed phase across the full evaluation order:

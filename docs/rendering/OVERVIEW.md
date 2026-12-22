@@ -73,7 +73,11 @@ These are private implementation seams in `noveltea_engine`, not additional prod
 libraries or authoring/runtime contracts. The facade retains device lifecycle coordination,
 presentation metrics, scissor state and shader inputs shared with text. No module interprets
 Room or Scene semantics or owns a second publication authority.
-`RenderSurface` is a generation-checked lease, not a bgfx texture or framebuffer index.
+`RenderSurface` is a generation-checked lease. The [shared pool](../../engine/src/render/bgfx/render_surface_pool.hpp)
+holds 32 leases. The [Stage producer schedule](../../engine/src/render/bgfx/bgfx_renderer_internal.hpp)
+separately reserves 48 views for up to 24 geometry producers, with a scratch and a promotion
+view per producer. Promotion copies a complete result into the published target. Shadow and
+LayoutSurface views have separate reservations. Check both lease availability and view capacity.
 Persistent targets are reused at unchanged extents; release invalidates the lease and
 destroys its backing resources. Targets use RGBA8 with clamp sampling; Canvas surfaces
 are color-only, while World3D producers can explicitly request a color/depth surface with

@@ -293,6 +293,9 @@ Ordered finite or one-shot presentation or audio work with an explicit semantic 
 **Stage**:
 A spatially homogeneous presentation root owning one coordinate space (`2D Canvas` or `3D World`), a hierarchy of Stage Nodes, active camera-to-viewport outputs, presentation ownership, and a continuity policy (`room-local` reset by default, or `continuous` across Rooms that mount it). Stages may be authored inline inside a Room or as standalone reusable records, and multiple Stage outputs may compose together across coordinate spaces (such as a `3D World` Stage layered beneath a `2D Canvas` foreground Stage and Screen UI).
 
+**Stage Mount Slot**:
+A name within a presentation owner's scope for a placement of a Stage. Two slots can refer to the same Stage definition, and different Rooms can use different slot names for a shared continuous Stage.
+
 **Stage Node**:
 A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, models, text, cameras, lights, input regions, world-projected layouts, drop surfaces, or a Stage Controller.
 _Avoid_: VisualNode, TextNode
@@ -367,8 +370,20 @@ A non-seekable, disposable continuous presentation filter (such as pointer paral
 **Input Region**:
 A spatial hit-test and optional shader-highlight geometry attachment on a Stage Node—using 2D shapes or configurable masks (with hit tolerance), 3D primitive meshes, or 3D volumes—that resolves ray or 2D pointer intersections into a structured hit result (Stage Node, Input Region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
 
+**Stage Output**:
+A view of a Stage through one of its Cameras, directed to a viewport or a Render Surface. Several Stage Outputs can show the same Stage from different viewpoints.
+
 **Render Surface**:
 A pooled offscreen rendering target owned by the graphics host that may receive a Stage camera output, flattened Stage Node subtree, or world-projected Layout and be sampled as a Material texture input under validated acyclic producer-before-consumer scheduling.
+
+**Compositing**:
+An optional Stage Node attachment that controls how a drawable or flattened subtree combines with its backdrop. It can also limit the visible area of a node's children.
+
+**Visual Mask**:
+A field of coverage values that controls how much of a drawable or flattened subtree is visible. It is independent of the source picture's own transparency and the hit geometry of an Input Region.
+
+**Grid Deformation**:
+A visual change to the shape of subdivided artwork or a plane, controlled by a Stage Node's Deformation attachment. The underlying Input Region retains its undeformed shape.
 
 **Camera View**:
 The engine-owned framing and projection configuration (`Canvas2D`, `Orthographic3D`, or `Perspective3D`) of a `Camera` attachment whose spatial pose is derived solely from its owning Stage Node transform. It is normally static unless explicitly moved by a Presentation Operation or controller.
