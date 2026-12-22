@@ -1,6 +1,6 @@
 # Model Foundation research notes
 
-These notes inform the [3DA interview](SPATIAL_PRESENTATION_ROADMAP.md#spec-3da--model-foundation).
+These notes inform the [3DA interview](../../archive/plans/SPATIAL_PRESENTATION_ROADMAP.md#spec-3da--model-foundation).
 They record source review and isolated compilation checks. No dependency has been admitted or benchmarked.
 
 ## Open model sources

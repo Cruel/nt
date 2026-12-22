@@ -25,6 +25,7 @@ Use this entrypoint before changing bgfx renderer behavior, text shaping/layout/
   expose readiness, replay distance, reconstructible activity, retained metadata, and thumbnail state
   without permitting a safety override.
 - `docs/rendering/TEXT_IMPLEMENTATION.md` describes the current text pipeline, dependencies, atlas strategy, font styling, and deferred work.
+- `docs/rendering/plans/PRESENTATION_ROADMAP.md` tracks the active follow-on presentation, visual effects, stateful GPU simulation/particle, positional audio, and parameter coordination specs plus the unscheduled backlog.
 - `docs/rendering/plans/SHADER_MATERIAL_PLAN.md` describes shader/material schema, runtime architecture, editor/import compilation, package/export integration, and current implementation status.
 - `docs/rendering/plans/ACTIVE_TEXT_FONT_RESOLVER_IMPLEMENTATION_PLAN.md` describes font-family resolution and styled-span shaping work.
 - `docs/rendering/plans/TEXT_FONT_STYLE_PLAN.md` describes text font style and synthetic styling direction.
