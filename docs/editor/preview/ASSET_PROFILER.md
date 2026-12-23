@@ -3,7 +3,8 @@
 The profiler records how the running game loads assets, how much memory they use and how well prefetch
 predicted them. The **Asset Performance** panel in Play shows the result.
 
-It only observes. Nothing in it may change scheduling, prefetch, eviction, loading gates or correctness.
+It only observes. Nothing in it may change scheduling, prefetch, eviction, loading gates or correctness, or
+load assets by itself.
 How loading and memory work is in [Loading and residency](../../assets/LOADING_AND_RESIDENCY.md).
 
 ## Where it is

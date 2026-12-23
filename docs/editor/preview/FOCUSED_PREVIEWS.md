@@ -53,6 +53,8 @@ The coordinator alone decides whether a result is still wanted.
 - Success also removes any standalone document in the same iframe, or it would cover the new picture.
 - The previous Layout's RmlUi document may be destroyed after the new Lua environment is active. A patch in
   `cmake/patches/` makes its listeners keep their own Lua state. Losing it crashes every preview in the renderer.
+- RmlUi needs `scheme://path` for documents held in memory. Convert only when calling RmlUi. Asset IDs and
+  manifests keep `scheme:/path`.
 
 ### Files in the manifest
 
@@ -69,13 +71,13 @@ Change both together.
 
 A Layout preview carries its display settings with it: resolution, scale policy, bar color and accessibility
 limits. They are applied together or not at all. Changing the display profile in the editor sends the Layout
-again; there is no separate command. The standalone route follows the same rule and restores the previous
+again; there is no separate command. No other kind of record carries this. The standalone route follows the same rule and restores the previous
 settings before showing another kind of record.
 
 Buttons in a focused Layout run in its own Lua environment with the `GameplayLayoutEvent` permissions. Layout
 State works. Other game changes and shell commands are blocked.
 
-## Rooms
+## Rooms and Hotspots
 
 - The document always contains the Room's complete stack of Stages, even if it is empty. Slots may repeat a
   Stage.
@@ -86,6 +88,8 @@ State works. Other game changes and shell commands are blocked.
   it saves with the Room.
 - Hotspots change the pointer but do nothing when pressed. A Hotspot with no target yet can be selected in the
   editor but not hit in the preview.
+- The Hotspot editor (`HotspotFocusWorkspace.tsx`) previews one region of a Stage through `hotspotFocus`. That
+  shows a region with no action yet, without saving the Stage or creating a target.
 - Conditions that depend on a running game fail with `runtime_condition_requires_full_preview`. Use Play for
   those. Lua conditions do run here, with read-only access.
 
@@ -100,6 +104,7 @@ belong to the Stage that mounts it.
 - `sampleTimeMs` fixes the preview at one moment; without it the preview runs live.
 - `set-focused-preview-sample-time` moves the playhead of a document that is already shown. It does not reload
   anything or enter Undo. It is ignored if the document was replaced or a newer request arrived.
+- Text Style previews add `textPlaybackAction` to the same command to sample, advance, click or replay text.
 - Fixed samples must give the same picture whatever was shown before. So they ignore transition history, spring
   bones, automatic speech and blinking.
 - Editing something else must not restart a running animation. Replacing its model or changing mode does.

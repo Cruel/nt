@@ -172,6 +172,8 @@ Give each command its own type. Never add a general JSON command or an eval.
   renderer. See [IPC trust boundary](../IPC_TRUST_BOUNDARY.md).
 - The server listens on `127.0.0.1` only. Assets are reached through handles that end with the lease or Project
   session, never through paths.
+- All previews of a Project share one server session. Reloading one iframe must not change its token, or the
+  others stop working.
 - Do not replace the iframe with `webview`, `BrowserView`, a native child window or a WebSocket service.
 
 ## Building it

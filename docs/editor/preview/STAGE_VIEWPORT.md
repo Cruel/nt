@@ -100,6 +100,7 @@ document.
 
 `set-stage-viewport-style` changes sizes, colors and opacity. Canvas and World have separate profiles, saved in
 the user's settings by `editor/src/shared/user-config.ts`. A change waits until the current gesture ends.
+Showing the hit regions is only for the Settings demo and is never saved.
 
 ## Camera
 
