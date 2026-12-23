@@ -15,8 +15,8 @@ inherited master narrative CLI changes. #663 is closed. The branch must not
 be merged into master as part of this certification.
 
 The original #662 results remain historical evidence, as documented in
-[reference fixtures](spatial-reference-fixtures.md) and the
-[pinned 2D baseline](spatial-2d-baseline.md). The #663 closure reports 304
+[reference fixtures](../../build/SPATIAL_QUALIFICATION.md#reference-fixtures) and the
+[pinned 2D baseline](../../build/SPATIAL_QUALIFICATION.md). The #663 closure reports 304
 committed-image regression assertions, 108 renderer cases / 2,360 assertions,
 video replay checks and policy/formatting passes at its integration revision.
 These are not a fresh full #664 run. The #662 authoring partition ultimately

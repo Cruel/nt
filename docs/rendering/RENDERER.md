@@ -161,4 +161,4 @@ Run `noveltea_render_backend_tests` first. For pixels, run the matching CTest:
 Each one checks an image made by the test of the same name ending in `_capture`, so select both. To look at a change, use
 `noveltea render stage <id> --output stage.png` ([CLI](../editor/CLI.md)) or the sandbox with
 `--demo all`. For performance, see the
-[2D baseline](../architecture/certifications/spatial-2d-baseline.md).
+[2D performance gate](../build/SPATIAL_QUALIFICATION.md).

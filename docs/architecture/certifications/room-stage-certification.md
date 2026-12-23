@@ -374,6 +374,6 @@ The disposable Feature Lab cutover witness can be repeated with
 It requires the unmodified and restored project to validate and both
 legacy-only and mixed-shape mutations to emit `room.retired_spatial_field`.
 
-See [2D baseline](spatial-2d-baseline.md) for the pinned workload conversion
+See [2D baseline](../../build/SPATIAL_QUALIFICATION.md) for the pinned workload conversion
 and baseline reproduction requirements. Historical measurements are not a
 replacement for the required matched-host run.

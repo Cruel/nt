@@ -326,9 +326,8 @@
         "docs/build/DEVELOPMENT_EXAMPLES.md",
         "docs/build/GRAPHICS_BENCHMARK.md",
         "docs/build/NATIVE_TEST_CONSOLIDATION.md",
-        "docs/architecture/certifications/cli-focused-rendering.md",
-        "docs/architecture/certifications/spatial-2d-baseline.md",
-        "docs/architecture/certifications/spatial-reference-fixtures.md"
+        "docs/build/SPATIAL_QUALIFICATION.md",
+        "docs/architecture/certifications/cli-focused-rendering.md"
       ]
     }
   ]

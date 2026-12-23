@@ -107,7 +107,7 @@ Keep [Feature Lab](../../../tests/projects/feature-lab/) as the regression basel
 
 V1 covers focused contract, math, lifecycle and failure invariants per slice. The final V2 owner certifies the three witnesses, native and WebGL2/WASM readbacks, six-axis live behavior, sampler and surface budgets, direct 2D parity, Feature Lab regression, public contract parity and Agent Kit drift. Exercise maximum-grid corner coverage and limit rejection, stable group UVs during camera motion, inverted offset masks, premultiplied live mask channels, shared pointer deformation across cameras, custom-shaded children, missing mounts, indirect cycles, admission exhaustion and exact unchanged Save Contract goldens. Spec 4 retains the separate integrated diorama.
 
-Use #911 and #916 for focused compositing and shader checkpoints. #923 supplies content independently of #922. #924 owns their joint inspection checks and compares the [matched-host 2D baseline](../../architecture/certifications/spatial-2d-baseline.md) and [Lighting Reference](../../../tests/projects/lighting-reference/README.md) parity criteria.
+Use #911 and #916 for focused compositing and shader checkpoints. #923 supplies content independently of #922. #924 owns their joint inspection checks and compares the [matched-host 2D baseline](../../build/SPATIAL_QUALIFICATION.md) and [Lighting Reference](../../../tests/projects/lighting-reference/README.md) parity criteria.
 
 Use ≥99.5% matching pixels per fixed region within 3/255 per channel alongside independent semantic checks. Retain provisional median trial p50 and p95 regression limits of 5% and 10% on matched hosts. Keep software and hardware evidence separate. Publish the V2 ledger at `docs/architecture/certifications/compositing-deformation.md`.
 
