@@ -10,7 +10,7 @@ JSON DOM; this also leaves those artifact interfaces free to gain non-JSON wire-
 
 `cmake/CheckJsonBoundaryPolicy.cmake` holds the exact list of files that may name jsoncons. This section says
 what may be on it. A library that already links jsoncons gives a new file no right to use it: add the file to the
-list, or it fails the check.
+list, or it fails the check. A new codec needs an entry for its header and one for its `.cpp`.
 
 ### Shipped code
 

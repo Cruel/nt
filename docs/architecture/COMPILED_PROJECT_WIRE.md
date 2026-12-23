@@ -137,8 +137,11 @@ compiled intent consumed by the live typed operation path; they never become bac
 
 1. The decoders check the schema, version and every field, and fill the plain structs in
    `engine/src/core/compiled_project_wire.hpp`. Unknown fields are refused.
-2. `linker.cpp` resolves references and checks owners, Traits, graphs and Map topology.
-3. `CompiledProject::create()` checks the finished model and builds its indexes.
+2. `linker.cpp` turns them into definitions. It attaches Properties and Traits and reports missing ones.
+3. `CompiledProject::create()` checks the finished model and builds its indexes. References between records,
+   Scene programs and Map topology are checked in `engine/src/core/compiled_project_validation.cpp`.
+
+`tests/core/compiled_project_wire_tests.cpp` covers all three steps, including missing references.
 
 The result is one complete `CompiledProject` or `core::Diagnostics`, never part of a model. No JSON is kept.
 Material references stay typed IDs until the package's Shader and Material metadata is checked.

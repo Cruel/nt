@@ -32,8 +32,9 @@ The same content exists in four forms:
 | `SessionState` | Progress of one playthrough | by the runtime |
 
 1. The compiler writes the compiled game. The engine never reads authored records.
-2. The compiled-project codec decodes it into plain structs, and the linker resolves every reference.
-   `CompiledProject::create()` checks the result and builds an index for each ID type.
+2. The compiled-project codec decodes it into plain structs, and the linker attaches Properties and Traits.
+   `CompiledProject::create()` checks the result, including references between records, and builds an index for each
+   ID type.
 3. The package codec reads the manifest and Shader and Material metadata. `LoadedCompiledPackage` combines them after
    checking files, sizes, checksums and Materials.
 4. `load_running_game()` turns the package into a `RunningGame`. JSON has ended by then.
@@ -64,7 +65,8 @@ Data:
 Reading and writing:
 
 - `compiled_project_codec/`: decoders by area, and `linker.cpp`
-- `compiled_project_validation.cpp`, `compiled_project.cpp`: checks across the whole game
+- `compiled_project_validation.cpp`: checks across the whole game, such as a reference to a missing Room
+- `compiled_project.cpp`: `create()`, structure checks and indexes
 - `compiled_package_codec.cpp`, `compiled_package.cpp`: manifest and package assembly
 - `save_state_codec/`: save files
 - `json_decoder.hpp`, `json_access.hpp`: shared JSON reading
@@ -76,8 +78,9 @@ Reading and writing:
 
 ### Add or change a field, Gameplay Command or record type
 
-Follow [record change routes](../engine/RECORD_CHANGE_ROUTE.md). In this area: the struct, its decoder, its checks,
-and `linker.cpp` if it refers to something.
+Follow [record change routes](../engine/RECORD_CHANGE_ROUTE.md). In this area: the struct, its decoder, `linker.cpp`,
+and its checks in `compiled_project_validation.cpp`, including any reference to another record. Test good and bad input
+in `tests/core/compiled_project_wire_tests.cpp`.
 
 ### Add state that a playthrough remembers
 

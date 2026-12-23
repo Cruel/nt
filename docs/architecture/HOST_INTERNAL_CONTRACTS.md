@@ -55,7 +55,9 @@ modal Stage Activity, VN or Exploration.
 - The first RmlUi hit decides who owns scrolling.
 - ActiveText owns a tap but gives up a swipe. Moving past the tap radius cancels the RmlUi press without a
   click. Other UI controls keep the tap.
-- A multi-touch devtools gesture cancels the pending one.
+- `route_action_touch()` recognizes only single-finger taps and swipes. A second finger cancels the pending one.
+- Multi-touch gestures exist only for devtools, in `route_devtools_touch()`, which runs first and cancels the
+  pending one.
 - Mouse events generated from touch must not cause a second action.
 - Distances are logical host pixels: 12 for a tap, at least 48 for a swipe, and the main axis at least 1.25
   times the other.
@@ -102,6 +104,12 @@ generation.
   game runs.
 - Stopping clears queued host inputs and cancels transient runtime work.
 - Only minimizing or going to the background suspends the host. Losing focus does not.
+- `HostInputRouter::route()` turns those events into `SuspendHostAction` or `ResumeHostAction`.
+  `Engine::Impl::handle_events()` applies them through `GameHost::suspend_host()` and `resume_host()`, and
+  pauses or resumes audio.
+- On Android, `Engine::Impl::tick()` also suspends when the drawing surface is not ready. `suspend_host()`
+  returns true only for the first of the two, so a one-time reaction must cover both callers. There is no hook
+  for the player program.
 - Repeated suspend or resume notifications do nothing. The first frame after a resume adds no time.
 
 ### Backend reset

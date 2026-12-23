@@ -91,8 +91,8 @@ Elsewhere:
 
 ### Add a source file
 
-1. Choose the lowest library that can own it, and add it to
-   `cmake/NovelTeaModuleFileClassification.cmake`. Configuration fails for an unlisted file.
+1. In `cmake/NovelTeaModuleFileClassification.cmake`, add it to the lowest library that can own it. CMake
+   builds from that list and fails for an unlisted file.
 2. Build `module-boundary-policy`. If an include is refused, move the code or add an interface. Do not add an
    exception.
 
@@ -136,7 +136,7 @@ Read [Internal host contracts](HOST_INTERNAL_CONTRACTS.md) first. The order matt
 - Results from an old session or backend generation are dropped.
 - `Engine` puts frames together. Do not give it gameplay, Flow or save rules.
 - Focus loss does not pause the game. Only minimizing or going to the background does.
-- Never block the browser's thread, including during shutdown.
+- Never block the browser thread, even during shutdown.
 
 ## Testing
 
@@ -144,7 +144,7 @@ Read [Internal host contracts](HOST_INTERNAL_CONTRACTS.md) first. The order matt
 - `noveltea_asset_tests` (`tests/jobs/`, `tests/surface_tests.cpp`): jobs and surfaces
 - `noveltea_sdl_cursor_smoke_tests`: cursors
 - `cxx-policy`: libraries, public headers, compiler rules
-- Changes to the frame, input or drawing: the sandbox captures in [Build and Verify](../build/BUILD_AND_VERIFY.md),
+- Frame, input or drawing changes: the sandbox captures in [Build and Verify](../build/BUILD_AND_VERIFY.md),
   and a Web build
 
 ## Read more
