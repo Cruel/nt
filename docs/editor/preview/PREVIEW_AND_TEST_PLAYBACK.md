@@ -1,268 +1,108 @@
-# Preview and Test Playback
+# Play and Test Playback
 
-## Shared Compiled Artifact
+Play runs the whole game inside the editor. Tests run authored steps without a person. Both use the compiled
+Project that an exported game uses, and the same `runtime::RuntimeSession`. Neither may build its own version
+of the runtime Project.
 
-Full-game Play and authored Test playback consume the retained native working-generation
-compiler and immutable runtime artifacts. Runtime package export uses the same canonical
-compiled Project format. Neither Play nor Tests reconstruct a second runtime-project shape
-in Electron. The published gameplay bytes use canonical `noveltea.compiled.project` Format V1
-plus deterministic diagnostics.
+What a Test contains is in [Test](../../engine/TEST.md). The messages between editor and engine are in
+[Engine preview communication](ENGINE_PREVIEW_COMMUNICATION.md).
 
-The standalone native C++ CLI persists canonical saved runtime/test preparation under
-`.noveltea/cache/runtime/`. Each disposable Project-local generation contains the canonical prepared
-runtime artifact plus a lowered authored-test catalog. Runtime freshness and Test-catalog freshness
-are independent: runtime freshness uses exact relevant Project Workspace files, declared Asset source
-paths, conservative NovelTea-source discovery, and exact file modification-time-plus-size metadata,
-while Test freshness uses the canonical `records/tests/` source revisions. Shared filesystem trust,
-containment, deterministic discovery, and metadata capture live in the Project source-inventory
-boundary; cache consumers supply only their authoritative paths and discovery scopes. A Test-only edit therefore
-republishes the catalog while carrying forward the still-fresh runtime artifact bytes; a
-runtime-affecting change causes normal runtime preparation and regenerates the catalog against the
-new Project state. General persistent incremental runtime compilation remains deferred: only the
-Test-catalog/runtime-artifact split is independently refreshable in this cache version.
+## Starting Play
 
-The editor instead admits the current native working revision and exact source proofs through
-the persistent working-validation worker. Saved and dirty Tests use the same path. A Test-only
-edit refreshes the retained native Test catalog independently of compatible gameplay and physical
-runtime artifacts. Dirty text and shader inputs are pinned in a private immutable resource tree,
-never published over the saved canonical generation. Readiness admits that tree without running
-the Test. Run Test and Run Suite dispatch within the native worker to the existing semantic runner
-or private engine UI worker; Electron receives results and diagnostics, not the compiled Project,
-prepared resource inventory or lowered catalog. Test leases are released before publication,
-and stale or cancelled generations cannot publish their results.
+1. The Play tab (`FullGamePreviewEditor.tsx`) saves pending source edits into the native session, then calls
+   `nativeProjectPrepareRuntime()` for the current working revision.
+2. The native worker compiles that revision, including unsaved edits, and leases an immutable result.
+3. `EnginePreviewServer` (`editor/src/main/engine-preview-server.ts`) publishes the lease under a handle. The
+   renderer and the iframe never see file paths or the compiled Project.
+4. `runtime-load-compiled-project` sends the handle. `web/widget.html` fetches the manifest and files from
+   `__runtime-prepared/`, checks each size and SHA-256, and installs them only when all are correct.
+5. `PreviewHost` loads them through `GameHost`, as a player does, and creates one `runtime::RunningGame`.
 
-The catalog is the native-facing Test boundary. Every authored Test ID is emitted deterministically as
-either `runnable`, with its runner kind and already-lowered `noveltea.editor.playback` specification,
-or `blocked`, with deterministic readiness diagnostics. Cached consumers never need authored Test
-schema/Zod parsing. A blocked Test does not invalidate the runtime artifact or prevent cache
-publication, but explicitly running that Test returns its readiness diagnostics without invoking the
-native runner. A malformed cache generation or failed publication remains disposable and falls back
-to ordinary preparation. The standalone native C++ CLI probes this cache contract for
-the test command family. Authored single/suite execution requires a
-proven runtime-artifact hit plus a proven lowered-catalog hit, while stdin `run-spec`/`run-ui-spec`
-require only the runtime artifact and therefore remain static/native when authored Test sources alone
-are stale. A runtime miss, stale/unusable generation, or conservative Project-root uncertainty uses
-native source validation and the normal preparation/publication path instead. Cached
-prepared-artifact diagnostics and shader/material metadata are carried through the static path so a
-cache hit preserves the same public warnings and UI runtime inputs as canonical fallback execution.
-Bare CLI `test run` and the editor's `Run All` action both consume
-the native lowered catalog through the same suite runner. That operation executes
-runnable Tests sequentially in deterministic Test-ID order, continues after independent failures,
-keeps complete playback reports for executed entries, and returns aggregate
-`passed`/`failed`/`blocked`/`error` statuses with blocked readiness diagnostics.
+A newer edit never replaces the bytes behind an existing handle, and a load in progress keeps its lease. Once
+installed, the iframe owns its copy. If preparation or loading fails, Play shows the error in the tab, with a
+retry, and records a Preview Diagnostic.
 
-Only diagnostics classified for the `runtime-package` boundary block Play or `.ntpkg`. Platform-only
-application identity, locale, signing, and deployment diagnostics remain visible at their owning
-boundary without suppressing the playable artifact. Compiler or native Lua-certification errors
-that prevent a playable artifact still block load and remain actionable editor diagnostics.
-The permanent classification inventory is
-`docs/editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md`.
+Play and packaging never change the Project. Compiled shaders go into the prepared copy, not into Shader
+records.
 
-Blank authored project names and versions remain invalid authoring/platform values. Runtime
-generation substitutes `[Unnamed Project]` and `0.0.0` only in the detached compiled artifact and
-package metadata; it never writes those fallbacks into authoring content or recovery state.
+## Stale sessions
 
-## Preview Runtime
+Play remembers the fingerprint of the source it loaded. When the Project changes, the running game continues
+and the tab says it is out of date.
 
-The dedicated Play preview owns its engine iframe for the open-tab lifetime. A
-`runtime-load-compiled-project` transport message carries an opaque native artifact capability.
-The widget stages the canonical compiled bytes and referenced resources from that capability,
-then invokes the narrow preview C ABI. `PreviewHost` uses the same `GameHost` load
-path as packaged playback;
-`runtime::RunningGame::create` receives only the validated typed package and constructs one
-`runtime::RuntimeSession`.
+- **Restart with latest project** loads the new version. It is unavailable while the Project cannot compile.
+- **Reload** is disabled while the session is stale, because it would bring back the old version.
+- **Reset** is disabled when the current Project has blockers.
+- Only `runtime-package` diagnostics block Play. Platform problems such as signing do not. The full list is
+  in the [diagnostic matrix](../project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md).
 
-The persistent native working-validation worker owns immutable runtime artifact
-leases, including acknowledged dirty records, text and shader sources. Electron main
-registers a lease with the loopback `EnginePreviewServer`; neither the renderer nor
-the iframe receives host filenames or a compiled Project object. The widget fetches
-the manifest and resources via `__runtime-prepared/<handle>/<index>` with the
-active Project capability. It checks each destination, byte count and SHA-256
-digest, stages the bytes privately and installs them only after all fetches verify.
-Gameplay, shader metadata, notice indexes, localization catalogs and prepared-media
-manifests use the same delivery path. A subsequent load removes obsolete files
-from the previous runtime generation. Independent preview leases remain available
-until release or Project rotation; neither eviction of an unleased generation
-nor a newer edit substitutes bytes for an older lease.
-An in-flight widget load holds a separate reference until its response settles;
-retiring a preparation after an edit cannot revoke that transfer. After
-installation, the iframe owns its verified bytes even if its worker exits.
+## Inspector, Console and diagnostics
 
-The transport message name is an external protocol operation, not a schema name. Its `project`
-payload must be `noveltea.compiled.project` format version 1.
+- The inspector shows the current state from debug snapshots and sends typed commands.
+- Player Input lists only targets that are present and usable now, as an Interaction subject or a Room Exit.
+  Do not list authored Hotspots there; a Hotspot is not a command target.
+- **Console** shows what the engine reports: debug events, accepted and rejected changes, fast-forward results
+  and runtime errors. Do not add transport traffic, frame rates or a history kept by the renderer.
+- **Preview Diagnostics** stay after Play closes, and are cleared when the Project closes or changes. A
+  preview request that was replaced must not report its failure. A success clears earlier errors for its own
+  target only.
 
-Live commands lower to stable typed inputs for start/stop/reset/time, continue, dialogue choice,
-navigation, semantic subject selection, interaction invocation, declared variable changes, inventory
-location changes, room teleport, fast-forward, recorder controls, and debug snapshot requests.
-Interaction subjects include Characters, exact live Interactable Instances, and owner-qualified
-Features. Hotspot identity is not a runtime command surface. Gameplay publication carries exact Room
-and live Interactable entries; any editor grouping is derived and non-authoritative.
+## Preview Locale
 
-Play keeps current-state debugger controls in its right-side tooling inspector. Runtime activity and
-preview diagnostics are workbench bottom-panel concerns instead of a duplicate "Events & diagnostics"
-inspector section. `Console` is intentionally semantic: it records explicit runtime debug events,
-fast-forward outcomes, and runtime failures from the engine-owned structured Console stream. Accepted
-and rejected debugger mutations are published there once at the engine boundary, including rejection
-reason and variable old/new values when available; renderer-local mutation history is not authoritative.
-Continuous debug snapshots, FPS/profiler telemetry, command acknowledgements, pointer/focus traffic,
-and other preview-protocol plumbing remain hidden.
-Runtime debug snapshots continue to drive the inspector's current-state views, and diagnostics carried
-by those snapshots are projected into `Preview Diagnostics`, which may remain available after Play
-closes while retained diagnostics exist. Project close/successful switch clears Preview Diagnostics
-so retained errors cannot be misattributed to the next Project. A focused-preview request that was
-superseded before its asynchronous build failed must not report that failure; successful applied or
-unchanged focused previews clear earlier manager-side errors for their target without clearing
-unrelated targets or transport failures. Context-menu Copy/Explain/Fix uses the shared diagnostic
-surface and existing Project-authenticated agent launcher, not a preview-only process runner.
+The Localization editor picks one Preview Locale, stored in local editor state. Focused previews and Play both
+use it, and it may be any declared locale, supported or not. It never changes the Project's source or default
+locale, and exports ignore it.
 
-The Play tab waits for the admitted native Project working revision before preparing its
-runtime. If admission remains unavailable, runtime preparation fails, or the native
-widget rejects the compiled Project, Play shows an actionable inline error and records
-a Preview Diagnostic instead of leaving the canvas blank. The error offers Retry Play
-preparation and clears when the runtime loads or publishes a valid debug snapshot. A
-missing runtime-debug snapshot does not paint a fatal error inside the WebGL widget;
-the parent Play editor reports the failure and blocks interaction-driven debug reads
-until the runtime Project is loaded.
+**Pseudo-localized** marks and lengthens the source text to reveal untranslatable text and tight layouts.
+Placeholders, selectors, cues and markup are kept. It is generated for the preview and never stored
+(`editor/src/shared/pseudo-localization.ts`).
 
-The interactive Player Input panel does not enumerate authored Hotspot definitions. Runtime debug
-snapshots publish semantic clickable targets that are currently presented and eligible: either an
-Interaction subject plus label or a Room Exit plus label. A pointer Hotspot and a non-pointer control
-therefore converge on the same subject/navigation input. Hidden, disabled, absent, condition-false,
-and otherwise ineligible geometry does not produce enabled preview controls.
+## Play settings
 
-Focused Room preview uses the current `noveltea.room-preview` document and remains passive for
-activation. The native dependency graph can report an incomplete owner when a Room has a temporarily
-invalid field. Read-only focused previews may still use the current native graph when all incomplete
-owners are attributable to individual records, provided none lies inside that preview's dependency
-closure. An invalid Room therefore cannot remove unrelated Rooms' images or focused previews;
-previews depending on an invalid Room/Asset remain blocked. Unattributed source, localization, or
-Project-wide graph uncertainty still blocks preview. Rename/delete/repair and other mutating graph
-operations continue to require complete native evidence; preview eligibility never admits mutation.
-Its projected snapshot includes eligible Room and Interactable Hotspot geometry so mouse
-hover can exercise the same Project/Hotspot cursor arbitration as runtime, but focused preview does not
-route presses or releases into semantic Hotspot activation. Play preview uses the normal runtime
-projection and full world controller in the same preview executable.
+These affect only the Play tab:
 
-Localization owns one editor-local **Preview Locale** selection under local editor state. Focused
-previews and Play resolve against that selection instead of mutating the Project Source or Default
-locale. Any declared locale, including work-in-progress/non-Supported locales, may be selected for
-preview; Play enables that locale only in its detached compilation input so the tracked Project locale
-policy remains unchanged. Full-game Play treats those detached inputs as explicit build-context
-variants: the Project Default uses the persistent canonical runtime/test generation, real preview
-locales use persistent `preview-locale:<locale>` variants, and the virtual QA locale uses a distinct
-persistent pseudo-preview context. Preview-only generations share the disposable runtime-cache
-namespace but are indexed separately from the canonical `current` pointer. Their persistent LRU is
-capped at four active variants and the standalone native CLI probe accepts only `canonical-runtime`,
-so a preview artifact can never masquerade as the canonical test/runtime artifact. A virtual
-**Pseudo-localized** QA choice is generated from the current Message
-source/structure: visible text is marked and expanded while placeholders, selector structure, semantic
-Dialogue Cue identities, and RML/rich-text markup remain intact. Play materializes the virtual target
-only in its detached compilation input, and focused previews derive the corresponding presentation
-directly; no pseudo locale, translations, inheritance, or support policy are persisted to Project
-localization storage or emitted by ordinary package/export preparation. Removing a selected real locale
-falls back to the Project Default. Preview Locale itself is not part of runtime package/export
-preparation. Focused Room/Layout/Shader preview builders keep their existing specialized preparation
-and freshness paths; they do not consult this full-runtime persistent/variant cache.
+- **Memory target and policy** apply an asset memory limit to the running engine through
+  `set-engine-settings`, normally without a restart. The renderer turns a named policy into byte limits before
+  sending it. Focused previews ignore it. See
+  [memory profiles](../../assets/ASSET_MEMORY_PROFILES.md).
+- **Video quality** uses the editor's quick video conversion or the one an export would use.
+- **Pending videos** either wait until they are converted or show a placeholder.
 
-Finite presentation in Play preview uses the same `PresentationCoordinator` and typed renderer
-backend as packaged playback. Runtime load/reset/project replacement terminates in-flight
-background, actor, Layout, and world-composition realization, then reconciles the newly published
-target snapshot; transition progress and callback state are never part of the preview protocol or a
-save record.
+## Running Tests
 
-Play and authoring previews both fill their current host rectangle and report host-logical and
-host-framebuffer dimensions separately. Electron's current device-pixel ratio determines the
-backing-buffer size. A DPR-only change at unchanged CSS dimensions is therefore a resize transaction,
-not a reload: the engine preserves document identity and runtime state while RmlUi and ActiveText
-rerasterize against the new committed context metrics.
+Preparation turns every Test into a catalog entry that is either `runnable`, with a ready playback
+specification, or `blocked`, with reasons. A blocked Test does not stop the others, or Play. Nothing after
+this point reads authored Test records.
 
-## Authored Layout Preview Environment
+- **Editor:** Run Test and Run Suite run inside the native worker, through `nativeProjectRunTest()`, against
+  the current working revision. Electron receives only results. A cancelled or outdated run reports nothing.
+- **CLI:** `noveltea test` uses the saved Project and the cache in `.noveltea/cache/runtime/`. Runtime and Test
+  catalog are checked separately, so editing a Test does not recompile the game. A missing, stale or damaged
+  entry is prepared again. Unsaved edits are never written there.
 
-An authored Layout preview is loaded through the typed `load-preview-document` or
-`update-preview-document` operation. The operation carries the Layout document and one atomic
-environment containing:
+Suites run in Test ID order and continue after a failure.
 
-- the effective project/custom profile name and native resolution;
-- the Layout's resolved UI/text scale inheritance policy;
-- the project reference resolution, world-raster policy, and bar color;
-- the project accessibility scale policy.
+| File | Role |
+| --- | --- |
+| `tools/editor_tool/native_cli_test_catalog.cpp` | Builds the catalog |
+| `tools/editor_tool/tooling_runtime_cache.cpp` | Saved cache |
+| `tools/editor_tool/native_working_validation_worker.cpp` | Runs editor Tests |
+| `engine/src/core/editor_runtime_protocol.cpp` | Decodes playback, encodes reports |
 
-There is no independent preview display-profile mutation. Changing the editor's project/custom
-profile control rebuilds the environment used by the next Layout load/update. The native decoder
-requires the complete environment for Layout previews and rejects it for unrelated preview kinds.
-After validation, the engine commits presentation and RuntimeUI environment changes before
-`LayoutRealizer` loads the document into the matching scale-domain context. A subsequent non-Layout
-preview restores the preceding presentation and runtime user scales transactionally.
+The decoder rejects missing fields, unknown kinds and invalid IDs. A report holds ordered events, diagnostics,
+the result and `finalPublication`, the last published state.
 
-The iframe remains a neutral surface. Neither the custom profile nor the Layout record changes the
-React/CSS host rectangle; the engine owns viewport fitting and presentation bars inside the actual
-widget surface.
+## Recording a Test
 
-## Authoring Tests
+Play can record a Test. An input is added only after the engine accepts it; rejected ones stay in the trace.
+The recorder stores what was chosen, never a pointer position or Hotspot. Conversion is in
+`editor/src/shared/project-schema/recorded-test-draft.ts`.
 
-Tests are authoring records validated and compiled with their project. Native playback uses the
-named `editor_runtime_protocol` decoder and drives `runtime::RuntimeSession`. It does not use a native
-`ProjectDocument` editor API or a legacy playback session.
+## Testing
 
-Recorded targets use stable IDs. Unsupported selector-based UI clicks, ambiguous index-only
-choice/navigation steps, arbitrary playback Lua, and old assertion payloads are rejected with
-structured diagnostics.
+In `editor/src/renderer/test/`: `full-game-preview-editor.test.tsx`,
+`full-game-preview-bootstrap-race.test.tsx` and `preview-widget-runtime-load.test.ts` (loading, stale sessions),
+`preview-locale.test.ts`, `recorded-test-draft.test.ts`, `test-playback-panel.test.tsx` and
+`test-suite-editor.test.tsx`. `engine-preview-server.test.ts` covers leases and file delivery.
 
-Recording is acceptance-driven. A semantic input is appended to the recorder draft only after its
-request receives a successful command result. Rejected subject selections, navigation requests, and
-other failed runtime commands remain diagnostics/trace events and do not become replayable test
-steps. Recorded pointer-driven work stores the resolved semantic selection/navigation input, not a
-Hotspot ID or pointer coordinates.
-
-Reports contain ordered runtime events, diagnostics, pass/fail state, and `finalPublication`, which
-encodes the coherent publication revision, gameplay UI view, presentation revision/desired-family
-summary, and published observations. Interactive debug snapshots retain the same publication and
-surface its revisions and scoped desired-state counts. Playback, recorder replay, debugger, and
-interactive preview therefore share execution semantics. The removed mixed runtime-output array,
-`finalView`, RuntimeUI read-back, and generic `controllerState` payload are not part of the protocol.
-
-## Freshness and Reload
-
-The Play editor records the content-plus-recovery fingerprint that produced the last successfully
-loaded runtime. Editor-chrome-only changes do not affect that fingerprint. A changed fingerprint or
-current runtime-package blocker marks the session stale; the last successful runtime remains loaded
-until the current project can be compiled and the user explicitly restarts with it.
-
-While stale, generic engine Reload is disabled because it cannot truthfully claim to use the current
-project. Runtime Reset is also disabled when the current project has runtime blockers. The Play tab
-shows those blockers through the standard Problems navigation contract, and correcting them enables
-a fresh compile without reopening the project.
-
-Play and package preparation are read-only with respect to authoring content. Shader binaries
-produced for publication are overlaid on detached shader/material metadata and are not recorded by a
-hidden `shader.applyCompiledOutputs` command. An explicit user command may still persist compiled
-outputs as ordinary save-unit-owned authoring work.
-
-## Asset-memory simulation
-
-Play exposes compact `Desktop`, `Android`, and `Web` memory-target selection plus a policy selector.
-The selector offers the built-in Low/Balanced/High policies and named reusable Project policies from
-`/export/assetMemoryPolicies`. The selection is editor-local per Play tab/project state; it does not
-modify an Export profile or compiled gameplay content. Focused Room/Layout/etc. previews do not
-participate in this simulation.
-
-Changing target, policy, or the active named policy definition reconfigures the already-running Play
-engine through `set-engine-settings`; it does not normally reload the iframe or restart gameplay.
-The renderer resolves named authoring policies to concrete target-specific byte limits before they
-cross the preview protocol. The Asset Performance panel identifies the simulated target/policy and
-reports peaks since the last policy change.
-
-## Diagnostics and Security
-
-The iframe handshake, MessageChannel ownership, origin/session checks, and request IDs are documented
-in `ENGINE_PREVIEW_COMMUNICATION.md`. Runtime protocol decoders reject missing fields, unknown
-variants, invalid strong IDs, and unsupported schema versions at the boundary.
-Renderer-side finite-operation failures are emitted as structured runtime diagnostics and surface
-through the existing `runtime-error`/`preview-diagnostic` paths rather than being converted to
-successful completion.
-
-## Verification
-
-Coverage includes publication byte equivalence, preview load/freshness, playback protocol
-validation, Room/Scene/Dialogue launch, typed debug mutations/snapshots, recorder replay, malformed
-messages, stale-runtime retention and correction without reopen, and the full editor suite.
+Natively, `noveltea_runtime_tests` and `noveltea_tooling_tests` cover the session and playback.
