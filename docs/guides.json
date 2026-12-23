@@ -84,7 +84,7 @@
     {
       "name": "Rendering, Stages, animation and models",
       "guide": "docs/rendering/OVERVIEW.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "engine/src/render",
         "engine/include/noveltea/render",

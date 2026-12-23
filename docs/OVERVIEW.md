@@ -31,7 +31,8 @@ Do not treat `docs/archive/` as current implementation direction. Archive files 
 - `docs/editor/OVERVIEW.md` — Electron editor architecture, workbench conventions, UI components, previews, ComfyUI workflow import, localization, packaging, and editor verification.
 - `docs/runtime/OVERVIEW.md` — the running game: gameplay state, Scene/Dialogue/Room/Interaction execution, input, saves, rollback, player profiles and Flow prediction. Start here to change what is saved or to add a presentation feature.
 - `docs/runtime/LUA_RUNTIME.md` — the Lua VM, sandbox, bindings, hooks and script permissions. Start here to add or change a Lua function.
-- `docs/rendering/OVERVIEW.md` — bgfx rendering stack, text pipeline, shader/material policy, ActiveText styling, and render-related verification.
+- `docs/rendering/OVERVIEW.md` — the game picture: Stages, Room and Scene presentation, cameras, transitions, motion, 3D models and the bgfx renderer. Start here to change what a Room shows or to add a visual effect.
+- `docs/rendering/TEXT_IMPLEMENTATION.md` — text shaping, fonts, glyph atlas and ActiveText drawing. Materials and shaders are described in `docs/engine/MATERIAL.md` and `docs/engine/SHADER.md`.
 - `docs/ui/OVERVIEW.md` — RmlUi runtime UI, custom components, authored event handling, template/document lifecycle, and UI verification.
 - `docs/assets/OVERVIEW.md` — asset manager direction and typed asset loading work.
 - `docs/migration/OVERVIEW.md` — current migration plan/status, compatibility notes, unmigrated audit, and historical-reference policy.

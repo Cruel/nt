@@ -279,3 +279,5 @@ Tracked here so nothing from the archived roadmap or adjacent discussions is los
 - **Diegetic in-world `Render Surface` interactive `Stage Activity` input forwarding** and bare `Composition` activity launches (deferred from Phase 4).
 - **Built-in system Layout visual shell redesign** (tracked in `docs/ui/BUILT_IN_LAYOUT_AUDIT.md`).
 - **Tracked engineering follow-ups:** `#817` (compiler parity discrepancy), `#839` (procedural test consolidation), `#840` (60 FPS VRM spring headroom).
+
+<!-- not-in-repo: tests/projects/compositing-deformation-reference renderer_webgpu.cpp -->

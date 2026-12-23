@@ -91,8 +91,9 @@ reports what happened; only the coordinator changes the lifecycle. States are ac
 completed, cancelled, replaced or failed.
 
 Every finite operation has a positive duration, clock, easing, skip rule, and exact source and target
-revisions. Requests are in `engine/include/noveltea/presentation/presentation_operation_requests.hpp` and
-hold no callbacks or backend handles.
+revisions. `AuthoredPresentationOperation` lists the requests; `lower_finite_operation()` in
+`presentation_operation_requests.cpp` turns each into a target and an effect. Neither holds callbacks or
+backend handles.
 
 ### Starting one
 
