@@ -59,12 +59,14 @@ Elsewhere:
 
 ### Change a built-in screen
 
-Edit its RML or RCSS in `engine/assets/system/ui/`. Its text is in `nt-tr` elements with `noveltea.*` keys.
+Edit its RML or RCSS in `engine/assets/system/ui/`. The Game HUD is `runtime/runtime_game.rml`, and menus
+are in `menu/`. Role behavior, such as blocking input, is in `runtime_system_layouts.cpp`. Screen text is in `nt-tr` elements with `noveltea.*` keys.
 
 ### Show a new value in Layouts
 
 1. If the gameplay view lacks it, add it in `feature_view.hpp` and fill it in
-   `engine/src/runtime/runtime_session.cpp`.
+   `engine/src/runtime/runtime_session.cpp`. A value the game does not track yet starts in
+   [runtime](../runtime/OVERVIEW.md).
 2. Add it to the model and its contract:
    [Changing the Contract](RMLUI_DATA_MODEL_CONTRACT.md#changing-the-contract).
 

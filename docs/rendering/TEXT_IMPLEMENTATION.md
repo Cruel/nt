@@ -66,7 +66,7 @@ Authoring:
 1. Parse it in `parse_span()` or `parse_rich_text()` in `rich_text.cpp`. Decide whether static text may
    use it.
 2. Store the result in `engine/include/noveltea/core/rich_text.hpp`, and in `rich_text_codec.cpp`.
-3. Use it in `active_text_layout.cpp`, or in `active_text_playback.cpp` for pacing.
+3. Use it in `active_text_layout.cpp`, where each shaped span gets its font, size and OpenType features, or in `active_text_playback.cpp` for pacing.
 4. If it names a record, check it through `validate_reference` in `compiled_project.cpp`,
    `compiled_project_validation.cpp`, `compiled_package.cpp` and
    `tools/project_authoring/native_runtime_artifact.cpp`.
@@ -108,6 +108,7 @@ Edit `TextEngine::resolve_font()`. The order is in [Fonts and Glyphs](FONTS_AND_
 
 See [Build and Verify](../build/BUILD_AND_VERIFY.md).
 
+- `noveltea_content_tests` (`tests/core/rich_text_tests.cpp`): markup parser
 - `noveltea_text_tests`: shaping, line breaking, font choice, atlas
 - `noveltea_ui_tests` (`tests/ui/active_text_*`): layout, playback, presenter
 - `noveltea_domain_tests` (`tests/core/typography_tests.cpp`): style resolution

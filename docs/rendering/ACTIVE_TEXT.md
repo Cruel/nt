@@ -12,7 +12,7 @@ For tags and their limits, see the author reference
 - Static text (Stage Text, Text Style samples, subtitles) rejects links and pacing tags.
 - An inner `[fx=...]` replaces the outer Material completely. It does not add to it.
 - Effects such as wave and shake are Materials that use text shaders. There are no effects in C++.
-- Shaping stops at span boundaries, so one ligature never covers two colors, links, Materials or pauses.
+- Shaping stops wherever markup starts or ends, so one ligature never covers two styles, links or pauses.
 
 ## Playback
 
@@ -22,7 +22,8 @@ focused typography preview uses the same function, so preview and game agree. De
 
 - `[speed *2]` multiplies the base rate. `[speed 60]` replaces it.
 - The player's reveal speed setting changes the base rate, so it does not change absolute speeds.
-- Punctuation adds short pauses. Sentence ends wait longer than commas.
+- Punctuation adds short soft pauses, set by `sentence_pause_seconds` and `clause_pause_seconds`.
+- `[pause]` without `lock` is also a soft pause. A click ends it and reveals on.
 - Instant reveal skips soft pauses, but not `[wait]` or locked pauses.
 - `[fast]` reveals the text before it at once, but never past a `[wait]` or locked pause.
 - Skipping passes a locked pause only when the caller says the line was already seen.
@@ -38,7 +39,7 @@ The headless `FastForward` runtime input moves the story. It does not control th
 
 1. Ignore it during a locked pause, while gameplay is paused, or in the update that turned a timed page.
 2. On a link, select that Interactable. It must still be visible and enabled in the Room or inventory.
-3. While text is appearing, reveal up to the next `[wait]`, locked pause or end of page. The same click
+3. While text is appearing, including a soft pause, reveal up to the next `[wait]`, locked pause or end of page. The same click
    never also continues.
 4. At a page break, turn the page. A page timer and a click never turn two pages in one update.
 5. Otherwise, send `ContinueInput` to the runtime session.

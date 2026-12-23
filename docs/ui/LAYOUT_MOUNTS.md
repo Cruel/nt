@@ -28,7 +28,8 @@ against the contract. If it fails, the earlier Mount stays as it was.
 - **Inputs** are read-only values: a literal, a Variable, a Property, or a facet (runtime mode, current
   Room, or whether gameplay is paused). Bound values are read again after gameplay settles.
 - **Signals** are named messages to the owner. A Mount must connect a signal before the Layout can send it.
-- **State Shape** describes the state a Layout may save.
+- **State Shape** describes the state a Layout may save. The schema is `layoutContractDataSchema` in
+  `authoring-layouts.ts`.
 
 Contract names may use underscores, unlike Project IDs, so Lua can write `saved_count`.
 
@@ -42,11 +43,14 @@ scroll position or animation as saved.
 
 - Scopes are `visit`, `room`, `flow` and `session`, where the owner allows them. State ends with its scope, not
   with the Mount.
+- State belongs to the Mount's key within that scope, not to the Layout. Give a Lua mount a fixed instance ID
+  if it should find its state again. A child opened without an ID gets a new key each time.
 - `context:state(scope)` returns the default when nothing was committed, and saves nothing. `clear_state`
   brings the default back.
 - Only values that match the State Shape are accepted. Functions, userdata, cycles, metatables and arrays
   with gaps are rejected. `context.null` stands for a saved null.
-- After a load, Mounts are created again with new occurrences, and inputs are read again. If a Layout
+- Mounts are saved with their Layout, policy, inputs and signals, but without their Trigger Context or parent.
+  After a load they are created again with new occurrences. If a Layout
   cannot rebuild itself, the load fails. If that happens later in normal play, the state stays and the
   problem is reported.
 - A new Mount is prepared while hidden and without input. `show` runs after the Layout has its size, so

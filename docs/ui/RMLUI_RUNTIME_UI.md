@@ -58,6 +58,9 @@ Every document gets two engine style sheets before its own: `rmlui-html4.rcss`, 
 `engine/assets/system/ui/baseline/`. The full order is baseline, NovelTea, template, document. Layouts must
 not link them. If either is missing, no document loads.
 
+The baseline makes `body` ignore the pointer and turns it on again for the elements directly inside. Empty
+space in a Layout therefore lets clicks through, unless an element covers it or the input mode blocks them.
+
 `rmlui-html4.rcss` is an exact copy of
 [RmlUi's HTML4 style sheet](https://github.com/mikke89/RmlUiDoc/blob/23cc335d8c67c12c706dee4b8ddec9416e4c4280/pages/rml/html4_style_sheet.md),
 and a test checks its hash. Put engine styles in `noveltea.rcss`. To take a newer copy, change this link and
