@@ -9,6 +9,18 @@ import { checkDocs } from './check-docs.mjs';
 
 const SCRIPT_PATH = fileURLToPath(new URL('./check-docs.mjs', import.meta.url));
 
+const RENDER_GUIDE = `# Rendering
+
+## Owns / does not own
+## How it works
+## Main files
+- \`engine/src/render/renderer.cpp\`
+## Common changes
+## Rules
+## Testing
+## Read more
+`;
+
 const GUIDE = `# Runtime
 
 ## Owns / does not own
@@ -22,7 +34,6 @@ const GUIDE = `# Runtime
 - [Saving](SAVING.md#slots)
 `;
 
-// One converted area (runtime) and one that is not converted (render).
 function makeFixture(t, { files = {}, configure } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'nt-check-docs-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -33,14 +44,12 @@ function makeFixture(t, { files = {}, configure } = {}) {
       {
         name: 'Runtime',
         guide: 'docs/runtime/OVERVIEW.md',
-        converted: true,
         folders: ['engine/src/runtime'],
         documents: ['docs/OVERVIEW.md', 'docs/runtime'],
       },
       {
         name: 'Rendering',
         guide: 'docs/rendering/OVERVIEW.md',
-        converted: false,
         folders: ['engine/src/render'],
         documents: ['docs/rendering'],
       },
@@ -49,10 +58,10 @@ function makeFixture(t, { files = {}, configure } = {}) {
   configure?.(config);
   const contents = {
     'docs/guides.json': JSON.stringify(config),
-    'docs/OVERVIEW.md': '# Map\n\n- `docs/runtime/OVERVIEW.md`\n',
+    'docs/OVERVIEW.md': '# Map\n\n- `docs/runtime/OVERVIEW.md`\n- `docs/rendering/OVERVIEW.md`\n',
     'docs/runtime/OVERVIEW.md': GUIDE,
     'docs/runtime/SAVING.md': '# Saving\n',
-    'docs/rendering/OLD.md': '# Unlinked and stale: `engine/src/render/gone.cpp`\n',
+    'docs/rendering/OVERVIEW.md': RENDER_GUIDE,
     'docs/archive/HISTORY.md': '# History of `engine/src/runtime/gone.cpp`\n',
     'engine/src/runtime/session.cpp': '',
     'engine/src/render/renderer.cpp': '',
@@ -73,20 +82,12 @@ function assertOnlyError(root, pattern) {
   assert.match(errors[0], pattern);
 }
 
-test('passes a valid tree and skips unconverted areas and the archive', (t) => {
+test('passes a valid tree and skips the archive', (t) => {
   const root = makeFixture(t);
   assert.deepEqual(checkDocs(root).errors, []);
   const run = spawnSync(process.execPath, [SCRIPT_PATH, '--root', root], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /1 of 2 guides converted/);
-});
-
-test('passes with no area converted, before any guide exists', (t) => {
-  const root = makeFixture(t, {
-    files: { 'docs/runtime/OVERVIEW.md': null },
-    configure: (config) => { config.guides[0].converted = false; },
-  });
-  assert.deepEqual(checkDocs(root).errors, []);
+  assert.match(run.stdout, /4 documents, 2 guides/);
 });
 
 for (const [name, reference, missing] of [
@@ -139,10 +140,9 @@ test('reports a document that no guide owns', (t) => {
 });
 
 for (const folder of ['engine/src/audio', 'services']) {
-  test(`reports new source folder ${folder} and how to fix it, even with no area converted`, (t) => {
+  test(`reports new source folder ${folder} and how to fix it`, (t) => {
     const root = makeFixture(t, {
       files: { [`${folder}/main.cpp`]: '' },
-      configure: (config) => { config.guides[0].converted = false; },
     });
     const run = spawnSync(process.execPath, [SCRIPT_PATH, '--root', root], { encoding: 'utf8' });
     assert.equal(run.status, 1);
@@ -161,14 +161,12 @@ test('reports folders that are listed twice or no longer exist', (t) => {
   assert.match(errors[1], /'engine\/src\/gone' does not exist/);
 });
 
-test('reports a converted guide that does not exist', (t) => {
+test('reports a guide that does not exist', (t) => {
   const root = makeFixture(t, {
-    files: { 'docs/rendering/OLD.md': null, 'docs/rendering/README.md': '# Rendering\n' },
-    configure: (config) => {
-      config.guides[1].converted = true;
-    },
+    files: { 'docs/OVERVIEW.md': '# Map\n\n- `docs/runtime/OVERVIEW.md`\n', 'docs/rendering/OVERVIEW.md': null },
   });
-  assert.ok(checkDocs(root).errors.some((error) => /^docs\/rendering\/OVERVIEW\.md: .* does not exist/.test(error)));
+  const { errors } = checkDocs(root);
+  assert.ok(errors.some((error) => /^docs\/rendering\/OVERVIEW\.md: guide 'Rendering' does not exist/.test(error)), errors.join('\n'));
 });
 
 test('reports a missing required heading', (t) => {

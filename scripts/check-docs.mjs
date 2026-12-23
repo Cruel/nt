@@ -55,12 +55,11 @@ function readConfig(rootDir) {
     if (
       typeof entry?.name !== 'string' ||
       typeof entry.guide !== 'string' ||
-      typeof entry.converted !== 'boolean' ||
       !isList(entry.folders) ||
       !isList(entry.documents)
     ) {
       throw new Error(
-        `${CONFIG_FILE}: each guide needs 'name', 'guide', 'converted' (true or false), 'folders' and 'documents'. Got ${JSON.stringify(entry)}.`,
+        `${CONFIG_FILE}: each guide needs 'name', 'guide', 'folders' and 'documents'. Got ${JSON.stringify(entry)}.`,
       );
     }
   }
@@ -91,30 +90,25 @@ function checkFolders(config, repo, errors) {
   }
 }
 
-// A document belongs to the guide with the longest matching entry, like source folders.
-function assignDocuments(config, repo, errors) {
-  const entries = [];
-  const seen = new Set();
+function findOwnedDocuments(config, repo, errors) {
+  const entries = new Set();
   for (const area of config.guides) {
     for (const entry of new Set([area.guide, ...area.documents])) {
-      if (seen.has(entry)) errors.push(`${CONFIG_FILE}: document '${entry}' is listed under more than one guide. Keep one.`);
-      seen.add(entry);
+      if (entries.has(entry)) errors.push(`${CONFIG_FILE}: document '${entry}' is listed under more than one guide. Keep one.`);
+      entries.add(entry);
       if (entry !== area.guide && !repo.has(entry)) {
         errors.push(`${CONFIG_FILE}: document '${entry}' does not exist. Remove or correct the entry.`);
       }
-      entries.push({ entry, area });
     }
   }
-  entries.sort((left, right) => right.entry.length - left.entry.length);
 
-  const areas = new Map();
+  const owned = new Set();
   for (const file of [...repo.files].sort()) {
     if (!isWithin(file, 'docs') || !file.endsWith('.md') || isWithin(file, ARCHIVE_DIR)) continue;
-    const match = entries.find(({ entry }) => isWithin(file, entry));
-    if (match) areas.set(file, match.area);
+    if ([...entries].some((entry) => isWithin(file, entry))) owned.add(file);
     else errors.push(`Document '${file}' belongs to no guide. Add it to 'documents' of a guide in ${CONFIG_FILE}.`);
   }
-  return areas;
+  return owned;
 }
 
 // Blanks keep their newlines so reported line numbers stay correct.
@@ -210,7 +204,7 @@ function readDocument(rootDir, file, repo) {
 function checkGuide(area, documents, errors) {
   const document = documents.get(area.guide);
   if (!document) {
-    errors.push(`${area.guide}: guide '${area.name}' is marked converted but the file does not exist.`);
+    errors.push(`${area.guide}: guide '${area.name}' does not exist.`);
     return;
   }
   const text = document.text.replace(/<!--[\s\S]*?-->/g, '');
@@ -233,10 +227,10 @@ export function checkDocs(rootDir) {
   const config = readConfig(rootDir);
   const repo = readRepository(rootDir);
   checkFolders(config, repo, errors);
-  const areas = assignDocuments(config, repo, errors);
+  const owned = findOwnedDocuments(config, repo, errors);
 
   const documents = new Map();
-  for (const file of new Set([MAP_FILE, ...areas.keys()])) {
+  for (const file of new Set([MAP_FILE, ...owned])) {
     if (repo.files.has(file)) documents.set(file, readDocument(rootDir, file, repo));
   }
   if (!documents.has(MAP_FILE)) errors.push(`Documentation map '${MAP_FILE}' does not exist.`);
@@ -248,8 +242,7 @@ export function checkDocs(rootDir) {
     }
   }
 
-  for (const [file, area] of areas) {
-    if (!area.converted) continue;
+  for (const file of owned) {
     for (const reference of documents.get(file).references) {
       if (reference.exists || reference.external) continue;
       errors.push(
@@ -261,9 +254,8 @@ export function checkDocs(rootDir) {
     }
   }
 
-  const converted = config.guides.filter((area) => area.converted);
-  for (const area of converted) checkGuide(area, documents, errors);
-  return { errors, documents: areas.size, guides: config.guides.length, converted: converted.length };
+  for (const area of config.guides) checkGuide(area, documents, errors);
+  return { errors, documents: owned.size, guides: config.guides.length };
 }
 
 function runCli() {
@@ -283,7 +275,7 @@ function runCli() {
     return;
   }
   if (result.errors.length === 0) {
-    console.log(`[docs] OK (${result.documents} documents, ${result.converted} of ${result.guides} guides converted)`);
+    console.log(`[docs] OK (${result.documents} documents, ${result.guides} guides)`);
     return;
   }
   console.error(`[docs] FAILED (${result.errors.length})`);

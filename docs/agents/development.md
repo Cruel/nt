@@ -115,12 +115,12 @@ never watches `.cpp` implementation files.
 ## Documentation
 
 Run `node scripts/check-docs.mjs` after changing `docs/` or adding, moving or removing files and
-source folders. It also runs in CI. In [`docs/guides.json`](../guides.json), each guide is marked
-`converted` or not:
+source folders. It also runs in CI. [`docs/guides.json`](../guides.json) lists each guide with its
+source folders and documents:
 
-- For all areas, every main source folder and every active document must belong to one guide.
-- For converted areas, documents may only name files that exist, must be reachable from the map, and
-  the guide needs the seven headings listed in `scripts/check-docs.mjs`, in order, within 1,000 words.
+- Every main source folder and every active document must belong to one guide.
+- Documents may only name files that exist, and must be reachable from the map.
+- A guide needs the seven headings listed in `scripts/check-docs.mjs`, in order, within 1,000 words.
 - Name generated or external files in a marker inside the document that mentions them:
   `<!-- not-in-repo: build/ bgfx.h -->`. A trailing slash covers the whole folder.
 - `docs/archive/` is exempt.

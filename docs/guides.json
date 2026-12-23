@@ -23,7 +23,6 @@
     {
       "name": "Runtime session, flow and saving",
       "guide": "docs/runtime/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "engine/src/runtime",
         "engine/include/noveltea/runtime"
@@ -38,7 +37,6 @@
     {
       "name": "Lua scripting",
       "guide": "docs/runtime/LUA_RUNTIME.md",
-      "converted": true,
       "folders": [
         "engine/src/script",
         "engine/include/noveltea/script"
@@ -50,7 +48,6 @@
     {
       "name": "Authoring records and public contracts",
       "guide": "docs/engine/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "engine/contracts",
         "editor/src/shared/project-schema",
@@ -65,7 +62,6 @@
     {
       "name": "Assets, audio and media",
       "guide": "docs/assets/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "engine/src/assets",
         "engine/include/noveltea/assets",
@@ -85,7 +81,6 @@
     {
       "name": "Rendering, Stages, animation and models",
       "guide": "docs/rendering/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "engine/src/render",
         "engine/include/noveltea/render",
@@ -107,7 +102,6 @@
     {
       "name": "Materials and shaders",
       "guide": "docs/rendering/MATERIALS_AND_SHADERS.md",
-      "converted": true,
       "folders": [
         "engine/shaders"
       ],
@@ -120,7 +114,6 @@
     {
       "name": "Text and ActiveText",
       "guide": "docs/rendering/TEXT_IMPLEMENTATION.md",
-      "converted": true,
       "folders": [
         "engine/src/text",
         "engine/include/noveltea/text"
@@ -133,7 +126,6 @@
     {
       "name": "Runtime UI",
       "guide": "docs/ui/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "engine/src/ui",
         "engine/assets"
@@ -146,7 +138,6 @@
     {
       "name": "Engine host, platform layer and modules",
       "guide": "docs/architecture/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "engine/src",
         "engine/include/noveltea",
@@ -166,7 +157,6 @@
     {
       "name": "Domain model and compiled project",
       "guide": "docs/architecture/CORE_DOMAIN_MODEL.md",
-      "converted": true,
       "folders": [
         "engine/src/core",
         "engine/include/noveltea/core",
@@ -181,7 +171,6 @@
     {
       "name": "Native authoring, validation and compiler",
       "guide": "docs/architecture/AUTHORING_COMPILER.md",
-      "converted": true,
       "folders": [
         "tools/project_authoring"
       ],
@@ -195,7 +184,6 @@
     {
       "name": "Editor project session, saving and recovery",
       "guide": "docs/editor/project/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "editor/src/main",
         "editor/src",
@@ -214,7 +202,6 @@
     {
       "name": "CLI and daemon",
       "guide": "docs/editor/CLI.md",
-      "converted": true,
       "folders": [
         "tools/editor_tool",
         "tools/narrative"
@@ -229,7 +216,6 @@
     {
       "name": "Editor workbench and components",
       "guide": "docs/editor/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "editor/src/renderer",
         "editor/src/renderer/workbench",
@@ -250,7 +236,6 @@
     {
       "name": "Preview, Play and debugging",
       "guide": "docs/editor/preview/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "engine/src/preview",
         "engine/src/devtools",
@@ -270,7 +255,6 @@
     {
       "name": "Export and packaging",
       "guide": "docs/editor/export/EXPORT_AND_PACKAGING.md",
-      "converted": true,
       "folders": [
         "editor/src/renderer/export"
       ],
@@ -281,7 +265,6 @@
     {
       "name": "Build, dependencies and CI",
       "guide": "docs/build/OVERVIEW.md",
-      "converted": true,
       "folders": [
         "cmake",
         ".github",
@@ -299,7 +282,6 @@
     {
       "name": "Android and Web platforms",
       "guide": "docs/build/PLATFORM_EXPORT_SUPPORT.md",
-      "converted": true,
       "folders": [
         "android",
         "web"
@@ -309,7 +291,6 @@
     {
       "name": "Tests, Feature Lab and benchmarks",
       "guide": "docs/build/TESTING.md",
-      "converted": true,
       "folders": [
         "tests",
         "apps/benchmark",
