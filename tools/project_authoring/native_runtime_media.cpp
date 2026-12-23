@@ -428,11 +428,17 @@ std::wstring quote(std::wstring_view input)
                              read(err_path, diag_limit).substr(0, 2048),
                          ffmpeg_failure_kind(source_probe, status));
 #else
+    // A render supervisor already owns this process group and kills it whole on a
+    // timeout, so FFmpeg must not leave it.
+    const auto* contained = std::getenv("NOVELTEA_RENDER_CONTAINED");
+    const bool owns_group =
+        !contained || std::string_view(contained) != "1" || ::getpgrp() != ::getpid();
     const auto child = ::fork();
     if (child < 0)
         throw VideoError("Cannot fork FFmpeg native media tool.");
     if (child == 0) {
-        (void)::setpgid(0, 0);
+        if (owns_group)
+            (void)::setpgid(0, 0);
         const int out = ::open(out_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
         const int err = ::open(err_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
         const int in = ::open("/dev/null", O_RDONLY);
@@ -450,7 +456,8 @@ std::wstring quote(std::wstring_view input)
         ::execvp(binary.c_str(), argv.data());
         _exit(127);
     }
-    (void)::setpgid(child, child);
+    if (owns_group)
+        (void)::setpgid(child, child);
     struct ActivePgidGuard {
         pid_t pgid;
         ActivePgidGuard(pid_t id) : pgid(id)
